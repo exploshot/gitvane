@@ -565,23 +565,28 @@ fn launch_worker_vm(
         ScratchQuota::new(config.limits.scratch_bytes)?,
     )?;
     let scratch_path = scratch.scratch_path();
+    let scratch_for_plan = scratch.clone();
     lock(state, id)?.scratch = Some(scratch);
     #[cfg(target_os = "macos")]
     let launch_started = Instant::now();
-    let plan = config.artifacts.device_plan(DevicePlanRequest {
-        session_id: id.clone(),
-        architecture: config.architecture,
-        scratch_disk: scratch_path,
-        share: launch.worktree().to_path_buf(),
-        resources: GuestResources {
-            vcpus: config.limits.vcpus,
-            memory_bytes: config.limits.memory_bytes,
-            scratch_bytes: config.limits.scratch_bytes,
+    let plan = config.artifacts.fresh_device_plan(
+        DevicePlanRequest {
+            session_id: id.clone(),
+            architecture: config.architecture,
+            scratch_disk: scratch_path,
+            share: launch.worktree().to_path_buf(),
+            resources: GuestResources {
+                vcpus: config.limits.vcpus,
+                memory_bytes: config.limits.memory_bytes,
+                scratch_bytes: config.limits.scratch_bytes,
+            },
+            held_share: Some(launch.directory()),
+            restored_source: None,
+            fresh_scratch: None,
+            read_only_share: false,
         },
-        held_share: Some(launch.directory()),
-        restored_source: None,
-        read_only_share: false,
-    })?;
+        &scratch_for_plan,
+    )?;
     lock(state, id)?.attempted_launch = true;
     #[cfg(target_os = "linux")]
     let backend = {
@@ -725,6 +730,22 @@ fn stop_worker_state(
     id: &MicroVmSessionId,
     grace: Duration,
 ) -> Result<TeardownReport> {
+    #[cfg(target_os = "macos")]
+    {
+        stop_worker_state_with_cleanup(state, id, grace, super::backend::stop_failed_macos_boot)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        stop_worker_state_with_cleanup(state, id, grace)
+    }
+}
+
+fn stop_worker_state_with_cleanup(
+    state: &Arc<Mutex<WorkerVmState>>,
+    id: &MicroVmSessionId,
+    grace: Duration,
+    #[cfg(target_os = "macos")] cleanup: impl Fn(&MicroVmSessionId) -> Result<bool>,
+) -> Result<TeardownReport> {
     let (backend, guest_residue, attempted_launch) = {
         let state = lock(state, id)?;
         if state.cleaned {
@@ -736,16 +757,8 @@ fn stop_worker_state(
         }
         (state.backend.as_ref().cloned(), state.guest_residue, state.attempted_launch)
     };
+    #[cfg(not(target_os = "macos"))]
     if attempted_launch && backend.is_none() {
-        #[cfg(target_os = "macos")]
-        super::backend::stop_failed_macos_boot(id).map_err(|_| Error::MicroVmTeardown {
-            session_id: id.clone(),
-            residue: vec![
-                residue_item(ResidueKind::VmProcess, id),
-                residue_item(ResidueKind::Overlay, id),
-            ],
-        })?;
-        #[cfg(not(target_os = "macos"))]
         return Err(Error::MicroVmTeardown {
             session_id: id.clone(),
             residue: vec![residue_item(ResidueKind::VmProcess, id)],
@@ -762,6 +775,16 @@ fn stop_worker_state(
             return Err(error);
         }
         lock(state, id)?.backend = None;
+    }
+    #[cfg(target_os = "macos")]
+    if attempted_launch {
+        cleanup(id).map_err(|_| Error::MicroVmTeardown {
+            session_id: id.clone(),
+            residue: vec![
+                residue_item(ResidueKind::VmProcess, id),
+                residue_item(ResidueKind::Overlay, id),
+            ],
+        })?;
     }
     let scratch = { lock(state, id)?.scratch.take() };
     let mut residue = if lock(state, id)?.scratch_usage_failed {
@@ -802,6 +825,37 @@ pub fn stop_failed_worker_launch_for_test(scratch: ScratchLayer) -> Result<Teard
         guest_residue: false,
     }));
     stop_worker_state(&state, &id, DEFAULT_STOP_GRACE)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn stop_worker_with_backend_for_test(
+    id: &MicroVmSessionId,
+    backend: BackendHandle,
+    cleanup_fails: bool,
+) -> (bool, Result<TeardownReport>) {
+    let state = Arc::new(Mutex::new(WorkerVmState {
+        backend: Some(Arc::new(backend)),
+        scratch: None,
+        scratch_used_bytes: None,
+        scratch_usage_failed: false,
+        attempted_launch: true,
+        cleaned: false,
+        guest_residue: false,
+    }));
+    let called = AtomicBool::new(false);
+    let result = stop_worker_state_with_cleanup(&state, id, DEFAULT_STOP_GRACE, |session_id| {
+        called.store(true, Ordering::SeqCst);
+        if cleanup_fails {
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id.clone(),
+                cause: None,
+            })
+        } else {
+            Ok(true)
+        }
+    });
+    (called.load(Ordering::SeqCst), result)
 }
 
 #[derive(Clone, Copy)]
@@ -891,6 +945,7 @@ pub struct DevicePlanRequest<'a> {
     pub resources: GuestResources,
     pub held_share: Option<&'a std::fs::File>,
     pub restored_source: Option<&'a std::fs::File>,
+    pub fresh_scratch: Option<&'a ScratchLayer>,
     pub read_only_share: bool,
 }
 
@@ -944,6 +999,18 @@ impl SessionArtifacts {
         }
     }
 
+    pub fn fresh_device_plan<'a>(
+        &self,
+        mut request: DevicePlanRequest<'a>,
+        scratch: &'a ScratchLayer,
+    ) -> Result<DevicePlan> {
+        if request.restored_source.is_some() {
+            return Err(failed(MicroVmStage::Preflight, &request.session_id));
+        }
+        request.fresh_scratch = Some(scratch);
+        self.device_plan(request)
+    }
+
     pub fn device_plan(&self, request: DevicePlanRequest<'_>) -> Result<DevicePlan> {
         let DevicePlanRequest {
             session_id,
@@ -953,6 +1020,7 @@ impl SessionArtifacts {
             resources,
             held_share,
             restored_source,
+            fresh_scratch,
             read_only_share,
         } = request;
         let mut spec = BackendSpec::new(
@@ -970,7 +1038,10 @@ impl SessionArtifacts {
             (Some(share), Some(source)) => {
                 DevicePlan::from_spec_with_restored_source(&spec, share, source)
             }
-            (Some(share), None) => DevicePlan::from_spec_with_share(&spec, share),
+            (Some(share), None) => match fresh_scratch {
+                Some(scratch) => DevicePlan::from_spec_with_fresh_scratch(&spec, share, scratch),
+                None => DevicePlan::from_spec_with_share(&spec, share),
+            },
             (None, None) => DevicePlan::from_spec(&spec),
             (None, Some(_)) => Err(failed(MicroVmStage::Preflight, spec.session_id())),
         }
@@ -1206,6 +1277,7 @@ impl SessionSpec {
             },
             held_share: Some(share.directory()?),
             restored_source,
+            fresh_scratch: Some(scratch),
             read_only_share: false,
         })
     }

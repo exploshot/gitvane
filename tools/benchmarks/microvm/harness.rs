@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture, ShareBinding,
-    VmStartKind, VmStream,
+    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture,
+    RestoreFailureReason, ShareBinding, VmStartKind, VmStream,
 };
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity};
@@ -77,6 +77,8 @@ const SCRATCH_ROOT_ENV: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
 const INVALID_RESOURCES: &str = "host resource observation failed";
 const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
+const WARM_RESTORE_REQUIRED: &str = "warm restore cycles required";
+const FAILED_RECORD_STATUS: &str = "failed";
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 #[cfg(target_os = "linux")]
 const BYTES_PER_KIB: u64 = 1024;
@@ -90,6 +92,10 @@ const RUNTIME_DIRECTORY: &str = "runtime";
 const SCRATCH_DIRECTORY: &str = "scratch";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_KEY_LENGTH: usize = 64;
+#[cfg(target_os = "macos")]
+const SNAPSHOT_LOCK_SUFFIX: &str = ".lock";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_SHARE_SUFFIX: &str = ".share";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_SHARE: &str = "empty-share";
 #[cfg(target_os = "macos")]
@@ -115,11 +121,25 @@ const SIDECAR_SOCKET_FLAG: &str = "--socket-path";
 pub enum MeasurementError {
     Refused(MicroVmRefusal),
     Session(Error),
-    GuestExit { command: &'static str, code: i32 },
-    FirstOutput { cause: FirstOutputFailure, console_tail: Option<Vec<u8>> },
+    GuestExit {
+        command: &'static str,
+        code: i32,
+    },
+    FirstOutput {
+        cause: FirstOutputFailure,
+        console_tail: Option<Vec<u8>>,
+    },
     Invalid(&'static str),
     Residue(Vec<TeardownResidue>),
-    WithSecondary { primary: Box<Self>, secondary: Box<Self> },
+    WithSecondary {
+        primary: Box<Self>,
+        secondary: Box<Self>,
+    },
+    FailedCycle {
+        primary: Box<Self>,
+        boot_trace: BootTraceSnapshot,
+        restore_failure: Option<RestoreFailureReason>,
+    },
 }
 
 #[derive(Debug)]
@@ -136,12 +156,32 @@ impl MeasurementError {
                 primary: Box::new((*primary).with_console_tail(console_tail)),
                 secondary,
             },
+            Self::FailedCycle { primary, boot_trace, restore_failure } => Self::FailedCycle {
+                primary: Box::new((*primary).with_console_tail(console_tail)),
+                boot_trace,
+                restore_failure,
+            },
             other => other,
         }
     }
 
     fn with_secondary(self, secondary: Self) -> Self {
         Self::WithSecondary { primary: Box::new(self), secondary: Box::new(secondary) }
+    }
+
+    pub(crate) fn with_boot_trace(self, boot_trace: BootTraceSnapshot) -> Self {
+        let restore_failure = restore_failure_from_trace(&boot_trace);
+        Self::FailedCycle { primary: Box::new(self), boot_trace, restore_failure }
+    }
+
+    pub fn failed_cycle_trace(&self) -> Option<(&BootTraceSnapshot, Option<RestoreFailureReason>)> {
+        match self {
+            Self::FailedCycle { boot_trace, restore_failure, .. } => {
+                Some((boot_trace, *restore_failure))
+            }
+            Self::WithSecondary { primary, .. } => primary.failed_cycle_trace(),
+            _ => None,
+        }
     }
 }
 
@@ -173,6 +213,9 @@ impl fmt::Display for MeasurementError {
             Self::Residue(items) => write!(formatter, "microVM teardown left residue: {items:?}"),
             Self::WithSecondary { primary, secondary } => {
                 write!(formatter, "{primary}; secondary failure: {secondary}")
+            }
+            Self::FailedCycle { primary, restore_failure, .. } => {
+                write!(formatter, "{primary}; restore failure: {restore_failure:?}")
             }
         }
     }
@@ -462,7 +505,15 @@ pub struct CycleTimings {
     pub guest_true_exit_code: i32,
     pub virtiofs: GuestIoSample,
     pub boot_trace: Option<BootTraceSnapshot>,
+    pub restore_failure: Option<RestoreFailureReason>,
     pub start_kind: Option<VmStartKind>,
+}
+
+pub fn restore_failure_from_trace(trace: &BootTraceSnapshot) -> Option<RestoreFailureReason> {
+    trace.events.iter().find_map(|event| match event.kind {
+        BootTraceKind::VzRestoreCompleted { failure } => failure,
+        _ => None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -677,7 +728,7 @@ fn scan_resources(
             path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         #[cfg(target_os = "macos")]
         if relative == Path::new(SCRATCH_DIRECTORY).join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY)
-            && snapshot_cache_complete(&path)?
+            && snapshot_cache_valid(&path)?
         {
             continue;
         }
@@ -697,7 +748,7 @@ fn scan_resources(
 }
 
 #[cfg(target_os = "macos")]
-fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
+fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
     if !metadata.is_dir()
@@ -708,22 +759,61 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
     }
     let entries =
         std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    let mut templates = Vec::new();
+    let mut shares = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { return Ok(false) };
-        if name.len() != SNAPSHOT_KEY_LENGTH
-            || !name.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || !entry
-                .file_type()
-                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
-                .is_dir()
+        let (key, is_lock, is_share) = match name.strip_suffix(SNAPSHOT_LOCK_SUFFIX) {
+            Some(key) => (key, true, false),
+            None => match name.strip_suffix(SNAPSHOT_SHARE_SUFFIX) {
+                Some(key) => (key, false, true),
+                None => (name, false, false),
+            },
+        };
+        if key.len() != SNAPSHOT_KEY_LENGTH
+            || !key.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Ok(false);
+        }
+        if is_lock {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if !metadata.is_file()
+                || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.nlink() != SNAPSHOT_FILE_LINKS
+                || metadata.len() != 0
+            {
+                return Ok(false);
+            }
+            continue;
+        }
+        if is_share {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if !metadata.is_dir()
+                || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || std::fs::read_dir(entry.path())
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .next()
+                    .is_some()
+            {
+                return Ok(false);
+            }
+            shares.push(key.to_owned());
+            continue;
+        }
+        if !entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?.is_dir()
             || !snapshot_template_complete(&entry.path())?
         {
             return Ok(false);
         }
+        templates.push(key.to_owned());
     }
-    Ok(true)
+    Ok(templates.len() == shares.len() && shares.iter().all(|share| templates.contains(share)))
 }
 
 #[cfg(target_os = "macos")]
@@ -834,6 +924,69 @@ pub struct MeasurementRecord {
     pub resources: Vec<ResourceCycle>,
 }
 
+pub fn require_warm_restores(
+    record: &MeasurementRecord,
+    expected_cycles: usize,
+) -> MeasurementResult<()> {
+    if expected_cycles < 2
+        || record.repetitions != expected_cycles
+        || record.cycles.len() != expected_cycles
+        || !matches!(
+            record.cycles[0].start_kind,
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_))
+        )
+        || record.cycles.iter().skip(1).any(|cycle| cycle.start_kind != Some(VmStartKind::Restore))
+        || record.cycles.iter().skip(1).any(|cycle| cycle.restore_failure.is_some())
+        || record.cycles.iter().skip(1).any(|cycle| {
+            !cycle.boot_trace.as_ref().is_some_and(|trace| {
+                trace.events.iter().any(|event| {
+                    matches!(event.kind, BootTraceKind::VzRestoreCompleted { failure: None })
+                })
+            })
+        })
+        || record.cold_start.as_ref().map(|sample| sample.samples) != Some(1)
+        || record.warm_start.as_ref().map(|sample| sample.samples) != Some(expected_cycles - 1)
+    {
+        return Err(MeasurementError::Invalid(WARM_RESTORE_REQUIRED));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct FailedMeasurementRecord<'a> {
+    pub status: &'static str,
+    pub boot_trace: &'a BootTraceSnapshot,
+    pub restore_failure: Option<RestoreFailureReason>,
+}
+
+pub fn failed_measurement_record(error: &MeasurementError) -> Option<FailedMeasurementRecord<'_>> {
+    error.failed_cycle_trace().map(|(boot_trace, restore_failure)| FailedMeasurementRecord {
+        status: FAILED_RECORD_STATUS,
+        boot_trace,
+        restore_failure,
+    })
+}
+
+#[derive(Serialize)]
+pub struct RejectedMeasurementRecord<'a> {
+    pub status: &'static str,
+    pub error: String,
+    pub restore_failure: Option<RestoreFailureReason>,
+    pub measurement: &'a MeasurementRecord,
+}
+
+pub fn rejected_measurement_record<'a>(
+    record: &'a MeasurementRecord,
+    error: &MeasurementError,
+) -> RejectedMeasurementRecord<'a> {
+    RejectedMeasurementRecord {
+        status: FAILED_RECORD_STATUS,
+        error: error.to_string(),
+        restore_failure: record.cycles.iter().skip(1).find_map(|cycle| cycle.restore_failure),
+        measurement: record,
+    }
+}
+
 pub trait SessionCycle: Send {
     fn run(&mut self) -> MeasurementFuture<'_, CycleTimings>;
     fn in_cycle_snapshot(&self) -> MeasurementResult<Option<ResourceSnapshot>>;
@@ -874,6 +1027,8 @@ struct MeasuredBackend {
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
+    #[cfg(target_os = "macos")]
+    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
 }
 
 impl SessionBackend for MeasuredBackend {
@@ -893,7 +1048,28 @@ impl SessionBackend for MeasuredBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         mark(Milestone::Preflight, &self.marks, self.clock.as_ref())?;
-        let inner = Arc::new(self.inner.launch(spec, share, scratch)?);
+        #[cfg(target_os = "macos")]
+        agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(|_| {
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            }
+        })?;
+        let launched = self.inner.launch(spec, share, scratch);
+        #[cfg(target_os = "macos")]
+        if launched.is_err() {
+            let trace = agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(
+                |_| Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InsufficientIsolation,
+                },
+            )?;
+            *self.failed_trace.lock().map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })? = trace;
+        }
+        let inner = Arc::new(launched?);
         *self.launched.lock().map_err(|_| Error::MicroVmRefused {
             stage: MicroVmStage::Boot,
             reason: MicroVmRefusal::InsufficientIsolation,
@@ -1036,6 +1212,7 @@ pub struct MicroVmCycle {
     resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
     in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
+    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
     console_capture: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
@@ -1053,12 +1230,15 @@ impl MicroVmCycle {
         let resource_probe = Arc::new(Mutex::new(None));
         let in_cycle = Arc::new(Mutex::new(None));
         let launched = Arc::new(Mutex::new(None));
+        let failed_trace = Arc::new(Mutex::new(None));
         let services = SessionServices::new(
             Arc::new(MeasuredBackend {
                 inner: backend,
                 marks: Arc::clone(&marks),
                 clock: Arc::clone(&clock),
                 launched: Arc::clone(&launched),
+                #[cfg(target_os = "macos")]
+                failed_trace: Arc::clone(&failed_trace),
             }),
             records,
             gateway,
@@ -1079,6 +1259,7 @@ impl MicroVmCycle {
             resource_probe,
             in_cycle,
             launched,
+            failed_trace,
             console_capture: None,
         }
     }
@@ -1285,6 +1466,7 @@ impl SessionCycle for MicroVmCycle {
                     .clone()
                     .ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
                 let boot_trace = launched.boot_trace()?;
+                let restore_failure = boot_trace.as_ref().and_then(restore_failure_from_trace);
                 let start_kind = launched.start_timing().map(|timing| timing.kind);
                 Ok(CycleTimings {
                     preflight_ns: elapsed(start, preflight_end)?,
@@ -1298,6 +1480,7 @@ impl SessionCycle for MicroVmCycle {
                     guest_true_exit_code,
                     virtiofs,
                     boot_trace,
+                    restore_failure,
                     start_kind,
                 })
             }
@@ -1332,6 +1515,14 @@ impl SessionCycle for MicroVmCycle {
                         Ok(console_tail) => error.with_console_tail(console_tail),
                         Err(secondary) => error.with_secondary(secondary),
                     };
+                    let failed_trace = self
+                        .failed_trace
+                        .lock()
+                        .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                        .take();
+                    if let Some(trace) = failed_trace {
+                        primary = primary.with_boot_trace(trace);
+                    }
                     if let Err(secondary) = close_result {
                         primary = primary.with_secondary(secondary);
                     }

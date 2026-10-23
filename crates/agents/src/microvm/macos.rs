@@ -1,3 +1,5 @@
+#[cfg(feature = "test-support")]
+use std::cell::RefCell;
 use std::{
     collections::HashMap,
     ffi::CStr,
@@ -28,11 +30,11 @@ use objc2_virtualization::{
     VZLinuxBootLoader, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSharedDirectory,
     VZSingleDirectoryShare, VZSocketDeviceConfiguration, VZStorageDeviceConfiguration,
     VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDeviceConfiguration,
-    VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtualMachine,
-    VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDevice,
+    VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
+    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
-use rustix::fs::{RenameFlags, renameat_with};
+use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     Error, GuestBootEvent, GuestBootStage, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
@@ -44,9 +46,10 @@ use tempfile::TempDir;
 use super::backend::{
     ArtifactIdentity, BackendDriver, BackendHandle, BootPhase, BootTraceEvent, BootTraceKind,
     BootTraceSnapshot, ConsoleTail, Device, DevicePlan, EGRESS_PORT, GuestExitFuture,
-    KERNEL_COMMAND_LINE, RELAY_PORT, RuntimeBootStage, SHA256_BYTES, ShareBinding,
-    SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming, VmStream,
-    copy_sparse, disk_digest, restore_scratch_source, verify_digest,
+    KERNEL_COMMAND_LINE, RELAY_PORT, RestoreFailureReason, RuntimeBootStage, SHA256_BYTES,
+    ShareBinding, SnapshotFallbackReason, TemplateCaptureIssue, VmStartKind, VmStartTiming,
+    VmStream, copy_sparse, copy_sparse_preallocated, disk_digest, restore_scratch_source,
+    verify_digest,
 };
 use super::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
@@ -66,6 +69,8 @@ const SNAPSHOT_FILE_LINKS: u64 = 1;
 const TEMPLATE_SHARE: &str = "empty-share";
 const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
+const TEMPLATE_PUBLICATION_LOCK_EXTENSION: &str = "lock";
+const TEMPLATE_SHARE_EXTENSION: &str = "share";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
@@ -73,7 +78,7 @@ const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
-const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v2\0";
+const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v4\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
@@ -487,12 +492,50 @@ impl TemplateFailureCache {
 static TEMPLATE_FAILURES: OnceLock<TemplateFailureCache> = OnceLock::new();
 static FAILED_BOOT_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
     OnceLock::new();
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAILED_BOOT_TRACE: RefCell<Option<BootTraceSnapshot>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn take_failed_boot_trace_for_test() -> io::Result<Option<BootTraceSnapshot>> {
+    FAILED_BOOT_TRACE.with(|slot| {
+        slot.try_borrow_mut()
+            .map(|mut trace| trace.take())
+            .map_err(|_| io::Error::other("failed boot trace busy"))
+    })
+}
+
+#[cfg(feature = "test-support")]
+fn record_failed_boot_trace(trace: &BootTrace) -> Result<()> {
+    let snapshot = trace.snapshot()?;
+    FAILED_BOOT_TRACE.with(|slot| -> Result<()> {
+        *slot.try_borrow_mut().map_err(|_| failure(MicroVmStage::Boot, &trace.session_id))? =
+            Some(snapshot);
+        Ok(())
+    })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn failed_boot_trace_round_trip_for_test(
+    session_id: &MicroVmSessionId,
+    reason: RestoreFailureReason,
+) -> Result<BootTraceSnapshot> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
+    record_failed_boot_trace(&trace)?;
+    take_failed_boot_trace_for_test()
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?
+        .ok_or_else(|| failure(MicroVmStage::Boot, session_id))
+}
 
 #[derive(Clone, Copy)]
 enum SessionStartMode {
     Normal,
     #[cfg(feature = "test-support")]
     RetainFailedActor,
+    #[cfg(feature = "test-support")]
+    FailBeforeActor,
 }
 
 impl SessionStartMode {
@@ -501,6 +544,8 @@ impl SessionStartMode {
             Self::Normal => false,
             #[cfg(feature = "test-support")]
             Self::RetainFailedActor => true,
+            #[cfg(feature = "test-support")]
+            Self::FailBeforeActor => false,
         }
     }
 }
@@ -560,6 +605,7 @@ fn template_failure_key(plan: &DevicePlan) -> String {
 fn template_with_cache<F>(
     cache: &TemplateFailureCache,
     key: &str,
+    snapshot: &Path,
     session_id: &MicroVmSessionId,
     build: F,
 ) -> Result<TemplateState>
@@ -568,16 +614,41 @@ where
 {
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
-    if let Some(reason) = *cached {
+    let lock_path = snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(lock_path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = lock
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    if let Some(reason) = *cached
+        && !snapshot_present(snapshot)?
+    {
         return Ok(TemplateState::Fallback(reason));
     }
     let template = build()?;
-    if let TemplateState::Fallback(
+    *cached = if let TemplateState::Fallback(
         reason @ (SnapshotFallbackReason::Unsupported | SnapshotFallbackReason::CaptureFailed),
     ) = template
     {
-        *cached = Some(reason);
-    }
+        Some(reason)
+    } else {
+        None
+    };
     Ok(template)
 }
 
@@ -616,6 +687,11 @@ fn finish_template_capture(
     session_id: &MicroVmSessionId,
     boot_trace: &BootTrace,
 ) -> Result<TemplateState> {
+    let issue = if issue.is_none() && !template_share_valid(snapshot)? {
+        Some(TemplateCaptureIssue::Directory)
+    } else {
+        issue
+    };
     let state = template_capture_state(capture, &issue)?;
     let valid = matches!(state, TemplateState::Ready { .. });
     boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
@@ -628,6 +704,309 @@ fn finish_template_capture(
     publish_template(pending, snapshot, session_id)
 }
 
+fn capture_cleanup_failure(
+    error: Error,
+    expected_stage: MicroVmStage,
+    boot_trace: &BootTrace,
+) -> Result<TemplateState> {
+    let capture_failure = match &error {
+        Error::MicroVmFailed { stage, .. } => *stage == expected_stage,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        } => expected_stage == MicroVmStage::Mount,
+        _ => false,
+    };
+    if !capture_failure {
+        return Err(error);
+    }
+    boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid: false })?;
+    Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+}
+
+fn with_unpublished_share_cleanup<F>(snapshot: &Path, build: F) -> Result<TemplateState>
+where
+    F: FnOnce() -> Result<TemplateState>,
+{
+    let result = build();
+    if !snapshot_present(snapshot)? {
+        match std::fs::remove_dir(snapshot.with_extension(TEMPLATE_SHARE_EXTENSION)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+            }
+        }
+    }
+    result
+}
+
+#[cfg(feature = "test-support")]
+pub fn unpublished_share_cleanup_for_test(
+    snapshot: &Path,
+    capture_failed: bool,
+) -> Result<VmStartKind> {
+    let state = with_unpublished_share_cleanup(snapshot, || {
+        if capture_failed {
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+        } else {
+            Ok(TemplateState::Ready { built_now: true })
+        }
+    })?;
+    Ok(match state {
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
+fn receive_restore_completion(
+    call_rx: mpsc::Receiver<Result<()>>,
+    rx: mpsc::Receiver<(Option<RestoreFailureReason>, Instant)>,
+    started: Instant,
+    timeout: Duration,
+    boot_trace: &BootTrace,
+    session_id: &MicroVmSessionId,
+) -> Result<Option<RestoreFailureReason>> {
+    let (reason, completed_at) = match call_rx.recv_timeout(timeout) {
+        Ok(Ok(())) => match rx.recv_timeout(timeout.saturating_sub(started.elapsed())) {
+            Ok(result) => result,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                (Some(RestoreFailureReason::CallbackTimeout), Instant::now())
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                (Some(RestoreFailureReason::CallbackDisconnected), Instant::now())
+            }
+        },
+        Ok(Err(error)) => return Err(error),
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            (Some(RestoreFailureReason::DispatchTimeout), Instant::now())
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            (Some(RestoreFailureReason::DispatchDisconnected), Instant::now())
+        }
+    };
+    boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure: reason }, completed_at)?;
+    if matches!(
+        reason,
+        Some(
+            RestoreFailureReason::DispatchTimeout
+                | RestoreFailureReason::DispatchDisconnected
+                | RestoreFailureReason::CallbackTimeout
+                | RestoreFailureReason::CallbackDisconnected
+        )
+    ) {
+        return Err(failure(MicroVmStage::Boot, session_id));
+    }
+    Ok(reason)
+}
+
+fn recoverable_restore_failure(
+    boot_trace: &BootTrace,
+    reason: RestoreFailureReason,
+) -> Result<Option<RestoreFailureReason>> {
+    boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
+    Ok(Some(reason))
+}
+
+fn vm_terminal(state: VZVirtualMachineState) -> bool {
+    matches!(state, VZVirtualMachineState::Stopped | VZVirtualMachineState::Error)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn vm_terminal_for_test(state: VZVirtualMachineState) -> bool {
+    vm_terminal(state)
+}
+
+fn send_restore_callback_result(
+    error: *mut NSError,
+    tx: &mpsc::SyncSender<(Option<RestoreFailureReason>, Instant)>,
+) {
+    let failure = if error.is_null() {
+        None
+    } else {
+        let error = unsafe { &*error };
+        Some(RestoreFailureReason::Framework {
+            domain: vz_error_domain(&error.domain().to_string()),
+            code: error.code() as i64,
+        })
+    };
+    let _ = tx.send((failure, Instant::now()));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn restore_completion_for_test(
+    session_id: &MicroVmSessionId,
+    scenario: Option<RestoreFailureReason>,
+) -> Result<(Result<Option<RestoreFailureReason>>, BootTraceSnapshot)> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let (call_tx, call_rx) = mpsc::sync_channel(1);
+    let (callback_tx, callback_rx) = mpsc::sync_channel(1);
+    let mut call_tx = Some(call_tx);
+    let mut callback_tx = Some(callback_tx);
+    match scenario {
+        Some(RestoreFailureReason::DispatchTimeout) => {}
+        Some(RestoreFailureReason::DispatchDisconnected) => call_tx = None,
+        Some(RestoreFailureReason::CallbackTimeout) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+        }
+        Some(RestoreFailureReason::CallbackDisconnected) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            callback_tx = None;
+        }
+        Some(RestoreFailureReason::Framework { domain, code }) => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            let name = match domain {
+                VzErrorDomain::Virtualization => "VZErrorDomain",
+                VzErrorDomain::Cocoa => "NSCocoaErrorDomain",
+                VzErrorDomain::Posix => "NSPOSIXErrorDomain",
+                VzErrorDomain::Other => "OtherErrorDomain",
+            };
+            let error = unsafe {
+                NSError::errorWithDomain_code_userInfo(
+                    &NSString::from_str(name),
+                    code as isize,
+                    None,
+                )
+            };
+            send_restore_callback_result(
+                &*error as *const NSError as *mut NSError,
+                callback_tx.as_ref().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?,
+            );
+        }
+        None => {
+            call_tx
+                .as_ref()
+                .ok_or_else(|| failure(MicroVmStage::Boot, session_id))?
+                .send(Ok(()))
+                .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+            send_restore_callback_result(
+                std::ptr::null_mut(),
+                callback_tx.as_ref().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?,
+            );
+        }
+        Some(RestoreFailureReason::InvalidStateFile) => {
+            return Err(failure(MicroVmStage::Boot, session_id));
+        }
+        Some(RestoreFailureReason::ShareBindingFailed) => {
+            trace.record(BootTraceKind::VzRestoreCompleted { failure: None })?;
+            trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ShareBindingFailed),
+            })?;
+            return Ok((Err(failure(MicroVmStage::Mount, session_id)), trace.snapshot()?));
+        }
+        Some(reason @ (RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)) => {
+            let result = recoverable_restore_failure(&trace, reason);
+            return Ok((result, trace.snapshot()?));
+        }
+    }
+    let result = receive_restore_completion(
+        call_rx,
+        callback_rx,
+        Instant::now(),
+        Duration::ZERO,
+        &trace,
+        session_id,
+    );
+    drop(call_tx);
+    drop(callback_tx);
+    Ok((result, trace.snapshot()?))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_cleanup_failure_for_test(
+    session_id: &MicroVmSessionId,
+    error: Error,
+    expected_stage: MicroVmStage,
+) -> Result<VmStartKind> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let state = capture_cleanup_failure(error, expected_stage, &trace)?;
+    Ok(match state {
+        TemplateState::Ready { .. } => VmStartKind::ColdBoot,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_published_after_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(usize, VmStartKind, VmStartKind)> {
+    let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
+    let mut builds = 0;
+    let first = template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        builds += 1;
+        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+    })?;
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(&snapshot)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    for name in [TEMPLATE_STATE, TEMPLATE_SCRATCH] {
+        let path = snapshot.join(name);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(SNAPSHOT_FILE_MODE)
+            .open(path)
+            .and_then(|mut file| file.write_all(b"valid"))
+            .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    }
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(snapshot.join(TEMPLATE_SHARE))
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(snapshot.with_extension(TEMPLATE_SHARE_EXTENSION))
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let second = template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        builds += 1;
+        if template_valid(&snapshot)? {
+            Ok(TemplateState::Ready { built_now: false })
+        } else {
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::Invalid))
+        }
+    })?;
+    let kind = |state| match state {
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((builds, kind(first), kind(second)))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_publication_lock_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
+    let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
+    let mut locked = false;
+    template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        let competing = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION))
+            .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+        locked = flock(&competing, FlockOperation::NonBlockingLockExclusive).is_err();
+        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+    })?;
+    Ok(locked)
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn template_failure_cache_for_test(
     session_id: &MicroVmSessionId,
@@ -635,8 +1014,10 @@ pub(crate) fn template_failure_cache_for_test(
     other_key: &str,
 ) -> Result<(usize, VmStartKind, VmStartKind, VmStartKind)> {
     let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
     let mut builds = 0;
-    let first = template_with_cache(&cache, failed_key, session_id, || {
+    let first = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         let capture = Err(Error::MicroVmFailed {
             stage: MicroVmStage::Boot,
@@ -651,11 +1032,11 @@ pub(crate) fn template_failure_cache_for_test(
         });
         template_capture_state(capture.map(|()| true), &None)
     })?;
-    let repeated = template_with_cache(&cache, failed_key, session_id, || {
+    let repeated = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
-    let other = template_with_cache(&cache, other_key, session_id, || {
+    let other = template_with_cache(&cache, other_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
@@ -686,17 +1067,17 @@ pub(crate) fn template_saved_state_cache_for_test(
     let snapshot = root.path().join("snapshot");
     let trace = BootTrace::new(Instant::now(), session_id.clone());
     let mut builds = 0;
-    let first = template_with_cache(&cache, failed_key, session_id, || {
+    let first = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         let capture = validate_saved_state(&state_path, session_id);
         let issue = template_capture_issue(&pending)?;
         finish_template_capture(capture, issue, &pending, &snapshot, session_id, &trace)
     })?;
-    let repeated = template_with_cache(&cache, failed_key, session_id, || {
+    let repeated = template_with_cache(&cache, failed_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
-    let other = template_with_cache(&cache, other_key, session_id, || {
+    let other = template_with_cache(&cache, other_key, &snapshot, session_id, || {
         builds += 1;
         Ok(TemplateState::Ready { built_now: true })
     })?;
@@ -718,6 +1099,8 @@ pub(crate) fn template_capture_concurrency_for_test(
     let barrier = Arc::new(Barrier::new(3));
     let active = Arc::new(AtomicUsize::new(0));
     let peak = Arc::new(AtomicUsize::new(0));
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
     std::thread::scope(|scope| -> Result<usize> {
         let mut workers = Vec::new();
         for _ in 0..2 {
@@ -725,9 +1108,10 @@ pub(crate) fn template_capture_concurrency_for_test(
             let barrier = Arc::clone(&barrier);
             let active = Arc::clone(&active);
             let peak = Arc::clone(&peak);
+            let snapshot = snapshot.clone();
             workers.push(scope.spawn(move || {
                 barrier.wait();
-                template_with_cache(&cache, "shared-key", session_id, || {
+                template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
                     let count = active.fetch_add(1, Ordering::SeqCst) + 1;
                     peak.fetch_max(count, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(50));
@@ -744,6 +1128,41 @@ pub(crate) fn template_capture_concurrency_for_test(
     })
 }
 
+fn release_staged_scratch_for_restage(
+    staged: &mut Option<StagedScratch>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    let scratch = staged.take().ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    scratch.release()?;
+    drop(scratch);
+    Ok(())
+}
+
+fn restage_after_failed_restore(
+    plan: &DevicePlan,
+    staged: &mut Option<StagedScratch>,
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    release_staged_scratch_for_restage(staged, plan.session_id())?;
+    restore_scratch_source(plan)?;
+    stage_artifacts(plan)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn restage_after_failed_restore_for_test(
+    plan: &DevicePlan,
+    staged: &mut Option<StagedScratch>,
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    restage_after_failed_restore(plan, staged)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn release_staged_scratch_for_restage_for_test(
+    staged: &mut Option<StagedScratch>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    release_staged_scratch_for_restage(staged, session_id)
+}
+
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
     machine: usize,
@@ -755,6 +1174,8 @@ pub struct VzActor {
     staged_artifacts: Option<Arc<TempDir>>,
     staged_scratch: Option<StagedScratch>,
     template_storage: Option<TempDir>,
+    #[cfg(feature = "test-support")]
+    test_state_override: Mutex<Option<VZVirtualMachineState>>,
 }
 
 impl VzActor {
@@ -770,50 +1191,106 @@ impl VzActor {
         Self::start_with_mode(plan, started, SessionStartMode::RetainFailedActor)
     }
 
+    #[cfg(feature = "test-support")]
+    pub(crate) fn fail_before_actor_for_test(plan: &DevicePlan, started: Instant) -> Result<()> {
+        Self::start_with_mode(plan, started, SessionStartMode::FailBeforeActor).map(|_| ())
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn error_state_lifecycle_for_test(
+        plan: &DevicePlan,
+    ) -> Result<(GuestExit, bool, bool, bool)> {
+        let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+        let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
+        let (actor, _) =
+            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        let scratch_path = actor
+            .staged_scratch
+            .as_ref()
+            .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?
+            .path()
+            .to_path_buf();
+        *actor
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))? =
+            Some(VZVirtualMachineState::Error);
+        let stopped = actor.stop(Duration::ZERO)?;
+        let active = actor.in_process_vm_active()?;
+        drop(actor);
+        let scratch_released = !scratch_path.exists();
+        let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+        let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
+        let (mut actor, _) =
+            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        *actor
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))? =
+            Some(VZVirtualMachineState::Error);
+        actor.destroy_stopped_machine()?;
+        let destroyed = actor.machine == 0;
+        let (_, scratch, _) = restage_after_failed_restore(plan, &mut actor.staged_scratch)?;
+        drop(scratch);
+        drop(actor);
+        Ok((stopped, active, scratch_released, destroyed))
+    }
+
     fn start_with_mode(
         plan: &DevicePlan,
         started: Instant,
         mode: SessionStartMode,
     ) -> Result<BackendHandle> {
         let boot_trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
+        let result = Self::start_traced(plan, started, mode, Arc::clone(&boot_trace));
+        #[cfg(feature = "test-support")]
+        if result.is_err() {
+            record_failed_boot_trace(&boot_trace)?;
+        }
+        result
+    }
+
+    fn start_traced(
+        plan: &DevicePlan,
+        started: Instant,
+        mode: SessionStartMode,
+        boot_trace: Arc<BootTrace>,
+    ) -> Result<BackendHandle> {
         boot_trace.record_at(BootTraceKind::DevicePlanStarted, started)?;
         for (kind, at) in plan.plan_events() {
             boot_trace.record_at(*kind, *at)?;
         }
         boot_trace.record(BootTraceKind::DevicePlanReady)?;
+        #[cfg(feature = "test-support")]
+        if matches!(mode, SessionStartMode::FailBeforeActor) {
+            return Err(failure(MicroVmStage::Boot, plan.session_id()));
+        }
         let snapshot = snapshot_for_plan(plan)?;
         let snapshot_supported = snapshot.is_some() && supports_save_restore(plan.session_id())?;
         let template = match snapshot.as_deref() {
             Some(snapshot) if snapshot_supported => {
                 let key = template_failure_key(plan);
-                let template =
-                    template_with_cache(template_failures(), &key, plan.session_id(), || {
-                        Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace))
-                    })?;
-                let template = checked_template_setup(plan, snapshot, template)?;
-                prepare_launch_scratch(plan, snapshot, template)?
+                let template = template_with_cache(
+                    template_failures(),
+                    &key,
+                    snapshot,
+                    plan.session_id(),
+                    || Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace)),
+                )?;
+                checked_template_setup(plan, snapshot, template)?
             }
             None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
             Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
-        match &template {
-            TemplateState::Ready { built_now } => {
-                boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
-            }
-            TemplateState::Fallback(reason) => {
-                boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
-            }
-        }
-        boot_trace.record(BootTraceKind::SessionArtifactsStarted)?;
-        let (staged_artifacts, staged_scratch, devices) = stage_artifacts(plan)?;
-        boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;
+        let (template, staged_artifacts, staged_scratch, devices) =
+            prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?;
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
             staged_scratch,
             devices,
             snapshot_supported,
-            boot_trace,
+            Arc::clone(&boot_trace),
             BootPhase::Session,
         )?;
         let startup = (|| -> Result<VmStartKind> {
@@ -823,17 +1300,33 @@ impl VzActor {
                     let snapshot = snapshot
                         .as_deref()
                         .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
-                    match actor.restore(&snapshot.join(TEMPLATE_STATE)) {
-                        Ok(true) if built_now => VmStartKind::ColdBoot,
-                        Ok(true) => VmStartKind::Restore,
-                        Ok(false) => {
+                    match actor.restore(&snapshot.join(TEMPLATE_STATE), plan)? {
+                        None if built_now => VmStartKind::ColdBoot,
+                        None => VmStartKind::Restore,
+                        Some(_) => {
+                            actor.stop(Duration::ZERO)?;
+                            actor.destroy_stopped_machine()?;
+                            let (artifacts, scratch, devices) =
+                                restage_after_failed_restore(plan, &mut actor.staged_scratch)?;
+                            let (replacement, _) = Self::build(
+                                plan,
+                                artifacts,
+                                scratch,
+                                devices,
+                                false,
+                                Arc::clone(&actor.boot_trace),
+                                BootPhase::Session,
+                            )?;
+                            let stopped = std::mem::replace(&mut actor, replacement);
+                            drop(stopped);
+                            actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
                             actor.operate(VmOperation::Start)?;
                             VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
                         }
-                        Err(error) => return Err(error),
                     }
                 }
                 TemplateState::Ready { .. } => {
+                    actor.set_session_share(plan)?;
                     actor.operate(VmOperation::Start)?;
                     VmStartKind::ColdBootFallback(SnapshotFallbackReason::Unsupported)
                 }
@@ -917,6 +1410,8 @@ impl VzActor {
             staged_artifacts: Some(staged_artifacts),
             staged_scratch: Some(staged_scratch),
             template_storage: None,
+            #[cfg(feature = "test-support")]
+            test_state_override: Mutex::new(None),
         };
         let reader =
             std::thread::Builder::new().name(CONSOLE_READER_NAME.to_owned()).spawn(move || {
@@ -951,6 +1446,16 @@ impl VzActor {
         snapshot: &Path,
         boot_trace: Arc<BootTrace>,
     ) -> Result<TemplateState> {
+        with_unpublished_share_cleanup(snapshot, || {
+            Self::ensure_template_capture(plan, snapshot, boot_trace)
+        })
+    }
+
+    fn ensure_template_capture(
+        plan: &DevicePlan,
+        snapshot: &Path,
+        boot_trace: Arc<BootTrace>,
+    ) -> Result<TemplateState> {
         if snapshot_present(snapshot)? {
             return if template_valid(snapshot)? {
                 Ok(TemplateState::Ready { built_now: false })
@@ -961,24 +1466,19 @@ impl VzActor {
         let root =
             snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
         boot_trace.record(BootTraceKind::TemplateStorageStarted)?;
-        let (pending, destination) = prepare_template_storage(plan, root)?;
+        let (pending, destination) = prepare_template_storage(plan, root, snapshot)?;
         boot_trace.record(BootTraceKind::TemplateStoragePrepared)?;
         boot_trace.record(BootTraceKind::TemplateScratchVerifyStarted)?;
         if disk_digest(&destination, plan.session_id())? != plan.scratch_digest() {
             return Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()));
         }
         boot_trace.record(BootTraceKind::TemplateScratchVerified)?;
-        let share = pending.path().join(TEMPLATE_SHARE);
         let scratch = pending.path().join(TEMPLATE_SCRATCH);
         boot_trace.record(BootTraceKind::TemplateArtifactsStarted)?;
         let (staged_artifacts, staged_scratch, mut devices) =
             stage_artifacts_with_scratch(plan, &scratch, &destination)?;
         boot_trace.record(BootTraceKind::TemplateArtifactsStaged)?;
-        for device in &mut devices {
-            if let Device::Share { host_path, .. } = device {
-                *host_path = share.clone();
-            }
-        }
+        use_template_share(&mut devices, snapshot, plan.session_id())?;
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
@@ -1008,17 +1508,23 @@ impl VzActor {
             boot_trace.record(BootTraceKind::TemplatePaused)?;
             actor.save_template(&pending.path().join(TEMPLATE_STATE))
         })();
-        if let Err(error) = actor.stop(Duration::ZERO) {
+        if let Err(error) = actor.stop(Duration::ZERO).and_then(|_| actor.destroy_stopped_machine())
+        {
             actor.template_storage = Some(pending);
             retain_failed_actor(actor);
-            return Err(error);
+            return capture_cleanup_failure(error, MicroVmStage::Stop, &boot_trace);
         }
         boot_trace.record(BootTraceKind::TemplateStopped)?;
         let finalized =
             finalize_template_capture(&mut actor.staged_scratch, pending.path(), plan.session_id());
         drop(actor);
         boot_trace.record(BootTraceKind::TemplateActorReleased)?;
-        let issue = finalized?;
+        let issue = match finalized {
+            Ok(issue) => issue,
+            Err(error) => {
+                return capture_cleanup_failure(error, MicroVmStage::Mount, &boot_trace);
+            }
+        };
         finish_template_capture(
             capture,
             issue,
@@ -1156,17 +1662,84 @@ impl VzActor {
         }
     }
 
-    fn restore(&self, path: &Path) -> Result<bool> {
-        let metadata = std::fs::symlink_metadata(path)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
+    fn set_session_share(&self, plan: &DevicePlan) -> Result<()> {
+        let mut shares = plan.devices().iter().filter_map(|device| match device {
+            Device::Share { host_path, read_only, .. } => Some((host_path, *read_only)),
+            _ => None,
+        });
+        let (path, read_only) =
+            shares.next().ok_or_else(|| failure(MicroVmStage::Mount, &self.session_id))?;
+        if shares.next().is_some() {
+            return Err(failure(MicroVmStage::Mount, &self.session_id));
+        }
+        let held = plan
+            .share_file()
+            .metadata()
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))?;
+        let current = std::fs::symlink_metadata(path)
+            .map_err(|_| refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch))?;
+        if !current.is_dir() || held.dev() != current.dev() || held.ino() != current.ino() {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::ShareMountMismatch));
+        }
+        let url = file_url(path, &self.session_id)?;
+        let pointer = self.machine;
+        let session_id = self.session_id.clone();
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.queue.exec_sync(move || {
+            let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
+            let device = unsafe { vm.directorySharingDevices() }
+                .firstObject()
+                .and_then(|value| value.downcast::<VZVirtioFileSystemDevice>().ok());
+            let result =
+                device.ok_or_else(|| failure(MicroVmStage::Mount, &session_id)).map(|device| {
+                    let directory = unsafe {
+                        VZSharedDirectory::initWithURL_readOnly(
+                            VZSharedDirectory::alloc(),
+                            &url,
+                            read_only,
+                        )
+                    };
+                    let share = unsafe {
+                        VZSingleDirectoryShare::initWithDirectory(
+                            VZSingleDirectoryShare::alloc(),
+                            &directory,
+                        )
+                    };
+                    unsafe { device.setShare(Some(&share)) };
+                });
+            let _ = tx.send(result);
+        });
+        rx.recv().map_err(|_| failure(MicroVmStage::Mount, &self.session_id))?
+    }
+
+    fn restore(&self, path: &Path, plan: &DevicePlan) -> Result<Option<RestoreFailureReason>> {
+        let metadata = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return recoverable_restore_failure(
+                    &self.boot_trace,
+                    RestoreFailureReason::StateFileIo,
+                );
+            }
+        };
         if !metadata.is_file()
             || metadata.uid() != unsafe { libc::geteuid() }
             || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
             || metadata.len() == 0
         {
-            return Ok(false);
+            let failure = RestoreFailureReason::InvalidStateFile;
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(failure) })?;
+            return Ok(Some(failure));
         }
-        let url = file_url(path, &self.session_id)?;
+        let url = match file_url(path, &self.session_id) {
+            Ok(url) => url,
+            Err(_) => {
+                return recoverable_restore_failure(
+                    &self.boot_trace,
+                    RestoreFailureReason::StateFileIo,
+                );
+            }
+        };
         let started = Instant::now();
         let (tx, rx) = mpsc::sync_channel(1);
         let (call_tx, call_rx) = mpsc::sync_channel(1);
@@ -1175,7 +1748,7 @@ impl VzActor {
         self.queue.exec_async(move || {
             let vm = unsafe { &*(pointer as *const Retained<VZVirtualMachine>) };
             let block = RcBlock::new(move |error: *mut NSError| {
-                let _ = tx.send((error.is_null(), Instant::now()));
+                send_restore_callback_result(error, &tx);
             });
             if let Err(error) = trace.record(BootTraceKind::VzRestoreCalled) {
                 let _ = call_tx.send(Err(error));
@@ -1184,18 +1757,42 @@ impl VzActor {
             unsafe { vm.restoreMachineStateFromURL_completionHandler(&url, &block) };
             let _ = call_tx.send(Ok(()));
         });
-        call_rx
-            .recv_timeout(BOOT_TIMEOUT)
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))??;
-        let (restored, completed_at) = rx
-            .recv_timeout(BOOT_TIMEOUT.saturating_sub(started.elapsed()))
-            .map_err(|_| failure(MicroVmStage::Boot, &self.session_id))?;
-        self.boot_trace.record_at(BootTraceKind::VzRestoreCompleted { restored }, completed_at)?;
-        if !restored {
-            return Ok(false);
+        let failure = receive_restore_completion(
+            call_rx,
+            rx,
+            started,
+            BOOT_TIMEOUT,
+            &self.boot_trace,
+            &self.session_id,
+        )?;
+        if failure.is_some() {
+            return Ok(failure);
         }
-        self.operate(VmOperation::Resume)?;
-        Ok(true)
+        if let Err(error) = self.set_session_share(plan) {
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ShareBindingFailed),
+            })?;
+            return Err(error);
+        }
+        if let Err(error) = self.operate(VmOperation::Resume) {
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ResumeFailed),
+            })?;
+            if matches!(
+                error,
+                Error::MicroVmFailed {
+                    cause: Some(
+                        MicroVmFailureCause::VzCallbackTimeout { .. }
+                            | MicroVmFailureCause::VzCallbackDisconnected { .. }
+                    ),
+                    ..
+                }
+            ) {
+                return Err(error);
+            }
+            return Ok(Some(RestoreFailureReason::ResumeFailed));
+        }
+        Ok(None)
     }
 
     fn save_template(&self, path: &Path) -> Result<bool> {
@@ -1270,6 +1867,17 @@ impl VzActor {
     }
 
     fn state(&self) -> Result<VZVirtualMachineState> {
+        if self.machine == 0 {
+            return Err(failure(MicroVmStage::Stop, &self.session_id));
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(state) = *self
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, &self.session_id))?
+        {
+            return Ok(state);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
         self.queue.exec_sync(move || {
@@ -1278,6 +1886,17 @@ impl VzActor {
             let _ = tx.send(state);
         });
         rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
+    }
+
+    fn destroy_stopped_machine(&mut self) -> Result<()> {
+        if !vm_terminal(self.state()?) {
+            return Err(failure(MicroVmStage::Stop, &self.session_id));
+        }
+        let pointer = std::mem::replace(&mut self.machine, 0);
+        self.queue.exec_sync(move || {
+            drop(unsafe { Box::from_raw(pointer as *mut Retained<VZVirtualMachine>) });
+        });
+        Ok(())
     }
 }
 
@@ -1386,7 +2005,56 @@ fn snapshot_present(path: &Path) -> Result<bool> {
     }
 }
 
-fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, File)> {
+fn template_share_valid(snapshot: &Path) -> Result<bool> {
+    empty_share_valid(&snapshot.with_extension(TEMPLATE_SHARE_EXTENSION))
+}
+
+fn empty_share_valid(path: &Path) -> Result<bool> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    };
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+    {
+        return Ok(false);
+    }
+    let mut entries = std::fs::read_dir(path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    match entries.next() {
+        None => Ok(true),
+        Some(Ok(_)) => Ok(false),
+        Some(Err(_)) => Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
+    }
+}
+
+fn use_template_share(
+    devices: &mut [Device],
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    if !template_share_valid(snapshot)? {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    let mut shares = devices.iter_mut().filter_map(|device| match device {
+        Device::Share { host_path, .. } => Some(host_path),
+        _ => None,
+    });
+    let share = shares.next().ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    if shares.next().is_some() {
+        return Err(failure(MicroVmStage::Mount, session_id));
+    }
+    *share = snapshot.with_extension(TEMPLATE_SHARE_EXTENSION);
+    Ok(())
+}
+
+fn prepare_template_storage(
+    plan: &DevicePlan,
+    root: &Path,
+    snapshot: &Path,
+) -> Result<(TempDir, File)> {
     let pending = tempfile::Builder::new()
         .prefix("template-")
         .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
@@ -1396,6 +2064,15 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
         .mode(SNAPSHOT_DIRECTORY_MODE)
         .create(pending.path().join(TEMPLATE_SHARE))
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let share = snapshot.with_extension(TEMPLATE_SHARE_EXTENSION);
+    match std::fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(&share) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(failure(MicroVmStage::Boot, plan.session_id())),
+    }
+    if !template_share_valid(snapshot)? {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
     let scratch = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -1431,17 +2108,32 @@ fn publish_template(
 pub fn prepare_template_storage_for_test(
     plan: &DevicePlan,
     root: &Path,
+    snapshot: &Path,
 ) -> Result<(TempDir, File)> {
-    prepare_template_storage(plan, root)
+    prepare_template_storage(plan, root, snapshot)
 }
 
 #[cfg(feature = "test-support")]
 pub fn stage_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
+    snapshot: &Path,
     scratch: &File,
 ) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
-    stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)
+    let (artifacts, staged_scratch, mut devices) =
+        stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)?;
+    use_template_share(&mut devices, snapshot, plan.session_id())?;
+    Ok((artifacts, staged_scratch, devices))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn template_restore_devices_for_test(
+    mut devices: Vec<Device>,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<Device>> {
+    use_template_share(&mut devices, snapshot, session_id)?;
+    Ok(devices)
 }
 
 #[cfg(feature = "test-support")]
@@ -1458,7 +2150,7 @@ pub fn publish_template_for_test(
 }
 
 fn template_valid(snapshot: &Path) -> Result<bool> {
-    Ok(template_capture_issue(snapshot)?.is_none())
+    Ok(template_capture_issue(snapshot)?.is_none() && template_share_valid(snapshot)?)
 }
 
 fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue>> {
@@ -1480,6 +2172,9 @@ fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue
     }
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))? {
         return Ok(Some(TemplateCaptureIssue::Scratch));
+    }
+    if !empty_share_valid(&snapshot.join(TEMPLATE_SHARE))? {
+        return Ok(Some(TemplateCaptureIssue::Directory));
     }
     Ok(None)
 }
@@ -1550,7 +2245,7 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     if disk_digest(&source, plan.session_id())? != plan.scratch_digest() {
         return Ok(false);
     }
-    if let Err(error) = copy_sparse(&source, scratch, plan.session_id()) {
+    if let Err(error) = copy_sparse_preallocated(&source, scratch, plan.session_id()) {
         if disk_digest(&source, plan.session_id())? == plan.scratch_digest() {
             return Err(error);
         }
@@ -1562,6 +2257,55 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
         return Ok(false);
     }
     Ok(true)
+}
+
+fn prepare_session_artifacts(
+    plan: &DevicePlan,
+    snapshot: Option<&Path>,
+    template: TemplateState,
+    boot_trace: &BootTrace,
+) -> Result<(TemplateState, Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    let template = match (template, snapshot) {
+        (state @ TemplateState::Ready { .. }, Some(snapshot)) => {
+            prepare_launch_scratch(plan, snapshot, state)?
+        }
+        (state, _) => state,
+    };
+    match &template {
+        TemplateState::Ready { built_now } => {
+            boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
+        }
+        TemplateState::Fallback(reason) => {
+            boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
+        }
+    }
+    boot_trace.record(BootTraceKind::SessionArtifactsStarted)?;
+    let (artifacts, scratch, mut devices) = stage_artifacts(plan)?;
+    if let (TemplateState::Ready { .. }, Some(snapshot)) = (template, snapshot) {
+        use_template_share(&mut devices, snapshot, plan.session_id())?;
+    }
+    boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;
+    Ok((template, artifacts, scratch, devices))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn prepare_session_artifacts_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<(VmStartKind, Vec<Device>)> {
+    let trace = BootTrace::new(Instant::now(), plan.session_id().clone());
+    let (template, _artifacts, scratch, devices) = prepare_session_artifacts(
+        plan,
+        Some(snapshot),
+        TemplateState::Ready { built_now: false },
+        &trace,
+    )?;
+    scratch.release()?;
+    let kind = match template {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((kind, devices))
 }
 
 fn prepare_launch_scratch(
@@ -1614,11 +2358,17 @@ impl BackendDriver for VzActor {
     }
 
     fn in_process_vm_active(&self) -> Result<bool> {
-        Ok(self.state()? != VZVirtualMachineState::Stopped)
+        if self.machine == 0 {
+            return Ok(false);
+        }
+        Ok(!vm_terminal(self.state()?))
     }
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
-        if self.state()? == VZVirtualMachineState::Stopped {
+        if self.machine == 0 {
+            return Ok(GuestExit::Lost);
+        }
+        if vm_terminal(self.state()?) {
             return Ok(GuestExit::Lost);
         }
         let (request_tx, request_rx) = mpsc::sync_channel(1);
@@ -1633,14 +2383,16 @@ impl BackendDriver for VzActor {
         if requested {
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline {
-                if self.state()? == VZVirtualMachineState::Stopped {
+                if vm_terminal(self.state()?) {
                     return Ok(GuestExit::Lost);
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
         }
         match self.state()? {
-            VZVirtualMachineState::Stopped => return Ok(GuestExit::Lost),
+            VZVirtualMachineState::Stopped | VZVirtualMachineState::Error => {
+                return Ok(GuestExit::Lost);
+            }
             VZVirtualMachineState::Running | VZVirtualMachineState::Paused => {}
             _ => return Err(failure(MicroVmStage::Stop, &self.session_id)),
         }
@@ -1654,7 +2406,7 @@ impl BackendDriver for VzActor {
             unsafe { vm.stopWithCompletionHandler(&block) };
         });
         match rx.recv_timeout(FORCED_STOP_TIMEOUT) {
-            Ok(true) if self.state()? == VZVirtualMachineState::Stopped => Ok(GuestExit::Lost),
+            Ok(true) if vm_terminal(self.state()?) => Ok(GuestExit::Lost),
             Ok(_) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
         }
     }
@@ -1802,12 +2554,16 @@ impl BackendDriver for VzActor {
 
 impl Drop for VzActor {
     fn drop(&mut self) {
-        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+        if self.machine == 0 {
+            let _ = self.console_output.shutdown(std::net::Shutdown::Both);
+            return;
+        }
+        if !self.state().is_ok_and(vm_terminal) {
             let _ = self.stop(Duration::ZERO);
         }
         let pointer = self.machine;
         let _ = self.console_output.shutdown(std::net::Shutdown::Both);
-        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+        if !self.state().is_ok_and(vm_terminal) {
             std::mem::forget(self.queue.clone());
             if let Some(artifacts) = self.staged_artifacts.take() {
                 std::mem::forget(artifacts);

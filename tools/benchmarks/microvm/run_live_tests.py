@@ -9,6 +9,7 @@ import sys
 
 
 LIVE_TESTS = (
+    'backend::live_template_scratch_launch_preallocation_matches_system_and_external_volumes',
     'session::live_microvm_subscription_reaches_ready',
     'session::live_guest_reads_embedded_manifest_from_base_image',
     'session::live_guest_delivers_inbox_doorbell_during_running_task',
@@ -29,6 +30,7 @@ LIVE_TESTS = (
     'overlay::killed_native_guest_reconciles_layer_and_inventories_files',
 )
 MACOS_ONLY_TESTS = (
+    'backend::live_template_scratch_launch_preallocation_matches_system_and_external_volumes',
     'overlay::live_failed_native_session_boot_reaps_the_retained_actor_before_discarding_scratch',
     'overlay::live_failed_preview_launch_reaps_actor_before_discarding_scratch',
     'overlay::live_preview_recovery_reaps_retained_actor_before_reclaiming_layer',

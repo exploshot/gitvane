@@ -188,6 +188,7 @@ impl SessionCycle for FakeSessionServices {
                     read_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                 },
                 boot_trace: None,
+                restore_failure: None,
                 start_kind: self.start_kind,
             })
         })
@@ -377,7 +378,7 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
             start_kind: Some(if index == 0 { VmStartKind::ColdBoot } else { VmStartKind::Restore }),
         }))
     };
-    let record = measure_microvm(MeasurementSpec {
+    let mut record = measure_microvm(MeasurementSpec {
         cycles: harness::DEFAULT_LIVE_CYCLES,
         host: &host,
         clock: Arc::new(FakeClock::new()),
@@ -387,6 +388,17 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     })
     .await
     .expect("default measurement");
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect("warm restore record");
     assert_eq!(harness::DEFAULT_LIVE_CYCLES, 20);
     assert!(!record.cycles.is_empty());
     assert_eq!(record.repetitions, harness::DEFAULT_LIVE_CYCLES);
@@ -402,6 +414,69 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
+    record.cycles[1].boot_trace = None;
+    assert!(matches!(
+        harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
+
+    let cold_factory = |index: usize,
+                        clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 {
+                VmStartKind::ColdBoot
+            } else {
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+            }),
+        }))
+    };
+    let mut cold_only = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &cold_factory,
+    })
+    .await
+    .expect("cold-only measurement");
+    assert_eq!(cold_only.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert!(cold_only.warm_start.is_none());
+    assert!(matches!(
+        harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
+    let restore_failure = agents::microvm::backend::RestoreFailureReason::ResumeFailed;
+    cold_only.cycles[1].restore_failure = Some(restore_failure);
+    cold_only.cycles[1].boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+        events: vec![agents::microvm::backend::BootTraceEvent {
+            elapsed_ns: TICK_NANOS,
+            kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted {
+                failure: Some(restore_failure),
+            },
+        }],
+        truncated: false,
+    });
+    let rejection = harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES)
+        .expect_err("cold fallback must be rejected");
+    let diagnostic = harness::rejected_measurement_record(&cold_only, &rejection);
+    let json = serde_json::to_value(diagnostic).expect("rejected measurement JSON");
+    assert_eq!(json["status"], "failed");
+    assert_eq!(json["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"].as_array().expect("cycles").len(),
+        harness::DEFAULT_LIVE_CYCLES
+    );
+    assert_eq!(json["measurement"]["cycles"][1]["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"][1]["boot_trace"]["events"][0]["kind"]["vz_restore_completed"]
+            ["failure"],
+        "resume_failed"
+    );
 
     let failed_factory = |index: usize,
                           clock: Arc<dyn MeasurementClock>|
@@ -423,6 +498,182 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     })
     .await;
     assert!(matches!(failed, Err(MeasurementError::Residue(_))));
+}
+
+#[test]
+fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
+    use agents::microvm::backend::{
+        BootTraceEvent, BootTraceKind, BootTraceSnapshot, RestoreFailureReason,
+    };
+    use shared_errors::VzErrorDomain;
+
+    let reason = RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 };
+    let failed = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&failed), Some(reason));
+    let json = serde_json::to_value(&failed).expect("restore failure JSON");
+    assert_eq!(
+        json["events"][0]["kind"]["vz_restore_completed"]["failure"]["framework"]["code"],
+        2
+    );
+    let restored = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: None },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&restored), None);
+    assert!(serde_json::to_value(&restored).expect("restore success JSON")["events"][0]
+        ["kind"]["vz_restore_completed"]["failure"]
+        .is_null());
+    for (reason, expected) in [
+        (RestoreFailureReason::ShareBindingFailed, "share_binding_failed"),
+        (RestoreFailureReason::ResumeFailed, "resume_failed"),
+    ] {
+        let post_callback_failed = BootTraceSnapshot {
+            events: vec![
+                BootTraceEvent {
+                    elapsed_ns: 7,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: None },
+                },
+                BootTraceEvent {
+                    elapsed_ns: 8,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+                },
+            ],
+            truncated: false,
+        };
+        assert_eq!(harness::restore_failure_from_trace(&post_callback_failed), Some(reason));
+        let failure =
+            MeasurementError::Invalid("restore failed").with_boot_trace(post_callback_failed);
+        let record = harness::failed_measurement_record(&failure).expect("failed cycle record");
+        let json = serde_json::to_value(record).expect("failed cycle JSON");
+        assert_eq!(json["status"], "failed");
+        assert_eq!(json["restore_failure"], expected);
+        assert_eq!(json["boot_trace"]["events"].as_array().expect("events").len(), 2);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_callback_and_receive_failures_reach_record_projection() {
+    use agents::microvm::backend::{
+        RestoreFailureReason, macos_failed_boot_trace_round_trip_for_test,
+        macos_restore_completion_for_test, macos_take_failed_boot_trace_for_test,
+    };
+    use shared_errors::{MicroVmSessionId, VzErrorDomain};
+
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
+    assert!(source.contains("send_restore_callback_result(error, &tx);"));
+    let restore = source
+        .split_once("fn restore(&self, path: &Path, plan: &DevicePlan)")
+        .expect("restore production path")
+        .1
+        .split_once("fn save_template(")
+        .expect("restore production boundary")
+        .0;
+    assert!(restore.contains("receive_restore_completion("));
+    assert!(restore.contains("RestoreFailureReason::StateFileIo"));
+    assert!(restore.contains("RestoreFailureReason::ShareBindingFailed"));
+    assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
+    assert!(restore.contains("recoverable_restore_failure("));
+    assert!(
+        restore
+            .find("if let Err(error) = self.set_session_share(plan)")
+            .expect("session share binding")
+            < restore.find("self.operate(VmOperation::Resume)").expect("guest resume")
+    );
+    let start = source
+        .split_once("fn start_with_mode(")
+        .expect("start production path")
+        .1
+        .split_once("fn build(")
+        .expect("start production boundary")
+        .0;
+    assert!(start.contains("record_failed_boot_trace(&boot_trace)?;"));
+
+    let id = MicroVmSessionId::try_from("measurement-restore".to_owned()).expect("session id");
+    let scenarios = [
+        None,
+        Some(RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 }),
+        Some(RestoreFailureReason::DispatchTimeout),
+        Some(RestoreFailureReason::DispatchDisconnected),
+        Some(RestoreFailureReason::CallbackTimeout),
+        Some(RestoreFailureReason::CallbackDisconnected),
+        Some(RestoreFailureReason::StateFileIo),
+        Some(RestoreFailureReason::ShareBindingFailed),
+        Some(RestoreFailureReason::ResumeFailed),
+    ];
+    let mut succeeded = 0;
+    let mut failed = 0;
+    for expected in scenarios.iter().copied() {
+        let (actual, trace) =
+            macos_restore_completion_for_test(&id, expected).expect("restore callback result");
+        if expected == Some(RestoreFailureReason::ShareBindingFailed) {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Mount,
+                    ..
+                })
+            ));
+            failed += 1;
+        } else if matches!(
+            expected,
+            None | Some(RestoreFailureReason::Framework { .. })
+                | Some(RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)
+        ) {
+            assert_eq!(actual.expect("known restore completion"), expected);
+            succeeded += 1;
+        } else {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Boot,
+                    ..
+                })
+            ));
+            failed += 1;
+        }
+        assert_eq!(harness::restore_failure_from_trace(&trace), expected);
+        let post_callback_failure = expected == Some(RestoreFailureReason::ShareBindingFailed);
+        assert_eq!(trace.events.len(), if post_callback_failure { 2 } else { 1 });
+        if post_callback_failure {
+            assert!(matches!(
+                trace.events[0].kind,
+                agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None }
+            ));
+        }
+        assert!(matches!(
+            trace.events.last().map(|event| event.kind),
+            Some(agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure })
+                if failure == expected
+        ));
+        if let Some(reason) = expected {
+            let failure = MeasurementError::Invalid("restore failed").with_boot_trace(trace);
+            let record = harness::failed_measurement_record(&failure).expect("failed record");
+            let json = serde_json::to_value(record).expect("failed record JSON");
+            assert_eq!(
+                json["restore_failure"],
+                serde_json::to_value(reason).expect("typed restore reason")
+            );
+        }
+    }
+    assert_eq!((succeeded, failed), (4, 5));
+    let trace =
+        macos_failed_boot_trace_round_trip_for_test(&id, RestoreFailureReason::CallbackTimeout)
+            .expect("failed boot trace handoff");
+    assert_eq!(
+        harness::restore_failure_from_trace(&trace),
+        Some(RestoreFailureReason::CallbackTimeout)
+    );
+    assert!(macos_take_failed_boot_trace_for_test().expect("trace consumed").is_none());
 }
 
 #[tokio::test]

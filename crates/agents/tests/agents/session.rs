@@ -119,6 +119,32 @@ fn native_session_connect_waits_for_guest_task_listener() {
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_teardown_cleans_retained_template_with_session_backend() {
+    use agents::microvm::session::stop_worker_with_backend_for_test;
+
+    let backend = || {
+        BackendHandle::from_driver(Box::new(DelayedTaskListener {
+            attempts: Arc::new(AtomicUsize::new(0)),
+            succeed_at: 0,
+        }))
+    };
+    let id = session_id();
+    let (called, report) = stop_worker_with_backend_for_test(&id, backend(), false);
+    assert!(called);
+    assert!(report.expect("clean teardown").residue.is_empty());
+
+    let (called, result) = stop_worker_with_backend_for_test(&id, backend(), true);
+    assert!(called);
+    let Error::MicroVmTeardown { residue, .. } = result.expect_err("retained actor residue") else {
+        panic!("teardown must report residue");
+    };
+    assert_eq!(residue.len(), 2);
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::VmProcess));
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
+}
+
 #[test]
 fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -7801,6 +7827,10 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::set_permissions(&template, fs::Permissions::from_mode(0o700)).expect("template mode");
     fs::set_permissions(template.join("empty-share"), fs::Permissions::from_mode(0o700))
         .expect("share mode");
+    let stable_share = template.with_extension("share");
+    fs::create_dir(&stable_share).expect("stable share");
+    fs::set_permissions(&stable_share, fs::Permissions::from_mode(0o700))
+        .expect("stable share mode");
     for name in ["state.vzvmsave", "scratch.raw"] {
         let path = template.join(name);
         fs::write(&path, b"cached state").expect("snapshot file");
@@ -7810,13 +7840,49 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
     let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
     let probe = NativeResourceProbe { roots };
+    let assert_clean_cache = |measured: &measurement_harness::ResourceSnapshot| {
+        assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
+        assert!(
+            measured
+                .scratch_files
+                .iter()
+                .any(|path| path == "0/scratch/active-session/scratch.raw")
+        );
+        assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+        assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    };
     let measured = probe.snapshot().expect("resource snapshot");
-    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
-    assert!(
-        measured.scratch_files.iter().any(|path| path == "0/scratch/active-session/scratch.raw")
-    );
-    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
-    assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    assert_clean_cache(&measured);
+
+    let lock = snapshot.join(format!("{}.lock", "a".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&lock, b"").expect("snapshot lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with lock");
+    assert_clean_cache(&measured);
+    let orphan_share = snapshot.join(format!("{}.share", "b".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::create_dir(&orphan_share).expect("orphan template share");
+    fs::set_permissions(&orphan_share, fs::Permissions::from_mode(0o700))
+        .expect("orphan share mode");
+    let measured = probe.snapshot().expect("resource snapshot with orphan share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_dirs.iter().any(|path| {
+        path.ends_with(&format!("vm-snapshots/{}.share", "b".repeat(TEMPLATE_KEY_LENGTH)))
+    }));
+    fs::remove_dir(&orphan_share).expect("remove orphan share");
+    let orphan_lock = snapshot.join(format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&orphan_lock, b"").expect("orphan snapshot lock");
+    fs::set_permissions(&orphan_lock, fs::Permissions::from_mode(0o600)).expect("orphan lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with orphan lock");
+    assert_clean_cache(&measured);
+    fs::remove_file(&orphan_lock).expect("remove orphan lock");
+    fs::write(stable_share.join("unexpected"), b"residue").expect("dirty stable share");
+    let measured = probe.snapshot().expect("resource snapshot with dirty stable share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_file(stable_share.join("unexpected")).expect("clean stable share");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with invalid lock");
+    assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("restore lock mode");
 
     fs::write(snapshot.join("stray"), b"residue").expect("stray snapshot file");
     let measured = probe.snapshot().expect("resource snapshot with residue");
@@ -7834,6 +7900,18 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
     let measured = probe.snapshot().expect("resource snapshot with incomplete template");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_dir_all(&template).expect("remove incomplete template");
+    let measured = probe.snapshot().expect("resource snapshot with orphan stable share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_dirs.iter().any(|path| {
+        path.ends_with(&format!("vm-snapshots/{}.share", "a".repeat(TEMPLATE_KEY_LENGTH)))
+    }));
+    fs::remove_dir(&stable_share).expect("remove orphan stable share");
+    let measured = probe.snapshot().expect("resource snapshot with lock only");
+    assert_clean_cache(&measured);
+    fs::remove_file(&lock).expect("remove snapshot lock");
+    let measured = probe.snapshot().expect("resource snapshot with empty cache");
+    assert_clean_cache(&measured);
 }
 
 #[tokio::test]
@@ -8225,8 +8303,32 @@ async fn live_microvm_subscription_reaches_ready() {
     }
     let record = match measurement {
         Ok(record) => record,
-        Err(error) => panic!("live measurement: {error}"),
+        Err(error) => {
+            if let Some(failure) = measurement_harness::failed_measurement_record(&error) {
+                fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+                let destination =
+                    Path::new(RECORD_DIRECTORY).join(format!("{run_label}.failure.json"));
+                fs::write(
+                    destination,
+                    serde_json::to_vec_pretty(&failure).expect("serialize failure record"),
+                )
+                .expect("record failed measurement");
+            }
+            panic!("live measurement: {error}")
+        }
     };
+    #[cfg(target_os = "macos")]
+    if let Err(error) = measurement_harness::require_warm_restores(&record, LIVE_CYCLES) {
+        fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+        let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.failure.json"));
+        let failure = measurement_harness::rejected_measurement_record(&record, &error);
+        fs::write(
+            destination,
+            serde_json::to_vec_pretty(&failure).expect("serialize rejected measurement"),
+        )
+        .expect("record rejected measurement");
+        panic!("live measurement: {error}")
+    }
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");

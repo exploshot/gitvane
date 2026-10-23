@@ -1303,6 +1303,15 @@ pub fn prepare_macos_template_storage_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_restore_devices_for_test(
+    devices: Vec<Device>,
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<Device>> {
+    super::macos::template_restore_devices_for_test(devices, snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_snapshot_for_plan_for_test(plan: &DevicePlan) -> Result<Option<PathBuf>> {
     super::macos::snapshot_for_plan_for_test(plan)
 }
@@ -1323,6 +1332,11 @@ pub fn macos_boot_trace_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTraceSnapshot>> {
     super::macos::take_failed_boot_trace_for_test()
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_fail_before_actor_for_test(plan: &DevicePlan, started: Instant) -> Result<()> {
+    super::macos::VzActor::fail_before_actor_for_test(plan, started)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

@@ -571,7 +571,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
     assert!(source.contains("send_restore_callback_result(error, &tx);"));
     let restore = source
-        .split_once("fn restore(&self, path: &Path)")
+        .split_once("fn restore(&self, path: &Path, plan: &DevicePlan)")
         .expect("restore production path")
         .1
         .split_once("fn save_template(")
@@ -581,6 +581,10 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     assert!(restore.contains("RestoreFailureReason::StateFileIo"));
     assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
     assert!(restore.contains("recoverable_restore_failure("));
+    assert!(
+        restore.find("self.set_session_share(plan)?;").expect("session share binding")
+            < restore.find("self.operate(VmOperation::Resume)").expect("guest resume")
+    );
     let start = source
         .split_once("fn start_with_mode(")
         .expect("start production path")

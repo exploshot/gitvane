@@ -1295,10 +1295,10 @@ pub fn macos_template_published_after_failure_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_cleanup_failure_for_test(
     session_id: &MicroVmSessionId,
-    stage: MicroVmStage,
+    error: Error,
     expected_stage: MicroVmStage,
 ) -> Result<VmStartKind> {
-    super::macos::template_cleanup_failure_for_test(session_id, stage, expected_stage)
+    super::macos::template_cleanup_failure_for_test(session_id, error, expected_stage)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

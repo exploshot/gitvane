@@ -699,13 +699,19 @@ fn capture_cleanup_failure(
     expected_stage: MicroVmStage,
     boot_trace: &BootTrace,
 ) -> Result<TemplateState> {
-    match error {
-        Error::MicroVmFailed { stage, .. } if stage == expected_stage => {
-            boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid: false })?;
-            Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
-        }
-        error => Err(error),
+    let capture_failure = match &error {
+        Error::MicroVmFailed { stage, .. } => *stage == expected_stage,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        } => expected_stage == MicroVmStage::Mount,
+        _ => false,
+    };
+    if !capture_failure {
+        return Err(error);
     }
+    boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid: false })?;
+    Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
 }
 
 fn receive_restore_completion(
@@ -861,11 +867,10 @@ pub(crate) fn restore_completion_for_test(
 #[cfg(feature = "test-support")]
 pub(crate) fn template_cleanup_failure_for_test(
     session_id: &MicroVmSessionId,
-    stage: MicroVmStage,
+    error: Error,
     expected_stage: MicroVmStage,
 ) -> Result<VmStartKind> {
     let trace = BootTrace::new(Instant::now(), session_id.clone());
-    let error = Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None };
     let state = capture_cleanup_failure(error, expected_stage, &trace)?;
     Ok(match state {
         TemplateState::Ready { .. } => VmStartKind::ColdBoot,

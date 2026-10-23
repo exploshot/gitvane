@@ -1303,6 +1303,7 @@ fn macos_template_cleanup_failures_are_capture_fallbacks() {
     use agents::microvm::backend::{
         SnapshotFallbackReason, macos_template_cleanup_failure_for_test,
     };
+    use agents::microvm::overlay::{STAGED_SCRATCH_FILE_NAME, StagedScratch};
 
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
     let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
@@ -1317,25 +1318,64 @@ fn macos_template_cleanup_failures_are_capture_fallbacks() {
     assert_eq!(
         macos_template_cleanup_failure_for_test(
             &session_id,
-            MicroVmStage::Stop,
+            Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id.clone(),
+                cause: None,
+            },
             MicroVmStage::Stop,
         )
         .expect("stop fallback"),
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
     );
+    let root = TempDir::new().expect("scratch root");
+    let scratch_path = root.path().join("scratch.raw");
+    let scratch = fs::File::create(&scratch_path).expect("scratch file");
+    let staged = StagedScratch::create(&scratch_path, &scratch).expect("staged scratch");
+    fs::remove_file(staged.path().join(STAGED_SCRATCH_FILE_NAME)).expect("removed stage link");
+    let release_error = staged.release().expect_err("release failure");
+    assert!(matches!(
+        &release_error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        }
+    ));
     assert_eq!(
-        macos_template_cleanup_failure_for_test(
-            &session_id,
-            MicroVmStage::Mount,
-            MicroVmStage::Mount,
-        )
-        .expect("release fallback"),
+        macos_template_cleanup_failure_for_test(&session_id, release_error, MicroVmStage::Mount)
+            .expect("release fallback"),
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
     );
     assert!(
         macos_template_cleanup_failure_for_test(
             &session_id,
-            MicroVmStage::Boot,
+            Error::MicroVmFailed {
+                stage: MicroVmStage::Boot,
+                session_id: session_id.clone(),
+                cause: None,
+            },
+            MicroVmStage::Stop,
+        )
+        .is_err()
+    );
+    assert!(
+        macos_template_cleanup_failure_for_test(
+            &session_id,
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Mount,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            },
+            MicroVmStage::Mount,
+        )
+        .is_err()
+    );
+    assert!(
+        macos_template_cleanup_failure_for_test(
+            &session_id,
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Mount,
+                reason: MicroVmRefusal::UnsafeWorktree,
+            },
             MicroVmStage::Stop,
         )
         .is_err()

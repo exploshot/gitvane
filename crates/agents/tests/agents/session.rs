@@ -7561,6 +7561,7 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::write(&lock, b"").expect("snapshot lock");
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("lock mode");
     let measured = probe.snapshot().expect("resource snapshot with lock");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
     assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
     let measured = probe.snapshot().expect("resource snapshot with invalid lock");

@@ -7557,6 +7557,16 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
     assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
 
+    let lock = snapshot.join(format!("{}.lock", "a".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&lock, b"").expect("snapshot lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with lock");
+    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with invalid lock");
+    assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("restore lock mode");
+
     fs::write(snapshot.join("stray"), b"residue").expect("stray snapshot file");
     let measured = probe.snapshot().expect("resource snapshot with residue");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
@@ -7964,7 +7974,19 @@ async fn live_microvm_subscription_reaches_ready() {
     }
     let record = match measurement {
         Ok(record) => record,
-        Err(error) => panic!("live measurement: {error}"),
+        Err(error) => {
+            if let Some(failure) = measurement_harness::failed_measurement_record(&error) {
+                fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+                let destination =
+                    Path::new(RECORD_DIRECTORY).join(format!("{run_label}.failure.json"));
+                fs::write(
+                    destination,
+                    serde_json::to_vec_pretty(&failure).expect("serialize failure record"),
+                )
+                .expect("record failed measurement");
+            }
+            panic!("live measurement: {error}")
+        }
     };
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));

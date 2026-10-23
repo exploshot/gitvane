@@ -1284,7 +1284,8 @@ fn macos_capture_failure_retries_per_snapshot_key() {
 #[test]
 fn macos_cached_capture_failure_observes_published_template() {
     use agents::microvm::backend::{
-        SnapshotFallbackReason, macos_template_published_after_failure_for_test,
+        SnapshotFallbackReason, macos_template_publication_lock_for_test,
+        macos_template_published_after_failure_for_test,
     };
 
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
@@ -1293,6 +1294,7 @@ fn macos_cached_capture_failure_observes_published_template() {
     assert_eq!(builds, 2);
     assert_eq!(first, VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed));
     assert_eq!(second, VmStartKind::Restore);
+    assert!(macos_template_publication_lock_for_test(&session_id).expect("publication lock"));
 }
 
 #[cfg(target_os = "macos")]
@@ -1383,7 +1385,8 @@ fn macos_same_key_template_captures_are_serialized() {
         .split_once("fn build(")
         .expect("production start boundary")
         .0;
-    assert!(start.contains("template_with_cache(template_failures()"));
+    assert!(start.contains("let template = template_with_cache("));
+    assert!(start.contains("template_failures(),"));
 }
 
 #[cfg(target_os = "macos")]

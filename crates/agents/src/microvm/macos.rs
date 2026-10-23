@@ -1,3 +1,5 @@
+#[cfg(feature = "test-support")]
+use std::cell::RefCell;
 use std::{
     collections::HashMap,
     ffi::CStr,
@@ -32,7 +34,7 @@ use objc2_virtualization::{
     VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtualMachine,
     VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
-use rustix::fs::{RenameFlags, renameat_with};
+use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
 use shared_errors::{
     Error, GuestBootEvent, GuestBootStage, MicroVmFailureCause, MicroVmRefusal, MicroVmSessionId,
@@ -488,6 +490,42 @@ impl TemplateFailureCache {
 static TEMPLATE_FAILURES: OnceLock<TemplateFailureCache> = OnceLock::new();
 static FAILED_BOOT_ACTORS: OnceLock<Mutex<HashMap<MicroVmSessionId, Vec<VzActor>>>> =
     OnceLock::new();
+#[cfg(feature = "test-support")]
+thread_local! {
+    static FAILED_BOOT_TRACE: RefCell<Option<BootTraceSnapshot>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn take_failed_boot_trace_for_test() -> io::Result<Option<BootTraceSnapshot>> {
+    FAILED_BOOT_TRACE.with(|slot| {
+        slot.try_borrow_mut()
+            .map(|mut trace| trace.take())
+            .map_err(|_| io::Error::other("failed boot trace busy"))
+    })
+}
+
+#[cfg(feature = "test-support")]
+fn record_failed_boot_trace(trace: &BootTrace) -> Result<()> {
+    let snapshot = trace.snapshot()?;
+    FAILED_BOOT_TRACE.with(|slot| -> Result<()> {
+        *slot.try_borrow_mut().map_err(|_| failure(MicroVmStage::Boot, &trace.session_id))? =
+            Some(snapshot);
+        Ok(())
+    })
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn failed_boot_trace_round_trip_for_test(
+    session_id: &MicroVmSessionId,
+    reason: RestoreFailureReason,
+) -> Result<BootTraceSnapshot> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
+    record_failed_boot_trace(&trace)?;
+    take_failed_boot_trace_for_test()
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?
+        .ok_or_else(|| failure(MicroVmStage::Boot, session_id))
+}
 
 #[derive(Clone, Copy)]
 enum SessionStartMode {
@@ -570,6 +608,27 @@ where
 {
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let lock_path = snapshot.with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(lock_path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = lock
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    flock(&lock, FlockOperation::LockExclusive)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     if let Some(reason) = *cached
         && !snapshot_present(snapshot)?
     {
@@ -856,6 +915,24 @@ pub(crate) fn template_published_after_failure_for_test(
 }
 
 #[cfg(feature = "test-support")]
+pub(crate) fn template_publication_lock_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
+    let cache = TemplateFailureCache::new();
+    let root = tempfile::tempdir().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    let snapshot = root.path().join("snapshot");
+    let mut locked = false;
+    template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
+        let competing = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(snapshot.with_extension("lock"))
+            .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+        locked = flock(&competing, FlockOperation::NonBlockingLockExclusive).is_err();
+        Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+    })?;
+    Ok(locked)
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn template_failure_cache_for_test(
     session_id: &MicroVmSessionId,
     failed_key: &str,
@@ -1048,7 +1125,7 @@ impl VzActor {
             staged_scratch,
             devices,
             snapshot_supported,
-            boot_trace,
+            Arc::clone(&boot_trace),
             BootPhase::Session,
         )?;
         let startup = (|| -> Result<VmStartKind> {
@@ -1062,6 +1139,20 @@ impl VzActor {
                         None if built_now => VmStartKind::ColdBoot,
                         None => VmStartKind::Restore,
                         Some(_) => {
+                            actor.stop(Duration::ZERO)?;
+                            let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+                            let (replacement, _) = Self::build(
+                                plan,
+                                artifacts,
+                                scratch,
+                                devices,
+                                false,
+                                Arc::clone(&actor.boot_trace),
+                                BootPhase::Session,
+                            )?;
+                            let stopped = std::mem::replace(&mut actor, replacement);
+                            drop(stopped);
+                            actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
                             actor.operate(VmOperation::Start)?;
                             VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
                         }
@@ -1096,6 +1187,8 @@ impl VzActor {
                 if mode.retain_failed_actor() || actor.stop(Duration::ZERO).is_err() {
                     retain_failed_actor(actor);
                 }
+                #[cfg(feature = "test-support")]
+                record_failed_boot_trace(&boot_trace)?;
                 Err(error)
             }
         }

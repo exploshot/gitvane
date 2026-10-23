@@ -1259,6 +1259,24 @@ pub fn macos_boot_trace_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTraceSnapshot>> {
+    super::macos::take_failed_boot_trace_for_test()
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_failed_boot_trace_round_trip_for_test(
+    session_id: &MicroVmSessionId,
+    reason: RestoreFailureReason,
+) -> Result<BootTraceSnapshot> {
+    super::macos::failed_boot_trace_round_trip_for_test(session_id, reason)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_template_publication_lock_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
+    super::macos::template_publication_lock_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_failure_cache_for_test(
     session_id: &MicroVmSessionId,
     failed_key: &str,

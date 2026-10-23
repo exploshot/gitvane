@@ -25,16 +25,16 @@ class GuestImageAcceptanceTests(unittest.TestCase):
     def test_boot_duration_requires_one_real_measurement_and_one_pass(self):
         output = f'test {acceptance.TEST_NAME} ... GITVANE_LAUNCH_TO_READY_NS=123456789\n{PASSED}\n'
         self.assertEqual(acceptance.boot_duration(output), 123456789)
-        invalid = (
-            PASSED,
-            f'GITVANE_LAUNCH_TO_READY_NS=0\n{PASSED}',
-            f'GITVANE_LAUNCH_TO_READY_NS=1\nGITVANE_LAUNCH_TO_READY_NS=2\n{PASSED}',
-            'GITVANE_LAUNCH_TO_READY_NS=1\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 399 filtered out; finished in 1.00s',
-        )
-        self.assertEqual(len(invalid), 4)
-        for result in invalid:
-            with self.subTest(result=result), self.assertRaises(ValueError):
-                acceptance.boot_duration(result)
+        with self.assertRaises(ValueError):
+            acceptance.boot_duration(PASSED)
+        with self.assertRaises(ValueError):
+            acceptance.boot_duration(f'GITVANE_LAUNCH_TO_READY_NS=0\n{PASSED}')
+        with self.assertRaises(ValueError):
+            acceptance.boot_duration(f'GITVANE_LAUNCH_TO_READY_NS=1\nGITVANE_LAUNCH_TO_READY_NS=2\n{PASSED}')
+        with self.assertRaises(ValueError):
+            acceptance.boot_duration(
+                'GITVANE_LAUNCH_TO_READY_NS=1\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 399 filtered out; finished in 1.00s'
+            )
 
     def test_environment_stages_immutable_artifacts_and_pinned_digests(self):
         with tempfile.TemporaryDirectory() as directory:

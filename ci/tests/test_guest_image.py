@@ -367,10 +367,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
             r'if system == "x86_64-linux" then \'\'(.*?)\'\' else \'\'',
             source, re.DOTALL)
         self.assertEqual(len(branches), 1)
-        required = ('CONFIG_HYPERVISOR_GUEST=y', 'CONFIG_PARAVIRT=y', 'CONFIG_KVM_GUEST=y')
-        self.assertEqual(len(required), 3)
-        for option in required:
-            self.assertIn(option, branches[0])
+        options = set(re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', branches[0], re.MULTILINE))
+        self.assertGreater(len(options), 0)
+        self.assertIn('CONFIG_HYPERVISOR_GUEST=y', options)
+        self.assertIn('CONFIG_PARAVIRT=y', options)
+        self.assertIn('CONFIG_KVM_GUEST=y', options)
 
     def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()

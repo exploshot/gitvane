@@ -124,6 +124,45 @@ class GateExportTests(unittest.TestCase):
             self.assertGreaterEqual(len(siblings), 1)
             self.assertEqual(siblings, [marker])
 
+    def test_frozen_dist_root_export_preserves_existing_artifact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / 'dist'
+            artifact = destination / 'base/rootfs.squashfs'
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b'old')
+            result = subprocess.run(self.export_command(destination, STALLED), cwd=root,
+                                    capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('No command output or export growth', result.stderr)
+            self.assertEqual(artifact.read_bytes(), b'old')
+            self.assertEqual(list(root.iterdir()), [destination])
+
+    def test_frozen_dist_root_export_does_not_create_destination(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / 'dist'
+            result = subprocess.run(self.export_command(Path('dist'), STALLED), cwd=root,
+                                    capture_output=True, text=True, timeout=10, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('No command output or export growth', result.stderr)
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_growing_dist_root_export_publishes_complete_artifact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / 'dist'
+            artifact = destination / 'base/rootfs.squashfs'
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b'old')
+            result = subprocess.run(self.export_command(destination, TRANSFER, str(destination)),
+                                    cwd=root, capture_output=True, text=True, timeout=10,
+                                    check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)
+            self.assertEqual(list(root.iterdir()), [destination])
+
     def test_existing_destination_stays_present_during_exchange(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -985,11 +985,12 @@ def lane(args):
         if not option.startswith('--path='):
             return run(args)
         destination = Path(os.path.abspath(option.partition('=')[2]))
-        dist_root = (Path.cwd() / 'dist').resolve()
+        dist_path = Path.cwd() / 'dist'
+        dist_root = dist_path.resolve()
         destination_parent = destination.parent.resolve()
-        if not destination_parent.is_relative_to(dist_root):
-            return run(args)
         destination = destination_parent / destination.name
+        if destination != dist_path and not destination_parent.is_relative_to(dist_root):
+            return run(args)
         staging = None
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)

@@ -752,10 +752,14 @@ pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
         session_id: plan.session_id().clone(),
         cause: None,
     };
+    let scratch_matches = disk_digest(scratch, plan.session_id())? == plan.scratch_digest();
+    if plan.restored_setup() && scratch_matches {
+        return Ok(());
+    }
     if disk_digest(plan.scratch_source(), plan.session_id())? != plan.scratch_digest() {
         return Err(invalid_pin());
     }
-    if disk_digest(scratch, plan.session_id())? == plan.scratch_digest() {
+    if scratch_matches {
         return Ok(());
     }
     copy_sparse_preallocated(plan.scratch_source(), scratch, plan.session_id())?;

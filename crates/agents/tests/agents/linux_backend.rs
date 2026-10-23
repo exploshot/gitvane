@@ -991,6 +991,13 @@ fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
     );
     assert_eq!(fs::read(&scratch_path).expect("cold launch disk"), restored);
     late_change.stop(Duration::from_secs(1)).expect("late change stop");
+    let changed_scratch = vec![0_u8; restored.len()];
+    fs::write(&scratch_path, &changed_scratch).expect("change scratch after source mutation");
+    assert!(matches!(
+        LinuxBackend::start_with_host(&restored_plan, &sidecars, &fixture.runtime, &host),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })
+    ));
+    assert_eq!(fs::read(&scratch_path).expect("rejected launch disk"), changed_scratch);
 }
 
 #[test]

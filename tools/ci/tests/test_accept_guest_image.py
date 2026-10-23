@@ -22,6 +22,24 @@ PASSED = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 399 filter
 
 
 class GuestImageAcceptanceTests(unittest.TestCase):
+    def stage_sidecars(self, directory):
+        entries = []
+        for name in acceptance.SIDECAR_NAMES:
+            artifact = directory / name
+            payload = name.encode()
+            artifact.write_bytes(payload)
+            artifact.chmod(0o755)
+            entries.append({
+                'name': name,
+                'byteLength': len(payload),
+                'sha256': hashlib.sha256(payload).hexdigest(),
+            })
+        (directory / 'manifest.json').write_text(json.dumps({
+            'schemaVersion': acceptance.SIDECAR_SCHEMA,
+            'arch': 'x86_64-linux',
+            'binaries': entries,
+        }))
+
     def test_boot_duration_requires_one_real_measurement_and_one_pass(self):
         output = f'test {acceptance.TEST_NAME} ... GITVANE_LAUNCH_TO_READY_NS=123456789\n{PASSED}\n'
         self.assertEqual(acceptance.boot_duration(output), 123456789)
@@ -54,7 +72,7 @@ class GuestImageAcceptanceTests(unittest.TestCase):
                 'kernelSha256': hashlib.sha256(kernel).hexdigest(),
                 'rootfsSha256': hashlib.sha256(rootfs).hexdigest(),
             }))
-            (sidecars / 'manifest.json').write_text(json.dumps({'arch': 'x86_64-linux'}))
+            self.stage_sidecars(sidecars)
             binary = root / 'agents_integration'
             binary.write_bytes(b'binary')
             binary.chmod(0o755)
@@ -82,6 +100,16 @@ class GuestImageAcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'native host'):
                 acceptance.require_host('x86_64-linux')
 
+    def test_sidecar_inventory_rejects_modified_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sidecars = Path(directory)
+            self.stage_sidecars(sidecars)
+            self.assertGreater(len(acceptance.SIDECAR_NAMES), 0)
+            acceptance.validate_sidecars(sidecars, 'x86_64-linux')
+            (sidecars / acceptance.SIDECAR_NAMES[0]).write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'digest mismatch'):
+                acceptance.validate_sidecars(sidecars, 'x86_64-linux')
+
     def test_successful_live_result_records_current_bytes_and_duration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -101,7 +129,7 @@ class GuestImageAcceptanceTests(unittest.TestCase):
                 'rootfsUncompressedBytes': 25,
                 'rootfsShippedBytes': len(rootfs),
             }))
-            (sidecars / 'manifest.json').write_text(json.dumps({'arch': 'x86_64-linux'}))
+            self.stage_sidecars(sidecars)
             binary.write_bytes(b'binary')
             binary.chmod(0o755)
             output = f'GITVANE_LAUNCH_TO_READY_NS=123456789\n{PASSED}\n'

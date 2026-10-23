@@ -15,6 +15,8 @@ from validate_guest_image import validate
 
 HOST_ARCHITECTURES = {'x86_64-linux': 'x86_64', 'aarch64-linux': 'aarch64'}
 ARTIFACTS = ('manifest.json', 'kernel', 'rootfs.squashfs')
+SIDECAR_NAMES = ('cloud-hypervisor', 'virtiofsd')
+SIDECAR_SCHEMA = 1
 TEST_NAME = 'session::live_guest_reads_embedded_manifest_from_base_image'
 BOOT_METRIC = re.compile(r'GITVANE_LAUNCH_TO_READY_NS=(\d+)')
 PASSED_RESULT = re.compile(
@@ -51,13 +53,35 @@ def require_host(arch):
         raise ValueError('readable and writable /dev/kvm is required')
 
 
+def validate_sidecars(directory, arch):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError('native sidecar directory is missing')
+    path = directory / 'manifest.json'
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('native sidecar manifest is missing')
+    manifest = json.loads(path.read_text())
+    if not isinstance(manifest, dict) or manifest.get('schemaVersion') != SIDECAR_SCHEMA or manifest.get('arch') != arch:
+        raise ValueError('native sidecar manifest mismatch')
+    binaries = manifest.get('binaries')
+    if not isinstance(binaries, list) or len(binaries) != len(SIDECAR_NAMES):
+        raise ValueError('native sidecar inventory mismatch')
+    if any(not isinstance(binary, dict) for binary in binaries):
+        raise ValueError('native sidecar entry is not an object')
+    if [binary.get('name') for binary in binaries] != list(SIDECAR_NAMES):
+        raise ValueError('native sidecar names mismatch')
+    for binary in binaries:
+        artifact = directory / binary['name']
+        if artifact.is_symlink() or not artifact.is_file() or not os.access(artifact, os.X_OK):
+            raise ValueError(f'native sidecar missing: {binary["name"]}')
+        if artifact.stat().st_size != binary.get('byteLength') or digest(artifact) != binary.get('sha256'):
+            raise ValueError(f'native sidecar digest mismatch: {binary["name"]}')
+
+
 def acceptance_environment(root, arch, image, sidecars, binary, stage, scratch):
     base = image / 'base'
     manifest = json.loads((base / 'manifest.json').read_text())
     sidecar_manifest = sidecars / 'manifest.json'
-    sidecar = json.loads(sidecar_manifest.read_text())
-    if sidecar['arch'] != arch:
-        raise ValueError('sidecar architecture mismatch')
+    validate_sidecars(sidecars, arch)
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise ValueError('native agents integration binary is missing or not executable')
     for name in ARTIFACTS:

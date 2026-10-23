@@ -361,7 +361,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', source)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
 
-    def test_x86_guest_requires_paravirtual_clock(self):
+    def test_x86_guest_requires_kvm_clock_and_virtio_pci_interrupts(self):
         source = DEFINITION.read_text()
         branches = re.findall(
             r'if system == "x86_64-linux" then \'\'(.*?)\'\' else \'\'',
@@ -372,6 +372,21 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('CONFIG_HYPERVISOR_GUEST=y', options)
         self.assertIn('CONFIG_PARAVIRT=y', options)
         self.assertIn('CONFIG_KVM_GUEST=y', options)
+        self.assertIn('CONFIG_PCI_MSI=y', options)
+        self.assertIn('CONFIG_SMP=y', options)
+
+    def test_arm_guest_requires_virtio_pci_interrupts(self):
+        source = DEFINITION.read_text()
+        branches = re.findall(
+            r'if system == "x86_64-linux" then \'\'.*?\'\' else \'\'(.*?)\'\'',
+            source, re.DOTALL)
+        self.assertEqual(len(branches), 1)
+        options = set(re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', branches[0], re.MULTILINE))
+        self.assertGreater(len(options), 0)
+        self.assertIn('CONFIG_PCI_MSI=y', options)
+        self.assertIn('CONFIG_SMP=y', options)
+        self.assertIn('CONFIG_ARM_GIC_V3_ITS=y', options)
+        self.assertIn('CONFIG_ARM_GIC_V3_ITS_PCI=y', options)
 
     def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()
@@ -438,9 +453,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
             r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (\[[^\n]+\]|ubuntu-24\.04)\n\s+runner_arch: (ARM64|X64)',
             workflow,
         )
-        self.assertEqual(len(runner_pairs), 1)
+        self.assertEqual(len(runner_pairs), 2)
         self.assertEqual(set(runner_pairs), {
             ('x86_64-linux', 'ubuntu-24.04', 'X64'),
+            ('aarch64-linux', '[self-hosted, Linux, ARM64, kvm, nixos]', 'ARM64'),
         })
         self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
 
@@ -495,40 +511,42 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
                       (DAGGER.parent / 'guest_arch.ts').read_text())
 
-    def test_hosted_x86_image_job_requires_workspace_manifest_probe_before_upload(self):
+    def test_both_native_image_jobs_require_driver_acceptance_before_upload(self):
         workflow = WORKFLOW.read_text()
         definition = DEFINITION.read_text()
         guest_job = workflow.split('\n  publish:', 1)[0]
-        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 1)
+        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
         self.assertIn(
             "    if: github.event_name != 'pull_request' || "
             'github.event.pull_request.head.repo.full_name == github.repository',
             guest_job,
         )
         self.assertEqual(len(re.findall(r'^    if: ', guest_job, re.MULTILINE)), 1)
-        self.assertNotRegex(guest_job, r'(?m)^        if:')
-        boot = 'run: python3 tools/ci/probe_guest_manifest.py "${{ matrix.arch }}"'
+        boot = 'run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"'
         self.assertEqual(workflow.count(boot), 1)
         self.assertIn('name: Require native KVM', guest_job)
-        self.assertIn('KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"', guest_job)
         self.assertIn('test -c /dev/kvm', guest_job)
         self.assertNotIn('chmod 0666 /dev/kvm', guest_job)
         self.assertNotIn('sudo install', guest_job)
         self.assertNotIn('apparmor_parser', guest_job)
         self.assertNotIn('/usr/lib/GitVane/sidecars', guest_job)
         self.assertIn('name: Fetch native sidecars into workspace', guest_job)
-        self.assertIn('name: Boot guest and read embedded manifest\n        ' + boot, guest_job)
+        self.assertIn('name: Build native session driver test', guest_job)
+        self.assertIn('make microvm-measurement-testbin TESTBIN_ARCH=native', guest_job)
+        self.assertIn('name: Boot through session driver and read embedded manifest', guest_job)
         self.assertIn('make sidecars SIDECAR_ARCH="${{ matrix.arch }}"', workflow)
         self.assertLess(workflow.index('name: Verify guest image'), workflow.index(boot))
-        self.assertIn('path: dist/guest-probe/${{ matrix.arch }}.json', guest_job)
-        self.assertLess(workflow.index(boot), workflow.index('path: dist/guest-probe/${{ matrix.arch }}.json'))
+        self.assertIn('path: dist/guest-acceptance/${{ matrix.arch }}.json', guest_job)
+        self.assertLess(workflow.index(boot), workflow.index('path: dist/guest-acceptance/${{ matrix.arch }}.json'))
         self.assertLess(workflow.index(boot), workflow.index('name: gitvane-agent-guest-${{ matrix.arch }}-base'))
-        self.assertIn('manifestProbe = pkgs.writeScript "gitvane-manifest-probe"', definition)
-        self.assertIn('cp ${manifestProbe} root/etc/gitvane/manifest-probe', definition)
+        self.assertNotIn('manifestProbe', definition)
         publish = workflow.split('\n  publish:', 1)[1]
-        self.assertNotIn('gitvane-agent-guest-aarch64-linux-', publish)
-        self.assertIn('for arch in x86_64-linux; do', publish)
-        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux', publish)
+        self.assertIn('name: gitvane-agent-guest-aarch64-linux-acceptance', publish)
+        self.assertIn('name: gitvane-agent-guest-x86_64-linux-acceptance', publish)
+        self.assertIn('python3 tools/ci/verify_guest_acceptance.py', publish)
+        self.assertLess(publish.index('verify_guest_acceptance.py'), publish.index('Publish and sign guest images'))
+        self.assertIn('for arch in aarch64-linux x86_64-linux; do', publish)
+        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"', publish)
 
 
 if __name__ == '__main__':

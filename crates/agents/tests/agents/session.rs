@@ -8680,6 +8680,12 @@ async fn start_live_acceptance_session(
         runtime,
     )
     .expect("live artifacts");
+    #[cfg(target_os = "linux")]
+    let artifacts = artifacts.with_trusted_sidecar_owner_for_test(
+        agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
+            libc::geteuid()
+        }),
+    );
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {

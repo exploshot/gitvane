@@ -34,7 +34,8 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, Result,
+    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal,
+    MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
@@ -2267,7 +2268,17 @@ impl RunServices {
                     };
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
-                            let output = output.as_ref().map_err(|_| persistence())?;
+                            let output =
+                                output.as_ref().map_err(|error| match error.root_cause() {
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                        ..
+                                    } => Error::MicroVmRefused {
+                                        stage: MicroVmStage::Egress,
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                    },
+                                    _ => persistence(),
+                                })?;
                             let bytes = raw_cli_output.as_deref().ok_or_else(persistence)?;
                             if terminal_limit {
                                 agents::limited_session_from_cli_output(tool, &model, bytes)
@@ -2661,6 +2672,28 @@ impl RunServices {
                                         && matches!(
                                             report.verdict(),
                                             RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
+                                                GuestExit::Refused {
+                                                    reason: MicroVmRefusal::EgressSocketStalled,
+                                                }
+                                            ))
+                                        ) =>
+                                {
+                                    match services
+                                        .terminal_transition(
+                                            &current,
+                                            RunTransition::Failed(RunFailure::EgressSocketStalled),
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => store.get_agent_run(run_id).await,
+                                        Err(error) => Err(error),
+                                    }
+                                }
+                                Ok(report)
+                                    if report.confirmed()
+                                        && matches!(
+                                            report.verdict(),
+                                            RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
                                                 GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
                                             ))
                                         ) =>
@@ -2702,16 +2735,16 @@ impl RunServices {
                         }
                         Err(error) => {
                             eprintln!("agent run session unavailable: {error}");
-                            let failure = if matches!(
-                                error,
+                            let failure = match error.root_cause() {
                                 Error::MicroVmRefused {
                                     reason: MicroVmRefusal::UserLayerBaseIncompatible,
                                     ..
-                                }
-                            ) {
-                                RunFailure::UserLayerBaseIncompatible
-                            } else {
-                                RunFailure::SessionUnavailable
+                                } => RunFailure::UserLayerBaseIncompatible,
+                                Error::MicroVmRefused {
+                                    reason: MicroVmRefusal::EgressSocketStalled,
+                                    ..
+                                } => RunFailure::EgressSocketStalled,
+                                _ => RunFailure::SessionUnavailable,
                             };
                             match services
                                 .terminal_transition(&current, RunTransition::Failed(failure))

@@ -292,6 +292,7 @@ pub enum RunFailure {
     UserLayerBaseIncompatible,
     RunnerLost,
     RunnerFailed,
+    EgressSocketStalled,
     LimitAttemptsExhausted,
     StopUnconfirmed,
     Persistence,

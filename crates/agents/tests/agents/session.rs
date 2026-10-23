@@ -366,7 +366,7 @@ const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
 const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
-const EMERGENCY_EVENT_RESERVATION: usize = 2;
+const EMERGENCY_EVENT_RESERVATION: usize = 5;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
@@ -6142,7 +6142,17 @@ async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_sessi
         .await
         .expect("exit deadline")
         .expect("exit event");
-        assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        if early_backend_exit {
+            assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        } else {
+            assert!(matches!(
+                exit,
+                SessionEvent::Exited {
+                    outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                    ..
+                }
+            ));
+        }
         blocked.store(false, Ordering::Release);
         session.stop(STOP_GRACE).await.expect("stop");
     }
@@ -6178,6 +6188,7 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     let frames = Arc::clone(&fixture.frames);
     let available = Arc::clone(&fixture.frames_available);
     let replies = Arc::clone(&fixture.egress_replies);
+    let blocked = Arc::clone(&fixture.egress_write_blocked);
     let nonce = Arc::clone(&fixture.guest_nonce);
     let log = Arc::clone(&fixture.log);
     let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
@@ -6218,6 +6229,7 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
         .expect("completed refusal reply");
     }
     assert_eq!(events.len(), SESSION_EVENT_QUEUE_CAPACITY - EMERGENCY_EVENT_RESERVATION);
+    blocked.store(true, Ordering::Release);
     for index in COMPLETED_REFUSALS..COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1 {
         send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
     }
@@ -6235,30 +6247,39 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     })
     .await
     .expect("monitor stopped backend with full run stream");
+    let mut flow_limited = 0;
     let mut socket_stalled = 0;
     let mut exited = 0;
+    let mut last_sequence = 0;
     for _ in 0..SESSION_EVENT_QUEUE_CAPACITY {
         let event = tokio::time::timeout(EXIT_DEADLINE, events.recv())
             .await
             .expect("event deadline")
             .expect("event");
+        assert!(event.sequence() > last_sequence);
+        last_sequence = event.sequence();
         match event {
+            SessionEvent::EgressDenied { reason: EgressDenyReason::FlowLimit, .. } => {
+                flow_limited += 1;
+            }
             SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. } => {
                 socket_stalled += 1;
             }
-            SessionEvent::Exited { outcome: GuestExit::Lost, .. } => {
+            SessionEvent::Exited {
+                outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                ..
+            } => {
                 exited += 1;
             }
-            SessionEvent::EgressDenied {
-                reason: EgressDenyReason::HostNotAllowed | EgressDenyReason::FlowLimit,
-                ..
-            } => {}
+            SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
             other => panic!("unexpected event: {other:?}"),
         }
     }
+    assert_eq!(flow_limited, COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1);
     assert_eq!(socket_stalled, 1);
     assert_eq!(exited, 1);
     assert!(events.try_recv().is_err());
+    blocked.store(false, Ordering::Release);
     drop(events);
     drop(session);
 }

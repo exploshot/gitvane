@@ -92,6 +92,7 @@ const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
+const FLOW_LIMIT_EVENT_RESERVATION: usize = MAX_PENDING_EGRESS_REFUSALS + 1;
 const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
@@ -1570,6 +1571,7 @@ struct SessionInner {
     validator: Mutex<GuestFrameValidator>,
     event_tx: mpsc::Sender<SessionEvent>,
     socket_stalled_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
+    flow_limit_slots: Mutex<Vec<mpsc::OwnedPermit<SessionEvent>>>,
     exit_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
     sequence: AtomicU64,
     output_bytes: AtomicU64,
@@ -2203,6 +2205,15 @@ impl MicroVmSession {
             .clone()
             .try_reserve_owned()
             .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let mut flow_limit_slots = Vec::with_capacity(FLOW_LIMIT_EVENT_RESERVATION);
+        for _ in 0..FLOW_LIMIT_EVENT_RESERVATION {
+            flow_limit_slots.push(
+                event_tx
+                    .clone()
+                    .try_reserve_owned()
+                    .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
+            );
+        }
         let exit_slot = event_tx
             .clone()
             .try_reserve_owned()
@@ -2230,6 +2241,7 @@ impl MicroVmSession {
             validator: Mutex::new(validator),
             event_tx,
             socket_stalled_slot: Mutex::new(Some(socket_stalled_slot)),
+            flow_limit_slots: Mutex::new(flow_limit_slots),
             exit_slot: Mutex::new(Some(exit_slot)),
             sequence: AtomicU64::new(if profile_cli.is_some() {
                 PROFILE_SEQUENCE
@@ -2917,6 +2929,28 @@ impl SessionInner {
         Ok(())
     }
 
+    fn emit_flow_limit(&self) -> Result<()> {
+        let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        let sequence = self.next_sequence()?;
+        let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
+        let event =
+            SessionEvent::EgressDenied { sequence, host, reason: EgressDenyReason::FlowLimit };
+        match self.event_tx.try_reserve() {
+            Ok(permit) => permit.send(event),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                let slot =
+                    lock(&self.flow_limit_slots, &self.description.session_id)?.pop().ok_or_else(
+                        || refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled),
+                    )?;
+                slot.send(event);
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                return Err(failed(MicroVmStage::Egress, &self.description.session_id));
+            }
+        }
+        Ok(())
+    }
+
     fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
         let _event_guard = lock(&self.event_lock, &self.description.session_id)?;
         if !self.terminal_event.swap(true, Ordering::AcqRel) {
@@ -3016,6 +3050,12 @@ async fn monitor(inner: Arc<SessionInner>) {
                                 }
                             }
                         } else if validation.is_ok() {
+                            if let Err(error) = inner.emit_flow_limit() {
+                                if let Err(event_error) = inner.emit_socket_stalled() {
+                                    break Err(error.with_cleanup(event_error));
+                                }
+                                break Err(error);
+                            }
                             if refusals.len() >= MAX_PENDING_EGRESS_REFUSALS {
                                 if let Some(completed) = refusals.try_join_next() {
                                     if let Err(error) = complete_egress_refusal(&inner, Some(completed)) {
@@ -3032,10 +3072,6 @@ async fn monitor(inner: Arc<SessionInner>) {
                             let refusal_inner = Arc::clone(&inner);
                             let request_id = frame.sequence();
                             refusals.spawn(async move {
-                                refusal_inner.emit_egress(GatewayEgressDecision {
-                                    host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
-                                    verdict: GatewayEgressVerdict::Denied(EgressDenyReason::FlowLimit),
-                                }).await?;
                                 send_egress_response(
                                     &refusal_inner,
                                     request_id,
@@ -3059,10 +3095,16 @@ async fn monitor(inner: Arc<SessionInner>) {
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }
     };
+    let terminal = match _outcome.as_ref().err().map(Error::root_cause) {
+        Some(Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }) => {
+            GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
+        }
+        _ => GuestExit::Lost,
+    };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
         let missing = slot.is_none();
-        if missing {
-            *slot = Some(GuestExit::Lost);
+        if missing || matches!(terminal, GuestExit::Refused { .. }) {
+            *slot = Some(terminal);
         }
         missing
     });
@@ -3431,7 +3473,7 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     if frame.channel() == GuestChannel::Control {
         let exit: GuestExit = serde_json::from_slice(frame.payload())
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
-        if exit == GuestExit::Lost {
+        if matches!(exit, GuestExit::Lost | GuestExit::Refused { .. }) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let mut recorded = lock(&inner.exit, &inner.description.session_id)?;

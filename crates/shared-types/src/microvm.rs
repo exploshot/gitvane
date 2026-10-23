@@ -194,6 +194,7 @@ fn validate_digest(digest: &str) -> Result<()> {
 pub enum GuestExit {
     Code { code: i32 },
     Signal { signal: i32 },
+    Refused { reason: MicroVmRefusal },
     Lost,
 }
 

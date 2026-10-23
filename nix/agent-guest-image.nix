@@ -275,6 +275,7 @@ let
     else
       step scratch-format
       ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+      ${busybox}/bin/sync
     fi
     step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch

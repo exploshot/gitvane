@@ -419,7 +419,7 @@ fn fake_micro_vm(
 fn teardown(residue: Vec<TeardownResidue>) -> TeardownReport {
     TeardownReport {
         session_id: MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID"),
-        scratch_used_bytes: None,
+        scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,

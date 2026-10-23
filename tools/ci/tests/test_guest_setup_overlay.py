@@ -737,6 +737,10 @@ class GuestSetupOverlayTests(unittest.TestCase):
             '  startService = pkgs.writeScript', 1)[0]
         self.assertIn('mount -t ext4 /dev/vdb /scratch', runtime)
         self.assertIn('mount -t overlay overlay', runtime)
+        self.assertLess(runtime.index('mkfs.ext4 -F -q /dev/vdb'),
+                        runtime.index('${busybox}/bin/sync'))
+        self.assertLess(runtime.index('${busybox}/bin/sync'),
+                        runtime.index('mount -t ext4 /dev/vdb /scratch'))
         self.assertNotIn('/dev/vdb', boot)
         self.assertNotIn('store-overlay', boot)
         service = SERVICE.read_text()

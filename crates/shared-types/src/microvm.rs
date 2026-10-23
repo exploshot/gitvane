@@ -331,11 +331,19 @@ impl SessionEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ScratchUsage {
+    NotMeasured,
+    Measured(u64),
+    Unavailable,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TeardownReport {
     pub session_id: MicroVmSessionId,
-    pub scratch_used_bytes: Option<u64>,
+    pub scratch_usage: ScratchUsage,
     pub guest_stopped: bool,
     pub sidecars_reaped: bool,
     pub mounts_released: bool,

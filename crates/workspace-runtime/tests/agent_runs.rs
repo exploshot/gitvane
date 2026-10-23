@@ -611,7 +611,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
-                scratch_used_bytes: None,
+                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,

@@ -94,7 +94,7 @@ fn check_session_id() -> shared_errors::MicroVmSessionId {
 fn check_teardown() -> shared_types::microvm::TeardownReport {
     shared_types::microvm::TeardownReport {
         session_id: check_session_id(),
-        scratch_used_bytes: None,
+        scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,

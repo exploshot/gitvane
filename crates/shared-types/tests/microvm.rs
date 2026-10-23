@@ -131,7 +131,7 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
     .unwrap();
     let report = TeardownReport {
         session_id: session.session_id,
-        scratch_used_bytes: Some(TRUNCATED_BYTES),
+        scratch_usage: shared_types::microvm::ScratchUsage::Measured(TRUNCATED_BYTES),
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -142,10 +142,17 @@ fn event_and_teardown_round_trip_preserve_binary_bytes() {
         }],
     };
     let wire = serde_json::to_value(&report).unwrap();
-    assert_eq!(wire["scratchUsedBytes"], TRUNCATED_BYTES);
+    assert_eq!(wire["scratchUsage"]["measured"], TRUNCATED_BYTES);
     assert_eq!(wire["residue"][0]["kind"], "mount");
     assert_eq!(wire["residue"][0]["identifier"], "mount-1");
     assert_eq!(serde_json::from_value::<TeardownReport>(wire).unwrap(), report);
+    let unavailable = TeardownReport {
+        scratch_usage: shared_types::microvm::ScratchUsage::Unavailable,
+        ..report
+    };
+    let wire = serde_json::to_value(&unavailable).unwrap();
+    assert_eq!(wire["scratchUsage"], "unavailable");
+    assert_eq!(serde_json::from_value::<TeardownReport>(wire).unwrap(), unavailable);
 }
 
 #[test]

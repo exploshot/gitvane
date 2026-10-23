@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "macos")]
 use std::os::fd::AsRawFd;
@@ -213,6 +213,7 @@ pub struct ScratchLayer {
     directory: Arc<File>,
     base: Arc<File>,
     scratch: Arc<File>,
+    creation_metadata: Metadata,
 }
 
 impl ScratchLayer {
@@ -254,12 +255,13 @@ impl ScratchLayer {
         )
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
         match initialize(root.directory.as_ref(), session, quota) {
-            Ok((directory, scratch)) => Ok(Self {
+            Ok((directory, scratch, creation_metadata)) => Ok(Self {
                 session: session.clone(),
                 root: root.clone(),
                 directory: Arc::new(directory),
                 base: base_file,
                 scratch: Arc::new(scratch),
+                creation_metadata,
             }),
             Err(error) => {
                 let residue = discard_directory(root, session, None)?;
@@ -277,6 +279,22 @@ impl ScratchLayer {
 
     pub fn scratch_device(&self) -> BlockDevice {
         BlockDevice { file: self.scratch.clone(), read_only: false }
+    }
+
+    pub(crate) fn is_fresh_blank(&self, file: &File) -> Result<bool> {
+        let current = file.metadata().map_err(|_| failed(MicroVmStage::Boot))?;
+        let original = &self.creation_metadata;
+        Ok(current.dev() == original.dev()
+            && current.ino() == original.ino()
+            && current.len() == original.len()
+            && current.mode() == original.mode()
+            && current.uid() == original.uid()
+            && current.nlink() == original.nlink()
+            && current.blocks() == original.blocks()
+            && current.mtime() == original.mtime()
+            && current.mtime_nsec() == original.mtime_nsec()
+            && current.ctime() == original.ctime()
+            && current.ctime_nsec() == original.ctime_nsec())
     }
 
     pub fn restore_environment(
@@ -490,7 +508,7 @@ fn initialize(
     root: &File,
     session: &MicroVmSessionId,
     quota: ScratchQuota,
-) -> Result<(File, File)> {
+) -> Result<(File, File, Metadata)> {
     let directory = File::from(
         openat(
             root,
@@ -533,7 +551,8 @@ fn initialize(
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
     scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
-    Ok((directory, scratch))
+    let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
+    Ok((directory, scratch, creation_metadata))
 }
 
 fn discard_directory(

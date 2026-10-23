@@ -151,6 +151,52 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
+    use agents::microvm::backend::{pin_fresh_scratch_source_for_test, sparse_digest_for_test};
+
+    let temporary = temp();
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = base(&temporary.path().join("base.img"));
+    let session_id = session(SESSION_A);
+    let layer =
+        ScratchLayer::create(&session_id, &scratch_root, &image, quota()).expect("fresh layer");
+    let path = layer.scratch_path();
+    let device = layer.scratch_device();
+    let write_only = fs::OpenOptions::new().write(true).open(&path).expect("write-only scratch");
+    let (pinned, blank_digest, pristine) =
+        pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || Ok(()))
+            .expect("fresh pin");
+    assert!(pristine);
+    assert_eq!(
+        sparse_digest_for_test(&pinned, &session_id).expect("pinned digest").0,
+        blank_digest
+    );
+
+    let raced = pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || {
+        device.file().write_at(b"x", 0).expect("mutate fresh scratch");
+        device.file().sync_all().expect("sync mutation");
+        Ok(())
+    });
+    assert!(matches!(raced, Err(Error::MicroVmFailed { .. })));
+
+    let (changed, changed_digest, changed_pristine) =
+        pin_fresh_scratch_source_for_test(device.file(), &path, &session_id, &layer, || Ok(()))
+            .expect("changed pin");
+    assert!(!changed_pristine);
+    assert_ne!(changed_digest, blank_digest);
+    assert_eq!(
+        sparse_digest_for_test(&changed, &session_id).expect("changed digest").0,
+        changed_digest
+    );
+    assert_eq!(
+        sparse_digest_for_test(&pinned, &session_id).expect("isolated digest").0,
+        blank_digest
+    );
+    assert!(layer.discard().expect("discard layer").is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn zero_scratch_pinning_checks_contents_before_sparing_copy() {
     use agents::microvm::backend::{
         pin_scratch_source_after_digest_for_test, pin_scratch_source_for_test,

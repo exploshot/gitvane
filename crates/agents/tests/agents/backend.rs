@@ -322,12 +322,6 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
     )
     .expect("preallocated scratch");
     let zeroes = vec![0_u8; PREALLOCATED_SCRATCH_BYTES as usize];
-    fs::OpenOptions::new()
-        .write(true)
-        .open(scratch.scratch_path())
-        .expect("scratch")
-        .write_all(&zeroes)
-        .expect("allocated zeroes");
     let spec = BackendSpec::new(
         session_id,
         arch(),
@@ -352,7 +346,9 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         * STAT_BLOCK_BYTES;
     assert!(allocated >= PREALLOCATED_SCRATCH_BYTES);
 
-    let first = DevicePlan::from_spec(&spec).expect("cold plan");
+    let share = fs::File::open(fixture_path.join("share")).expect("held share");
+    let first =
+        DevicePlan::from_spec_with_fresh_scratch(&spec, &share, &scratch).expect("cold plan");
     assert_eq!(first.scratch_source().metadata().expect("pin").len(), PREALLOCATED_SCRATCH_BYTES);
     assert!(
         first.scratch_source().metadata().expect("pin allocation").blocks() * STAT_BLOCK_BYTES
@@ -372,7 +368,8 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         .expect("reset scratch")
         .write_all(&zeroes)
         .expect("reset allocated zeroes");
-    let fallback = DevicePlan::from_spec(&spec).expect("cold fallback plan");
+    let fallback = DevicePlan::from_spec_with_fresh_scratch(&spec, &share, &scratch)
+        .expect("cold fallback plan");
     assert_eq!(first.scratch_digest(), fallback.scratch_digest());
     assert!(
         fallback.scratch_source().metadata().expect("fallback pin allocation").blocks()
@@ -1052,6 +1049,7 @@ fn every_vm_launch_path_attaches_installed_layer() {
                 },
                 held_share: held,
                 restored_source: None,
+                fresh_scratch: None,
                 read_only_share: read_only,
             })
             .expect(path);

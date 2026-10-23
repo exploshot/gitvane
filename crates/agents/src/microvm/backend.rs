@@ -22,6 +22,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
+use super::overlay::ScratchLayer;
+
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
 pub const MIN_MEMORY_BYTES: u64 = 512 * 1024 * 1024;
@@ -390,7 +392,18 @@ impl DevicePlan {
     }
 
     pub fn from_spec_with_share(spec: &BackendSpec, held_share: &File) -> Result<Self> {
-        Self::from_spec_with_share_source(spec, held_share, None)
+        Self::from_spec_with_share_source(spec, held_share, None, None)
+    }
+
+    pub fn from_spec_with_fresh_scratch(
+        spec: &BackendSpec,
+        held_share: &File,
+        scratch: &ScratchLayer,
+    ) -> Result<Self> {
+        if spec.scratch_disk != scratch.scratch_path() {
+            return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
+        }
+        Self::from_spec_with_share_source(spec, held_share, None, Some(scratch))
     }
 
     pub fn from_spec_with_restored_source(
@@ -398,13 +411,14 @@ impl DevicePlan {
         held_share: &File,
         source: &File,
     ) -> Result<Self> {
-        Self::from_spec_with_share_source(spec, held_share, Some(source))
+        Self::from_spec_with_share_source(spec, held_share, Some(source), None)
     }
 
     fn from_spec_with_share_source(
         spec: &BackendSpec,
         held_share: &File,
         restored_source: Option<&File>,
+        fresh_scratch: Option<&ScratchLayer>,
     ) -> Result<Self> {
         #[cfg(target_os = "macos")]
         let mut plan_events = Vec::new();
@@ -509,7 +523,13 @@ impl DevicePlan {
             })?;
             (source, source_digest, false)
         } else {
-            pin_scratch_source(&scratch_file, &spec.scratch_disk, &spec.session_id)?
+            pin_scratch_source_with_observer(
+                &scratch_file,
+                &spec.scratch_disk,
+                &spec.session_id,
+                || Ok(()),
+                fresh_scratch,
+            )?
         };
         #[cfg(target_os = "macos")]
         plan_events.push((BootTraceKind::DeviceScratchPinned { pristine }, Instant::now()));
@@ -772,12 +792,13 @@ pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "test-support")]
 fn pin_scratch_source(
     source: &File,
     path: &Path,
     session_id: &MicroVmSessionId,
 ) -> Result<(File, [u8; SHA256_BYTES], bool)> {
-    pin_scratch_source_with_observer(source, path, session_id, || Ok(()))
+    pin_scratch_source_with_observer(source, path, session_id, || Ok(()), None)
 }
 
 fn pin_scratch_source_with_observer<F>(
@@ -785,6 +806,7 @@ fn pin_scratch_source_with_observer<F>(
     path: &Path,
     session_id: &MicroVmSessionId,
     observed: F,
+    fresh_scratch: Option<&ScratchLayer>,
 ) -> Result<(File, [u8; SHA256_BYTES], bool)>
 where
     F: FnOnce() -> Result<()>,
@@ -795,13 +817,24 @@ where
         cause: None,
     };
     let parent = path.parent().ok_or_else(failed)?;
+    if let Some(scratch) = fresh_scratch
+        && scratch.is_fresh_blank(source)?
+    {
+        let length = source.metadata().map_err(|_| failed())?.len();
+        let zero_digest = blank_scratch_digest(length);
+        observed()?;
+        let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
+        pinned.set_len(length).map_err(|_| failed())?;
+        pinned.sync_all().map_err(|_| failed())?;
+        if !scratch.is_fresh_blank(source)? {
+            return Err(failed());
+        }
+        return Ok((pinned, zero_digest, true));
+    }
     let original = disk_digest(source, session_id)?;
     observed()?;
     let length = source.metadata().map_err(|_| failed())?.len();
-    let mut zero_digest = Sha256::new();
-    zero_digest.update(SPARSE_DIGEST_DOMAIN);
-    zero_digest.update(length.to_be_bytes());
-    let zero_digest: [u8; SHA256_BYTES] = zero_digest.finalize().into();
+    let zero_digest = blank_scratch_digest(length);
     if original == zero_digest {
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
@@ -818,6 +851,13 @@ where
         return Err(failed());
     }
     Ok((pinned, digest, false))
+}
+
+fn blank_scratch_digest(length: u64) -> [u8; SHA256_BYTES] {
+    let mut digest = Sha256::new();
+    digest.update(SPARSE_DIGEST_DOMAIN);
+    digest.update(length.to_be_bytes());
+    digest.finalize().into()
 }
 
 #[cfg(feature = "test-support")]
@@ -839,7 +879,21 @@ pub fn pin_scratch_source_after_digest_for_test<F>(
 where
     F: FnOnce() -> Result<()>,
 {
-    pin_scratch_source_with_observer(source, path, session_id, observed)
+    pin_scratch_source_with_observer(source, path, session_id, observed, None)
+}
+
+#[cfg(feature = "test-support")]
+pub fn pin_fresh_scratch_source_for_test<F>(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+    scratch: &ScratchLayer,
+    observed: F,
+) -> Result<(File, [u8; SHA256_BYTES], bool)>
+where
+    F: FnOnce() -> Result<()>,
+{
+    pin_scratch_source_with_observer(source, path, session_id, observed, Some(scratch))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

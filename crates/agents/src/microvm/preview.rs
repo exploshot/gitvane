@@ -327,6 +327,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 resources,
                 held_share: Some(&copied),
                 restored_source: None,
+                fresh_scratch: Some(&scratch),
                 read_only_share: true,
             })?;
             #[cfg(target_os = "linux")]

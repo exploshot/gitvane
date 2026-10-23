@@ -565,6 +565,7 @@ fn launch_worker_vm(
         ScratchQuota::new(config.limits.scratch_bytes)?,
     )?;
     let scratch_path = scratch.scratch_path();
+    let scratch_for_plan = scratch.clone();
     lock(state, id)?.scratch = Some(scratch);
     #[cfg(target_os = "macos")]
     let launch_started = Instant::now();
@@ -580,6 +581,7 @@ fn launch_worker_vm(
         },
         held_share: Some(launch.directory()),
         restored_source: None,
+        fresh_scratch: Some(&scratch_for_plan),
         read_only_share: false,
     })?;
     lock(state, id)?.attempted_launch = true;
@@ -940,6 +942,7 @@ pub struct DevicePlanRequest<'a> {
     pub resources: GuestResources,
     pub held_share: Option<&'a std::fs::File>,
     pub restored_source: Option<&'a std::fs::File>,
+    pub fresh_scratch: Option<&'a ScratchLayer>,
     pub read_only_share: bool,
 }
 
@@ -1002,6 +1005,7 @@ impl SessionArtifacts {
             resources,
             held_share,
             restored_source,
+            fresh_scratch,
             read_only_share,
         } = request;
         let mut spec = BackendSpec::new(
@@ -1019,7 +1023,10 @@ impl SessionArtifacts {
             (Some(share), Some(source)) => {
                 DevicePlan::from_spec_with_restored_source(&spec, share, source)
             }
-            (Some(share), None) => DevicePlan::from_spec_with_share(&spec, share),
+            (Some(share), None) => match fresh_scratch {
+                Some(scratch) => DevicePlan::from_spec_with_fresh_scratch(&spec, share, scratch),
+                None => DevicePlan::from_spec_with_share(&spec, share),
+            },
             (None, None) => DevicePlan::from_spec(&spec),
             (None, Some(_)) => Err(failed(MicroVmStage::Preflight, spec.session_id())),
         }
@@ -1255,6 +1262,7 @@ impl SessionSpec {
             },
             held_share: Some(share.directory()?),
             restored_source,
+            fresh_scratch: Some(scratch),
             read_only_share: false,
         })
     }

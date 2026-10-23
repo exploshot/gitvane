@@ -1981,6 +1981,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
         if (task->agent_overlay && prepare_agent_workspace() != 0) {
+            report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
                 ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
                     ? task->runtime_ms : ACK_TIMEOUT_MS));
@@ -2352,7 +2353,13 @@ static int serve_task(int listener, int channel, int input_channel, uint8_t *byt
     close(listener);
     report_step("serving request");
     int result;
-    if (prepare_runtime_mount() != 0 || recover_agent_overlays() != 0) {
+    int mounted = prepare_runtime_mount();
+    int recovered = mounted == 0 ? recover_agent_overlays() : -1;
+    if (mounted == 0 && recovered == 0) {
+        report_step("runtime mount and overlay recovery ready");
+    }
+    if (mounted != 0 || recovered != 0) {
+        report_step(mounted != 0 ? "runtime mount failed" : "overlay recovery failed");
         uint64_t started_ms;
         result = monotonic_ms(&started_ms) == 0
             ? send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,

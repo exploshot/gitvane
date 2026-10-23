@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 import tempfile
@@ -748,7 +749,10 @@ class GuestSetupOverlayTests(unittest.TestCase):
             'static int serve_inbox_doorbell(', 1)[0]
         dispatch = service.split('static int serve_task(', 1)[1].split(
             'static int serve_listener(', 1)[0]
-        self.assertIn('prepare_runtime_mount() != 0', dispatch)
+        self.assertIn('int mounted = prepare_runtime_mount();', dispatch)
+        self.assertIn('int recovered = mounted == 0 ? recover_agent_overlays() : -1;',
+                      dispatch)
+        self.assertIn('"runtime mount failed" : "overlay recovery failed"', dispatch)
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory() as directory:
@@ -783,6 +787,48 @@ class GuestSetupOverlayTests(unittest.TestCase):
             result = subprocess.run([str(program)], capture_output=True,
                                     text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_restored_scratch_failure_reports_runtime_stage(self):
+        image = IMAGE.read_text()
+        offset = re.findall(r'  scratchMagicOffset = (\d+);', image)
+        magic = re.findall(r'  scratchMagicHex = "([0-9a-f]+)";', image)
+        self.assertEqual(len(offset), 1)
+        self.assertEqual(len(magic), 1)
+        offset = int(offset[0])
+        magic_bytes = bytes.fromhex(magic[0])
+        runtime = image.split('  runtimeMount = pkgs.writeScript', 1)[1].split(
+            '  init = pkgs.writeScript', 1)[0]
+        runtime = runtime.split('    step scratch-permissions', 1)[0]
+        cases = ((False, True, 'scratch-format'),
+                 (False, False, 'scratch-mount'),
+                 (True, False, 'scratch-mount'))
+        for formatted, fail_format, failed_stage in cases:
+            with self.subTest(formatted=formatted, fail_format=fail_format), \
+                    tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                disk = root / 'scratch.raw'
+                contents = bytearray(offset + len(magic_bytes))
+                if formatted:
+                    contents[offset:offset + len(magic_bytes)] = magic_bytes
+                disk.write_bytes(contents)
+                marker = root / 'formatted'
+                format_command = 'false' if fail_format else f'printf formatted > {marker}'
+                script = runtime.replace('${busybox}/bin/dd', 'dd').replace(
+                    '${busybox}/bin/od', 'od').replace('${busybox}/bin/tr', 'tr').replace(
+                    'if=/dev/vdb', f'if={disk}').replace(
+                    '${toString scratchMagicOffset}', str(offset)).replace(
+                    '${scratchMagicHex}', magic[0]).replace(
+                    '${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb',
+                    format_command).replace(
+                    '${busybox}/bin/sync', 'true').replace(
+                    '${busybox}/bin/mount -t ext4 /dev/vdb /scratch', 'false')
+                result = subprocess.run(['/bin/sh'], input=script, text=True,
+                                        capture_output=True, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f'gitvane-runtime: failed at {failed_stage}', result.stderr)
+                self.assertIn('scratch-restore' if formatted else 'scratch-format',
+                              result.stdout)
+                self.assertEqual(marker.exists(), not formatted and not fail_format)
 
     def test_setup_output_stays_isolated_and_agent_edit_survives_teardown(self):
         compiler = shutil.which('cc')
@@ -1007,7 +1053,8 @@ class GuestSetupOverlayTests(unittest.TestCase):
                         listener.index('close(active_channel); active_channel = -1;'))
         self.assertLess(listener.index('if (recovered != 0) { close(listener); return 1; }'),
                         listener.index('struct pollfd incoming[2]'))
-        self.assertIn('prepare_runtime_mount() != 0 || recover_agent_overlays() != 0', task)
+        self.assertIn('int recovered = mounted == 0 ? recover_agent_overlays() : -1;', task)
+        self.assertIn('if (mounted != 0 || recovered != 0)', task)
         self.assertLess(task.index('recover_agent_overlays()'),
                         task.index('access(task->program'))
         compiler = shutil.which('cc')

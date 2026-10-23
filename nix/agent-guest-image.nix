@@ -268,13 +268,16 @@ let
   runtimeMount = pkgs.writeScript "gitvane-runtime-mount" ''
     #!${busybox}/bin/sh
     set -eu
-    step() { printf 'gitvane-runtime: %s\n' "$1"; }
+    stage=scratch-detect
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-runtime: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    step() { stage="$1"; printf 'gitvane-runtime: %s\n' "$stage"; }
     scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
     if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
       step scratch-restore
     else
       step scratch-format
       ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+      step scratch-sync
       ${busybox}/bin/sync
     fi
     step scratch-mount
@@ -282,10 +285,13 @@ let
     step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
-    step store-overlay
+    step store-directories
     ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
+    step store-var-bind
     ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
+    step store-base-bind
     ${busybox}/bin/mount --bind /nix/store /run/gitvane/base-store
+    step store-overlay
     ${busybox}/bin/mount -t overlay overlay -o lowerdir=/run/gitvane/base-store,upperdir=/scratch/store-upper,workdir=/scratch/store-work /nix/store
     step optional-layers
     ${lib.concatMapStringsSep "\n    " (runtime: ''
@@ -320,6 +326,7 @@ let
         fi
       done
     fi
+    step store-registration
     if [ -x /bin/nix-store ]; then
       ${busybox}/bin/mkdir -p /nix/var/nix
       /bin/nix-store --load-db < /etc/gitvane/store-registration
@@ -329,6 +336,7 @@ let
         fi
       '') layerRuntimes}
     fi
+    step ready
     ${busybox}/bin/touch /run/gitvane/runtime-ready
   '';
   init = pkgs.writeScript "gitvane-guest-init" ''

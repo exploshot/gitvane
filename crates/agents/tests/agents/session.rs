@@ -8800,7 +8800,7 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 #[tokio::test]
 #[ignore]
 async fn live_guest_reads_embedded_manifest_from_base_image() {
-    let (_root, session, _events, _armed, _delayed, _console, _worktree, _sql) =
+    let (_root, session, _events, _armed, _delayed, console, _worktree, _sql) =
         start_live_acceptance_session(None).await;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
@@ -8809,7 +8809,20 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     let result = session.run_guest_task(&task).await;
     let report = session.stop(STOP_GRACE).await.expect("live teardown");
     assert!(report.guest_stopped);
-    let result = result.expect("guest manifest read");
+    let console = match console.lock() {
+        Ok(console) => console,
+        Err(error) => panic!("guest console lock: {error}"),
+    };
+    let console = match console.as_deref() {
+        Some(console) => console,
+        None => panic!("guest console tail unavailable"),
+    };
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            panic!("guest manifest read: {error}; console: {}", String::from_utf8_lossy(console))
+        }
+    };
     assert_eq!(result.exit_code, 0);
     let actual: serde_json::Value =
         serde_json::from_slice(&result.stdout).expect("in-guest manifest json");

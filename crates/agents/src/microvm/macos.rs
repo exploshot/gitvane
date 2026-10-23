@@ -1181,6 +1181,11 @@ pub struct VzActor {
     test_state_override: Mutex<Option<VZVirtualMachineState>>,
 }
 
+struct SaveRestoreConfig {
+    machine_identifier: Option<PathBuf>,
+    supported: bool,
+}
+
 impl VzActor {
     pub fn start(plan: &DevicePlan, started: Instant) -> Result<BackendHandle> {
         Self::start_with_mode(plan, started, SessionStartMode::Normal)
@@ -1205,8 +1210,15 @@ impl VzActor {
     ) -> Result<(GuestExit, bool, bool, bool)> {
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
-        let (actor, _) =
-            Self::build(plan, artifacts, scratch, devices, None, false, trace, BootPhase::Session)?;
+        let (actor, _) = Self::build(
+            plan,
+            artifacts,
+            scratch,
+            devices,
+            SaveRestoreConfig { machine_identifier: None, supported: false },
+            trace,
+            BootPhase::Session,
+        )?;
         let scratch_path = actor
             .staged_scratch
             .as_ref()
@@ -1224,8 +1236,15 @@ impl VzActor {
         let scratch_released = !scratch_path.exists();
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
-        let (mut actor, _) =
-            Self::build(plan, artifacts, scratch, devices, None, false, trace, BootPhase::Session)?;
+        let (mut actor, _) = Self::build(
+            plan,
+            artifacts,
+            scratch,
+            devices,
+            SaveRestoreConfig { machine_identifier: None, supported: false },
+            trace,
+            BootPhase::Session,
+        )?;
         *actor
             .test_state_override
             .lock()
@@ -1301,8 +1320,7 @@ impl VzActor {
             staged_artifacts,
             staged_scratch,
             devices,
-            machine_identifier,
-            snapshot_supported,
+            SaveRestoreConfig { machine_identifier, supported: snapshot_supported },
             Arc::clone(&boot_trace),
             BootPhase::Session,
         )?;
@@ -1326,8 +1344,7 @@ impl VzActor {
                                 artifacts,
                                 scratch,
                                 devices,
-                                None,
-                                false,
+                                SaveRestoreConfig { machine_identifier: None, supported: false },
                                 Arc::clone(&actor.boot_trace),
                                 BootPhase::Session,
                             )?;
@@ -1379,8 +1396,7 @@ impl VzActor {
         staged_artifacts: Arc<TempDir>,
         staged_scratch: StagedScratch,
         devices: Vec<Device>,
-        machine_identifier: Option<PathBuf>,
-        snapshot_supported: bool,
+        save_restore: SaveRestoreConfig,
         boot_trace: Arc<BootTrace>,
         boot_phase: BootPhase,
     ) -> Result<(Self, bool)> {
@@ -1396,11 +1412,11 @@ impl VzActor {
                 &devices,
                 vcpus,
                 memory_bytes,
-                machine_identifier.as_deref(),
+                save_restore.machine_identifier.as_deref(),
                 &failure_id,
             )
             .map(|(config, console_input, console_output)| {
-                let save_supported = snapshot_supported
+                let save_supported = save_restore.supported
                     && unsafe { config.validateSaveRestoreSupportWithError() }.is_ok();
                 let vm = unsafe {
                     VZVirtualMachine::initWithConfiguration_queue(
@@ -1504,8 +1520,10 @@ impl VzActor {
             staged_artifacts,
             staged_scratch,
             devices,
-            Some(pending.path().join(TEMPLATE_MACHINE_ID)),
-            true,
+            SaveRestoreConfig {
+                machine_identifier: Some(pending.path().join(TEMPLATE_MACHINE_ID)),
+                supported: true,
+            },
             Arc::clone(&boot_trace),
             BootPhase::Template,
         )?;

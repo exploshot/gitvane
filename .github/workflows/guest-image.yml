@@ -29,6 +29,8 @@ on:
       - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
+      - tools/ci/verify_static_elf.py
+      - tools/ci/tests/test_verify_static_elf.py
       - tools/ci/guest_image_pins.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
@@ -59,6 +61,8 @@ on:
       - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
+      - tools/ci/verify_static_elf.py
+      - tools/ci/tests/test_verify_static_elf.py
       - tools/ci/guest_image_pins.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
@@ -132,8 +136,11 @@ jobs:
       - name: Fetch native sidecars into workspace
         run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make sidecars SIDECAR_ARCH="${{ matrix.arch }}"
 
-      - name: Build native session driver test
+      - name: Build static native session driver test
         run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make microvm-measurement-testbin TESTBIN_ARCH=native
+
+      - name: Verify static native session driver test
+        run: python3 tools/ci/verify_static_elf.py dist/microvm/agents_integration "${{ matrix.arch }}"
 
       - name: Load enforced guest acceptance profile
         env:

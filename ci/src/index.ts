@@ -178,6 +178,7 @@ const ENGINE_PLATFORM_ARM64 = 'linux/arm64' as Platform
 const ENGINE_PLATFORM_AMD64 = 'linux/amd64' as Platform
 const MUSL_PLATFORMS: Record<string, Platform | undefined> = { [MUSL_TARGET_AARCH64]: ENGINE_PLATFORM_ARM64, [MUSL_TARGET_X86_64]: ENGINE_PLATFORM_AMD64 }
 const MUSL_NATIVE_TARGETS: Record<string, string | undefined> = { [ENGINE_PLATFORM_ARM64]: MUSL_TARGET_AARCH64, [ENGINE_PLATFORM_AMD64]: MUSL_TARGET_X86_64 }
+const MUSL_TEST_TARGETS: Record<string, string | undefined> = { aarch64: MUSL_TARGET_AARCH64, x86_64: MUSL_TARGET_X86_64 }
 const MUSL_ZIG_TARGETS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: 'aarch64-linux-musl', [MUSL_TARGET_X86_64]: 'x86_64-linux-musl' }
 const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
@@ -555,11 +556,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async microvmMeasurementTestBinBody(source: Directory, arch: string = 'native'): Promise<File> {
-    const builder = (await this.testBinaryRustContainer(source, arch))
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--no-run', '--message-format=json'])
+    const target = arch === 'native' ? await this.nativeMuslTarget() : MUSL_TEST_TARGETS[arch]
+    if (target === undefined) throw new Error(TEST_BINARY_ARCH_UNSUPPORTED)
+    const builder = this.muslContainer(source, target, `${CARGO_CACHE_PREFIX}-microvm-measurement-${target}`, await this.probedCargoJobs(source))
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--target', target, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
     const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
-    const bundle = builder.withExec(['install', '-D', executablePath, bundlePath])
+    const bundle = builder
+      .withFile('/verify_static_elf.py', source.file('tools/ci/verify_static_elf.py'))
+      .withExec(['python3', '/verify_static_elf.py', executablePath, target])
+      .withExec(['install', '-D', executablePath, bundlePath])
     await bundle.sync()
     return bundle.file(bundlePath)
   }

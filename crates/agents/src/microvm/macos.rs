@@ -3078,7 +3078,7 @@ fn configure(
     session_id: &MicroVmSessionId,
 ) -> Result<(Retained<VZVirtualMachineConfiguration>, UnixStream, UnixStream)> {
     let config = unsafe { VZVirtualMachineConfiguration::new() };
-    let platform = configure_platform(machine_identifier, session_id)?;
+    let platform = configure_platform(machine_identifier)?;
     unsafe {
         config.setPlatform(&platform);
         config.setCPUCount(vcpus.into());
@@ -3217,7 +3217,6 @@ fn configure(
 
 fn configure_platform(
     machine_identifier: Option<&[u8]>,
-    session_id: &MicroVmSessionId,
 ) -> Result<Retained<VZGenericPlatformConfiguration>> {
     let platform =
         unsafe { VZGenericPlatformConfiguration::init(VZGenericPlatformConfiguration::alloc()) };

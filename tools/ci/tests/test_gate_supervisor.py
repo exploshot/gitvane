@@ -404,7 +404,7 @@ class GateSupervisorTests(unittest.TestCase):
         fast = make.split('\nverify-fast:\n', 1)[1].split('\n\n', 1)[0]
         self.assertNotIn('rm -f .gate.log .gate.sha', fast)
         self.assertIn('gate.py run --managed', fast)
-        self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
+        self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1000', make)
         self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', make)
         self.assertIn('DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed', make)

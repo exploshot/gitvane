@@ -8290,6 +8290,7 @@ struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
     console: Arc<Mutex<Option<Vec<u8>>>>,
+    launch_started: Arc<Mutex<Option<Instant>>>,
 }
 
 impl SessionBackend for DelayedNativeBackend {
@@ -8311,6 +8312,7 @@ impl SessionBackend for DelayedNativeBackend {
         share: &agents::microvm::share::WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
+        *self.launch_started.lock().expect("launch timer") = Some(Instant::now());
         let native = NativeSessionBackend.launch(spec, share, scratch)?;
         Ok(BackendHandle::from_driver(Box::new(DelayedNativeDriver {
             native,
@@ -8616,11 +8618,13 @@ async fn start_live_acceptance_session(
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
     let console = Arc::new(Mutex::new(None));
+    let launch_started = Arc::new(Mutex::new(None::<Instant>));
     let services = SessionServices::new(
         Arc::new(DelayedNativeBackend {
             armed: Arc::clone(&armed),
             delayed: Arc::clone(&delayed),
             console: Arc::clone(&console),
+            launch_started: Arc::clone(&launch_started),
         }),
         Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
         gateway_service,
@@ -8628,6 +8632,9 @@ async fn start_live_acceptance_session(
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
+    let launch_to_ready =
+        launch_started.lock().expect("launch timer").expect("native launch").elapsed();
+    eprintln!("GITVANE_LAUNCH_TO_READY_NS={}", launch_to_ready.as_nanos());
     (root, session, events, armed, delayed, console, worktree_path, sql)
 }
 

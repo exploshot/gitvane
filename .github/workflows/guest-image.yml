@@ -11,8 +11,16 @@ on:
       - nix/**
       - ci/src/guest_arch.ts
       - ci/src/guest_image.ts
+      - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
+      - ci/tests/test_guest_image.py
+      - crates/agents/src/microvm/**
+      - crates/agents/tests/agents/session.rs
       - Makefile
+      - src-tauri/linux/apparmor/gitvane
+      - tools/benchmarks/microvm/guest_io.py
+      - tools/ci/accept_guest_image.py
+      - tools/ci/tests/test_accept_guest_image.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -27,8 +35,16 @@ on:
       - nix/**
       - ci/src/guest_arch.ts
       - ci/src/guest_image.ts
+      - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
+      - ci/tests/test_guest_image.py
+      - crates/agents/src/microvm/**
+      - crates/agents/tests/agents/session.rs
       - Makefile
+      - src-tauri/linux/apparmor/gitvane
+      - tools/benchmarks/microvm/guest_io.py
+      - tools/ci/accept_guest_image.py
+      - tools/ci/tests/test_accept_guest_image.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -54,7 +70,7 @@ jobs:
             runner: ubuntu-24.04
             runner_arch: X64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
       DAGGER_VERSION: 0.21.9
@@ -84,6 +100,13 @@ jobs:
       - name: Require native runner architecture
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
+      - name: Require native KVM
+        if: matrix.arch == 'x86_64-linux'
+        run: |
+          test -c /dev/kvm
+          sudo chmod 0666 /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+
       - name: Build native guest image
         run: make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
@@ -91,6 +114,40 @@ jobs:
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
         run: python3 tools/ci/validate_guest_image.py
+
+      - name: Build native VM acceptance tools
+        if: matrix.arch == 'x86_64-linux'
+        run: |
+          make sidecars SIDECAR_ARCH="${{ matrix.arch }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          make microvm-measurement-testbin DAGGER_RUN='dagger --mod ci call --progress plain'
+
+      - name: Stage native VM acceptance runtime
+        if: matrix.arch == 'x86_64-linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apparmor
+          sudo install -d -o root -g root -m 0755 /usr/lib/GitVane/sidecars
+          for name in cloud-hypervisor virtiofsd; do
+            sudo install -o root -g root -m 0555 "dist/sidecars/${{ matrix.arch }}/$name" "/usr/lib/GitVane/sidecars/$name"
+          done
+          sudo install -o root -g root -m 0444 "dist/sidecars/${{ matrix.arch }}/manifest.json" /usr/lib/GitVane/sidecars/manifest.json
+          sudo install -o root -g root -m 0555 dist/microvm/agents_integration /usr/bin/ngg
+          sudo install -o root -g root -m 0644 src-tauri/linux/apparmor/gitvane /etc/apparmor.d/gitvane
+          sudo apparmor_parser -r /etc/apparmor.d/gitvane
+
+      - name: Boot guest and read embedded manifest
+        if: matrix.arch == 'x86_64-linux'
+        env:
+          NGG_GUEST_CI_SIDECARS: /usr/lib/GitVane/sidecars
+          NGG_GUEST_CI_TEST_BINARY: /usr/bin/ngg
+        run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: matrix.arch == 'x86_64-linux'
+        with:
+          name: gitvane-agent-guest-${{ matrix.arch }}-acceptance
+          path: dist/guest-acceptance/${{ matrix.arch }}.json
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:

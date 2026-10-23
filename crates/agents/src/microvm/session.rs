@@ -569,21 +569,24 @@ fn launch_worker_vm(
     lock(state, id)?.scratch = Some(scratch);
     #[cfg(target_os = "macos")]
     let launch_started = Instant::now();
-    let plan = config.artifacts.device_plan(DevicePlanRequest {
-        session_id: id.clone(),
-        architecture: config.architecture,
-        scratch_disk: scratch_path,
-        share: launch.worktree().to_path_buf(),
-        resources: GuestResources {
-            vcpus: config.limits.vcpus,
-            memory_bytes: config.limits.memory_bytes,
-            scratch_bytes: config.limits.scratch_bytes,
+    let plan = config.artifacts.fresh_device_plan(
+        DevicePlanRequest {
+            session_id: id.clone(),
+            architecture: config.architecture,
+            scratch_disk: scratch_path,
+            share: launch.worktree().to_path_buf(),
+            resources: GuestResources {
+                vcpus: config.limits.vcpus,
+                memory_bytes: config.limits.memory_bytes,
+                scratch_bytes: config.limits.scratch_bytes,
+            },
+            held_share: Some(launch.directory()),
+            restored_source: None,
+            fresh_scratch: None,
+            read_only_share: false,
         },
-        held_share: Some(launch.directory()),
-        restored_source: None,
-        fresh_scratch: Some(&scratch_for_plan),
-        read_only_share: false,
-    })?;
+        &scratch_for_plan,
+    )?;
     lock(state, id)?.attempted_launch = true;
     #[cfg(target_os = "linux")]
     let backend = {
@@ -994,6 +997,18 @@ impl SessionArtifacts {
             base_disk_bytes: self.base_disk_bytes,
             scratch_disk,
         }
+    }
+
+    pub fn fresh_device_plan<'a>(
+        &self,
+        mut request: DevicePlanRequest<'a>,
+        scratch: &'a ScratchLayer,
+    ) -> Result<DevicePlan> {
+        if request.restored_source.is_some() {
+            return Err(failed(MicroVmStage::Preflight, &request.session_id));
+        }
+        request.fresh_scratch = Some(scratch);
+        self.device_plan(request)
     }
 
     pub fn device_plan(&self, request: DevicePlanRequest<'_>) -> Result<DevicePlan> {

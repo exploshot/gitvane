@@ -70,6 +70,7 @@ const TEMPLATE_SHARE: &str = "empty-share";
 const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
 const TEMPLATE_PUBLICATION_LOCK_EXTENSION: &str = "lock";
+const TEMPLATE_SHARE_EXTENSION: &str = "share";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
@@ -77,7 +78,7 @@ const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
-const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v3\0";
+const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v4\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
@@ -686,6 +687,11 @@ fn finish_template_capture(
     session_id: &MicroVmSessionId,
     boot_trace: &BootTrace,
 ) -> Result<TemplateState> {
+    let issue = if issue.is_none() && !template_share_valid(snapshot)? {
+        Some(TemplateCaptureIssue::Directory)
+    } else {
+        issue
+    };
     let state = template_capture_state(capture, &issue)?;
     let valid = matches!(state, TemplateState::Ready { .. });
     boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
@@ -926,6 +932,10 @@ pub(crate) fn template_published_after_failure_for_test(
     std::fs::DirBuilder::new()
         .mode(SNAPSHOT_DIRECTORY_MODE)
         .create(snapshot.join(TEMPLATE_SHARE))
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    std::fs::DirBuilder::new()
+        .mode(SNAPSHOT_DIRECTORY_MODE)
+        .create(snapshot.with_extension(TEMPLATE_SHARE_EXTENSION))
         .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     let second = template_with_cache(&cache, "shared-key", &snapshot, session_id, || {
         builds += 1;
@@ -1231,26 +1241,13 @@ impl VzActor {
                     plan.session_id(),
                     || Self::ensure_template(plan, snapshot, Arc::clone(&boot_trace)),
                 )?;
-                let template = checked_template_setup(plan, snapshot, template)?;
-                prepare_launch_scratch(plan, snapshot, template)?
+                checked_template_setup(plan, snapshot, template)?
             }
             None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
             Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
-        match &template {
-            TemplateState::Ready { built_now } => {
-                boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
-            }
-            TemplateState::Fallback(reason) => {
-                boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
-            }
-        }
-        boot_trace.record(BootTraceKind::SessionArtifactsStarted)?;
-        let (staged_artifacts, staged_scratch, mut devices) = stage_artifacts(plan)?;
-        if let (TemplateState::Ready { .. }, Some(snapshot)) = (template, snapshot.as_deref()) {
-            use_template_share(&mut devices, snapshot, plan.session_id())?;
-        }
-        boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;
+        let (template, staged_artifacts, staged_scratch, devices) =
+            prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?;
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
@@ -1423,7 +1420,7 @@ impl VzActor {
         let root =
             snapshot.parent().ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?;
         boot_trace.record(BootTraceKind::TemplateStorageStarted)?;
-        let (pending, destination) = prepare_template_storage(plan, root)?;
+        let (pending, destination) = prepare_template_storage(plan, root, snapshot)?;
         boot_trace.record(BootTraceKind::TemplateStoragePrepared)?;
         boot_trace.record(BootTraceKind::TemplateScratchVerifyStarted)?;
         if disk_digest(&destination, plan.session_id())? != plan.scratch_digest() {
@@ -1435,7 +1432,7 @@ impl VzActor {
         let (staged_artifacts, staged_scratch, mut devices) =
             stage_artifacts_with_scratch(plan, &scratch, &destination)?;
         boot_trace.record(BootTraceKind::TemplateArtifactsStaged)?;
-        use_template_share(&mut devices, pending.path(), plan.session_id())?;
+        use_template_share(&mut devices, snapshot, plan.session_id())?;
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
@@ -1963,8 +1960,11 @@ fn snapshot_present(path: &Path) -> Result<bool> {
 }
 
 fn template_share_valid(snapshot: &Path) -> Result<bool> {
-    let path = snapshot.join(TEMPLATE_SHARE);
-    let metadata = match std::fs::symlink_metadata(&path) {
+    empty_share_valid(&snapshot.with_extension(TEMPLATE_SHARE_EXTENSION))
+}
+
+fn empty_share_valid(path: &Path) -> Result<bool> {
+    let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(_) => return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation)),
@@ -2000,11 +2000,15 @@ fn use_template_share(
     if shares.next().is_some() {
         return Err(failure(MicroVmStage::Mount, session_id));
     }
-    *share = snapshot.join(TEMPLATE_SHARE);
+    *share = snapshot.with_extension(TEMPLATE_SHARE_EXTENSION);
     Ok(())
 }
 
-fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, File)> {
+fn prepare_template_storage(
+    plan: &DevicePlan,
+    root: &Path,
+    snapshot: &Path,
+) -> Result<(TempDir, File)> {
     let pending = tempfile::Builder::new()
         .prefix("template-")
         .permissions(std::fs::Permissions::from_mode(SNAPSHOT_DIRECTORY_MODE))
@@ -2014,6 +2018,15 @@ fn prepare_template_storage(plan: &DevicePlan, root: &Path) -> Result<(TempDir, 
         .mode(SNAPSHOT_DIRECTORY_MODE)
         .create(pending.path().join(TEMPLATE_SHARE))
         .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+    let share = snapshot.with_extension(TEMPLATE_SHARE_EXTENSION);
+    match std::fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(&share) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(failure(MicroVmStage::Boot, plan.session_id())),
+    }
+    if !template_share_valid(snapshot)? {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
     let scratch = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -2049,19 +2062,21 @@ fn publish_template(
 pub fn prepare_template_storage_for_test(
     plan: &DevicePlan,
     root: &Path,
+    snapshot: &Path,
 ) -> Result<(TempDir, File)> {
-    prepare_template_storage(plan, root)
+    prepare_template_storage(plan, root, snapshot)
 }
 
 #[cfg(feature = "test-support")]
 pub fn stage_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
+    snapshot: &Path,
     scratch: &File,
 ) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
     let (artifacts, staged_scratch, mut devices) =
         stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)?;
-    use_template_share(&mut devices, pending, plan.session_id())?;
+    use_template_share(&mut devices, snapshot, plan.session_id())?;
     Ok((artifacts, staged_scratch, devices))
 }
 
@@ -2089,7 +2104,7 @@ pub fn publish_template_for_test(
 }
 
 fn template_valid(snapshot: &Path) -> Result<bool> {
-    Ok(template_capture_issue(snapshot)?.is_none())
+    Ok(template_capture_issue(snapshot)?.is_none() && template_share_valid(snapshot)?)
 }
 
 fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue>> {
@@ -2112,7 +2127,7 @@ fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))? {
         return Ok(Some(TemplateCaptureIssue::Scratch));
     }
-    if !template_share_valid(snapshot)? {
+    if !empty_share_valid(&snapshot.join(TEMPLATE_SHARE))? {
         return Ok(Some(TemplateCaptureIssue::Directory));
     }
     Ok(None)
@@ -2196,6 +2211,55 @@ fn copy_template_scratch(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
         return Ok(false);
     }
     Ok(true)
+}
+
+fn prepare_session_artifacts(
+    plan: &DevicePlan,
+    snapshot: Option<&Path>,
+    template: TemplateState,
+    boot_trace: &BootTrace,
+) -> Result<(TemplateState, Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    let template = match (template, snapshot) {
+        (state @ TemplateState::Ready { .. }, Some(snapshot)) => {
+            prepare_launch_scratch(plan, snapshot, state)?
+        }
+        (state, _) => state,
+    };
+    match &template {
+        TemplateState::Ready { built_now } => {
+            boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
+        }
+        TemplateState::Fallback(reason) => {
+            boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
+        }
+    }
+    boot_trace.record(BootTraceKind::SessionArtifactsStarted)?;
+    let (artifacts, scratch, mut devices) = stage_artifacts(plan)?;
+    if let (TemplateState::Ready { .. }, Some(snapshot)) = (template, snapshot) {
+        use_template_share(&mut devices, snapshot, plan.session_id())?;
+    }
+    boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;
+    Ok((template, artifacts, scratch, devices))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn prepare_session_artifacts_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<(VmStartKind, Vec<Device>)> {
+    let trace = BootTrace::new(Instant::now(), plan.session_id().clone());
+    let (template, _artifacts, scratch, devices) = prepare_session_artifacts(
+        plan,
+        Some(snapshot),
+        TemplateState::Ready { built_now: false },
+        &trace,
+    )?;
+    scratch.release()?;
+    let kind = match template {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((kind, devices))
 }
 
 fn prepare_launch_scratch(

@@ -801,6 +801,16 @@ fn pin_scratch_source(
     pin_scratch_source_with_observer(source, path, session_id, || Ok(()), None)
 }
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static SCRATCH_PIN_DIGEST_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "test-support")]
+pub fn take_scratch_pin_digest_calls_for_test() -> u64 {
+    SCRATCH_PIN_DIGEST_CALLS.with(|calls| calls.replace(0))
+}
+
 fn pin_scratch_source_with_observer<F>(
     source: &File,
     path: &Path,
@@ -831,6 +841,8 @@ where
         }
         return Ok((pinned, zero_digest, true));
     }
+    #[cfg(feature = "test-support")]
+    SCRATCH_PIN_DIGEST_CALLS.with(|calls| calls.set(calls.get() + 1));
     let original = disk_digest(source, session_id)?;
     observed()?;
     let length = source.metadata().map_err(|_| failed())?.len();
@@ -1353,8 +1365,9 @@ pub fn restage_macos_after_failed_restore_for_test(
 pub fn prepare_macos_template_storage_for_test(
     plan: &DevicePlan,
     root: &Path,
+    snapshot: &Path,
 ) -> Result<(tempfile::TempDir, File)> {
-    super::macos::prepare_template_storage_for_test(plan, root)
+    super::macos::prepare_template_storage_for_test(plan, root, snapshot)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
@@ -1512,9 +1525,10 @@ pub fn macos_guest_ready_failure_for_test(
 pub fn stage_macos_template_artifacts_for_test(
     plan: &DevicePlan,
     pending: &Path,
+    snapshot: &Path,
     scratch: &File,
 ) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
-    super::macos::stage_template_artifacts_for_test(plan, pending, scratch)
+    super::macos::stage_template_artifacts_for_test(plan, pending, snapshot, scratch)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
@@ -1524,6 +1538,14 @@ pub fn publish_macos_template_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<VmStartKind> {
     super::macos::publish_template_for_test(pending, snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn prepare_macos_session_artifacts_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<(VmStartKind, Vec<Device>)> {
+    super::macos::prepare_session_artifacts_for_test(plan, snapshot)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

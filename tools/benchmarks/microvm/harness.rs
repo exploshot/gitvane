@@ -95,6 +95,8 @@ const SNAPSHOT_KEY_LENGTH: usize = 64;
 #[cfg(target_os = "macos")]
 const SNAPSHOT_LOCK_SUFFIX: &str = ".lock";
 #[cfg(target_os = "macos")]
+const SNAPSHOT_SHARE_SUFFIX: &str = ".share";
+#[cfg(target_os = "macos")]
 const SNAPSHOT_SHARE: &str = "empty-share";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_SCRATCH: &str = "scratch.raw";
@@ -761,9 +763,12 @@ fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { return Ok(false) };
-        let (key, is_lock) = match name.strip_suffix(SNAPSHOT_LOCK_SUFFIX) {
-            Some(key) => (key, true),
-            None => (name, false),
+        let (key, is_lock, is_share) = match name.strip_suffix(SNAPSHOT_LOCK_SUFFIX) {
+            Some(key) => (key, true, false),
+            None => match name.strip_suffix(SNAPSHOT_SHARE_SUFFIX) {
+                Some(key) => (key, false, true),
+                None => (name, false, false),
+            },
         };
         if key.len() != SNAPSHOT_KEY_LENGTH
             || !key.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -778,6 +783,21 @@ fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
                 || metadata.uid() != unsafe { libc::geteuid() }
                 || metadata.nlink() != SNAPSHOT_FILE_LINKS
                 || metadata.len() != 0
+            {
+                return Ok(false);
+            }
+            continue;
+        }
+        if is_share {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if !metadata.is_dir()
+                || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || std::fs::read_dir(entry.path())
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .next()
+                    .is_some()
             {
                 return Ok(false);
             }

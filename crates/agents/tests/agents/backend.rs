@@ -347,6 +347,47 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
     assert!(allocated >= PREALLOCATED_SCRATCH_BYTES);
 
     let share = fs::File::open(fixture_path.join("share")).expect("held share");
+    let artifacts = SessionArtifacts::new(
+        SessionArtifactFiles {
+            manifest: fixture_path.join("manifest"),
+            manifest_bytes: KERNEL_BYTES.len() as u64,
+            kernel: fixture_path.join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            base_disk: fixture_path.join("base"),
+            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+        },
+        None,
+        fixture_path.join("runtime"),
+    )
+    .expect("session artifacts");
+    agents::microvm::backend::take_scratch_pin_digest_calls_for_test();
+    let launch_plan = artifacts
+        .fresh_device_plan(
+            DevicePlanRequest {
+                session_id: scratch.session_id().clone(),
+                architecture: arch(),
+                scratch_disk: scratch.scratch_path(),
+                share: fixture_path.join("share"),
+                resources: GuestResources {
+                    vcpus: MIN_VCPUS,
+                    memory_bytes: MIN_MEMORY_BYTES,
+                    scratch_bytes: PREALLOCATED_SCRATCH_BYTES,
+                },
+                held_share: Some(&share),
+                restored_source: None,
+                fresh_scratch: None,
+                read_only_share: false,
+            },
+            &scratch,
+        )
+        .expect("worker launch plan");
+    assert_eq!(agents::microvm::backend::take_scratch_pin_digest_calls_for_test(), 0);
+    assert_eq!(
+        launch_plan.scratch_source().metadata().expect("worker pin").len(),
+        PREALLOCATED_SCRATCH_BYTES
+    );
     let first =
         DevicePlan::from_spec_with_fresh_scratch(&spec, &share, &scratch).expect("cold plan");
     assert_eq!(first.scratch_source().metadata().expect("pin").len(), PREALLOCATED_SCRATCH_BYTES);
@@ -520,8 +561,9 @@ fn macos_template_validation_requires_released_scratch_link() {
 
     let (root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = root.path().join("snapshot");
     let (pending, scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path()).expect("template");
+        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot).expect("template");
     assert_eq!(fs::metadata(pending.path()).expect("pending metadata").mode() & 0o777, 0o700);
     fs::set_permissions(pending.path(), fs::Permissions::from_mode(0o755))
         .expect("widen pending mode");
@@ -535,7 +577,7 @@ fn macos_template_validation_requires_released_scratch_link() {
     fs::write(&state, b"saved state").expect("state");
     fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
     let (artifacts, staged, _) =
-        stage_macos_template_artifacts_for_test(&plan, pending.path(), &scratch)
+        stage_macos_template_artifacts_for_test(&plan, pending.path(), &snapshot, &scratch)
             .expect("staged scratch");
     assert_eq!(
         macos_template_capture_issue_for_test(pending.path()).expect("linked validation"),
@@ -556,7 +598,6 @@ fn macos_template_validation_requires_released_scratch_link() {
         Some(TemplateCaptureIssue::State)
     );
     fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
-    let snapshot = root.path().join("snapshot");
     assert_eq!(
         publish_macos_template_for_test(pending.path(), &snapshot, plan.session_id())
             .expect("publish template"),
@@ -584,76 +625,84 @@ fn macos_template_validation_requires_released_scratch_link() {
 #[test]
 fn macos_template_restore_uses_empty_share_until_session_binding() {
     use agents::microvm::backend::{
-        macos_template_restore_devices_for_test, prepare_macos_template_storage_for_test,
-        stage_macos_artifacts_for_test, stage_macos_template_artifacts_for_test,
+        macos_template_restore_devices_for_test, prepare_macos_session_artifacts_for_test,
+        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
+        stage_macos_template_artifacts_for_test,
     };
 
+    let startup = include_str!("../../src/microvm/macos.rs");
+    assert_eq!(
+        startup
+            .matches("prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?")
+            .count(),
+        1
+    );
     let (root, spec) = fixture();
     let plan = DevicePlan::from_spec(&spec).expect("plan");
-    let (pending, scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path()).expect("template storage");
+    let snapshot = root.path().join("published");
+    let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+        .expect("template storage");
     let (_, template_stage, template_devices) =
-        stage_macos_template_artifacts_for_test(&plan, pending.path(), &scratch)
-            .expect("template devices");
-    let (_, session_stage, session_devices) =
-        stage_macos_artifacts_for_test(&plan).expect("session devices");
-    let restore_devices = macos_template_restore_devices_for_test(
-        session_devices.clone(),
-        pending.path(),
-        plan.session_id(),
-    )
-    .expect("restore devices");
+        stage_macos_template_artifacts_for_test(&plan, pending.path(), &snapshot, &scratch)
+            .expect("capture devices");
+    let template_share = template_devices
+        .iter()
+        .find_map(|device| match device {
+            Device::Share { host_path, .. } => Some(host_path.clone()),
+            _ => None,
+        })
+        .expect("capture share");
+    assert_eq!(template_share, snapshot.with_extension("share"));
+    assert!(template_share.is_dir());
+    fs::write(pending.path().join("state.vzvmsave"), b"saved state").expect("state");
+    fs::set_permissions(pending.path().join("state.vzvmsave"), fs::Permissions::from_mode(0o600))
+        .expect("state mode");
+    template_stage.release().expect("release capture scratch");
+    assert_eq!(
+        publish_macos_template_for_test(pending.path(), &snapshot, plan.session_id())
+            .expect("publish"),
+        VmStartKind::ColdBoot
+    );
+    let (kind, restore_devices) =
+        prepare_macos_session_artifacts_for_test(&plan, &snapshot).expect("restore startup");
+    assert_eq!(kind, VmStartKind::Restore);
+    let restore_share = restore_devices
+        .iter()
+        .find_map(|device| match device {
+            Device::Share { host_path, .. } => Some(host_path.clone()),
+            _ => None,
+        })
+        .expect("restore share");
+    assert_eq!(restore_share, template_share);
+    assert_eq!(template_devices.len(), restore_devices.len());
     assert!(template_devices.len() >= 5);
-    assert_eq!(template_devices.len(), session_devices.len());
-    assert_eq!(restore_devices.len(), session_devices.len());
     let mut scratch_pairs = 0;
-    for (template, restore) in template_devices.iter().zip(&restore_devices) {
-        match (template, restore) {
+    for (capture, restore) in template_devices.iter().zip(&restore_devices) {
+        match (capture, restore) {
             (
-                Device::ScratchDisk { path: template_path, read_only: template_read_only },
-                Device::ScratchDisk { path: restore_path, read_only: restore_read_only },
+                Device::ScratchDisk { read_only: capture_read_only, .. },
+                Device::ScratchDisk { read_only: restore_read_only, .. },
             ) => {
                 scratch_pairs += 1;
-                assert_eq!(template_read_only, restore_read_only);
-                assert_eq!(
-                    fs::read(template_path).expect("template image"),
-                    fs::read(restore_path).expect("restore image")
-                );
+                assert_eq!(capture_read_only, restore_read_only);
             }
-            _ => assert_eq!(template, restore),
+            _ => assert_eq!(capture, restore),
         }
     }
     assert_eq!(scratch_pairs, 1);
-    let template_shares: Vec<_> = template_devices
-        .iter()
-        .filter_map(|device| match device {
-            Device::Share { host_path, read_only, .. } => Some((host_path, read_only)),
-            _ => None,
-        })
-        .collect();
-    let restore_shares: Vec<_> = restore_devices
-        .iter()
-        .filter_map(|device| match device {
-            Device::Share { host_path, read_only, .. } => Some((host_path, read_only)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(template_shares.len(), 1);
-    assert_eq!(restore_shares.len(), 1);
-    assert_eq!(template_shares, restore_shares);
-    assert_eq!(template_shares[0].0, &pending.path().join("empty-share"));
     assert_eq!(
-        fs::read(pending.path().join("scratch.raw")).expect("template scratch"),
-        fs::read(root.path().join("scratch")).expect("session scratch")
+        fs::read(snapshot.join("scratch.raw")).expect("published scratch"),
+        fs::read(root.path().join("scratch")).expect("restore scratch")
     );
-    fs::write(pending.path().join("empty-share").join("unexpected"), b"data")
-        .expect("alter empty share");
+    fs::write(template_share.join("unexpected"), b"data").expect("alter empty share");
     assert!(matches!(
-        macos_template_restore_devices_for_test(session_devices, pending.path(), plan.session_id()),
+        macos_template_restore_devices_for_test(
+            plan.devices().to_vec(),
+            &snapshot,
+            plan.session_id()
+        ),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Boot, .. })
     ));
-    drop(template_stage);
-    drop(session_stage);
 }
 
 #[cfg(target_os = "macos")]
@@ -799,11 +848,13 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     fs::write(root.path().join("share").join("nonce"), TASK_NONCE).expect("task share material");
     let snapshot = root.path().join("template-cache");
     let (first, _first_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path()).expect("first template");
+        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+            .expect("first template");
     let (second, _second_scratch) =
-        prepare_macos_template_storage_for_test(&plan, root.path()).expect("second template");
+        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+            .expect("second template");
     let (staged_artifacts, staged_scratch, devices) =
-        stage_macos_template_artifacts_for_test(&plan, first.path(), &_first_scratch)
+        stage_macos_template_artifacts_for_test(&plan, first.path(), &snapshot, &_first_scratch)
             .expect("pristine template devices");
     let scratch_paths: Vec<_> = devices
         .iter()
@@ -1027,8 +1078,13 @@ fn every_vm_launch_path_attaches_installed_layer() {
     let production_paths = source_paths
         .iter()
         .map(|(source, expected)| {
-            let actual = source.matches(".device_plan(DevicePlanRequest {").count();
+            let standard = source.matches(".device_plan(DevicePlanRequest {").count();
+            let fresh = source.matches(".fresh_device_plan(").count();
+            let actual = standard + fresh;
             assert_eq!(actual, *expected);
+            if *source == session_source {
+                assert_eq!(fresh, 1);
+            }
             actual
         })
         .sum::<usize>();

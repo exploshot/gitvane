@@ -7827,6 +7827,10 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::set_permissions(&template, fs::Permissions::from_mode(0o700)).expect("template mode");
     fs::set_permissions(template.join("empty-share"), fs::Permissions::from_mode(0o700))
         .expect("share mode");
+    let stable_share = template.with_extension("share");
+    fs::create_dir(&stable_share).expect("stable share");
+    fs::set_permissions(&stable_share, fs::Permissions::from_mode(0o700))
+        .expect("stable share mode");
     for name in ["state.vzvmsave", "scratch.raw"] {
         let path = template.join(name);
         fs::write(&path, b"cached state").expect("snapshot file");
@@ -7861,6 +7865,10 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     let measured = probe.snapshot().expect("resource snapshot with orphan lock");
     assert_clean_cache(&measured);
     fs::remove_file(&orphan_lock).expect("remove orphan lock");
+    fs::write(stable_share.join("unexpected"), b"residue").expect("dirty stable share");
+    let measured = probe.snapshot().expect("resource snapshot with dirty stable share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_file(stable_share.join("unexpected")).expect("clean stable share");
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
     let measured = probe.snapshot().expect("resource snapshot with invalid lock");
     assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));

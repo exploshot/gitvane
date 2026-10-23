@@ -104,6 +104,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   settleLocalAgentSuggestion: notFixtured('settleLocalAgentSuggestion'),
   getAgentRun: notFixtured('getAgentRun'),
   getAgentEnvironmentStatus: notFixtured('getAgentEnvironmentStatus'),
+  getAgentEgressHostApproval: notFixtured('getAgentEgressHostApproval'),
+  approveAgentEgressHosts: notFixtured('approveAgentEgressHosts'),
   rebuildAgentEnvironment: notFixtured('rebuildAgentEnvironment'),
   pruneAgentEnvironments: notFixtured('pruneAgentEnvironments'),
   getAgentRunStats: notFixtured('getAgentRunStats'),

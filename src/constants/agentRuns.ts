@@ -26,6 +26,10 @@ export const AGENT_EGRESS_DENIAL_COPY = {
   overflow: (count: number) => `${count} further denials used the overflow counter.`,
   reasons: {
     hostNotAllowed: 'Host not allowed',
+    hostApprovalRequired: 'Host approval required',
+    flowLimit: 'Egress flow limit reached',
+    socketStalled: 'Egress socket stalled',
+    resolutionTimedOut: 'DNS resolution timed out',
     addressForbidden: 'Address forbidden',
     invalidRequest: 'Invalid request',
     redirectNotAllowed: 'Redirect not allowed',

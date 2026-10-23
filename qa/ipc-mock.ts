@@ -854,6 +854,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   settle_local_agent_suggestion: (): LocalAgentSuggestionOutcome => ({ kind: 'unavailable', data: 'repositoryUnavailable' }),
   get_agent_run: (): AgentRun => AGENT_RUN,
   get_agent_environment_status: () => ({ configured: false, snapshotKey: null, cached: false, entries: 0, bytes: 0, budgetBytes: 0 }),
+  get_agent_egress_host_approval: unavailableQaCommand,
+  approve_agent_egress_hosts: unavailableQaCommand,
   rebuild_agent_environment: unavailableQaCommand,
   prune_agent_environments: (): number => 0,
   get_agent_run_stats: () => ({ state: 'repositoryUnavailable' }),

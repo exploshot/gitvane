@@ -123,7 +123,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         self.assertEqual(mount_rules['gitvane-virtiofsd'], [
             '  mount options=(rw, make-rslave) -> /,',
             '  mount fstype=proc options=(rw, nosuid, nodev, noexec, relatime) proc -> /proc/,',
-            '  mount options=(rw, bind) /proc/self/fd/ -> /proc/,',
+            '  mount options=(rw, bind) /proc/[0-9]*/fd/ -> /proc/,',
             '  mount options=(rw, rbind) /**/gitvane-agent-worktrees/*/checkout/ -> /**/gitvane-agent-worktrees/*/checkout/,',
             '  mount options=(rw, rbind) /**/gitvane-preview-*/ -> /**/gitvane-preview-*/,',
             '  mount options=(rw, rbind) /**/template-*/empty-share/ -> /**/template-*/empty-share/,',

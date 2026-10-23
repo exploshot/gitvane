@@ -22,7 +22,8 @@ use agents::microvm::{
     linux::{
         CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
         CHILD_USER_NAMESPACE_FAILURE_ERRNO, ChildCloseRange, ChildSetupStep, LinuxBackend,
-        LinuxHost, LinuxSidecars, SidecarOwnerPolicy, child_setup_steps, child_spawn_error,
+        LinuxHost, LinuxSidecars, MAX_UNIX_SOCKET_PATH_BYTES, SESSION_DIRECTORY_ID_BYTES,
+        SidecarOwnerPolicy, child_setup_steps, child_spawn_error,
     },
 };
 use sha2::{Digest, Sha256};
@@ -136,7 +137,8 @@ while True:
             Path('@SNAPSHOT_REQUEST_LOG@').write_bytes(message)
             body = message.split(b'\r\n\r\n', 1)[1]
             destination = Path(unquote(urlparse(json.loads(body)['destination_url']).path))
-            destination.mkdir()
+            assert destination.is_dir()
+            assert destination.stat().st_mode & 0o777 == 0o700
             disks = [argument.split(',')[0].split('=', 1)[1]
                      for index, argument in enumerate(sys.argv[1:])
                      if sys.argv[index] == '--disk']
@@ -310,6 +312,10 @@ fn manifest_arch() -> &'static str {
     {
         "x86_64-linux"
     }
+}
+
+fn session_directory_name() -> &'static str {
+    &SESSION_ID[..SESSION_DIRECTORY_ID_BYTES]
 }
 
 fn fixture_sidecars(directory: &Path, architecture: GuestArchitecture) -> Result<LinuxSidecars> {
@@ -527,7 +533,7 @@ fn missing_required_child_profile_refuses_and_cleans_runtime() {
     let calls = host.calls.lock().expect("calls");
     assert!(!calls.is_empty());
     assert_eq!(calls.as_slice(), &["arch", "kvm", "userns"]);
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
@@ -596,7 +602,7 @@ fn close_range_unavailable_refuses_child_isolation() {
             reason: MicroVmRefusal::InsufficientIsolation
         }
     ));
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
@@ -660,7 +666,7 @@ fn parent_apparmor_label_must_be_gitvane_enforce_before_launch() {
                 reason: MicroVmRefusal::InsufficientIsolation
             })
         ));
-        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        assert!(!fixture.runtime.join(session_directory_name()).exists());
         assert!(!fixture.root.path().join("virtiofsd.pid").exists());
         assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
         checked += 1;
@@ -699,7 +705,7 @@ fn absent_or_disabled_apparmor_refuses_before_spawning_sidecars() {
         ));
         assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch"]);
         assert_eq!(*host.profile_requests.lock().expect("profile requests"), 0);
-        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        assert!(!fixture.runtime.join(session_directory_name()).exists());
         assert!(!fixture.root.path().join("virtiofsd.pid").exists());
         assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
         checked += 1;
@@ -723,7 +729,7 @@ fn user_namespace_refusal_requires_enforced_parent_profile() {
         })
     ));
     assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch"]);
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 
@@ -737,7 +743,7 @@ fn user_namespace_refusal_requires_enforced_parent_profile() {
         })
     ));
     assert_eq!(host.calls.lock().expect("calls").as_slice(), &["arch", "kvm", "userns"]);
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
@@ -760,7 +766,7 @@ fn missing_vm_child_profile_reaps_virtiofsd_and_cleans_runtime() {
     ));
     let virtio_pid = pid(fixture.root.path(), "virtiofsd");
     assert!(gone(virtio_pid));
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
 
@@ -822,7 +828,10 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
             .expect("held share identity")
     );
     assert_eq!(
-        fs::metadata(fixture.runtime.join(SESSION_ID)).expect("runtime").permissions().mode()
+        fs::metadata(fixture.runtime.join(session_directory_name()))
+            .expect("runtime")
+            .permissions()
+            .mode()
             & 0o777,
         0o700
     );
@@ -1055,7 +1064,7 @@ fn snapshot_capture_profile_switch_refusal_does_not_retry_cold_launch() {
         })
     ));
     assert_eq!(*host.profile_requests.lock().expect("profile requests"), 1);
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
 }
@@ -1073,11 +1082,11 @@ fn snapshot_template_and_session_remove_reaped_virtio_pid_locks() {
     let cache = snapshots.join(sidecars.snapshot_key(&plan));
     assert!(cache.is_dir());
     assert_eq!(fs::read_dir(&snapshots).expect("snapshot entries").count(), 1);
-    let session_lock = fixture.runtime.join(SESSION_ID).join(VIRTIO_PID_LOCK);
+    let session_lock = fixture.runtime.join(session_directory_name()).join(VIRTIO_PID_LOCK);
     assert!(session_lock.is_file());
     handle.stop(Duration::from_secs(1)).expect("session teardown");
     assert!(!session_lock.exists());
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1088,7 +1097,7 @@ fn held_virtio_pid_lock_remains_residue_until_released() {
     let handle =
         LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
             .expect("session launch");
-    let lock_path = fixture.runtime.join(SESSION_ID).join(VIRTIO_PID_LOCK);
+    let lock_path = fixture.runtime.join(session_directory_name()).join(VIRTIO_PID_LOCK);
     let lock = fs::File::open(&lock_path).expect("pid lock");
     let virtio = pid(fixture.root.path(), "virtiofsd");
     assert_eq!(unsafe { libc::kill(virtio, libc::SIGKILL) }, SIGNAL_SUCCESS);
@@ -1109,7 +1118,7 @@ fn held_virtio_pid_lock_remains_residue_until_released() {
     assert!(lock_path.is_file());
     drop(lock);
     handle.stop(Duration::from_secs(1)).expect("retry teardown");
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1148,7 +1157,10 @@ fn snapshot_capture_io_failure_falls_back_to_cold_launch() {
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
     let cloud = fixture.sidecars.join("cloud-hypervisor");
     let script = fs::read_to_string(&cloud).expect("cloud script");
-    let changed = script.replace("destination.mkdir()", "raise OSError('snapshot write failed')");
+    let changed = script.replace(
+        "(destination / 'config.json').write_text(json.dumps(configuration))",
+        "raise OSError('snapshot write failed')",
+    );
     assert_ne!(changed, script);
     make_sidecar_writable(&cloud);
     fs::write(&cloud, changed).expect("cloud script");
@@ -1186,7 +1198,7 @@ fn snapshot_restore_profile_switch_refusal_does_not_retry_cold_launch() {
         })
     ));
     assert_eq!(*host.profile_requests.lock().expect("profile requests"), 1);
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1359,7 +1371,7 @@ fn stop_reaps_children_removes_runtime_and_handshake_works() {
     handle.stop(Duration::from_secs(1)).expect("stop");
     assert!(gone(vm));
     assert!(gone(virtio));
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1413,7 +1425,7 @@ fn failed_power_button_response_is_not_clean_stop() {
         handle.stop(Duration::from_secs(1)),
         Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, .. })
     ));
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1429,7 +1441,54 @@ fn drop_without_stop_reaps_children() {
     drop(handle);
     assert!(gone(vm));
     assert!(gone(virtio));
-    assert!(!fixture.runtime.join(SESSION_ID).exists());
+    assert!(!fixture.runtime.join(session_directory_name()).exists());
+}
+
+#[test]
+fn deep_runtime_root_limits_session_socket_paths() {
+    let mut fixture = fixture();
+    let acceptance = tempfile::Builder::new()
+        .prefix("gitvane-guest-accept-xx")
+        .tempdir_in("/tmp")
+        .expect("acceptance root");
+    let scratch_root = acceptance.path().join("scratch");
+    fs::create_dir(&scratch_root).expect("scratch root");
+    let scratch = tempfile::tempdir_in(&scratch_root).expect("scratch directory");
+    let runtime = scratch.path().join("runtime");
+    fs::create_dir(&runtime).expect("runtime");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let legacy_socket = runtime.join(SESSION_ID).join("virtiofs.sock");
+    let session_socket = runtime.join(session_directory_name()).join("virtiofs.sock");
+    assert!(legacy_socket.as_os_str().as_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES);
+    assert!(session_socket.as_os_str().as_bytes().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
+    fixture.runtime = runtime;
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("session launch under acceptance root");
+    assert!(session_socket.exists());
+    handle.stop(Duration::from_secs(1)).expect("session stop");
+    assert!(!session_socket.exists());
+
+    let overflow_runtime = scratch.path().join("nested-runtime-directory").join("runtime");
+    fs::create_dir_all(&overflow_runtime).expect("overflow runtime");
+    fs::set_permissions(&overflow_runtime, fs::Permissions::from_mode(0o700))
+        .expect("overflow runtime mode");
+    let overflow_socket = overflow_runtime.join(session_directory_name()).join("virtiofs.sock");
+    assert!(overflow_socket.as_os_str().as_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES);
+    let error =
+        LinuxBackend::start_with_host(&plan, &sidecars, &overflow_runtime, &FakeHost::new())
+            .err()
+            .expect("socket path refusal");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::SocketPathTooLong
+        }
+    ));
+    assert!(!overflow_runtime.join(session_directory_name()).exists());
 }
 
 #[test]
@@ -1437,7 +1496,7 @@ fn existing_runtime_directory_is_refused() {
     let fixture = fixture();
     let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
-    fs::create_dir(fixture.runtime.join(SESSION_ID)).expect("existing");
+    fs::create_dir(fixture.runtime.join(session_directory_name())).expect("existing");
     let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
         .err()
         .expect("refusal");
@@ -1469,7 +1528,7 @@ fn preflight_refuses_in_order_before_creating_runtime() {
             matches!(error, Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: found } if found == reason)
         );
         assert_eq!(host.calls.lock().expect("calls").as_slice(), expected_calls);
-        assert!(!fixture.runtime.join(SESSION_ID).exists());
+        assert!(!fixture.runtime.join(session_directory_name()).exists());
         executed += 1;
     }
     assert!(executed > 0);

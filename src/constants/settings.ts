@@ -219,6 +219,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   missingEntitlement: 'Virtualization entitlement is unavailable on this host.',
   userNamespaceDenied: 'User namespaces are denied on this host.',
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
+  socketPathTooLong: 'The microVM runtime path is too long for Unix sockets.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
   scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',

@@ -168,6 +168,7 @@ pub enum MicroVmRefusal {
     UnsafeWorktree,
     ShareMountMismatch,
     InsufficientIsolation,
+    SocketPathTooLong,
     UnsupportedGuestCommand,
     InvalidGuestProtocol,
     GuestStreamClosed,
@@ -252,6 +253,7 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("share mount does not match held worktree")
             }
             Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
+            Self::SocketPathTooLong => formatter.write_str("Unix socket path too long"),
             Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
             Self::GuestStreamClosed => formatter.write_str("guest stream closed"),

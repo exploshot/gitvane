@@ -79,7 +79,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
 const MAX_API_STATUS_BYTES: usize = 128;
-const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
 const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
@@ -560,6 +561,10 @@ impl LinuxBackend {
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
         let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
+        let directory_name = session_id
+            .as_str()
+            .get(..SESSION_DIRECTORY_ID_BYTES)
+            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidSessionId))?;
         let snapshot = if plan.restored_setup() {
             restore_scratch_source(plan)?;
             SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
@@ -579,7 +584,7 @@ impl LinuxBackend {
             }
             decision => decision,
         };
-        let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
+        let directory = private_runtime_dir(runtime_dir, directory_name, &session_id)?;
         let mut driver = LinuxDriver {
             session_id: session_id.clone(),
             console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
@@ -598,7 +603,7 @@ impl LinuxBackend {
                     return Err(error);
                 }
                 super::backend::restore_scratch_source(plan)?;
-                let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
+                let directory = private_runtime_dir(runtime_dir, directory_name, &session_id)?;
                 driver = LinuxDriver {
                     session_id: session_id.clone(),
                     console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
@@ -643,12 +648,13 @@ fn host_sidecar_architecture() -> Result<SidecarArchitecture> {
 
 fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> Result<PathBuf> {
     let path = root.join(name);
-    if !root.is_absolute()
-        || [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
-            path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
-        })
-    {
+    if !root.is_absolute() {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
+        path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
+    }) {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::SocketPathTooLong));
     }
     let parent = open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
         .map(File::from)
@@ -811,6 +817,10 @@ fn prepare_snapshot(
             Err(error) => return Err(error),
         }
         let destination = pending.path().join(SNAPSHOT_DATA);
+        std::fs::DirBuilder::new()
+            .mode(SNAPSHOT_DIRECTORY_MODE)
+            .create(&destination)
+            .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
         let body = serde_json::to_vec(&serde_json::json!({
             "destination_url": snapshot_url(&destination, plan.session_id())?
         }))

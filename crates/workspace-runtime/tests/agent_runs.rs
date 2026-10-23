@@ -2896,6 +2896,9 @@ async fn subscription_inbox_wake_reaches_driver(
         .with_bus(bus.clone())
         .with_resume_gates_for_test(None, queued_gate.clone())
         .with_output_gates_for_test(terminal_gate.clone(), read_gate.clone());
+    if send_during_turn {
+        fixture.services = fixture.services.with_mcp_host(Arc::new(RecordingMcpHost::default()));
+    }
     if check == WakeCheck::ArtifactRedaction {
         fixture.services =
             fixture.services.with_history_root(fixture._scratch.path().to_path_buf());

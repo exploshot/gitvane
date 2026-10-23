@@ -1311,6 +1311,42 @@ fn macos_error_state_can_be_released_before_cold_fallback() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_restore_fallback_releases_scratch_before_restage() {
+    use agents::microvm::backend::release_macos_staged_scratch_for_restage_for_test;
+    use agents::microvm::overlay::StagedScratch;
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
+    let fallback = source
+        .split_once("match actor.restore(&snapshot.join(TEMPLATE_STATE))? {")
+        .expect("restore branch")
+        .1
+        .split_once("let (replacement, _)")
+        .expect("replacement boundary")
+        .0;
+    let stopped = fallback.find("actor.stop(Duration::ZERO)?").expect("stopped actor");
+    let released =
+        fallback.find("release_staged_scratch_for_restage(").expect("staged scratch release");
+    let restaged = fallback.find("stage_artifacts(plan)?").expect("cold fallback stage");
+    assert!(stopped < released && released < restaged);
+    let root = TempDir::new().expect("scratch root");
+    let scratch_path = root.path().join("scratch.raw");
+    let scratch = fs::File::create(&scratch_path).expect("scratch file");
+    let mut staged = Some(StagedScratch::create(&scratch_path, &scratch).expect("initial stage"));
+    assert!(matches!(
+        StagedScratch::create(&scratch_path, &scratch),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Mount, .. })
+    ));
+    release_macos_staged_scratch_for_restage_for_test(&mut staged, &session_id)
+        .expect("release for cold fallback");
+    assert!(staged.is_none());
+    let restaged = StagedScratch::create(&scratch_path, &scratch).expect("cold fallback stage");
+    drop(restaged);
+    assert!(!root.path().join(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME).exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_template_cleanup_failures_are_capture_fallbacks() {
     use agents::microvm::backend::{
         SnapshotFallbackReason, macos_template_cleanup_failure_for_test,

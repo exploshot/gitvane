@@ -1233,6 +1233,14 @@ pub fn release_macos_staged_scratch_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn release_macos_staged_scratch_for_restage_for_test(
+    staged: &mut Option<super::overlay::StagedScratch>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    super::macos::release_staged_scratch_for_restage_for_test(staged, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn prepare_macos_template_storage_for_test(
     plan: &DevicePlan,
     root: &Path,

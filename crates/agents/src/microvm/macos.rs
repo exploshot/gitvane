@@ -1067,6 +1067,24 @@ pub(crate) fn template_capture_concurrency_for_test(
     })
 }
 
+fn release_staged_scratch_for_restage(
+    staged: &mut Option<StagedScratch>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    let scratch = staged.take().ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
+    scratch.release()?;
+    drop(scratch);
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn release_staged_scratch_for_restage_for_test(
+    staged: &mut Option<StagedScratch>,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    release_staged_scratch_for_restage(staged, session_id)
+}
+
 pub struct VzActor {
     queue: DispatchRetained<DispatchQueue>,
     machine: usize,
@@ -1154,6 +1172,10 @@ impl VzActor {
                         None => VmStartKind::Restore,
                         Some(_) => {
                             actor.stop(Duration::ZERO)?;
+                            release_staged_scratch_for_restage(
+                                &mut actor.staged_scratch,
+                                plan.session_id(),
+                            )?;
                             let (artifacts, scratch, devices) = stage_artifacts(plan)?;
                             let (replacement, _) = Self::build(
                                 plan,

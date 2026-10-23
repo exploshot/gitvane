@@ -3158,6 +3158,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "agent.env.status",
         "agent.env.rebuild",
         "agent.env.prune",
+        "agent.env.hosts",
+        "agent.env.approve-hosts",
         // see NGG-1966
         "agent.lease.repair",
         "account.provider.connect",
@@ -3417,6 +3419,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
         "agent.env.status",
         "agent.env.rebuild",
         "agent.env.prune",
+        "agent.env.hosts",
+        "agent.env.approve-hosts",
         // see NGG-1966
         "agent.lease.repair",
         "agent.model.retention.set",

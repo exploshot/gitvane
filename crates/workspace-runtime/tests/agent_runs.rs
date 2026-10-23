@@ -2933,6 +2933,15 @@ async fn subscription_inbox_wake_reaches_driver(
         .execute(&mut connection)
         .expect("inbox thread");
     let recipient = BusPrincipalId(running.run_id.to_hex());
+    if send_during_turn {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            while !bus.has_subscriber_for_test(&recipient).expect("subscriber state") {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("in-progress inbox subscription");
+    }
     bus.set_mailbox_mode_by_human(
         BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
         recipient.clone(),
@@ -2941,6 +2950,14 @@ async fn subscription_inbox_wake_reaches_driver(
     .await
     .expect("accept inbox");
     if send_during_turn {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            while doorbells.load(Ordering::Acquire) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("in-progress mailbox mode doorbell");
+        let before_send = doorbells.load(Ordering::Acquire);
         bus.send(
             BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
             SendBusMessageRequest {
@@ -2965,7 +2982,7 @@ async fn subscription_inbox_wake_reaches_driver(
         .await;
         assert!(resumed_early.is_err());
         tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-            while doorbells.load(Ordering::Acquire) == 0 {
+            while doorbells.load(Ordering::Acquire) <= before_send {
                 tokio::task::yield_now().await;
             }
         })

@@ -190,7 +190,7 @@ pub enum AgentEnvCommand {
     Hosts,
     #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
     ApproveHosts {
-        #[arg(long)]
+        #[arg(long, help = "Digest of the reviewed repository agent egress host set")]
         digest: String,
     },
 }

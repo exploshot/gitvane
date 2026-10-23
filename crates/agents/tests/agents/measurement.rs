@@ -506,6 +506,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     assert!(restore.contains("receive_restore_completion("));
     assert!(restore.contains("RestoreFailureReason::StateFileIo"));
     assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
+    assert!(restore.contains("recoverable_restore_failure("));
     let start = source
         .split_once("fn start_with_mode(")
         .expect("start production path")
@@ -531,7 +532,11 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     for expected in scenarios.iter().copied() {
         let (actual, trace) =
             macos_restore_completion_for_test(&id, expected).expect("restore callback result");
-        if matches!(expected, None | Some(RestoreFailureReason::Framework { .. })) {
+        if matches!(
+            expected,
+            None | Some(RestoreFailureReason::Framework { .. })
+                | Some(RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)
+        ) {
             assert_eq!(actual.expect("known restore completion"), expected);
             succeeded += 1;
         } else {
@@ -561,7 +566,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
             );
         }
     }
-    assert_eq!((succeeded, failed), (2, 6));
+    assert_eq!((succeeded, failed), (4, 4));
     let trace =
         macos_failed_boot_trace_round_trip_for_test(&id, RestoreFailureReason::CallbackTimeout)
             .expect("failed boot trace handoff");

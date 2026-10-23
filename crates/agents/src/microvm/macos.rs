@@ -755,13 +755,21 @@ fn receive_restore_completion(
     Ok(reason)
 }
 
-fn failed_restore<T>(
+fn recoverable_restore_failure(
     boot_trace: &BootTrace,
     reason: RestoreFailureReason,
-    error: Error,
-) -> Result<T> {
+) -> Result<Option<RestoreFailureReason>> {
     boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
-    Err(error)
+    Ok(Some(reason))
+}
+
+fn vm_terminal(state: VZVirtualMachineState) -> bool {
+    matches!(state, VZVirtualMachineState::Stopped | VZVirtualMachineState::Error)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn vm_terminal_for_test(state: VZVirtualMachineState) -> bool {
+    vm_terminal(state)
 }
 
 fn send_restore_callback_result(
@@ -847,7 +855,7 @@ pub(crate) fn restore_completion_for_test(
             return Err(failure(MicroVmStage::Boot, session_id));
         }
         Some(reason @ (RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)) => {
-            let result = failed_restore(&trace, reason, failure(MicroVmStage::Boot, session_id));
+            let result = recoverable_restore_failure(&trace, reason);
             return Ok((result, trace.snapshot()?));
         }
     }
@@ -1498,10 +1506,9 @@ impl VzActor {
         let metadata = match std::fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(_) => {
-                return failed_restore(
+                return recoverable_restore_failure(
                     &self.boot_trace,
                     RestoreFailureReason::StateFileIo,
-                    failure(MicroVmStage::Boot, &self.session_id),
                 );
             }
         };
@@ -1516,8 +1523,11 @@ impl VzActor {
         }
         let url = match file_url(path, &self.session_id) {
             Ok(url) => url,
-            Err(error) => {
-                return failed_restore(&self.boot_trace, RestoreFailureReason::StateFileIo, error);
+            Err(_) => {
+                return recoverable_restore_failure(
+                    &self.boot_trace,
+                    RestoreFailureReason::StateFileIo,
+                );
             }
         };
         let started = Instant::now();
@@ -1549,7 +1559,22 @@ impl VzActor {
             return Ok(failure);
         }
         if let Err(error) = self.operate(VmOperation::Resume) {
-            return failed_restore(&self.boot_trace, RestoreFailureReason::ResumeFailed, error);
+            self.boot_trace.record(BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ResumeFailed),
+            })?;
+            if matches!(
+                error,
+                Error::MicroVmFailed {
+                    cause: Some(
+                        MicroVmFailureCause::VzCallbackTimeout { .. }
+                            | MicroVmFailureCause::VzCallbackDisconnected { .. }
+                    ),
+                    ..
+                }
+            ) {
+                return Err(error);
+            }
+            return Ok(Some(RestoreFailureReason::ResumeFailed));
         }
         Ok(None)
     }
@@ -1970,11 +1995,11 @@ impl BackendDriver for VzActor {
     }
 
     fn in_process_vm_active(&self) -> Result<bool> {
-        Ok(self.state()? != VZVirtualMachineState::Stopped)
+        Ok(!vm_terminal(self.state()?))
     }
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
-        if self.state()? == VZVirtualMachineState::Stopped {
+        if vm_terminal(self.state()?) {
             return Ok(GuestExit::Lost);
         }
         let (request_tx, request_rx) = mpsc::sync_channel(1);
@@ -1989,14 +2014,16 @@ impl BackendDriver for VzActor {
         if requested {
             let deadline = Instant::now() + grace;
             while Instant::now() < deadline {
-                if self.state()? == VZVirtualMachineState::Stopped {
+                if vm_terminal(self.state()?) {
                     return Ok(GuestExit::Lost);
                 }
                 std::thread::sleep(POLL_INTERVAL);
             }
         }
         match self.state()? {
-            VZVirtualMachineState::Stopped => return Ok(GuestExit::Lost),
+            VZVirtualMachineState::Stopped | VZVirtualMachineState::Error => {
+                return Ok(GuestExit::Lost);
+            }
             VZVirtualMachineState::Running | VZVirtualMachineState::Paused => {}
             _ => return Err(failure(MicroVmStage::Stop, &self.session_id)),
         }
@@ -2010,7 +2037,7 @@ impl BackendDriver for VzActor {
             unsafe { vm.stopWithCompletionHandler(&block) };
         });
         match rx.recv_timeout(FORCED_STOP_TIMEOUT) {
-            Ok(true) if self.state()? == VZVirtualMachineState::Stopped => Ok(GuestExit::Lost),
+            Ok(true) if vm_terminal(self.state()?) => Ok(GuestExit::Lost),
             Ok(_) | Err(_) => Err(failure(MicroVmStage::Stop, &self.session_id)),
         }
     }
@@ -2158,12 +2185,12 @@ impl BackendDriver for VzActor {
 
 impl Drop for VzActor {
     fn drop(&mut self) {
-        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+        if !self.state().is_ok_and(vm_terminal) {
             let _ = self.stop(Duration::ZERO);
         }
         let pointer = self.machine;
         let _ = self.console_output.shutdown(std::net::Shutdown::Both);
-        if self.state().ok() != Some(VZVirtualMachineState::Stopped) {
+        if !self.state().is_ok_and(vm_terminal) {
             std::mem::forget(self.queue.clone());
             if let Some(artifacts) = self.staged_artifacts.take() {
                 std::mem::forget(artifacts);

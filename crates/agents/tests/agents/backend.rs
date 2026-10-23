@@ -1299,6 +1299,18 @@ fn macos_cached_capture_failure_observes_published_template() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_error_state_can_be_released_before_cold_fallback() {
+    use agents::microvm::backend::macos_vm_terminal_for_test;
+    use objc2_virtualization::VZVirtualMachineState;
+
+    assert!(macos_vm_terminal_for_test(VZVirtualMachineState::Stopped));
+    assert!(macos_vm_terminal_for_test(VZVirtualMachineState::Error));
+    assert!(!macos_vm_terminal_for_test(VZVirtualMachineState::Running));
+    assert!(!macos_vm_terminal_for_test(VZVirtualMachineState::Paused));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_template_cleanup_failures_are_capture_fallbacks() {
     use agents::microvm::backend::{
         SnapshotFallbackReason, macos_template_cleanup_failure_for_test,

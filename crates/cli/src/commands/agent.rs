@@ -73,8 +73,8 @@ const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
 const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
 const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
 const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
-const ENV_HOSTS_ABOUT: &str = "Show repository agent egress hosts and approval digest";
-const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed agent egress host set";
+const ENV_HOSTS_ABOUT: &str = "Show repository setup and agent egress hosts and approval digest";
+const ENV_APPROVE_HOSTS_ABOUT: &str = "Approve the reviewed setup and agent egress host sets";
 const ENV_STATUS_COMMAND: &str = "agent.env.status";
 const ENV_REBUILD_COMMAND: &str = "agent.env.rebuild";
 const ENV_PRUNE_COMMAND: &str = "agent.env.prune";
@@ -190,7 +190,7 @@ pub enum AgentEnvCommand {
     Hosts,
     #[command(about = ENV_APPROVE_HOSTS_ABOUT)]
     ApproveHosts {
-        #[arg(long, help = "Digest of the reviewed repository agent egress host set")]
+        #[arg(long, help = "Digest of the reviewed setup and agent egress host sets")]
         digest: String,
     },
 }
@@ -264,9 +264,10 @@ async fn run_env(command: AgentEnvCommand, target: &Target) -> Result<Output, Fa
             name,
             &approval,
             format!(
-                "approved={} digest={:?} hosts={}",
+                "approved={} digest={:?} setup_hosts={} agent_hosts={}",
                 approval.approved,
                 approval.host_set_digest.as_deref(),
+                approval.setup_hosts.join(","),
                 approval.hosts.join(",")
             ),
         );

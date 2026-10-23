@@ -84,7 +84,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     let nonce = [7_u8; NONCE_BYTES];
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let hosts = vec![PACKAGE_HOST.to_owned()];
-    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, true).expect("unapproved policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &hosts, true).expect("unapproved policy");
     let unapproved = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -95,9 +95,9 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     )));
     assert_eq!(calls.load(Ordering::Acquire), 0);
     let digest =
-        workspace_runtime::agent_environment::agent_host_set_digest(&hosts).expect("digest");
+        workspace_runtime::agent_environment::agent_host_set_digest(&[], &hosts).expect("digest");
     store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
-    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, true).expect("approved policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &hosts, true).expect("approved policy");
     let approved = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -109,7 +109,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     assert_eq!(approved.response.expect("approved response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);
     let changed = vec![PACKAGE_HOST.to_owned(), "attacker.example.org".to_owned()];
-    gateway.switch_policy(&session, REPOSITORY_ID, &changed, true).expect("changed policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &changed, true).expect("changed policy");
     let refused = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -120,7 +120,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     )));
     assert_eq!(calls.load(Ordering::Acquire), 2);
     gateway
-        .switch_policy(&session, REPOSITORY_ID, &[PACKAGE_WILDCARD.to_owned()], true)
+        .switch_policy(&session, REPOSITORY_ID, &[], &[PACKAGE_WILDCARD.to_owned()], true)
         .expect("wildcard policy");
     let mut deep_request = package_request(&capability);
     deep_request.url = DEEP_PACKAGE_URL.to_owned();
@@ -149,7 +149,7 @@ async fn setup_hosts_require_durable_approval_without_credentials() {
     let nonce = [7_u8; NONCE_BYTES];
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
     let hosts = vec![PACKAGE_HOST.to_owned()];
-    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, false).expect("setup policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, &[], false).expect("setup policy");
     let unapproved = gateway
         .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -160,9 +160,11 @@ async fn setup_hosts_require_durable_approval_without_credentials() {
     )));
     assert_eq!(calls.load(Ordering::Acquire), 0);
     let digest =
-        workspace_runtime::agent_environment::agent_host_set_digest(&hosts).expect("digest");
+        workspace_runtime::agent_environment::agent_host_set_digest(&hosts, &[]).expect("digest");
     store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
-    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, false).expect("approved setup policy");
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &hosts, &[], false)
+        .expect("approved setup policy");
     let approved = gateway
         .request(session, nonce, EGRESS_REVISION, package_request(&capability))
         .await
@@ -173,6 +175,53 @@ async fn setup_hosts_require_durable_approval_without_credentials() {
     )));
     assert_eq!(approved.response.expect("response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
+async fn one_approval_covers_both_phases_and_a_changed_phase_requires_reapproval() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gateway = ProviderSessionGateway::configured_with_components(
+        Arc::clone(&store),
+        Arc::new(PublicResolver(Arc::clone(&calls))),
+        Arc::new(OkTransport),
+    );
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let setup_hosts = vec![PACKAGE_HOST.to_owned()];
+    let agent_hosts = vec![PACKAGE_HOST.to_owned()];
+    let digest =
+        workspace_runtime::agent_environment::agent_host_set_digest(&setup_hosts, &agent_hosts)
+            .expect("digest");
+    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
+    for credentials_enabled in [false, true] {
+        gateway
+            .switch_policy(&session, REPOSITORY_ID, &setup_hosts, &agent_hosts, credentials_enabled)
+            .expect("approved policy");
+        let approved = gateway
+            .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
+            .await
+            .expect("approved decision");
+        assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
+            &decision.verdict,
+            GatewayEgressVerdict::Allowed
+        )));
+    }
+    assert_eq!(calls.load(Ordering::Acquire), 4);
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &[], &agent_hosts, true)
+        .expect("changed setup policy");
+    let refused = gateway
+        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("changed decision");
+    assert!(matches!(refused.decisions.as_slice(), [decision] if matches!(
+        &decision.verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)
+    )));
+    assert_eq!(calls.load(Ordering::Acquire), 4);
 }
 
 #[tokio::test]
@@ -190,7 +239,7 @@ async fn storeless_gateway_refuses_repository_hosts_in_both_phases() {
     let hosts = vec![PACKAGE_HOST.to_owned()];
     for credentials_enabled in [false, true] {
         gateway
-            .switch_policy(&session, REPOSITORY_ID, &hosts, credentials_enabled)
+            .switch_policy(&session, REPOSITORY_ID, &hosts, &hosts, credentials_enabled)
             .expect("policy");
         let outcome = gateway
             .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
@@ -299,10 +348,10 @@ fn configured_gateway_refuses_agent_hosts_when_network_is_off() {
     let nonce = [7_u8; NONCE_BYTES];
     gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
     assert!(matches!(
-        gateway.switch_policy(&session, REPOSITORY_ID, &["api.github.com".to_owned()], true),
+        gateway.switch_policy(&session, REPOSITORY_ID, &[], &["api.github.com".to_owned()], true),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
     ));
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], false).expect("deny all policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], false).expect("deny all policy");
 }
 
 #[test]
@@ -312,13 +361,14 @@ fn gateway_rejects_invalid_phase_hosts_and_unknown_sessions() {
     let nonce = [7_u8; NONCE_BYTES];
     gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
     assert!(matches!(
-        gateway.switch_policy(&session, REPOSITORY_ID, &["127.0.0.1".to_owned()], true),
+        gateway.switch_policy(&session, REPOSITORY_ID, &[], &["127.0.0.1".to_owned()], true),
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
     ));
     assert!(matches!(
         gateway.switch_policy(
             &MicroVmSessionId::try_from(SESSION_TWO.to_owned()).expect("unknown session"),
             REPOSITORY_ID,
+            &[],
             &[],
             true,
         ),
@@ -332,7 +382,7 @@ async fn offline_setup_policy_precedes_agent_egress() {
     let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
     let nonce = [7_u8; NONCE_BYTES];
     let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("launch");
-    gateway.switch_policy(&session, REPOSITORY_ID, &[], false).expect("offline setup policy");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], false).expect("offline setup policy");
     let setup = gateway
         .request(
             session.clone(),
@@ -354,7 +404,7 @@ async fn offline_setup_policy_precedes_agent_egress() {
         [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed))
     ));
     gateway
-        .switch_policy(&session, REPOSITORY_ID, &["api.github.com".to_owned()], true)
+        .switch_policy(&session, REPOSITORY_ID, &[], &["api.github.com".to_owned()], true)
         .expect("agent policy");
     let agent = gateway
         .request(

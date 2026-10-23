@@ -187,11 +187,13 @@ impl SessionGateway for ProviderSessionGateway {
         &self,
         session: &MicroVmSessionId,
         repository_id: &str,
-        hosts: &[String],
+        setup_hosts: &[String],
+        agent_hosts: &[String],
         credentials_enabled: bool,
     ) -> Result<()> {
         let unavailable =
             || Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable };
+        let hosts = if credentials_enabled { agent_hosts } else { setup_hosts };
         if let Some(store) = self.profile_store.as_ref()
             && workspace_runtime::operational_settings::app_settings(store.as_ref())?
                 .sandboxing
@@ -211,8 +213,10 @@ impl SessionGateway for ProviderSessionGateway {
         let approved = if !hosts.is_empty() {
             match self.profile_store.as_ref() {
                 Some(store) => {
-                    let digest =
-                        workspace_runtime::agent_environment::agent_host_set_digest(hosts)?;
+                    let digest = workspace_runtime::agent_environment::agent_host_set_digest(
+                        setup_hosts,
+                        agent_hosts,
+                    )?;
                     store::agent_egress_hosts_approved(store, repository_id, &digest)?
                 }
                 None => false,

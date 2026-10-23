@@ -23,20 +23,38 @@ fn agent_host_approval_digest_tracks_the_set_and_rejects_invalid_hosts() {
     let first = vec!["api.example.com".to_owned(), "cache.example.com".to_owned()];
     let reversed = vec!["cache.example.com".to_owned(), "api.example.com".to_owned()];
     let changed = vec!["api.example.com".to_owned(), "attacker.example.com".to_owned()];
-    let first_digest =
-        workspace_runtime::agent_environment::agent_host_set_digest(&first).expect("first set");
+    let first_digest = workspace_runtime::agent_environment::agent_host_set_digest(&[], &first)
+        .expect("first set");
     assert_eq!(first_digest.len(), 64);
     assert_eq!(
         first_digest,
-        workspace_runtime::agent_environment::agent_host_set_digest(&reversed).expect("same set")
+        workspace_runtime::agent_environment::agent_host_set_digest(&[], &reversed)
+            .expect("same set")
     );
     assert_ne!(
         first_digest,
-        workspace_runtime::agent_environment::agent_host_set_digest(&changed).expect("changed set")
+        workspace_runtime::agent_environment::agent_host_set_digest(&[], &changed)
+            .expect("changed set")
+    );
+    assert_ne!(
+        first_digest,
+        workspace_runtime::agent_environment::agent_host_set_digest(&first, &[])
+            .expect("changed phase")
+    );
+    assert_ne!(
+        first_digest,
+        workspace_runtime::agent_environment::agent_host_set_digest(
+            &["setup.example.com".to_owned()],
+            &first,
+        )
+        .expect("changed setup")
     );
     assert!(
-        workspace_runtime::agent_environment::agent_host_set_digest(&["127.0.0.1".to_owned()])
-            .is_err()
+        workspace_runtime::agent_environment::agent_host_set_digest(
+            &["127.0.0.1".to_owned()],
+            &[],
+        )
+        .is_err()
     );
 }
 
@@ -60,6 +78,7 @@ fn host_approval_does_not_require_a_guest_base_view() {
     )
     .expect("host proposal");
     assert!(proposal.configured);
+    assert!(proposal.setup_hosts.is_empty());
     assert_eq!(proposal.hosts, vec![HOST.to_owned()]);
     assert!(!proposal.approved);
     let digest = proposal.host_set_digest.expect("host digest");
@@ -78,6 +97,84 @@ fn host_approval_does_not_require_a_guest_base_view() {
         store::agent_egress_hosts_approved(&approval_store, REPOSITORY_ID, &digest)
             .expect("persisted approval")
     );
+}
+
+#[test]
+fn setup_only_hosts_can_be_approved_and_changed_setup_requires_new_approval() {
+    const HOST: &str = "registry.example.test";
+    let (directory, repository) = fixture();
+    let revision = commit(
+        &repository,
+        &[(
+            AGENT_CONFIG_PATH,
+            "schema_version: 2\nsetup:\n  network:\n    allow:\n      - registry.example.test\n",
+        )],
+    );
+    let data = tempfile::tempdir().expect("app data");
+    let approval_store = store::open_app_sql_store(data.path()).expect("approval store");
+    let path = directory.path().to_str().expect("repository path");
+    let proposal = workspace_runtime::agent_environment::agent_host_approval_status(
+        path,
+        &revision,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+    )
+    .expect("setup proposal");
+    assert!(proposal.configured);
+    assert_eq!(proposal.setup_hosts, vec![HOST.to_owned()]);
+    assert!(proposal.hosts.is_empty());
+    assert!(!proposal.approved);
+    let digest = proposal.host_set_digest.expect("setup digest");
+    let approved = workspace_runtime::agent_environment::approve_agent_host_set(
+        path,
+        &revision,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+        &digest,
+    )
+    .expect("setup approval");
+    assert!(approved.approved);
+    assert_eq!(approved.setup_hosts, vec![HOST.to_owned()]);
+    let persisted = workspace_runtime::agent_environment::agent_host_approval_status(
+        path,
+        &revision,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+    )
+    .expect("persisted setup approval");
+    assert!(persisted.approved);
+    assert_eq!(persisted.host_set_digest.as_deref(), Some(digest.as_str()));
+    let changed = commit(
+        &repository,
+        &[(
+            AGENT_CONFIG_PATH,
+            "schema_version: 2\nsetup:\n  network:\n    allow:\n      - other.example.test\n",
+        )],
+    );
+    let changed_status = workspace_runtime::agent_environment::agent_host_approval_status(
+        path,
+        &changed,
+        REPOSITORY_ID,
+        data.path(),
+        &approval_store,
+    )
+    .expect("changed setup proposal");
+    assert!(!changed_status.approved);
+    assert_ne!(changed_status.host_set_digest.as_deref(), Some(digest.as_str()));
+    assert!(matches!(
+        workspace_runtime::agent_environment::approve_agent_host_set(
+            path,
+            &changed,
+            REPOSITORY_ID,
+            data.path(),
+            &approval_store,
+            &digest,
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkApprovalMismatch })
+    ));
 }
 const TEST_KERNEL: &[u8] = b"kernel";
 const TEST_DISK: &[u8] = b"disk";

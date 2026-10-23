@@ -366,6 +366,7 @@ const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
 const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
+const EMERGENCY_EVENT_RESERVATION: usize = 2;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
@@ -2453,11 +2454,12 @@ impl SessionGateway for FakeGateway {
         &self,
         _session: &MicroVmSessionId,
         _repository_id: &str,
-        hosts: &[String],
+        setup_hosts: &[String],
+        _agent_hosts: &[String],
         credentials_enabled: bool,
     ) -> Result<()> {
-        if !credentials_enabled && !hosts.is_empty() {
-            assert_eq!(hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
+        if !credentials_enabled && !setup_hosts.is_empty() {
+            assert_eq!(setup_hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
         }
         let phase = if credentials_enabled { "agent_policy" } else { "setup_policy" };
         self.log.lock().expect("log").push(phase);
@@ -6177,14 +6179,14 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     let available = Arc::clone(&fixture.frames_available);
     let replies = Arc::clone(&fixture.egress_replies);
     let nonce = Arc::clone(&fixture.guest_nonce);
-    let early_exit = Arc::clone(&fixture.early_exit);
-    let exit_notify = Arc::clone(&fixture.exit_notify);
     let log = Arc::clone(&fixture.log);
-    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
     tokio::time::timeout(EXIT_DEADLINE, drained.notified()).await.expect("initial requests");
     let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
-    let saturated =
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    let saturated = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
     assert!(saturated > COMPLETED_REFUSALS);
     for _ in 0..saturated {
         session
@@ -6215,7 +6217,7 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
         .await
         .expect("completed refusal reply");
     }
-    assert_eq!(events.len(), SESSION_EVENT_QUEUE_CAPACITY);
+    assert_eq!(events.len(), SESSION_EVENT_QUEUE_CAPACITY - EMERGENCY_EVENT_RESERVATION);
     for index in COMPLETED_REFUSALS..COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1 {
         send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
     }
@@ -6226,8 +6228,6 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     })
     .await
     .expect("excess requests consumed");
-    early_exit.store(true, Ordering::Release);
-    exit_notify.notify_one();
     tokio::time::timeout(EXIT_DEADLINE, async {
         while !log.lock().expect("log").contains(&"backend_stop") {
             tokio::time::sleep(Duration::from_millis(1)).await;
@@ -6235,6 +6235,30 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     })
     .await
     .expect("monitor stopped backend with full run stream");
+    let mut socket_stalled = 0;
+    let mut exited = 0;
+    for _ in 0..SESSION_EVENT_QUEUE_CAPACITY {
+        let event = tokio::time::timeout(EXIT_DEADLINE, events.recv())
+            .await
+            .expect("event deadline")
+            .expect("event");
+        match event {
+            SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. } => {
+                socket_stalled += 1;
+            }
+            SessionEvent::Exited { outcome: GuestExit::Lost, .. } => {
+                exited += 1;
+            }
+            SessionEvent::EgressDenied {
+                reason: EgressDenyReason::HostNotAllowed | EgressDenyReason::FlowLimit,
+                ..
+            } => {}
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(socket_stalled, 1);
+    assert_eq!(exited, 1);
+    assert!(events.try_recv().is_err());
     drop(events);
     drop(session);
 }
@@ -6957,8 +6981,10 @@ async fn egress_denials_leave_truncation_and_terminal_capacity() {
     let fixture = Fixture::new(None);
     let (session, mut events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    let available =
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    let available = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
     assert!(available > 0);
     let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
     for _ in 0..available {
@@ -7010,7 +7036,10 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
     }
     assert_eq!(
         output_count,
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION
+        SESSION_EVENT_QUEUE_CAPACITY
+            - EMERGENCY_EVENT_RESERVATION
+            - TERMINAL_EVENT_RESERVATION
+            - TRUNCATION_EVENT_RESERVATION
     );
     assert_eq!(truncation, Some(STREAM_FRAME_BYTES as u64));
     session.stop(STOP_GRACE).await.expect("stop");
@@ -7064,8 +7093,10 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
 
 #[tokio::test]
 async fn empty_output_at_queue_bound_preserves_successful_terminal_evidence() {
-    let available =
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    let available = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
     assert!(available > 0);
     let fixture = Fixture::new_with_output_frames(
         None,

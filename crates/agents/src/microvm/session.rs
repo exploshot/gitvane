@@ -1120,7 +1120,7 @@ pub struct SessionSpec {
     limits: ResourceLimits,
     egress_revision: u64,
     egress_account_id: Option<shared_types::account_registry::AccountId>,
-    network_policy: Option<Vec<String>>,
+    network_policy: Option<(Vec<String>, Vec<String>)>,
     selected_cli_profile: Option<SelectedCliProfile>,
     restored_environment: Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     restored_source: Option<std::fs::File>,
@@ -1244,8 +1244,12 @@ impl SessionSpec {
         self
     }
 
-    pub fn with_network_policy(mut self, hosts: Vec<String>) -> Self {
-        self.network_policy = Some(hosts);
+    pub fn with_network_policy(
+        mut self,
+        setup_hosts: Vec<String>,
+        agent_hosts: Vec<String>,
+    ) -> Self {
+        self.network_policy = Some((setup_hosts, agent_hosts));
         self
     }
 
@@ -1351,7 +1355,8 @@ pub trait SessionGateway: Send + Sync {
         &self,
         _session: &MicroVmSessionId,
         _repository_id: &str,
-        _hosts: &[String],
+        _setup_hosts: &[String],
+        _agent_hosts: &[String],
         _credentials_enabled: bool,
     ) -> Result<()> {
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
@@ -1564,6 +1569,8 @@ struct SessionInner {
     egress_revision: u64,
     validator: Mutex<GuestFrameValidator>,
     event_tx: mpsc::Sender<SessionEvent>,
+    socket_stalled_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
+    exit_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
     sequence: AtomicU64,
     output_bytes: AtomicU64,
     stdin_closed: AtomicBool,
@@ -2088,11 +2095,12 @@ impl MicroVmSession {
             Err(error) => return guard.abort(error).await,
         };
         guard.gateway_issued = true;
-        if let Some(hosts) = spec.network_policy.as_ref()
+        if let Some((setup_hosts, agent_hosts)) = spec.network_policy.as_ref()
             && let Err(error) = services.gateway.switch_policy(
                 &spec.description.session_id,
                 &spec.worktree.repository_id,
-                hosts,
+                setup_hosts,
+                agent_hosts,
                 false,
             )
         {
@@ -2190,8 +2198,16 @@ impl MicroVmSession {
             return guard.abort(error).await;
         }
         let profile_cli = guard.profile_cli.clone();
-        let (share, scratch, backend) = guard.finish()?;
         let (event_tx, events) = mpsc::channel(EVENT_QUEUE_CAPACITY);
+        let socket_stalled_slot = event_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let exit_slot = event_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let (share, scratch, backend) = guard.finish()?;
         let (status_tx, _) = watch::channel(RunnerLiveness::Alive);
         let (stopped_tx, _) = watch::channel(false);
         let mut description = spec.description;
@@ -2213,6 +2229,8 @@ impl MicroVmSession {
             egress_revision: spec.egress_revision,
             validator: Mutex::new(validator),
             event_tx,
+            socket_stalled_slot: Mutex::new(Some(socket_stalled_slot)),
+            exit_slot: Mutex::new(Some(exit_slot)),
             sequence: AtomicU64::new(if profile_cli.is_some() {
                 PROFILE_SEQUENCE
             } else {
@@ -2245,11 +2263,16 @@ impl MicroVmSession {
         self.inner.backend.start_timing()
     }
 
-    pub fn switch_network_policy(&self, hosts: &[String]) -> Result<()> {
+    pub fn switch_network_policy(
+        &self,
+        setup_hosts: &[String],
+        agent_hosts: &[String],
+    ) -> Result<()> {
         self.inner.services.gateway.switch_policy(
             &self.inner.description.session_id,
             &self.inner.repository_id,
-            hosts,
+            setup_hosts,
+            agent_hosts,
             true,
         )
     }
@@ -2883,29 +2906,29 @@ impl SessionInner {
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
         let sequence = self.next_sequence()?;
         let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
-        self.event_tx
-            .try_send(SessionEvent::EgressDenied {
-                sequence,
-                host,
-                reason: EgressDenyReason::SocketStalled,
-            })
-            .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))
+        let slot = lock(&self.socket_stalled_slot, &self.description.session_id)?
+            .take()
+            .ok_or_else(|| failed(MicroVmStage::Egress, &self.description.session_id))?;
+        slot.send(SessionEvent::EgressDenied {
+            sequence,
+            host,
+            reason: EgressDenyReason::SocketStalled,
+        });
+        Ok(())
     }
 
     fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
         let _event_guard = lock(&self.event_lock, &self.description.session_id)?;
         if !self.terminal_event.swap(true, Ordering::AcqRel) {
             let sequence = self.next_sequence()?;
-            let sent = if !self.event_tx.is_closed() {
-                self.event_tx
-                    .try_send(SessionEvent::Exited { sequence, outcome })
-                    .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
-            } else {
-                Ok(())
-            };
+            if !self.event_tx.is_closed() {
+                let slot = lock(&self.exit_slot, &self.description.session_id)?
+                    .take()
+                    .ok_or_else(|| failed(MicroVmStage::Stream, &self.description.session_id))?;
+                slot.send(SessionEvent::Exited { sequence, outcome });
+            }
             self.status_tx
                 .send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(outcome)));
-            sent?;
         }
         Ok(())
     }
@@ -4702,7 +4725,10 @@ impl AgentRunner for MicroVmRunner {
             )?
             .with_egress_account_id(egress_account_id);
             if let Some(environment) = environment.as_ref() {
-                spec = spec.with_network_policy(environment.setup_network.clone());
+                spec = spec.with_network_policy(
+                    environment.setup_network.clone(),
+                    environment.agent_network.clone(),
+                );
             }
             let mut guest_command = None;
             let mut deferred_profile = None;
@@ -4962,7 +4988,9 @@ impl AgentRunner for MicroVmRunner {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }
-                if let Err(error) = session.switch_network_policy(&environment.agent_network) {
+                if let Err(error) = session
+                    .switch_network_policy(&environment.setup_network, &environment.agent_network)
+                {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }

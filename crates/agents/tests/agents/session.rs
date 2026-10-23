@@ -7831,7 +7831,7 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::create_dir(&stable_share).expect("stable share");
     fs::set_permissions(&stable_share, fs::Permissions::from_mode(0o700))
         .expect("stable share mode");
-    for name in ["state.vzvmsave", "scratch.raw"] {
+    for name in ["state.vzvmsave", "scratch.raw", "machine-id"] {
         let path = template.join(name);
         fs::write(&path, b"cached state").expect("snapshot file");
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("snapshot mode");
@@ -7897,6 +7897,13 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
         format!("0/scratch/vm-snapshots/{}/unexpected", "a".repeat(TEMPLATE_KEY_LENGTH));
     assert!(measured.scratch_files.iter().any(|path| path == &unexpected));
     fs::remove_file(template.join("unexpected")).expect("remove template residue");
+    fs::remove_file(template.join("machine-id")).expect("remove template identifier");
+    let measured = probe.snapshot().expect("resource snapshot with missing template identifier");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::write(template.join("machine-id"), b"cached identity")
+        .expect("restore template identifier");
+    fs::set_permissions(template.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("template identifier mode");
     fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
     let measured = probe.snapshot().expect("resource snapshot with incomplete template");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));

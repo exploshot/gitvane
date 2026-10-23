@@ -22,17 +22,18 @@ use objc2::{AnyThread, ClassType, rc::Retained};
 #[cfg(feature = "test-support")]
 use objc2_foundation::NSDictionary;
 use objc2_foundation::{
-    NSArray, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
+    NSArray, NSData, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
 };
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
-    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
-    VZLinuxBootLoader, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSharedDirectory,
-    VZSingleDirectoryShare, VZSocketDeviceConfiguration, VZStorageDeviceConfiguration,
-    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDevice,
-    VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
-    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericMachineIdentifier,
+    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZNetworkDeviceConfiguration,
+    VZSerialPortConfiguration, VZSharedDirectory, VZSingleDirectoryShare,
+    VZSocketDeviceConfiguration, VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioFileSystemDevice, VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice,
+    VZVirtioSocketDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
+    VZVirtualMachineState,
 };
 use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
@@ -69,6 +70,8 @@ const SNAPSHOT_FILE_LINKS: u64 = 1;
 const TEMPLATE_SHARE: &str = "empty-share";
 const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
+const TEMPLATE_MACHINE_ID: &str = "machine-id";
+const MACHINE_ID_MAX_BYTES: u64 = 4096;
 const TEMPLATE_PUBLICATION_LOCK_EXTENSION: &str = "lock";
 const TEMPLATE_SHARE_EXTENSION: &str = "share";
 const CONSOLE_READ_BYTES: usize = 4096;
@@ -78,7 +81,7 @@ const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
-const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v4\0";
+const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v5\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
@@ -1203,7 +1206,7 @@ impl VzActor {
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
         let (actor, _) =
-            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+            Self::build(plan, artifacts, scratch, devices, None, false, trace, BootPhase::Session)?;
         let scratch_path = actor
             .staged_scratch
             .as_ref()
@@ -1222,7 +1225,7 @@ impl VzActor {
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
         let (mut actor, _) =
-            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+            Self::build(plan, artifacts, scratch, devices, None, false, trace, BootPhase::Session)?;
         *actor
             .test_state_override
             .lock()
@@ -1284,11 +1287,21 @@ impl VzActor {
         };
         let (template, staged_artifacts, staged_scratch, devices) =
             prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?;
+        let machine_identifier = match template {
+            TemplateState::Ready { .. } => Some(
+                snapshot
+                    .as_ref()
+                    .ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))?
+                    .join(TEMPLATE_MACHINE_ID),
+            ),
+            TemplateState::Fallback(_) => None,
+        };
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
             staged_scratch,
             devices,
+            machine_identifier,
             snapshot_supported,
             Arc::clone(&boot_trace),
             BootPhase::Session,
@@ -1313,6 +1326,7 @@ impl VzActor {
                                 artifacts,
                                 scratch,
                                 devices,
+                                None,
                                 false,
                                 Arc::clone(&actor.boot_trace),
                                 BootPhase::Session,
@@ -1365,6 +1379,7 @@ impl VzActor {
         staged_artifacts: Arc<TempDir>,
         staged_scratch: StagedScratch,
         devices: Vec<Device>,
+        machine_identifier: Option<PathBuf>,
         snapshot_supported: bool,
         boot_trace: Arc<BootTrace>,
         boot_phase: BootPhase,
@@ -1377,21 +1392,26 @@ impl VzActor {
         let vm_queue = queue.clone();
         let failure_id = session_id.clone();
         queue.exec_sync(move || {
-            let built = configure(&devices, vcpus, memory_bytes, &failure_id).map(
-                |(config, console_input, console_output)| {
-                    let save_supported = snapshot_supported
-                        && unsafe { config.validateSaveRestoreSupportWithError() }.is_ok();
-                    let vm = unsafe {
-                        VZVirtualMachine::initWithConfiguration_queue(
-                            VZVirtualMachine::alloc(),
-                            &config,
-                            &vm_queue,
-                        )
-                    };
-                    let pointer = Box::into_raw(Box::new(vm)) as usize;
-                    (pointer, console_input, console_output, save_supported)
-                },
-            );
+            let built = configure(
+                &devices,
+                vcpus,
+                memory_bytes,
+                machine_identifier.as_deref(),
+                &failure_id,
+            )
+            .map(|(config, console_input, console_output)| {
+                let save_supported = snapshot_supported
+                    && unsafe { config.validateSaveRestoreSupportWithError() }.is_ok();
+                let vm = unsafe {
+                    VZVirtualMachine::initWithConfiguration_queue(
+                        VZVirtualMachine::alloc(),
+                        &config,
+                        &vm_queue,
+                    )
+                };
+                let pointer = Box::into_raw(Box::new(vm)) as usize;
+                (pointer, console_input, console_output, save_supported)
+            });
             let _ = build_tx.send(built);
         });
         let (pointer, mut console_input, console_output, save_supported) =
@@ -1484,6 +1504,7 @@ impl VzActor {
             staged_artifacts,
             staged_scratch,
             devices,
+            Some(pending.path().join(TEMPLATE_MACHINE_ID)),
             true,
             Arc::clone(&boot_trace),
             BootPhase::Template,
@@ -1976,6 +1997,86 @@ fn snapshot_file_valid(path: &Path) -> Result<bool> {
         && metadata.len() > 0)
 }
 
+fn machine_identifier_file_valid(path: &Path) -> Result<bool> {
+    if !snapshot_file_valid(path)? {
+        return Ok(false);
+    }
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    Ok(metadata.len() <= MACHINE_ID_MAX_BYTES)
+}
+
+fn read_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<Vec<u8>> {
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+        || metadata.len() == 0
+        || metadata.len() > MACHINE_ID_MAX_BYTES
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MACHINE_ID_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(bytes)
+}
+
+fn load_machine_identifier(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Retained<VZGenericMachineIdentifier>> {
+    let bytes = read_machine_identifier(path, session_id)?;
+    let data = NSData::with_bytes(&bytes);
+    unsafe {
+        VZGenericMachineIdentifier::initWithDataRepresentation(
+            VZGenericMachineIdentifier::alloc(),
+            &data,
+        )
+    }
+    .ok_or_else(|| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn machine_identifier_for_test(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
+    let identifier = load_machine_identifier(path, session_id)?;
+    Ok(unsafe { identifier.dataRepresentation() }.to_vec())
+}
+
+fn create_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<()> {
+    let identifier =
+        unsafe { VZGenericMachineIdentifier::init(VZGenericMachineIdentifier::alloc()) };
+    let bytes = unsafe { identifier.dataRepresentation() }.to_vec();
+    if bytes.is_empty() || bytes.len() as u64 > MACHINE_ID_MAX_BYTES {
+        return Err(failure(MicroVmStage::Boot, session_id));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    file.write_all(&bytes).map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    file.sync_all().map_err(|_| failure(MicroVmStage::Boot, session_id))
+}
+
 fn validate_saved_state(path: &Path, session_id: &MicroVmSessionId) -> Result<bool> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -2073,6 +2174,7 @@ fn prepare_template_storage(
     if !template_share_valid(snapshot)? {
         return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
     }
+    create_machine_identifier(&pending.path().join(TEMPLATE_MACHINE_ID), plan.session_id())?;
     let scratch = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -2168,6 +2270,9 @@ fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue
         return Ok(Some(TemplateCaptureIssue::Directory));
     }
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_STATE))? {
+        return Ok(Some(TemplateCaptureIssue::State));
+    }
+    if !machine_identifier_file_valid(&snapshot.join(TEMPLATE_MACHINE_ID))? {
         return Ok(Some(TemplateCaptureIssue::State));
     }
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))? {
@@ -2738,11 +2843,18 @@ fn configure(
     devices: &[Device],
     vcpus: u8,
     memory_bytes: u64,
+    machine_identifier: Option<&Path>,
     session_id: &MicroVmSessionId,
 ) -> Result<(Retained<VZVirtualMachineConfiguration>, UnixStream, UnixStream)> {
     let config = unsafe { VZVirtualMachineConfiguration::new() };
+    let platform =
+        unsafe { VZGenericPlatformConfiguration::init(VZGenericPlatformConfiguration::alloc()) };
+    if let Some(path) = machine_identifier {
+        let identifier = load_machine_identifier(path, session_id)?;
+        unsafe { platform.setMachineIdentifier(&identifier) };
+    }
     unsafe {
-        config.setPlatform(&VZGenericPlatformConfiguration::new());
+        config.setPlatform(&platform);
         config.setCPUCount(vcpus.into());
         config.setMemorySize(memory_bytes);
     }

@@ -103,6 +103,10 @@ const SNAPSHOT_SCRATCH: &str = "scratch.raw";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_STATE: &str = "state.vzvmsave";
 #[cfg(target_os = "macos")]
+const SNAPSHOT_MACHINE_ID: &str = "machine-id";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_MACHINE_ID_MAX_BYTES: u64 = 4096;
+#[cfg(target_os = "macos")]
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
 #[cfg(target_os = "macos")]
 const SNAPSHOT_FILE_MODE: u32 = 0o600;
@@ -844,12 +848,14 @@ fn snapshot_template_complete(path: &Path) -> MeasurementResult<bool> {
                     .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
                     .next()
                     .is_none()
-        } else if name == SNAPSHOT_SCRATCH || name == SNAPSHOT_STATE {
+        } else if name == SNAPSHOT_SCRATCH || name == SNAPSHOT_STATE || name == SNAPSHOT_MACHINE_ID
+        {
             kind.is_file()
                 && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
                 && metadata.uid() == unsafe { libc::geteuid() }
                 && metadata.nlink() == SNAPSHOT_FILE_LINKS
                 && metadata.len() > 0
+                && (name != SNAPSHOT_MACHINE_ID || metadata.len() <= SNAPSHOT_MACHINE_ID_MAX_BYTES)
         } else {
             false
         };
@@ -859,10 +865,12 @@ fn snapshot_template_complete(path: &Path) -> MeasurementResult<bool> {
         names.push(name.to_owned());
     }
     names.sort_unstable();
-    Ok(names.len() == 3
-        && names[0] == SNAPSHOT_SHARE
-        && names[1] == SNAPSHOT_SCRATCH
-        && names[2] == SNAPSHOT_STATE)
+    Ok(names.iter().map(String::as_str).eq([
+        SNAPSHOT_SHARE,
+        SNAPSHOT_MACHINE_ID,
+        SNAPSHOT_SCRATCH,
+        SNAPSHOT_STATE,
+    ]))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

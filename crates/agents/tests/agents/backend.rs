@@ -706,11 +706,12 @@ fn macos_template_validation_requires_released_scratch_link() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_template_restore_uses_empty_share_until_session_binding() {
+fn macos_template_restore_preserves_saved_configuration_until_session_binding() {
     use agents::microvm::backend::{
-        macos_template_restore_devices_for_test, prepare_macos_session_artifacts_for_test,
-        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
-        stage_macos_template_artifacts_for_test,
+        TemplateCaptureIssue, macos_machine_identifier_for_test,
+        macos_template_capture_issue_for_test, macos_template_restore_devices_for_test,
+        prepare_macos_session_artifacts_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
     };
 
     let startup = include_str!("../../src/microvm/macos.rs");
@@ -726,6 +727,10 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
         .expect("template storage");
     let pending_path = pending.path().to_path_buf();
+    let captured_identifier =
+        macos_machine_identifier_for_test(&pending.path().join("machine-id"), plan.session_id())
+            .expect("captured machine identifier");
+    assert!(!captured_identifier.is_empty());
     let (_, template_stage, template_devices) =
         stage_macos_template_artifacts_for_test(&plan, pending.path(), &snapshot, &scratch)
             .expect("capture devices");
@@ -750,6 +755,11 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     drop(pending);
     assert!(!pending_path.exists());
     assert!(snapshot.join("state.vzvmsave").is_file());
+    assert_eq!(
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("restored machine identifier"),
+        captured_identifier
+    );
     assert!(template_share.is_dir());
     let (kind, restore_devices) =
         prepare_macos_session_artifacts_for_test(&plan, &snapshot).expect("restore startup");
@@ -781,6 +791,20 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     assert_eq!(
         fs::read(snapshot.join("scratch.raw")).expect("published scratch"),
         fs::read(root.path().join("scratch")).expect("restore scratch")
+    );
+    fs::remove_file(snapshot.join("machine-id")).expect("remove saved machine identifier");
+    assert_eq!(
+        macos_template_capture_issue_for_test(&snapshot).expect("missing identifier validation"),
+        Some(TemplateCaptureIssue::State)
+    );
+    fs::write(snapshot.join("machine-id"), &captured_identifier)
+        .expect("restore saved machine identifier");
+    fs::set_permissions(snapshot.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("restore identifier mode");
+    assert_eq!(
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("restored identifier after validation"),
+        captured_identifier
     );
     fs::write(template_share.join("unexpected"), b"data").expect("alter empty share");
     assert!(matches!(
@@ -956,8 +980,8 @@ fn failed_template_capture_removes_unpublished_share() {
 #[test]
 fn macos_template_storage_excludes_task_material_and_publishes_once() {
     use agents::microvm::backend::{
-        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
-        stage_macos_template_artifacts_for_test,
+        macos_machine_identifier_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
     };
     use std::sync::Barrier;
 
@@ -976,6 +1000,13 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     let (second, _second_scratch) =
         prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
             .expect("second template");
+    let first_identifier =
+        macos_machine_identifier_for_test(&first.path().join("machine-id"), plan.session_id())
+            .expect("first identifier");
+    let second_identifier =
+        macos_machine_identifier_for_test(&second.path().join("machine-id"), plan.session_id())
+            .expect("second identifier");
+    assert_ne!(first_identifier, second_identifier);
     let (staged_artifacts, staged_scratch, devices) =
         stage_macos_template_artifacts_for_test(&plan, first.path(), &snapshot, &_first_scratch)
             .expect("pristine template devices");
@@ -1024,6 +1055,10 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
         (VmStartKind::ColdBoot, VmStartKind::Restore)
             | (VmStartKind::Restore, VmStartKind::ColdBoot)
     ));
+    let published_identifier =
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("published identifier");
+    assert!(published_identifier == first_identifier || published_identifier == second_identifier);
     let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
     assert!(published.len() >= TASK_SECRET.len());
     assert_eq!(published.as_slice(), SCRATCH_BYTES);

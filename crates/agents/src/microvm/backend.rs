@@ -1372,6 +1372,14 @@ pub fn prepare_macos_template_storage_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_machine_identifier_for_test(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
+    super::macos::machine_identifier_for_test(path, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_restore_devices_for_test(
     devices: Vec<Device>,
     snapshot: &Path,

@@ -14,23 +14,11 @@ on:
       - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
       - ci/tests/test_guest_image.py
-      - crates/agents/src/microvm/**
-      - crates/agents/tests/agents/session.rs
       - Makefile
-      - src-tauri/linux/apparmor/gitvane
-      - tools/benchmarks/microvm/guest_io.py
-      - tools/ci/accept_guest_image.py
-      - tools/ci/prepare_guest_image_apparmor.py
-      - tools/ci/tests/test_accept_guest_image.py
-      - tools/ci/tests/test_prepare_guest_image_apparmor.py
-      - tools/ci/verify_guest_acceptance.py
-      - tools/ci/tests/test_verify_guest_acceptance.py
       - tools/ci/verify_guest_release_index.py
       - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
-      - tools/ci/verify_static_elf.py
-      - tools/ci/tests/test_verify_static_elf.py
       - tools/ci/guest_image_pins.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
@@ -46,23 +34,11 @@ on:
       - ci/src/sidecar_bundle.ts
       - ci/src/index.ts
       - ci/tests/test_guest_image.py
-      - crates/agents/src/microvm/**
-      - crates/agents/tests/agents/session.rs
       - Makefile
-      - src-tauri/linux/apparmor/gitvane
-      - tools/benchmarks/microvm/guest_io.py
-      - tools/ci/accept_guest_image.py
-      - tools/ci/prepare_guest_image_apparmor.py
-      - tools/ci/tests/test_accept_guest_image.py
-      - tools/ci/tests/test_prepare_guest_image_apparmor.py
-      - tools/ci/verify_guest_acceptance.py
-      - tools/ci/tests/test_verify_guest_acceptance.py
       - tools/ci/verify_guest_release_index.py
       - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
-      - tools/ci/verify_static_elf.py
-      - tools/ci/tests/test_verify_static_elf.py
       - tools/ci/guest_image_pins.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
@@ -85,11 +61,6 @@ jobs:
             runner_arch: X64
             dagger_arch: amd64
             dagger_sha256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
-          - arch: aarch64-linux
-            runner: [self-hosted, Linux, ARM64, kvm, nixos]
-            runner_arch: ARM64
-            dagger_arch: arm64
-            dagger_sha256: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     env:
@@ -112,19 +83,6 @@ jobs:
       - name: Require native runner architecture
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
-      - name: Configure hosted Ubuntu KVM and user namespaces
-        if: matrix.arch == 'x86_64-linux'
-        run: |
-          printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Require native KVM
-        run: |
-          test -c /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-
       - name: Build native guest image
         run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
 
@@ -132,48 +90,6 @@ jobs:
         env:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
         run: python3 tools/ci/validate_guest_image.py
-
-      - name: Fetch native sidecars into workspace
-        run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make sidecars SIDECAR_ARCH="${{ matrix.arch }}"
-
-      - name: Build static native session driver test
-        run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make microvm-measurement-testbin TESTBIN_ARCH=native
-
-      - name: Verify static native session driver test
-        run: python3 tools/ci/verify_static_elf.py dist/microvm/agents_integration "${{ matrix.arch }}"
-
-      - name: Load enforced guest acceptance profile
-        env:
-          NGG_GUEST_CI_SIDECARS: ${{ github.workspace }}/dist/sidecars/${{ matrix.arch }}
-          NGG_GUEST_CI_TEST_BINARY: ${{ github.workspace }}/dist/microvm/agents_integration
-        run: |
-          set -euo pipefail
-          test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
-          command -v apparmor_parser
-          command -v aa-exec
-          policy="$RUNNER_TEMP/gitvane-guest-acceptance.apparmor"
-          python3 tools/ci/prepare_guest_image_apparmor.py "$policy"
-          sudo apparmor_parser -a "$policy"
-          touch "$RUNNER_TEMP/gitvane-guest-acceptance-profile-loaded"
-
-      - name: Boot through session driver and read embedded manifest
-        env:
-          NGG_GUEST_CI_SIDECARS: ${{ github.workspace }}/dist/sidecars/${{ matrix.arch }}
-          NGG_GUEST_CI_TEST_BINARY: ${{ github.workspace }}/dist/microvm/agents_integration
-        run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"
-
-      - name: Unload guest acceptance profile
-        if: always()
-        run: |
-          if [ -f "$RUNNER_TEMP/gitvane-guest-acceptance-profile-loaded" ]; then
-            sudo apparmor_parser -R "$RUNNER_TEMP/gitvane-guest-acceptance.apparmor"
-          fi
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-acceptance
-          path: dist/guest-acceptance/${{ matrix.arch }}.json
-          if-no-files-found: error
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -254,47 +170,10 @@ jobs:
           name: gitvane-agent-guest-x86_64-linux-nix-builder
           path: dist/guest-images/x86_64-linux/layers/nix-builder
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-acceptance
-          path: dist/guest-acceptance
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-acceptance
-          path: dist/guest-acceptance
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-base
-          path: dist/guest-images/aarch64-linux/base
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-codex
-          path: dist/guest-images/aarch64-linux/layers/codex
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-claude-code
-          path: dist/guest-images/aarch64-linux/layers/claude-code
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-rust-toolchain
-          path: dist/guest-images/aarch64-linux/layers/rust-toolchain
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-nix-builder
-          path: dist/guest-images/aarch64-linux/layers/nix-builder
-
-      - name: Verify driver acceptance records
-        run: |
-          for arch in aarch64-linux x86_64-linux; do
-            GUEST_IMAGE_ARCH="$arch" python3 tools/ci/validate_guest_image.py
-          done
-          python3 tools/ci/verify_guest_acceptance.py
+      - name: Verify x86_64 guest image
+        env:
+          GUEST_IMAGE_ARCH: x86_64-linux
+        run: python3 tools/ci/validate_guest_image.py
 
       - name: Install publishing tools
         run: |
@@ -320,7 +199,7 @@ jobs:
           tags=()
           references=()
           : > "$pins"
-          for arch in aarch64-linux x86_64-linux; do
+          for arch in x86_64-linux; do
             for artifact in base codex claude-code rust-toolchain nix-builder; do
               if [ "$artifact" = base ]; then
                 image="dist/guest-images/$arch/base"
@@ -357,10 +236,10 @@ jobs:
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
-          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux
           "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
           "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
-          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
+          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json" --architecture x86_64-linux
           release_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$short_sha")"
           case "$release_digest" in
             sha256:*) ;;

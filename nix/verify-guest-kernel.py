@@ -6,7 +6,8 @@ import sys
 
 START = b"IKCFG_ST"
 END = b"IKCFG_ED"
-REQUIRED = {"CONFIG_IKCONFIG": "y", "CONFIG_NAMESPACES": "y"}
+REQUIRED = {"CONFIG_IKCONFIG": "y", "CONFIG_NAMESPACES": "y",
+            "CONFIG_PCI_MSI": "y", "CONFIG_SMP": "y"}
 
 
 def options(data, required=False):

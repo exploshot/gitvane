@@ -8,11 +8,11 @@ from guest_image_pins import ARCHITECTURES, ARTIFACTS, convert
 OCI_MANIFEST_MEDIA_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 
 
-def verify(pins_source, index_source):
-    pins = convert(pins_source)
+def verify(pins_source, index_source, architectures=ARCHITECTURES):
+    pins = convert(pins_source, architectures)
     expected = {line.split('=', 1)[1].split(' ', 1)[0].rsplit('@', 1)[1]
                 for line in pins.splitlines()}
-    population = len(ARCHITECTURES) * len(ARTIFACTS)
+    population = len(architectures) * len(ARTIFACTS)
     if len(expected) != population:
         raise ValueError(f'release pin digest population: expected {population}, actual {len(expected)}')
     index = json.loads(index_source)
@@ -33,6 +33,12 @@ def verify(pins_source, index_source):
 
 if __name__ == '__main__':
     try:
-        verify(Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_text())
+        if len(sys.argv) == 3:
+            architectures = ARCHITECTURES
+        elif len(sys.argv) == 5 and sys.argv[3] == '--architecture':
+            architectures = (sys.argv[4],)
+        else:
+            raise ValueError('usage: verify_guest_release_index.py PINS INDEX [--architecture ARCH]')
+        verify(Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_text(), architectures)
     except (IndexError, OSError, TypeError, ValueError) as error:
         raise SystemExit(f'guest release index verification failed: {error}') from error

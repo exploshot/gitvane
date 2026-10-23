@@ -36,6 +36,22 @@ class GuestReleaseIndexTests(unittest.TestCase):
         self.assertEqual(len(index['manifests']), len(release.ARCHITECTURES) * len(release.ARTIFACTS))
         release.verify(pins, json.dumps(index))
 
+    def test_x86_index_matches_only_x86_pins(self):
+        pins, index = self.release_inputs()
+        architecture = 'x86_64-linux'
+        selected_pins = ''.join(line for line in pins.splitlines(keepends=True)
+                                if line.startswith(architecture + ' '))
+        selected_manifests = index['manifests'][:len(release.ARTIFACTS)]
+        self.assertEqual(len(selected_pins.splitlines()), len(release.ARTIFACTS))
+        self.assertEqual(len(selected_manifests), len(release.ARTIFACTS))
+        index['manifests'] = selected_manifests
+        release.verify(selected_pins, json.dumps(index), (architecture,))
+        with self.assertRaisesRegex(ValueError, 'missing architecture or artifact'):
+            release.verify(selected_pins, json.dumps(index))
+        index['manifests'].pop()
+        with self.assertRaisesRegex(ValueError, 'population'):
+            release.verify(selected_pins, json.dumps(index), (architecture,))
+
     def test_missing_or_substituted_manifest_fails(self):
         pins, index = self.release_inputs()
         index['manifests'].pop()

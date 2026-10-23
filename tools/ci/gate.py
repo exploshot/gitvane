@@ -29,6 +29,7 @@ PROBE_DEFAULT_SECONDS = 120
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
+SILENCE_POLL_DIVISOR = 4
 BUSY_STATUS = 17
 STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
@@ -713,6 +714,25 @@ def silence_seconds(value):
     return seconds
 
 
+def export_sizes(path):
+    sizes = {}
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            sizes[current] = metadata.st_size
+        elif stat.S_ISDIR(metadata.st_mode):
+            try:
+                pending.extend(current.iterdir())
+            except FileNotFoundError:
+                continue
+    return sizes
+
+
 def run(args):
     args.timed_out = False
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
@@ -798,6 +818,8 @@ def run(args):
                 copier.start()
             last_size = 0
             last_growth = deadline - args.silence_seconds
+            last_export_sizes = {}
+            activity_path = getattr(args, 'activity_path', None)
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
                 if process.returncode:
                     termination_attempted = True
@@ -810,16 +832,28 @@ def run(args):
                     run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
                     return process.returncode
                 size = raw.stat().st_size
-                if size > last_size:
+                current_export_sizes = (export_sizes(activity_path)
+                                        if activity_path is not None else {})
+                output_grew = size > last_size
+                export_grew = any(file_size > last_export_sizes.get(path, 0)
+                                  for path, file_size in current_export_sizes.items())
+                if output_grew or export_grew:
                     last_size = size
                     last_growth = time.monotonic()
                     deadline = last_growth + args.silence_seconds
                     SILENCE_DEADLINE.set(deadline)
+                    if export_grew:
+                        with output_lock:
+                            print(f'gate-export: {sum(current_export_sizes.values())} '
+                                  'bytes transferred', flush=True)
+                last_export_sizes = current_export_sizes
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
                     termination_attempted = True
                     args.timed_out = True
-                    message = (f'No command output for {args.silence_seconds:g}s; '
+                    activity = ('command output or export growth' if activity_path is not None
+                                else 'command output')
+                    message = (f'No {activity} for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
                     with output_lock:
                         forward_terminal = False
@@ -836,7 +870,8 @@ def run(args):
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
-                time.sleep(min(POLL_SECONDS, remaining))
+                time.sleep(min(POLL_SECONDS,
+                               args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
             for copier in copiers:
                 copier.join(timeout=STOP_SECONDS)
             if received:
@@ -918,7 +953,48 @@ def lane(args):
         args.raw = Path(temporary) / 'raw.log'
         args.log = Path(temporary) / 'verdict.log'
         args.stream = True
-        return run(args)
+        if len(args.command) < 2 or args.command[-2] != 'export':
+            return run(args)
+        option = args.command[-1]
+        if not option.startswith('--path='):
+            return run(args)
+        destination = Path(os.path.abspath(option.partition('=')[2]))
+        dist_root = (Path.cwd() / 'dist').resolve()
+        destination_parent = destination.parent.resolve()
+        if not destination_parent.is_relative_to(dist_root):
+            return run(args)
+        destination = destination_parent / destination.name
+        staging = None
+        published = False
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix='.export.', dir=destination.parent))
+            artifact = staging / 'artifact'
+            previous = staging / 'previous'
+            args.command = [*args.command[:-1], f'--path={artifact}']
+            args.activity_path = artifact
+            result = run(args)
+            if result:
+                return result
+            if not artifact.exists() and not artifact.is_symlink():
+                raise FileNotFoundError(f'Export produced no artifact at {artifact}')
+            if destination.exists() or destination.is_symlink():
+                os.replace(destination, previous)
+            try:
+                os.replace(artifact, destination)
+            except OSError:
+                if previous.exists() or previous.is_symlink():
+                    os.replace(previous, destination)
+                raise
+            published = True
+            return 0
+        except (OSError, ValueError) as error:
+            print(f'gate-export: {RED}: {error}', file=sys.stderr)
+            return 1
+        finally:
+            if staging is not None and (published or not ((staging / 'previous').exists()
+                                                       or (staging / 'previous').is_symlink())):
+                shutil.rmtree(staging)
 
 
 def export_revision(revision, source):

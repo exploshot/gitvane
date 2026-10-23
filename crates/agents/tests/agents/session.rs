@@ -19,6 +19,8 @@ use agents::microvm::backend::{
     BackendDriver, BackendHandle, CONSOLE_TAIL_BYTES, ConsoleTail, GuestExitFuture, GuestLayerDisk,
     ShareBinding, VmStream,
 };
+#[cfg(target_os = "linux")]
+use agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES;
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
     GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, MountReport,
@@ -7221,7 +7223,7 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
     let mut sidecar = std::process::Command::new("sleep").arg("30").spawn().expect("sidecar child");
     let runtime_root = fixture._root.path().join("runtime");
     fs::create_dir(&runtime_root).expect("runtime root");
-    let runtime = runtime_root.join(id.as_str());
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
     let scratch = ScratchLayer::create(
@@ -7272,7 +7274,7 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
     fs::create_dir(&runtime_root).expect("runtime root");
-    let runtime = runtime_root.join(id.as_str());
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
     let scratch = ScratchLayer::create(

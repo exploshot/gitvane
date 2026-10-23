@@ -34,7 +34,6 @@ EXPECTED_IGNORED_TESTS = {
         'egress::production_gateway_public_tls_denial_rebinding_and_redirect',
     ),
     'agents/agents_integration': (
-        'backend::live_template_scratch_launch_preallocation_matches_system_and_external_volumes',
         'live_linux::live_linux_packaged_profile_guest_true_and_device_probe',
         'os_sandbox::os_sandbox_denies_host_write_ssh_read_and_egress',
         'os_sandbox::os_sandbox_descendant_denies_host_write_and_egress',
@@ -209,8 +208,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 556
-TOOLS_CI_TEST_DIGEST = '0f6fc125299e2c9f8b8a7c178354117e58f240b34e14c1509cbdb49a4fa27732'
+TOOLS_CI_TEST_COUNT = 564
+TOOLS_CI_TEST_DIGEST = '6b923e8aebf4e13251e4df8cfe93c3004f11389a693e59ba6b90a15735663f7d'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

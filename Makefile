@@ -7,7 +7,7 @@ endif
 override MAKECMDGOALS := $(MAKECMDGOALS)
 
 override GATE_SCRIPT := tools/ci/gate.py
-override GATE_SILENCE_DEFAULT_SECONDS := 1500
+override GATE_SILENCE_DEFAULT_SECONDS := 1000
 GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
 export GATE_SILENCE_SECONDS
 override shell-quote = '$(subst ','\'',$(1))'

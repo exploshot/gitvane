@@ -400,7 +400,8 @@ impl DevicePlan {
         held_share: &File,
         scratch: &ScratchLayer,
     ) -> Result<Self> {
-        if spec.scratch_disk != scratch.scratch_path() {
+        if spec.session_id() != scratch.session_id() || spec.scratch_disk != scratch.scratch_path()
+        {
             return Err(refusal(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree));
         }
         Self::from_spec_with_share_source(spec, held_share, None, Some(scratch))
@@ -1418,6 +1419,14 @@ pub fn macos_failed_boot_trace_round_trip_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_publication_lock_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
     super::macos::template_publication_lock_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_unpublished_share_cleanup_for_test(
+    snapshot: &Path,
+    capture_failed: bool,
+) -> Result<VmStartKind> {
+    super::macos::unpublished_share_cleanup_for_test(snapshot, capture_failed)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

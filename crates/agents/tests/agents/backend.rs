@@ -34,6 +34,7 @@ use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use tempfile::TempDir;
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const OTHER_SESSION_ID: &str = "fedcba9876543210fedcba9876543210";
 const KERNEL_BYTES: &[u8] = b"kernel image";
 const BASE_BYTES: &[u8] = b"base";
 const LAYER_BYTES: &[u8] = b"cached layer";
@@ -408,6 +409,59 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
             &scratch,
         )
         .expect("worker launch plan");
+    let other_session =
+        MicroVmSessionId::try_from(OTHER_SESSION_ID.to_owned()).expect("other session");
+    let cross_session_spec = BackendSpec::new(
+        other_session.clone(),
+        arch(),
+        GuestArtifacts {
+            kernel: fixture_path.join("kernel"),
+            kernel_sha256: Sha256::digest(KERNEL_BYTES).into(),
+            kernel_bytes: KERNEL_BYTES.len() as u64,
+            base_disk: fixture_path.join("base"),
+            base_disk_sha256: Sha256::digest(BASE_BYTES).into(),
+            base_disk_bytes: BASE_BYTES.len() as u64,
+            scratch_disk: scratch.scratch_path(),
+        },
+        fixture_path.join("share"),
+        GuestResources {
+            vcpus: MIN_VCPUS,
+            memory_bytes: MIN_MEMORY_BYTES,
+            scratch_bytes: PREALLOCATED_SCRATCH_BYTES,
+        },
+    )
+    .expect("cross-session spec");
+    assert!(matches!(
+        DevicePlan::from_spec_with_fresh_scratch(&cross_session_spec, &share, &scratch),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
+    assert!(matches!(
+        artifacts.fresh_device_plan(
+            DevicePlanRequest {
+                session_id: other_session,
+                architecture: arch(),
+                scratch_disk: scratch.scratch_path(),
+                share: fixture_path.join("share"),
+                resources: GuestResources {
+                    vcpus: MIN_VCPUS,
+                    memory_bytes: MIN_MEMORY_BYTES,
+                    scratch_bytes: PREALLOCATED_SCRATCH_BYTES,
+                },
+                held_share: Some(&share),
+                restored_source: None,
+                fresh_scratch: None,
+                read_only_share: false,
+            },
+            &scratch,
+        ),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    ));
     assert_eq!(agents::microvm::backend::take_scratch_pin_digest_calls_for_test(), 0);
     let scanned = DevicePlan::from_spec_with_share(&spec, &share).expect("scanned control plan");
     assert_eq!(agents::microvm::backend::take_scratch_pin_digest_calls_for_test(), 1);
@@ -861,6 +915,41 @@ fn macos_artifact_stage_reuses_verified_files_and_invalidates_changed_source() {
         stage_macos_artifacts_for_test(&other_plan).expect("other stage");
     assert_ne!(other.path(), first_path);
     drop(other_scratch);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn failed_template_capture_removes_unpublished_share() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, macos_unpublished_share_cleanup_for_test,
+        prepare_macos_template_storage_for_test,
+    };
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = root.path().join("template-cache");
+    let share = snapshot.with_extension("share");
+    let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+        .expect("template storage");
+    assert!(share.is_dir());
+    assert_eq!(
+        macos_unpublished_share_cleanup_for_test(&snapshot, true).expect("capture fallback"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+    );
+    assert!(!share.exists());
+    drop(scratch);
+    drop(pending);
+
+    let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+        .expect("second template storage");
+    fs::create_dir(&snapshot).expect("published template");
+    assert_eq!(
+        macos_unpublished_share_cleanup_for_test(&snapshot, false).expect("published capture"),
+        VmStartKind::ColdBoot
+    );
+    assert!(share.is_dir());
+    drop(scratch);
+    drop(pending);
 }
 
 #[cfg(target_os = "macos")]

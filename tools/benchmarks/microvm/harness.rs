@@ -759,6 +759,8 @@ fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
     }
     let entries =
         std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    let mut templates = Vec::new();
+    let mut shares = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
@@ -801,6 +803,7 @@ fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
             {
                 return Ok(false);
             }
+            shares.push(key.to_owned());
             continue;
         }
         if !entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?.is_dir()
@@ -808,8 +811,9 @@ fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
         {
             return Ok(false);
         }
+        templates.push(key.to_owned());
     }
-    Ok(true)
+    Ok(templates.len() == shares.len() && shares.iter().all(|share| templates.contains(share)))
 }
 
 #[cfg(target_os = "macos")]

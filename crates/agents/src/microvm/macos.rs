@@ -724,6 +724,42 @@ fn capture_cleanup_failure(
     Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
 }
 
+fn with_unpublished_share_cleanup<F>(snapshot: &Path, build: F) -> Result<TemplateState>
+where
+    F: FnOnce() -> Result<TemplateState>,
+{
+    let result = build();
+    if !snapshot_present(snapshot)? {
+        match std::fs::remove_dir(snapshot.with_extension(TEMPLATE_SHARE_EXTENSION)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+            }
+        }
+    }
+    result
+}
+
+#[cfg(feature = "test-support")]
+pub fn unpublished_share_cleanup_for_test(
+    snapshot: &Path,
+    capture_failed: bool,
+) -> Result<VmStartKind> {
+    let state = with_unpublished_share_cleanup(snapshot, || {
+        if capture_failed {
+            Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))
+        } else {
+            Ok(TemplateState::Ready { built_now: true })
+        }
+    })?;
+    Ok(match state {
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
+}
+
 fn receive_restore_completion(
     call_rx: mpsc::Receiver<Result<()>>,
     rx: mpsc::Receiver<(Option<RestoreFailureReason>, Instant)>,
@@ -1406,6 +1442,16 @@ impl VzActor {
     }
 
     fn ensure_template(
+        plan: &DevicePlan,
+        snapshot: &Path,
+        boot_trace: Arc<BootTrace>,
+    ) -> Result<TemplateState> {
+        with_unpublished_share_cleanup(snapshot, || {
+            Self::ensure_template_capture(plan, snapshot, boot_trace)
+        })
+    }
+
+    fn ensure_template_capture(
         plan: &DevicePlan,
         snapshot: &Path,
         boot_trace: Arc<BootTrace>,

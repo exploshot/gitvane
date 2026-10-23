@@ -69,6 +69,7 @@ const SNAPSHOT_FILE_LINKS: u64 = 1;
 const TEMPLATE_SHARE: &str = "empty-share";
 const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
+const TEMPLATE_PUBLICATION_LOCK_EXTENSION: &str = "lock";
 const CONSOLE_READ_BYTES: usize = 4096;
 const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
 const BOOT_EVENT_LIMIT: usize = 12;
@@ -608,7 +609,7 @@ where
 {
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
-    let lock_path = snapshot.with_extension("lock");
+    let lock_path = snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -924,7 +925,7 @@ pub(crate) fn template_publication_lock_for_test(session_id: &MicroVmSessionId) 
         let competing = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(snapshot.with_extension("lock"))
+            .open(snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION))
             .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
         locked = flock(&competing, FlockOperation::NonBlockingLockExclusive).is_err();
         Ok(TemplateState::Fallback(SnapshotFallbackReason::CaptureFailed))

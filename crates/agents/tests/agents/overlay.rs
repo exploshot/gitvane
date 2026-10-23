@@ -34,6 +34,8 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
+#[cfg(target_os = "macos")]
+const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
 const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
@@ -152,7 +154,10 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
 #[cfg(target_os = "macos")]
 #[test]
 fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
-    use agents::microvm::backend::{pin_fresh_scratch_source_for_test, sparse_digest_for_test};
+    use agents::microvm::backend::{
+        pin_fresh_scratch_source_for_test, sparse_digest_for_test,
+        take_scratch_pin_digest_calls_for_test,
+    };
 
     let temporary = temp();
     let scratch_root = root(&temporary.path().join("scratch"));
@@ -163,14 +168,32 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
     let path = layer.scratch_path();
     let device = layer.scratch_device();
     let write_only = fs::OpenOptions::new().write(true).open(&path).expect("write-only scratch");
+    take_scratch_pin_digest_calls_for_test();
     let (pinned, blank_digest, pristine) =
         pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || Ok(()))
             .expect("fresh pin");
     assert!(pristine);
+    assert_eq!(take_scratch_pin_digest_calls_for_test(), 0);
     assert_eq!(
         sparse_digest_for_test(&pinned, &session_id).expect("pinned digest").0,
         blank_digest
     );
+    let repeated_session = session(SESSION_B);
+    let repeated_layer = ScratchLayer::create(&repeated_session, &scratch_root, &image, quota())
+        .expect("repeat scratch layer");
+    let (repeated, repeated_digest, repeated_pristine) = pin_fresh_scratch_source_for_test(
+        repeated_layer.scratch_device().file(),
+        &repeated_layer.scratch_path(),
+        &repeated_session,
+        &repeated_layer,
+        || Ok(()),
+    )
+    .expect("repeat fresh pin");
+    assert!(repeated_pristine);
+    assert_eq!(repeated_digest, blank_digest);
+    assert_eq!(take_scratch_pin_digest_calls_for_test(), 0);
+    drop(repeated);
+    assert!(repeated_layer.discard().expect("discard repeat layer").is_empty());
 
     let raced = pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || {
         device.file().write_at(b"x", 0).expect("mutate fresh scratch");
@@ -193,6 +216,48 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
         blank_digest
     );
     assert!(layer.discard().expect("discard layer").is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scratch_preallocation_prevents_host_block_growth() {
+    use agents::microvm::backend::copy_sparse_preallocated_for_test;
+
+    let temporary = temp();
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = base(&temporary.path().join("base.img"));
+    let session_id = session(SESSION_A);
+    let copy_quota = ScratchQuota::new(TEMPLATE_COPY_BYTES).expect("template copy quota");
+    let layer = ScratchLayer::create(&session_id, &scratch_root, &image, copy_quota)
+        .expect("preallocated scratch");
+    let scratch = layer.scratch_device();
+    let source = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(temporary.path().join("template-scratch.raw"))
+        .expect("template scratch");
+    source.set_len(TEMPLATE_COPY_BYTES).expect("template length");
+    source.write_at(b"t", TEMPLATE_COPY_BYTES - 1).expect("template extent");
+    copy_sparse_preallocated_for_test(&source, scratch.file(), &session_id)
+        .expect("template scratch copy");
+    let before = scratch.file().metadata().expect("copied allocation");
+    assert_eq!(before.len(), TEMPLATE_COPY_BYTES);
+    assert!(before.blocks() * STAT_BLOCK_BYTES >= TEMPLATE_COPY_BYTES);
+    let mut copied = [0_u8];
+    scratch.file().read_at(&mut copied, TEMPLATE_COPY_BYTES - 1).expect("copied extent");
+    assert_eq!(copied, *b"t");
+    let interior = TEMPLATE_COPY_BYTES / 2;
+    assert_eq!(scratch.file().write_at(b"x", interior).expect("write allocated extent"), 1);
+    scratch.file().sync_all().expect("sync scratch");
+    let after = scratch.file().metadata().expect("written allocation");
+    assert!(scratch_allocation_is_bounded(
+        before.len(),
+        before.blocks(),
+        after.len(),
+        after.blocks()
+    ));
+    assert!(layer.discard().expect("discard scratch").is_empty());
 }
 
 #[cfg(target_os = "macos")]

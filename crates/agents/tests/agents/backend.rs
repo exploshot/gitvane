@@ -706,11 +706,13 @@ fn macos_template_validation_requires_released_scratch_link() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_template_restore_uses_empty_share_until_session_binding() {
+fn macos_template_restore_preserves_saved_configuration_until_session_binding() {
     use agents::microvm::backend::{
-        macos_template_restore_devices_for_test, prepare_macos_session_artifacts_for_test,
-        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
-        stage_macos_template_artifacts_for_test,
+        SnapshotFallbackReason, TemplateCaptureIssue, macos_cached_template_start_for_test,
+        macos_configured_machine_identifier_for_test, macos_machine_identifier_for_test,
+        macos_template_capture_issue_for_test, macos_template_restore_devices_for_test,
+        prepare_macos_session_artifacts_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
     };
 
     let startup = include_str!("../../src/microvm/macos.rs");
@@ -726,6 +728,10 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
         .expect("template storage");
     let pending_path = pending.path().to_path_buf();
+    let captured_identifier =
+        macos_machine_identifier_for_test(&pending.path().join("machine-id"), plan.session_id())
+            .expect("captured machine identifier");
+    assert!(!captured_identifier.is_empty());
     let (_, template_stage, template_devices) =
         stage_macos_template_artifacts_for_test(&plan, pending.path(), &snapshot, &scratch)
             .expect("capture devices");
@@ -750,6 +756,16 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     drop(pending);
     assert!(!pending_path.exists());
     assert!(snapshot.join("state.vzvmsave").is_file());
+    assert_eq!(
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("restored machine identifier"),
+        captured_identifier
+    );
+    assert_eq!(
+        macos_configured_machine_identifier_for_test(&plan, &snapshot.join("machine-id"),)
+            .expect("configured restore identifier"),
+        captured_identifier
+    );
     assert!(template_share.is_dir());
     let (kind, restore_devices) =
         prepare_macos_session_artifacts_for_test(&plan, &snapshot).expect("restore startup");
@@ -782,6 +798,33 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
         fs::read(snapshot.join("scratch.raw")).expect("published scratch"),
         fs::read(root.path().join("scratch")).expect("restore scratch")
     );
+    fs::remove_file(snapshot.join("machine-id")).expect("remove saved machine identifier");
+    assert_eq!(
+        macos_template_capture_issue_for_test(&snapshot).expect("missing identifier validation"),
+        Some(TemplateCaptureIssue::State)
+    );
+    fs::write(snapshot.join("machine-id"), b"malformed identifier")
+        .expect("malformed saved machine identifier");
+    fs::set_permissions(snapshot.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("malformed identifier mode");
+    assert_eq!(
+        macos_template_capture_issue_for_test(&snapshot).expect("malformed identifier validation"),
+        Some(TemplateCaptureIssue::State)
+    );
+    assert_eq!(
+        macos_cached_template_start_for_test(&plan, &snapshot)
+            .expect("malformed identifier cold fallback"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
+    );
+    fs::write(snapshot.join("machine-id"), &captured_identifier)
+        .expect("restore saved machine identifier");
+    fs::set_permissions(snapshot.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("restore identifier mode");
+    assert_eq!(
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("restored identifier after validation"),
+        captured_identifier
+    );
     fs::write(template_share.join("unexpected"), b"data").expect("alter empty share");
     assert!(matches!(
         macos_template_restore_devices_for_test(
@@ -791,6 +834,135 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
         ),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Boot, .. })
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_saved_machine_identity_is_exclusive_and_pinned_through_configuration() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, VmStartKind, macos_configured_pinned_machine_identifier_for_test,
+        macos_machine_identifier_for_test, macos_session_identity_for_test,
+        prepare_macos_template_storage_for_test,
+    };
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = root.path().join("published");
+    let (pending, _scratch) =
+        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+            .expect("template storage");
+    let snapshot = pending.path();
+    let machine_id = snapshot.join("machine-id");
+    let captured = macos_machine_identifier_for_test(&machine_id, plan.session_id())
+        .expect("captured identifier");
+    assert!(!captured.is_empty());
+    let (first_kind, first_bytes, first_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("first session");
+    assert_eq!(first_kind, VmStartKind::Restore);
+    assert_eq!(first_bytes.as_deref(), Some(captured.as_slice()));
+    let first_lock = first_lock.expect("first identity lock");
+    let (second_kind, second_bytes, second_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("second session");
+    assert_eq!(second_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::IdentityBusy));
+    assert!(second_bytes.is_none());
+    assert!(second_lock.is_none());
+
+    fs::remove_file(&machine_id).expect("remove accepted identifier");
+    assert_eq!(
+        macos_configured_pinned_machine_identifier_for_test(
+            &plan,
+            first_bytes.as_deref().expect("pinned identifier")
+        )
+        .expect("configure pinned identifier"),
+        captured
+    );
+    drop(first_lock);
+    let (missing_kind, missing_bytes, missing_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("missing identifier");
+    assert_eq!(missing_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid));
+    assert!(missing_bytes.is_none());
+    assert!(missing_lock.is_none());
+
+    fs::write(&machine_id, b"malformed identifier").expect("replacement identifier");
+    fs::set_permissions(&machine_id, fs::Permissions::from_mode(0o600)).expect("replacement mode");
+    let (replaced_kind, replaced_bytes, replaced_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("replaced identifier");
+    assert_eq!(replaced_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid));
+    assert!(replaced_bytes.is_none());
+    assert!(replaced_lock.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_session_vm_configuration_uses_published_machine_identifier() {
+    use agents::microvm::backend::{
+        macos_configured_session_identity_for_test, macos_machine_identifier_for_test,
+        macos_snapshot_for_plan_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test,
+    };
+
+    let (root, _) = fixture();
+    let session_root = tempfile::tempdir_in(root.path()).expect("session root");
+    fs::write(session_root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
+    fs::write(session_root.path().join("base"), BASE_BYTES).expect("base");
+    fs::write(session_root.path().join("scratch"), SCRATCH_BYTES).expect("scratch");
+    fs::create_dir(session_root.path().join("share")).expect("share");
+    let spec = fixture_spec(&session_root, SCRATCH_BYTES.len() as u64);
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = macos_snapshot_for_plan_for_test(&plan)
+        .expect("snapshot selection")
+        .expect("session snapshot");
+    let cache = snapshot.parent().expect("snapshot cache");
+    let (pending, _scratch) =
+        prepare_macos_template_storage_for_test(&plan, cache, &snapshot).expect("template");
+    let identifier =
+        macos_machine_identifier_for_test(&pending.path().join("machine-id"), plan.session_id())
+            .expect("saved identifier");
+    let state = pending.path().join("state.vzvmsave");
+    fs::write(&state, b"saved state").expect("state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
+    assert_eq!(
+        publish_macos_template_for_test(pending.path(), &snapshot, plan.session_id())
+            .expect("publish template"),
+        VmStartKind::ColdBoot
+    );
+    assert_eq!(
+        macos_configured_session_identity_for_test(&plan).expect("session VM configuration"),
+        identifier
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_save_restore_validation_failure_is_recorded() {
+    use agents::microvm::backend::{
+        BootTraceKind, RestoreFailureReason, macos_save_restore_validation_failure_for_test,
+    };
+    use shared_errors::VzErrorDomain;
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let (supported, trace) =
+        macos_save_restore_validation_failure_for_test(&session_id).expect("validation trace");
+    assert!(!supported);
+    assert!(!trace.events.is_empty());
+    assert!(trace.events.iter().any(|event| {
+        matches!(
+            event.kind,
+            BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ConfigurationValidation {
+                    domain: VzErrorDomain::Virtualization,
+                    code: 2
+                })
+            }
+        )
+    }));
+    assert_eq!(
+        super::measurement_harness::restore_failure_from_trace(&trace),
+        Some(RestoreFailureReason::ConfigurationValidation {
+            domain: VzErrorDomain::Virtualization,
+            code: 2,
+        })
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -956,8 +1128,8 @@ fn failed_template_capture_removes_unpublished_share() {
 #[test]
 fn macos_template_storage_excludes_task_material_and_publishes_once() {
     use agents::microvm::backend::{
-        prepare_macos_template_storage_for_test, publish_macos_template_for_test,
-        stage_macos_template_artifacts_for_test,
+        macos_machine_identifier_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
     };
     use std::sync::Barrier;
 
@@ -976,6 +1148,13 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
     let (second, _second_scratch) =
         prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
             .expect("second template");
+    let first_identifier =
+        macos_machine_identifier_for_test(&first.path().join("machine-id"), plan.session_id())
+            .expect("first identifier");
+    let second_identifier =
+        macos_machine_identifier_for_test(&second.path().join("machine-id"), plan.session_id())
+            .expect("second identifier");
+    assert_ne!(first_identifier, second_identifier);
     let (staged_artifacts, staged_scratch, devices) =
         stage_macos_template_artifacts_for_test(&plan, first.path(), &snapshot, &_first_scratch)
             .expect("pristine template devices");
@@ -1024,6 +1203,10 @@ fn macos_template_storage_excludes_task_material_and_publishes_once() {
         (VmStartKind::ColdBoot, VmStartKind::Restore)
             | (VmStartKind::Restore, VmStartKind::ColdBoot)
     ));
+    let published_identifier =
+        macos_machine_identifier_for_test(&snapshot.join("machine-id"), plan.session_id())
+            .expect("published identifier");
+    assert!(published_identifier == first_identifier || published_identifier == second_identifier);
     let published = fs::read(snapshot.join(TEMPLATE_SCRATCH)).expect("published scratch");
     assert!(published.len() >= TASK_SECRET.len());
     assert_eq!(published.as_slice(), SCRATCH_BYTES);

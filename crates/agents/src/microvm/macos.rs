@@ -22,17 +22,18 @@ use objc2::{AnyThread, ClassType, rc::Retained};
 #[cfg(feature = "test-support")]
 use objc2_foundation::NSDictionary;
 use objc2_foundation::{
-    NSArray, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
+    NSArray, NSData, NSDebugDescriptionErrorKey, NSError, NSFileHandle, NSString, NSURL,
 };
 use objc2_virtualization::{
     VZDirectorySharingDeviceConfiguration, VZDiskImageStorageDeviceAttachment,
-    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
-    VZLinuxBootLoader, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSharedDirectory,
-    VZSingleDirectoryShare, VZSocketDeviceConfiguration, VZStorageDeviceConfiguration,
-    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDevice,
-    VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration,
-    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericMachineIdentifier,
+    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZNetworkDeviceConfiguration,
+    VZSerialPortConfiguration, VZSharedDirectory, VZSingleDirectoryShare,
+    VZSocketDeviceConfiguration, VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioFileSystemDevice, VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDevice,
+    VZVirtioSocketDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
+    VZVirtualMachineState,
 };
 use rustix::fs::{FlockOperation, RenameFlags, flock, renameat_with};
 use sha2::{Digest, Sha256};
@@ -69,6 +70,8 @@ const SNAPSHOT_FILE_LINKS: u64 = 1;
 const TEMPLATE_SHARE: &str = "empty-share";
 const TEMPLATE_SCRATCH: &str = "scratch.raw";
 const TEMPLATE_STATE: &str = "state.vzvmsave";
+const TEMPLATE_MACHINE_ID: &str = "machine-id";
+const MACHINE_ID_MAX_BYTES: u64 = 4096;
 const TEMPLATE_PUBLICATION_LOCK_EXTENSION: &str = "lock";
 const TEMPLATE_SHARE_EXTENSION: &str = "share";
 const CONSOLE_READ_BYTES: usize = 4096;
@@ -78,7 +81,7 @@ const BOOT_TRACE_EVENT_LIMIT: usize = 2048;
 const BOOT_TRACE_LINE_LIMIT: usize = 128;
 const VZ_DETAIL_LIMIT: usize = 256;
 const MIN_SAVE_RESTORE_DARWIN_MAJOR: u32 = 23;
-const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v4\0";
+const SNAPSHOT_MACOS_CONFIG_DOMAIN: &[u8] = b"gitvane-virtualization-framework-layout-v5\0";
 const STAGED_ARTIFACT_CACHE_LIMIT: usize = 4;
 const VIRTUALIZATION_ENTITLEMENT_NAME: &str = "com.apple.security.virtualization";
 const CODESIGN_DICTIONARY_HEADER: &[u8] = b"[Dict]\n";
@@ -415,6 +418,58 @@ fn vz_error_domain(value: &str) -> VzErrorDomain {
     }
 }
 
+fn save_restore_supported<F>(
+    supported: bool,
+    restore_candidate: bool,
+    validate: F,
+    phase: BootPhase,
+    trace: &BootTrace,
+) -> Result<bool>
+where
+    F: FnOnce() -> std::result::Result<(), Retained<NSError>>,
+{
+    if !supported {
+        return Ok(false);
+    }
+    match validate() {
+        Ok(()) => Ok(true),
+        Err(error) => {
+            if phase == BootPhase::Session && restore_candidate {
+                trace.record(BootTraceKind::VzRestoreCompleted {
+                    failure: Some(RestoreFailureReason::ConfigurationValidation {
+                        domain: vz_error_domain(&error.domain().to_string()),
+                        code: error.code() as i64,
+                    }),
+                })?;
+            }
+            Ok(false)
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn save_restore_validation_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(bool, BootTraceSnapshot)> {
+    let trace = BootTrace::new(Instant::now(), session_id.clone());
+    let supported = save_restore_supported(
+        true,
+        true,
+        || {
+            Err(unsafe {
+                NSError::errorWithDomain_code_userInfo(
+                    &NSString::from_str("VZErrorDomain"),
+                    2,
+                    None,
+                )
+            })
+        },
+        BootPhase::Session,
+        &trace,
+    )?;
+    Ok((supported, trace.snapshot()?))
+}
+
 fn missing_entitlement(error: &NSError) -> bool {
     error.localizedDescription().to_string().to_ascii_lowercase().contains("entitlement")
 }
@@ -467,6 +522,12 @@ pub(crate) fn boot_trace_for_test(
 enum TemplateState {
     Ready { built_now: bool },
     Fallback(SnapshotFallbackReason),
+}
+
+enum SessionIdentity {
+    Ready { bytes: Vec<u8>, lock: File },
+    Busy,
+    Invalid,
 }
 
 struct TemplateFailureCache {
@@ -529,23 +590,26 @@ pub(crate) fn failed_boot_trace_round_trip_for_test(
         .ok_or_else(|| failure(MicroVmStage::Boot, session_id))
 }
 
-#[derive(Clone, Copy)]
 enum SessionStartMode {
     Normal,
     #[cfg(feature = "test-support")]
     RetainFailedActor,
     #[cfg(feature = "test-support")]
     FailBeforeActor,
+    #[cfg(feature = "test-support")]
+    InspectConfiguredIdentity(Arc<Mutex<Option<Vec<u8>>>>),
 }
 
 impl SessionStartMode {
-    fn retain_failed_actor(self) -> bool {
+    fn retain_failed_actor(&self) -> bool {
         match self {
             Self::Normal => false,
             #[cfg(feature = "test-support")]
             Self::RetainFailedActor => true,
             #[cfg(feature = "test-support")]
             Self::FailBeforeActor => false,
+            #[cfg(feature = "test-support")]
+            Self::InspectConfiguredIdentity(_) => false,
         }
     }
 }
@@ -614,27 +678,14 @@ where
 {
     let entry = cache.entry(key, session_id)?;
     let mut cached = entry.lock().map_err(|_| failure(MicroVmStage::Boot, session_id))?;
-    let lock_path = snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION);
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(SNAPSHOT_FILE_MODE)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(lock_path)
-        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    let metadata = lock
-        .metadata()
-        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
-        || metadata.nlink() != SNAPSHOT_FILE_LINKS
-    {
-        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    let lock = open_template_lock(snapshot)?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            return Ok(TemplateState::Fallback(SnapshotFallbackReason::IdentityBusy));
+        }
+        Err(_) => return Err(failure(MicroVmStage::Boot, session_id)),
     }
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     if let Some(reason) = *cached
         && !snapshot_present(snapshot)?
     {
@@ -650,6 +701,29 @@ where
         None
     };
     Ok(template)
+}
+
+fn open_template_lock(snapshot: &Path) -> Result<File> {
+    let lock_path = snapshot.with_extension(TEMPLATE_PUBLICATION_LOCK_EXTENSION);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = lock
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(lock)
 }
 
 fn template_capture_state(
@@ -900,6 +974,9 @@ pub(crate) fn restore_completion_for_test(
         Some(RestoreFailureReason::InvalidStateFile) => {
             return Err(failure(MicroVmStage::Boot, session_id));
         }
+        Some(RestoreFailureReason::ConfigurationValidation { .. }) => {
+            return Err(failure(MicroVmStage::Boot, session_id));
+        }
         Some(RestoreFailureReason::ShareBindingFailed) => {
             trace.record(BootTraceKind::VzRestoreCompleted { failure: None })?;
             trace.record(BootTraceKind::VzRestoreCompleted {
@@ -965,6 +1042,7 @@ pub(crate) fn template_published_after_failure_for_test(
             .and_then(|mut file| file.write_all(b"valid"))
             .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     }
+    create_machine_identifier(&snapshot.join(TEMPLATE_MACHINE_ID), session_id)?;
     std::fs::DirBuilder::new()
         .mode(SNAPSHOT_DIRECTORY_MODE)
         .create(snapshot.join(TEMPLATE_SHARE))
@@ -1174,8 +1252,17 @@ pub struct VzActor {
     staged_artifacts: Option<Arc<TempDir>>,
     staged_scratch: Option<StagedScratch>,
     template_storage: Option<TempDir>,
+    identity_lock: Option<File>,
     #[cfg(feature = "test-support")]
     test_state_override: Mutex<Option<VZVirtualMachineState>>,
+}
+
+struct SaveRestoreConfig {
+    machine_identifier: Option<Vec<u8>>,
+    identity_lock: Option<File>,
+    supported: bool,
+    #[cfg(feature = "test-support")]
+    identity_observer: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
 impl VzActor {
@@ -1197,13 +1284,43 @@ impl VzActor {
     }
 
     #[cfg(feature = "test-support")]
+    pub(crate) fn configured_session_identity_for_test(plan: &DevicePlan) -> Result<Vec<u8>> {
+        let observer = Arc::new(Mutex::new(None));
+        let started = Instant::now();
+        let trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
+        let handle = Self::start_traced(
+            plan,
+            started,
+            SessionStartMode::InspectConfiguredIdentity(Arc::clone(&observer)),
+            trace,
+        )?;
+        drop(handle);
+        let identifier =
+            observer.lock().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.take();
+        identifier.ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))
+    }
+
+    #[cfg(feature = "test-support")]
     pub(crate) fn error_state_lifecycle_for_test(
         plan: &DevicePlan,
     ) -> Result<(GuestExit, bool, bool, bool)> {
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
-        let (actor, _) =
-            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        let (actor, _) = Self::build(
+            plan,
+            artifacts,
+            scratch,
+            devices,
+            SaveRestoreConfig {
+                machine_identifier: None,
+                identity_lock: None,
+                supported: false,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
+            },
+            trace,
+            BootPhase::Session,
+        )?;
         let scratch_path = actor
             .staged_scratch
             .as_ref()
@@ -1221,8 +1338,21 @@ impl VzActor {
         let scratch_released = !scratch_path.exists();
         let (artifacts, scratch, devices) = stage_artifacts(plan)?;
         let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
-        let (mut actor, _) =
-            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        let (mut actor, _) = Self::build(
+            plan,
+            artifacts,
+            scratch,
+            devices,
+            SaveRestoreConfig {
+                machine_identifier: None,
+                identity_lock: None,
+                supported: false,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
+            },
+            trace,
+            BootPhase::Session,
+        )?;
         *actor
             .test_state_override
             .lock()
@@ -1262,7 +1392,7 @@ impl VzActor {
         }
         boot_trace.record(BootTraceKind::DevicePlanReady)?;
         #[cfg(feature = "test-support")]
-        if matches!(mode, SessionStartMode::FailBeforeActor) {
+        if matches!(&mode, SessionStartMode::FailBeforeActor) {
             return Err(failure(MicroVmStage::Boot, plan.session_id()));
         }
         let snapshot = snapshot_for_plan(plan)?;
@@ -1282,17 +1412,38 @@ impl VzActor {
             None => TemplateState::Fallback(SnapshotFallbackReason::RestoredSetup),
             Some(_) => TemplateState::Fallback(SnapshotFallbackReason::Unsupported),
         };
+        let (template, machine_identifier, identity_lock) =
+            select_session_identity(template, snapshot.as_deref(), plan.session_id())?;
         let (template, staged_artifacts, staged_scratch, devices) =
             prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?;
+        let (machine_identifier, identity_lock) = match template {
+            TemplateState::Ready { .. } => (machine_identifier, identity_lock),
+            TemplateState::Fallback(_) => (None, None),
+        };
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
             staged_scratch,
             devices,
-            snapshot_supported,
+            SaveRestoreConfig {
+                machine_identifier,
+                identity_lock,
+                supported: snapshot_supported,
+                #[cfg(feature = "test-support")]
+                identity_observer: match &mode {
+                    SessionStartMode::InspectConfiguredIdentity(observer) => {
+                        Some(Arc::clone(observer))
+                    }
+                    _ => None,
+                },
+            },
             Arc::clone(&boot_trace),
             BootPhase::Session,
         )?;
+        #[cfg(feature = "test-support")]
+        if matches!(&mode, SessionStartMode::InspectConfiguredIdentity(_)) {
+            return Ok(BackendHandle::from_driver(Box::new(actor)));
+        }
         let startup = (|| -> Result<VmStartKind> {
             actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
             let kind = match template {
@@ -1313,7 +1464,13 @@ impl VzActor {
                                 artifacts,
                                 scratch,
                                 devices,
-                                false,
+                                SaveRestoreConfig {
+                                    machine_identifier: None,
+                                    identity_lock: None,
+                                    supported: false,
+                                    #[cfg(feature = "test-support")]
+                                    identity_observer: None,
+                                },
                                 Arc::clone(&actor.boot_trace),
                                 BootPhase::Session,
                             )?;
@@ -1365,7 +1522,7 @@ impl VzActor {
         staged_artifacts: Arc<TempDir>,
         staged_scratch: StagedScratch,
         devices: Vec<Device>,
-        snapshot_supported: bool,
+        save_restore: SaveRestoreConfig,
         boot_trace: Arc<BootTrace>,
         boot_phase: BootPhase,
     ) -> Result<(Self, bool)> {
@@ -1376,22 +1533,39 @@ impl VzActor {
         let (build_tx, build_rx) = mpsc::sync_channel(1);
         let vm_queue = queue.clone();
         let failure_id = session_id.clone();
+        let validation_trace = Arc::clone(&boot_trace);
+        let identity_lock = save_restore.identity_lock;
         queue.exec_sync(move || {
-            let built = configure(&devices, vcpus, memory_bytes, &failure_id).map(
-                |(config, console_input, console_output)| {
-                    let save_supported = snapshot_supported
-                        && unsafe { config.validateSaveRestoreSupportWithError() }.is_ok();
-                    let vm = unsafe {
-                        VZVirtualMachine::initWithConfiguration_queue(
-                            VZVirtualMachine::alloc(),
-                            &config,
-                            &vm_queue,
-                        )
-                    };
-                    let pointer = Box::into_raw(Box::new(vm)) as usize;
-                    (pointer, console_input, console_output, save_supported)
-                },
-            );
+            let built = configure(
+                &devices,
+                vcpus,
+                memory_bytes,
+                save_restore.machine_identifier.as_deref(),
+                &failure_id,
+            )
+            .and_then(|(config, console_input, console_output)| {
+                let save_supported = save_restore_supported(
+                    save_restore.supported,
+                    save_restore.machine_identifier.is_some(),
+                    || unsafe { config.validateSaveRestoreSupportWithError() },
+                    boot_phase,
+                    &validation_trace,
+                )?;
+                let vm = unsafe {
+                    VZVirtualMachine::initWithConfiguration_queue(
+                        VZVirtualMachine::alloc(),
+                        &config,
+                        &vm_queue,
+                    )
+                };
+                #[cfg(feature = "test-support")]
+                if let Some(observer) = save_restore.identity_observer.as_ref() {
+                    *observer.lock().map_err(|_| failure(MicroVmStage::Boot, &failure_id))? =
+                        Some(configured_identifier(&config, &failure_id)?);
+                }
+                let pointer = Box::into_raw(Box::new(vm)) as usize;
+                Ok((pointer, console_input, console_output, save_supported))
+            });
             let _ = build_tx.send(built);
         });
         let (pointer, mut console_input, console_output, save_supported) =
@@ -1410,6 +1584,7 @@ impl VzActor {
             staged_artifacts: Some(staged_artifacts),
             staged_scratch: Some(staged_scratch),
             template_storage: None,
+            identity_lock,
             #[cfg(feature = "test-support")]
             test_state_override: Mutex::new(None),
         };
@@ -1484,7 +1659,16 @@ impl VzActor {
             staged_artifacts,
             staged_scratch,
             devices,
-            true,
+            SaveRestoreConfig {
+                machine_identifier: Some(read_machine_identifier(
+                    &pending.path().join(TEMPLATE_MACHINE_ID),
+                    plan.session_id(),
+                )?),
+                identity_lock: None,
+                supported: true,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
+            },
             Arc::clone(&boot_trace),
             BootPhase::Template,
         )?;
@@ -1976,6 +2160,209 @@ fn snapshot_file_valid(path: &Path) -> Result<bool> {
         && metadata.len() > 0)
 }
 
+fn machine_identifier_file_valid(path: &Path) -> Result<bool> {
+    if !snapshot_file_valid(path)? {
+        return Ok(false);
+    }
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+        || metadata.len() == 0
+        || metadata.len() > MACHINE_ID_MAX_BYTES
+    {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    file.take(MACHINE_ID_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Ok(false);
+    }
+    let data = NSData::with_bytes(&bytes);
+    Ok(unsafe {
+        VZGenericMachineIdentifier::initWithDataRepresentation(
+            VZGenericMachineIdentifier::alloc(),
+            &data,
+        )
+    }
+    .is_some())
+}
+
+fn lease_session_identity(
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<SessionIdentity> {
+    let lock = open_template_lock(snapshot)?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => return Ok(SessionIdentity::Busy),
+        Err(_) => return Err(failure(MicroVmStage::Boot, session_id)),
+    }
+    let path = snapshot.join(TEMPLATE_MACHINE_ID);
+    let mut file =
+        match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path) {
+            Ok(file) => file,
+            Err(_) => return Ok(SessionIdentity::Invalid),
+        };
+    let metadata = match file.metadata() {
+        Ok(metadata) => metadata,
+        Err(_) => return Ok(SessionIdentity::Invalid),
+    };
+    let current = match std::fs::symlink_metadata(&path) {
+        Ok(current) => current,
+        Err(_) => return Ok(SessionIdentity::Invalid),
+    };
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+        || metadata.len() == 0
+        || metadata.len() > MACHINE_ID_MAX_BYTES
+        || metadata.dev() != current.dev()
+        || metadata.ino() != current.ino()
+    {
+        return Ok(SessionIdentity::Invalid);
+    }
+    let mut bytes = Vec::new();
+    if (&mut file).take(MACHINE_ID_MAX_BYTES + 1).read_to_end(&mut bytes).is_err()
+        || bytes.len() as u64 != metadata.len()
+    {
+        return Ok(SessionIdentity::Invalid);
+    }
+    let data = NSData::with_bytes(&bytes);
+    if unsafe {
+        VZGenericMachineIdentifier::initWithDataRepresentation(
+            VZGenericMachineIdentifier::alloc(),
+            &data,
+        )
+    }
+    .is_none()
+    {
+        return Ok(SessionIdentity::Invalid);
+    }
+    Ok(SessionIdentity::Ready { bytes, lock })
+}
+
+fn select_session_identity(
+    template: TemplateState,
+    snapshot: Option<&Path>,
+    session_id: &MicroVmSessionId,
+) -> Result<(TemplateState, Option<Vec<u8>>, Option<File>)> {
+    match (template, snapshot) {
+        (state @ TemplateState::Ready { .. }, Some(snapshot)) => {
+            match lease_session_identity(snapshot, session_id)? {
+                SessionIdentity::Ready { bytes, lock } => Ok((state, Some(bytes), Some(lock))),
+                SessionIdentity::Busy => {
+                    Ok((TemplateState::Fallback(SnapshotFallbackReason::IdentityBusy), None, None))
+                }
+                SessionIdentity::Invalid => {
+                    Ok((TemplateState::Fallback(SnapshotFallbackReason::Invalid), None, None))
+                }
+            }
+        }
+        (state, _) => Ok((state, None, None)),
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn session_identity_for_test(
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(VmStartKind, Option<Vec<u8>>, Option<File>)> {
+    let (state, bytes, lock) = select_session_identity(
+        TemplateState::Ready { built_now: false },
+        Some(snapshot),
+        session_id,
+    )?;
+    let kind = match state {
+        TemplateState::Ready { .. } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    };
+    Ok((kind, bytes, lock))
+}
+
+fn read_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<Vec<u8>> {
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+        || metadata.nlink() != SNAPSHOT_FILE_LINKS
+        || metadata.len() == 0
+        || metadata.len() > MACHINE_ID_MAX_BYTES
+    {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(MACHINE_ID_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    if bytes.len() as u64 != metadata.len() {
+        return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
+    }
+    Ok(bytes)
+}
+
+#[cfg(feature = "test-support")]
+fn load_machine_identifier(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Retained<VZGenericMachineIdentifier>> {
+    let bytes = read_machine_identifier(path, session_id)?;
+    let data = NSData::with_bytes(&bytes);
+    unsafe {
+        VZGenericMachineIdentifier::initWithDataRepresentation(
+            VZGenericMachineIdentifier::alloc(),
+            &data,
+        )
+    }
+    .ok_or_else(|| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn machine_identifier_for_test(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
+    let identifier = load_machine_identifier(path, session_id)?;
+    Ok(unsafe { identifier.dataRepresentation() }.to_vec())
+}
+
+fn create_machine_identifier(path: &Path, session_id: &MicroVmSessionId) -> Result<()> {
+    let identifier =
+        unsafe { VZGenericMachineIdentifier::init(VZGenericMachineIdentifier::alloc()) };
+    let bytes = unsafe { identifier.dataRepresentation() }.to_vec();
+    if bytes.is_empty() || bytes.len() as u64 > MACHINE_ID_MAX_BYTES {
+        return Err(failure(MicroVmStage::Boot, session_id));
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(SNAPSHOT_FILE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    file.write_all(&bytes).map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    file.sync_all().map_err(|_| failure(MicroVmStage::Boot, session_id))
+}
+
 fn validate_saved_state(path: &Path, session_id: &MicroVmSessionId) -> Result<bool> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -2073,6 +2460,7 @@ fn prepare_template_storage(
     if !template_share_valid(snapshot)? {
         return Err(refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation));
     }
+    create_machine_identifier(&pending.path().join(TEMPLATE_MACHINE_ID), plan.session_id())?;
     let scratch = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -2168,6 +2556,9 @@ fn template_capture_issue(snapshot: &Path) -> Result<Option<TemplateCaptureIssue
         return Ok(Some(TemplateCaptureIssue::Directory));
     }
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_STATE))? {
+        return Ok(Some(TemplateCaptureIssue::State));
+    }
+    if !machine_identifier_file_valid(&snapshot.join(TEMPLATE_MACHINE_ID))? {
         return Ok(Some(TemplateCaptureIssue::State));
     }
     if !snapshot_file_valid(&snapshot.join(TEMPLATE_SCRATCH))? {
@@ -2574,6 +2965,9 @@ impl Drop for VzActor {
             if let Some(storage) = self.template_storage.take() {
                 std::mem::forget(storage);
             }
+            if let Some(lock) = self.identity_lock.take() {
+                std::mem::forget(lock);
+            }
             return;
         }
         self.queue.exec_sync(move || {
@@ -2738,11 +3132,13 @@ fn configure(
     devices: &[Device],
     vcpus: u8,
     memory_bytes: u64,
+    machine_identifier: Option<&[u8]>,
     session_id: &MicroVmSessionId,
 ) -> Result<(Retained<VZVirtualMachineConfiguration>, UnixStream, UnixStream)> {
     let config = unsafe { VZVirtualMachineConfiguration::new() };
+    let platform = configure_platform(machine_identifier)?;
     unsafe {
-        config.setPlatform(&VZGenericPlatformConfiguration::new());
+        config.setPlatform(&platform);
         config.setCPUCount(vcpus.into());
         config.setMemorySize(memory_bytes);
     }
@@ -2875,6 +3271,74 @@ fn configure(
     let (console_input, console_output) =
         console_pipe.ok_or_else(|| failure(MicroVmStage::Mount, session_id))?;
     Ok((config, console_input, console_output))
+}
+
+fn configure_platform(
+    machine_identifier: Option<&[u8]>,
+) -> Result<Retained<VZGenericPlatformConfiguration>> {
+    let platform =
+        unsafe { VZGenericPlatformConfiguration::init(VZGenericPlatformConfiguration::alloc()) };
+    if let Some(bytes) = machine_identifier {
+        let data = NSData::with_bytes(bytes);
+        let identifier = unsafe {
+            VZGenericMachineIdentifier::initWithDataRepresentation(
+                VZGenericMachineIdentifier::alloc(),
+                &data,
+            )
+        }
+        .ok_or_else(|| refusal(MicroVmStage::Boot, MicroVmRefusal::InsufficientIsolation))?;
+        unsafe { platform.setMachineIdentifier(&identifier) };
+    }
+    Ok(platform)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn configured_machine_identifier_for_test(
+    plan: &DevicePlan,
+    path: &Path,
+) -> Result<Vec<u8>> {
+    let bytes = read_machine_identifier(path, plan.session_id())?;
+    configured_pinned_machine_identifier_for_test(plan, &bytes)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn configured_pinned_machine_identifier_for_test(
+    plan: &DevicePlan,
+    bytes: &[u8],
+) -> Result<Vec<u8>> {
+    let (config, _, _) = configure(
+        plan.devices(),
+        plan.vcpus(),
+        plan.memory_bytes(),
+        Some(bytes),
+        plan.session_id(),
+    )?;
+    configured_identifier(&config, plan.session_id())
+}
+
+#[cfg(feature = "test-support")]
+fn configured_identifier(
+    config: &VZVirtualMachineConfiguration,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
+    let platform = unsafe { config.platform() }
+        .downcast::<VZGenericPlatformConfiguration>()
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
+    Ok(unsafe { platform.machineIdentifier().dataRepresentation() }.to_vec())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn cached_template_start_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
+    let state = VzActor::ensure_template_capture(plan, snapshot, trace)?;
+    Ok(match state {
+        TemplateState::Ready { built_now: true } => VmStartKind::ColdBoot,
+        TemplateState::Ready { built_now: false } => VmStartKind::Restore,
+        TemplateState::Fallback(reason) => VmStartKind::ColdBootFallback(reason),
+    })
 }
 
 fn file_url(path: &Path, session_id: &MicroVmSessionId) -> Result<Retained<NSURL>> {

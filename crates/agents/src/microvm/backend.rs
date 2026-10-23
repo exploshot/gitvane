@@ -16,13 +16,13 @@ use std::{
 #[cfg(target_os = "macos")]
 use std::{collections::HashSet, sync::OnceLock, time::Instant};
 
-use rustix::fs::{FallocateFlags, Mode, OFlags, fallocate, open};
+use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
-use super::overlay::ScratchLayer;
+use super::overlay::{ScratchLayer, allocate_scratch};
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
@@ -87,6 +87,7 @@ pub enum RestoreFailureReason {
     StateFileIo,
     ShareBindingFailed,
     ResumeFailed,
+    ConfigurationValidation { domain: shared_errors::VzErrorDomain, code: i64 },
     Framework { domain: shared_errors::VzErrorDomain, code: i64 },
     DispatchTimeout,
     DispatchDisconnected,
@@ -686,6 +687,7 @@ pub enum SnapshotFallbackReason {
     Unsupported,
     RestoredSetup,
     Invalid,
+    IdentityBusy,
     CaptureFailed,
     TaskMaterial,
     RestoreFailed,
@@ -836,7 +838,6 @@ where
         observed()?;
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
-        pinned.sync_all().map_err(|_| failed())?;
         if !scratch.is_fresh_blank(source)? {
             return Err(failed());
         }
@@ -851,7 +852,6 @@ where
     if original == zero_digest {
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
-        pinned.sync_all().map_err(|_| failed())?;
         if disk_digest(source, session_id)? != original {
             return Err(failed());
         }
@@ -1098,9 +1098,10 @@ fn copy_sparse_inner(
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
     if preallocate {
-        fallocate(destination, FallocateFlags::empty(), 0, length).map_err(|_| failed())?;
+        allocate_scratch(destination, length, MicroVmStage::Boot)?;
+    } else {
+        destination.set_len(length).map_err(|_| failed())?;
     }
-    destination.set_len(length).map_err(|_| failed())?;
     let mut offset = 0_u64;
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     while offset < length {
@@ -1151,6 +1152,15 @@ pub(crate) fn copy_sparse_preallocated(
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
     copy_sparse_inner(source, destination, session_id, true)
+}
+
+#[cfg(feature = "test-support")]
+pub fn copy_sparse_preallocated_for_test(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    copy_sparse_preallocated(source, destination, session_id)
 }
 
 fn open_regular(
@@ -1372,6 +1382,53 @@ pub fn prepare_macos_template_storage_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_machine_identifier_for_test(
+    path: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
+    super::macos::machine_identifier_for_test(path, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_session_identity_for_test(
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(VmStartKind, Option<Vec<u8>>, Option<File>)> {
+    super::macos::session_identity_for_test(snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_save_restore_validation_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(bool, BootTraceSnapshot)> {
+    super::macos::save_restore_validation_failure_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_machine_identifier_for_test(
+    plan: &DevicePlan,
+    path: &Path,
+) -> Result<Vec<u8>> {
+    super::macos::configured_machine_identifier_for_test(plan, path)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_pinned_machine_identifier_for_test(
+    plan: &DevicePlan,
+    bytes: &[u8],
+) -> Result<Vec<u8>> {
+    super::macos::configured_pinned_machine_identifier_for_test(plan, bytes)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_cached_template_start_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    super::macos::cached_template_start_for_test(plan, snapshot)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_template_restore_devices_for_test(
     devices: Vec<Device>,
     snapshot: &Path,
@@ -1406,6 +1463,11 @@ pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTra
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_fail_before_actor_for_test(plan: &DevicePlan, started: Instant) -> Result<()> {
     super::macos::VzActor::fail_before_actor_for_test(plan, started)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_session_identity_for_test(plan: &DevicePlan) -> Result<Vec<u8>> {
+    super::macos::VzActor::configured_session_identity_for_test(plan)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

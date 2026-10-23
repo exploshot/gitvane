@@ -172,6 +172,11 @@ fn environment_refusals_have_distinct_ipc_codes() {
             "environmentNetworkUnavailable",
         ),
         (
+            AgentRunError::EnvironmentNetworkApprovalMismatch,
+            IpcErrorCode::AgentEnvironmentNetworkApprovalMismatch,
+            "environmentNetworkApprovalMismatch",
+        ),
+        (
             AgentRunError::EnvironmentLayerUnavailable,
             IpcErrorCode::AgentEnvironmentLayerUnavailable,
             "environmentLayerUnavailable",

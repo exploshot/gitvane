@@ -41,6 +41,10 @@ TEST_BINARY_HEADER = re.compile(r'^\s*Running .+ \((\S+)\)$')
 TEST_RESULT_HEADER = re.compile(r'^test result: ')
 PIPE_READ_BYTES = 4096
 COMPILE_FINISHED_HEADER = re.compile(r'^\s*Finished .+ target\(s\) in ')
+CLI_PACKAGE = 'gitvane-cli'
+CLI_INTEGRATION_TARGET = 'gitvane_cli_integration'
+STRUCTURAL_HELPER_PACKAGE = 'git-engine'
+STRUCTURAL_HELPER_BINARY = 'gitvane-structural-helper'
 
 
 def atomic_write_json(path, data):
@@ -391,6 +395,24 @@ def artifact_command(arguments):
     return ['cargo', *command]
 
 
+def cli_integration_requires_helper(arguments):
+    if arguments[0] != 'test':
+        return False
+    options = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    packages = set()
+    tests = set()
+    for index, argument in enumerate(options):
+        if argument in ('-p', '--package') and index + 1 < len(options):
+            packages.add(options[index + 1])
+        elif argument == '--test' and index + 1 < len(options):
+            tests.add(options[index + 1])
+        elif argument.startswith('--package='):
+            packages.add(argument.partition('=')[2])
+        elif argument.startswith('--test='):
+            tests.add(argument.partition('=')[2])
+    return CLI_PACKAGE in packages and CLI_INTEGRATION_TARGET in tests
+
+
 def report_artifacts(command):
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, bufsize=1) as process:
@@ -620,6 +642,11 @@ def compile_snapshot(arguments):
             recorded_mtimes, recorded_content, content_active)
         trace('mtimes_stabilized', entries=stabilized, restamped=restamped)
         cargo_started = time.monotonic()
+        if cli_integration_requires_helper(arguments):
+            subprocess.run([
+                'cargo', 'build', '--locked', *selectors, '-p', STRUCTURAL_HELPER_PACKAGE,
+                '--bin', STRUCTURAL_HELPER_BINARY,
+            ], check=True)
         trace('cargo_start', command=arguments[0])
         artifact_pass = artifact_command(arguments)
         if artifact_pass is not None:

@@ -1,3 +1,4 @@
+pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_usage;
 pub mod agent_runs;

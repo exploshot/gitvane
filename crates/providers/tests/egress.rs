@@ -1,7 +1,8 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc as sync_mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,8 +10,8 @@ use std::time::Duration;
 use providers::egress::{
     AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
     EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
-    HttpResponse, HttpTransport, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
+    HttpResponse, HttpTransport, MAX_CONCURRENT_DNS_RESOLUTIONS, MAX_EGRESS_EVENTS, NoCredentials,
+    PinnedDestination, PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
     receive_upstream_response,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
@@ -31,6 +32,7 @@ const OTHER_HOST: &str = "elsewhere.example.test";
 const PUBLIC_V4: &str = "8.8.8.8";
 const PUBLIC_V6: &str = "2606:4700:4700::1111";
 const OTHER_PUBLIC_V4: &str = "9.9.9.9";
+static DNS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const FIRST_ACCOUNT: &str = "101";
 const SECOND_ACCOUNT: &str = "202";
 const MODEL_ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
@@ -100,17 +102,23 @@ fn configured_model_key_is_attached_only_to_its_account_and_origin() {
 }
 const PRIVATE_REBIND_ADDRESS: &str = "10.1.2.3";
 
+#[derive(Clone)]
 struct ControlledResolver {
     first: IpAddr,
     second: Option<IpAddr>,
-    calls: Cell<usize>,
+    calls: Arc<Mutex<usize>>,
 }
 
 impl Resolver for ControlledResolver {
     fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
-        let calls = self.calls.get();
-        self.calls.set(calls + 1);
-        Ok(vec![if calls == 0 { self.first } else { self.second.unwrap_or(self.first) }])
+        let mut calls = self.calls.lock().expect("resolver calls");
+        let current = *calls;
+        *calls += 1;
+        Ok(vec![if current == 0 { self.first } else { self.second.unwrap_or(self.first) }])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
     }
 }
 
@@ -127,7 +135,8 @@ async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
     let policy =
         EgressPolicy::new(vec![AllowedHost::new(&host, vec![EgressMethod::Get]).expect("host")]);
     let transport = PinnedHttpsTransport;
-    let resolver = ControlledResolver { first: address, second: None, calls: Cell::new(0) };
+    let resolver =
+        ControlledResolver { first: address, second: None, calls: Arc::new(Mutex::new(0)) };
     let denied = EgressService::new(policy.clone())
         .execute(session('a'), request(OTHER_HOST), &[], &resolver, &transport, &NoCredentials)
         .await
@@ -138,11 +147,11 @@ async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
         denied.decisions[0].decision,
         EgressDecision::Refused(EgressRefusal::HostNotAllowed)
     );
-    assert_eq!(resolver.calls.get(), 0);
+    assert_eq!(*resolver.calls.lock().expect("calls"), 0);
     let rebinding = ControlledResolver {
         first: address,
         second: Some(PRIVATE_REBIND_ADDRESS.parse().expect("private address")),
-        calls: Cell::new(0),
+        calls: Arc::new(Mutex::new(0)),
     };
     let refused_rebind = EgressService::new(policy.clone())
         .execute(session('b'), request(&host), &[], &rebinding, &transport, &NoCredentials)
@@ -154,7 +163,7 @@ async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
         refused_rebind.decisions[0].decision,
         EgressDecision::Refused(EgressRefusal::AddressForbidden)
     );
-    assert_eq!(rebinding.calls.get(), 2);
+    assert_eq!(*rebinding.calls.lock().expect("calls"), 2);
     let redirect = EgressService::new(policy)
         .execute(
             session('c'),
@@ -165,7 +174,7 @@ async fn production_gateway_public_tls_denial_rebinding_and_redirect() {
                 headers: Vec::new(),
             },
             &[],
-            &ControlledResolver { first: address, second: None, calls: Cell::new(0) },
+            &ControlledResolver { first: address, second: None, calls: Arc::new(Mutex::new(0)) },
             &transport,
             &NoCredentials,
         )
@@ -309,7 +318,7 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
         },
         &resolver,
     ));
-    assert_eq!(resolver.answers.borrow().len(), 1);
+    assert_eq!(resolver.answers.lock().expect("answers").len(), 1);
 }
 
 #[tokio::test]
@@ -490,28 +499,71 @@ async fn codex_account_header_reaches_only_chatgpt_transport() {
     assert_eq!(calls[0].headers, headers);
 }
 
+#[derive(Clone)]
 struct FakeResolver {
-    answers: RefCell<Vec<IpAddr>>,
+    answers: Arc<Mutex<Vec<IpAddr>>>,
+}
+
+#[derive(Clone)]
+struct SlowResolver(Arc<AtomicBool>);
+
+impl Resolver for SlowResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        std::thread::sleep(Duration::from_secs(3));
+        self.0.store(true, Ordering::Release);
+        Ok(vec![PUBLIC_V4.parse().expect("public address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
+
+#[derive(Clone)]
+struct BlockingResolver {
+    active: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
+    release: Arc<AtomicBool>,
+}
+
+impl Resolver for BlockingResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        let active = self.active.fetch_add(1, Ordering::AcqRel) + 1;
+        self.peak.fetch_max(active, Ordering::AcqRel);
+        while !self.release.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.active.fetch_sub(1, Ordering::AcqRel);
+        Ok(vec![PUBLIC_V4.parse().expect("public address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
 }
 
 impl FakeResolver {
     fn new(addresses: &[&str]) -> Self {
         Self {
-            answers: RefCell::new(
+            answers: Arc::new(Mutex::new(
                 addresses.iter().map(|address| address.parse().unwrap()).collect(),
-            ),
+            )),
         }
     }
 
     fn set(&self, addresses: &[&str]) {
-        *self.answers.borrow_mut() =
+        *self.answers.lock().expect("answers") =
             addresses.iter().map(|address| address.parse().unwrap()).collect();
     }
 }
 
 impl Resolver for FakeResolver {
     fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
-        Ok(self.answers.borrow().clone())
+        Ok(self.answers.lock().expect("answers").clone())
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
     }
 }
 
@@ -759,6 +811,111 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
         credentials.hosts.lock().expect("hosts").as_slice(),
         &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]
     );
+}
+
+#[tokio::test]
+async fn stalled_dns_returns_typed_refusal_without_blocking_runtime() {
+    let _dns_guard = DNS_TEST_LOCK.lock().await;
+    let completed = Arc::new(AtomicBool::new(false));
+    let resolver = SlowResolver(Arc::clone(&completed));
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let service = EgressService::new(policy());
+    let slow = service.execute(
+        session('a'),
+        request(ALLOWED_HOST),
+        &[],
+        &resolver,
+        &transport,
+        &NoCredentials,
+    );
+    let exchange = tokio::time::timeout(Duration::from_millis(2500), slow)
+        .await
+        .expect("DNS deadline")
+        .expect("exchange");
+    assert!(matches!(
+        exchange.response,
+        Err(shared_errors::Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressDnsTimedOut,
+        })
+    ));
+    assert_eq!(exchange.decisions.len(), 1);
+    assert_eq!(
+        exchange.decisions[0].decision,
+        EgressDecision::Refused(EgressRefusal::ResolutionTimedOut)
+    );
+    assert!(transport.calls.lock().expect("calls").is_empty());
+    let quick = EgressService::new(policy())
+        .execute(
+            session('b'),
+            request(ALLOWED_HOST),
+            &[],
+            &FakeResolver::new(&[PUBLIC_V4]),
+            &FakeHttpTransport::new(vec![reply(200, None)]),
+            &NoCredentials,
+        )
+        .await
+        .expect("quick exchange");
+    assert_eq!(quick.response.expect("quick response").status, 200);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !completed.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("blocking resolver completed");
+}
+
+#[tokio::test]
+async fn concurrent_dns_resolvers_are_bounded_while_workers_block() {
+    let _dns_guard = DNS_TEST_LOCK.lock().await;
+    const START_WAIT: Duration = Duration::from_secs(1);
+    let request_count = MAX_CONCURRENT_DNS_RESOLUTIONS + 1;
+    let resolver = BlockingResolver {
+        active: Arc::new(AtomicUsize::new(0)),
+        peak: Arc::new(AtomicUsize::new(0)),
+        release: Arc::new(AtomicBool::new(false)),
+    };
+    let barrier = Arc::new(tokio::sync::Barrier::new(request_count + 1));
+    let mut requests = tokio::task::JoinSet::new();
+    for _ in 0..request_count {
+        let resolver = resolver.clone();
+        let barrier = Arc::clone(&barrier);
+        requests.spawn(async move {
+            barrier.wait().await;
+            let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+            let exchange = EgressService::new(policy())
+                .execute(
+                    session('a'),
+                    request(ALLOWED_HOST),
+                    &[],
+                    &resolver,
+                    &transport,
+                    &NoCredentials,
+                )
+                .await
+                .expect("exchange");
+            assert_eq!(exchange.response.expect("response").status, 200);
+        });
+    }
+    barrier.wait().await;
+    let reached = tokio::time::timeout(START_WAIT, async {
+        while resolver.peak.load(Ordering::Acquire) < MAX_CONCURRENT_DNS_RESOLUTIONS {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+    let peak = resolver.peak.load(Ordering::Acquire);
+    resolver.release.store(true, Ordering::Release);
+    reached.expect("resolver permits exercised");
+    let mut completed = 0;
+    while let Some(result) = requests.join_next().await {
+        result.expect("request");
+        completed += 1;
+    }
+    assert_eq!(completed, request_count);
+    assert_eq!(peak, MAX_CONCURRENT_DNS_RESOLUTIONS);
+    assert_eq!(resolver.active.load(Ordering::Acquire), 0);
 }
 
 #[tokio::test]

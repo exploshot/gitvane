@@ -803,6 +803,42 @@ async fn empty_frame_limit_evidence_reaches_run_output() {
 }
 
 #[tokio::test]
+async fn socket_stall_exit_reaches_run_output_as_typed_refusal() {
+    let (handle, sender) = fake_handle(FRAME_LIMIT_RUN_BYTE);
+    sender
+        .send(SessionEvent::Exited {
+            sequence: FIRST_SEQUENCE,
+            outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+        })
+        .await
+        .expect("send refusal");
+    let mut stream = handle.take_output().await.expect("take output");
+    assert!(matches!(
+        stream.recv().await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressSocketStalled,
+        })
+    ));
+}
+
+#[tokio::test]
+async fn socket_stall_status_reaches_run_output_as_typed_refusal() {
+    let (handle, _sender, status) = fake_handle_with_status(FRAME_LIMIT_RUN_BYTE);
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Refused {
+        reason: MicroVmRefusal::EgressSocketStalled,
+    })));
+    let mut stream = handle.take_output().await.expect("take output");
+    assert!(matches!(
+        stream.recv().await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressSocketStalled,
+        })
+    ));
+}
+
+#[tokio::test]
 async fn terminal_status_survives_a_full_output_queue() {
     let (handle, sender, status) = fake_handle_with_status(7);
     for sequence in FIRST_SEQUENCE..FIRST_SEQUENCE + EVENT_CAPACITY as u64 {

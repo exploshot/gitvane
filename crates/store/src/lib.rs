@@ -89,6 +89,9 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::agent_egress_host_approvals::{
+    agent_egress_hosts_approved, approve_agent_egress_hosts,
+};
 pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX,
     AgentArtifactWriteInput, AgentEgressDenialRecordInput,

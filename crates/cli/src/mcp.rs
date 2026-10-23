@@ -139,10 +139,12 @@ const LOCAL_TRACKER_TOOLS: &[&str] = &[
     "issue.tracker.open",
 ];
 const LOCAL_WORKDIR_FILE_TOOLS: [&str; 2] = ["git.file.open", "git.file.reveal"];
-const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 11] = [
+const EXCLUDED_AGENT_INTERACTION_TOOLS: [&str; 13] = [
     "agent.env.status",
     "agent.env.rebuild",
     "agent.env.prune",
+    "agent.env.hosts",
+    "agent.env.approve-hosts",
     "agent.lease.repair",
     "agent.bus.mode",
     "agent.bus.release",

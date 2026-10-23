@@ -51,6 +51,10 @@ if args[0] == 'metadata':
         {'id': 'vendor', 'name': 'vendor', 'version': '1.0.0', 'source': None, 'manifest_path': str(root / 'vendor' / 'fixture' / 'Cargo.toml')},
         {'name': 'registry-dependency', 'version': '1.0.0', 'source': 'registry+fixture'},
     ]
+    if os.environ.get('FAKE_GIT_ENGINE'):
+        workspace_members.append('git-engine')
+        packages.append({'id': 'git-engine', 'name': 'git-engine', 'version': '1.0.0',
+                         'source': None, 'manifest_path': str(root / 'crates' / 'git-engine' / 'Cargo.toml')})
     dropped = os.environ.get('DROP_PACKAGE')
     if dropped:
         workspace_members = [member for member in workspace_members if member != dropped]
@@ -63,10 +67,19 @@ elif args[0] == 'clean':
     if os.environ.get('FAIL_CLEAN'):
         sys.exit(4)
     artifact.unlink(missing_ok=True)
+    if any(argument.startswith('git-engine@') for argument in args):
+        (root / 'target' / 'debug' / 'gitvane-structural-helper').unlink(missing_ok=True)
 else:
     artifact.parent.mkdir(parents=True, exist_ok=True)
     if not artifact.exists():
         artifact.write_text((root / 'crates' / 'shared-types' / 'lib.rs').read_text())
+    if args[0] == 'build' and option('--bin') == 'gitvane-structural-helper':
+        helper = root / 'target' / 'debug' / 'gitvane-structural-helper'
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        helper.write_text('fixture helper')
+    if args[0] == 'test' and os.environ.get('REQUIRE_HELPER'):
+        if not (root / 'target' / 'debug' / 'gitvane-structural-helper').is_file():
+            sys.exit(5)
     if '--message-format=json-render-diagnostics' in args:
         for name in json.loads(os.environ.get('FAKE_ARTIFACTS', '[]')):
             print(json.dumps({'reason': 'compiler-artifact', 'target': {'name': name}}), flush=True)
@@ -123,6 +136,35 @@ class CargoSnapshotTests(unittest.TestCase):
                                 env=dict(self.env, **environment), capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, succeeds, result.stderr)
         return self.calls()
+
+    def test_cli_integration_rebuilds_sidecar_after_clean_under_snapshot_lock(self):
+        git_engine = self.root / 'crates' / 'git-engine'
+        git_engine.mkdir()
+        (git_engine / 'Cargo.toml').write_text('[package]')
+        source = git_engine / 'lib.rs'
+        source.write_text('first revision')
+        helper = self.root / 'target' / 'debug' / 'gitvane-structural-helper'
+        self.run_cargo(arguments=[
+            'build', '--locked', '-p', 'git-engine', '--bin', 'gitvane-structural-helper',
+        ], FAKE_GIT_ENGINE='1')
+        self.assertTrue(helper.is_file())
+        source.write_text('second revision')
+        before = len(self.calls())
+        calls = self.run_cargo(arguments=[
+            'test', '--locked', '-p', 'gitvane-cli', '--test', 'gitvane_cli_integration',
+        ], FAKE_GIT_ENGINE='1', REQUIRE_HELPER='1')[before:]
+        self.assertEqual([call[0] for call in calls], ['metadata', 'clean', 'build', 'test'])
+        self.assertIn('git-engine@1.0.0', calls[1])
+        self.assertEqual(calls[2], [
+            'build', '--locked', '--profile', 'dev', '-p', 'git-engine',
+            '--bin', 'gitvane-structural-helper',
+        ])
+        self.assertTrue(helper.is_file())
+        before = len(self.calls())
+        calls = self.run_cargo(arguments=[
+            'test', '--locked', '-p', 'shared-types', '--test', 'shared_types_integration',
+        ], FAKE_GIT_ENGINE='1')[before:]
+        self.assertEqual([call[0] for call in calls], ['metadata', 'test'])
 
     def test_build_reports_each_compiler_artifact_before_warm_build(self):
         expected = ['first', 'second', 'third']

@@ -14,6 +14,8 @@ pub enum AgentRunError {
     EnvironmentSetupTimedOut,
     #[error("agent environment network policy cannot be enforced")]
     EnvironmentNetworkUnavailable,
+    #[error("agent environment network approval changed before it was recorded")]
+    EnvironmentNetworkApprovalMismatch,
     #[error("agent environment toolchain layer is unavailable")]
     EnvironmentLayerUnavailable,
     #[error("agent environment snapshot restore is unavailable")]

@@ -91,10 +91,14 @@ const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
+const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
+const FLOW_LIMIT_EVENT_RESERVATION: usize = MAX_PENDING_EGRESS_REFUSALS + 1;
+const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
 const EGRESS_CREDIT: u8 = 1;
 const EGRESS_CANCEL: u8 = 2;
+const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
 const EGRESS_CREDIT_BYTES: usize = std::mem::size_of::<u32>();
 const EGRESS_ERROR_REPLY_CREDITS: usize = 1;
@@ -1166,7 +1170,7 @@ pub struct SessionSpec {
     limits: ResourceLimits,
     egress_revision: u64,
     egress_account_id: Option<shared_types::account_registry::AccountId>,
-    network_policy: Option<Vec<String>>,
+    network_policy: Option<(Vec<String>, Vec<String>)>,
     selected_cli_profile: Option<SelectedCliProfile>,
     restored_environment: Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     restored_source: Option<std::fs::File>,
@@ -1290,8 +1294,12 @@ impl SessionSpec {
         self
     }
 
-    pub fn with_network_policy(mut self, hosts: Vec<String>) -> Self {
-        self.network_policy = Some(hosts);
+    pub fn with_network_policy(
+        mut self,
+        setup_hosts: Vec<String>,
+        agent_hosts: Vec<String>,
+    ) -> Self {
+        self.network_policy = Some((setup_hosts, agent_hosts));
         self
     }
 
@@ -1396,7 +1404,9 @@ pub trait SessionGateway: Send + Sync {
     fn switch_policy(
         &self,
         _session: &MicroVmSessionId,
-        _hosts: &[String],
+        _repository_id: &str,
+        _setup_hosts: &[String],
+        _agent_hosts: &[String],
         _credentials_enabled: bool,
     ) -> Result<()> {
         Err(Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable })
@@ -1595,6 +1605,7 @@ impl McpHostChannel {
 
 struct SessionInner {
     description: SessionDescription,
+    repository_id: String,
     fence: RepositoryLeaseFence,
     worktree_path: PathBuf,
     limits: ResourceLimits,
@@ -1608,6 +1619,9 @@ struct SessionInner {
     egress_revision: u64,
     validator: Mutex<GuestFrameValidator>,
     event_tx: mpsc::Sender<SessionEvent>,
+    socket_stalled_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
+    flow_limit_slots: Mutex<Vec<mpsc::OwnedPermit<SessionEvent>>>,
+    exit_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
     sequence: AtomicU64,
     output_bytes: AtomicU64,
     stdin_closed: AtomicBool,
@@ -2132,9 +2146,14 @@ impl MicroVmSession {
             Err(error) => return guard.abort(error).await,
         };
         guard.gateway_issued = true;
-        if let Some(hosts) = spec.network_policy.as_ref()
-            && let Err(error) =
-                services.gateway.switch_policy(&spec.description.session_id, hosts, false)
+        if let Some((setup_hosts, agent_hosts)) = spec.network_policy.as_ref()
+            && let Err(error) = services.gateway.switch_policy(
+                &spec.description.session_id,
+                &spec.worktree.repository_id,
+                setup_hosts,
+                agent_hosts,
+                false,
+            )
         {
             return guard.abort(error).await;
         }
@@ -2230,8 +2249,25 @@ impl MicroVmSession {
             return guard.abort(error).await;
         }
         let profile_cli = guard.profile_cli.clone();
-        let (share, scratch, backend) = guard.finish()?;
         let (event_tx, events) = mpsc::channel(EVENT_QUEUE_CAPACITY);
+        let socket_stalled_slot = event_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let mut flow_limit_slots = Vec::with_capacity(FLOW_LIMIT_EVENT_RESERVATION);
+        for _ in 0..FLOW_LIMIT_EVENT_RESERVATION {
+            flow_limit_slots.push(
+                event_tx
+                    .clone()
+                    .try_reserve_owned()
+                    .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
+            );
+        }
+        let exit_slot = event_tx
+            .clone()
+            .try_reserve_owned()
+            .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?;
+        let (share, scratch, backend) = guard.finish()?;
         let (status_tx, _) = watch::channel(RunnerLiveness::Alive);
         let (stopped_tx, _) = watch::channel(false);
         let mut description = spec.description;
@@ -2239,6 +2275,7 @@ impl MicroVmSession {
         let validator = GuestFrameValidator::new(description.session_id.clone(), nonce);
         let inner = Arc::new(SessionInner {
             description,
+            repository_id: spec.worktree.repository_id,
             fence: spec.fence,
             worktree_path: spec.worktree.canonical_path,
             limits: spec.limits,
@@ -2252,6 +2289,9 @@ impl MicroVmSession {
             egress_revision: spec.egress_revision,
             validator: Mutex::new(validator),
             event_tx,
+            socket_stalled_slot: Mutex::new(Some(socket_stalled_slot)),
+            flow_limit_slots: Mutex::new(flow_limit_slots),
+            exit_slot: Mutex::new(Some(exit_slot)),
             sequence: AtomicU64::new(if profile_cli.is_some() {
                 PROFILE_SEQUENCE
             } else {
@@ -2284,8 +2324,18 @@ impl MicroVmSession {
         self.inner.backend.start_timing()
     }
 
-    pub fn switch_network_policy(&self, hosts: &[String]) -> Result<()> {
-        self.inner.services.gateway.switch_policy(&self.inner.description.session_id, hosts, true)
+    pub fn switch_network_policy(
+        &self,
+        setup_hosts: &[String],
+        agent_hosts: &[String],
+    ) -> Result<()> {
+        self.inner.services.gateway.switch_policy(
+            &self.inner.description.session_id,
+            &self.inner.repository_id,
+            setup_hosts,
+            agent_hosts,
+            true,
+        )
     }
 
     async fn install_profile(&self, profile: SelectedCliProfile) -> Result<()> {
@@ -2913,20 +2963,55 @@ impl SessionInner {
         Ok(())
     }
 
+    fn emit_socket_stalled(&self) -> Result<()> {
+        let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        let sequence = self.next_sequence()?;
+        let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
+        let slot = lock(&self.socket_stalled_slot, &self.description.session_id)?
+            .take()
+            .ok_or_else(|| failed(MicroVmStage::Egress, &self.description.session_id))?;
+        slot.send(SessionEvent::EgressDenied {
+            sequence,
+            host,
+            reason: EgressDenyReason::SocketStalled,
+        });
+        Ok(())
+    }
+
+    fn emit_flow_limit(&self) -> Result<()> {
+        let _guard = lock(&self.event_lock, &self.description.session_id)?;
+        let sequence = self.next_sequence()?;
+        let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
+        let event =
+            SessionEvent::EgressDenied { sequence, host, reason: EgressDenyReason::FlowLimit };
+        match self.event_tx.try_reserve() {
+            Ok(permit) => permit.send(event),
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                let slot =
+                    lock(&self.flow_limit_slots, &self.description.session_id)?.pop().ok_or_else(
+                        || refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled),
+                    )?;
+                slot.send(event);
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                return Err(failed(MicroVmStage::Egress, &self.description.session_id));
+            }
+        }
+        Ok(())
+    }
+
     fn emit_exit(&self, outcome: GuestExit) -> Result<()> {
         let _event_guard = lock(&self.event_lock, &self.description.session_id)?;
         if !self.terminal_event.swap(true, Ordering::AcqRel) {
             let sequence = self.next_sequence()?;
-            let sent = if !self.event_tx.is_closed() {
-                self.event_tx
-                    .try_send(SessionEvent::Exited { sequence, outcome })
-                    .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
-            } else {
-                Ok(())
-            };
+            if !self.event_tx.is_closed() {
+                let slot = lock(&self.exit_slot, &self.description.session_id)?
+                    .take()
+                    .ok_or_else(|| failed(MicroVmStage::Stream, &self.description.session_id))?;
+                slot.send(SessionEvent::Exited { sequence, outcome });
+            }
             self.status_tx
                 .send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(outcome)));
-            sent?;
         }
         Ok(())
     }
@@ -2936,6 +3021,7 @@ async fn monitor(inner: Arc<SessionInner>) {
     let deadline = inner.services.clock.now() + inner.limits.runtime;
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
+    let mut refusals = tokio::task::JoinSet::new();
     let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
     let mut worktree_check = tokio::time::interval_at(
         tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL,
@@ -2965,8 +3051,19 @@ async fn monitor(inner: Arc<SessionInner>) {
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
                     Some(Ok((request_id, Ok(())))) => { egress_flows.remove(&request_id); }
+                    Some(Ok((_, Err(error @ Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. })))) => {
+                        if let Err(event_error) = inner.emit_socket_stalled() {
+                            break Err(error.with_cleanup(event_error));
+                        }
+                        break Err(error);
+                    }
                     Some(Ok((_, Err(error)))) => break Err(error),
                     Some(Err(_)) | None => break Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+                }
+            }
+            result = refusals.join_next(), if !refusals.is_empty() => {
+                if let Err(error) = complete_egress_refusal(&inner, result) {
+                    break Err(error);
                 }
             }
             frame = inner.services.transport.next() => {
@@ -3002,13 +3099,36 @@ async fn monitor(inner: Arc<SessionInner>) {
                                 }
                             }
                         } else if validation.is_ok() {
-                            send_egress_response(
-                                &inner,
-                                frame.sequence(),
-                                Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
-                                &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
-                            )
-                            .await
+                            if let Err(error) = inner.emit_flow_limit() {
+                                if let Err(event_error) = inner.emit_socket_stalled() {
+                                    break Err(error.with_cleanup(event_error));
+                                }
+                                break Err(error);
+                            }
+                            if refusals.len() >= MAX_PENDING_EGRESS_REFUSALS {
+                                if let Some(completed) = refusals.try_join_next() {
+                                    if let Err(error) = complete_egress_refusal(&inner, Some(completed)) {
+                                        break Err(error);
+                                    }
+                                } else {
+                                    let error = refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled);
+                                    if let Err(event_error) = inner.emit_socket_stalled() {
+                                        break Err(error.with_cleanup(event_error));
+                                    }
+                                    break Err(error);
+                                }
+                            }
+                            let refusal_inner = Arc::clone(&inner);
+                            let request_id = frame.sequence();
+                            refusals.spawn(async move {
+                                send_egress_response(
+                                    &refusal_inner,
+                                    request_id,
+                                    Err(failed(MicroVmStage::Egress, &refusal_inner.description.session_id)),
+                                    &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
+                                ).await
+                            });
+                            Ok(())
                         } else {
                             validation
                         }
@@ -3024,10 +3144,16 @@ async fn monitor(inner: Arc<SessionInner>) {
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }
     };
+    let terminal = match _outcome.as_ref().err().map(Error::root_cause) {
+        Some(Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }) => {
+            GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
+        }
+        _ => GuestExit::Lost,
+    };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
         let missing = slot.is_none();
-        if missing {
-            *slot = Some(GuestExit::Lost);
+        if missing || matches!(terminal, GuestExit::Refused { .. }) {
+            *slot = Some(terminal);
         }
         missing
     });
@@ -3036,6 +3162,23 @@ async fn monitor(inner: Arc<SessionInner>) {
         Err(_) => true,
     };
     let _ = stop_inner_with_failure(&inner, DEFAULT_STOP_GRACE, failure).await;
+}
+
+fn complete_egress_refusal(
+    inner: &SessionInner,
+    result: Option<std::result::Result<Result<()>, tokio::task::JoinError>>,
+) -> Result<()> {
+    match result {
+        Some(Ok(Ok(()))) => Ok(()),
+        Some(Ok(Err(
+            error @ Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. },
+        ))) => match inner.emit_socket_stalled() {
+            Ok(()) => Err(error),
+            Err(event_error) => Err(error.with_cleanup(event_error)),
+        },
+        Some(Ok(Err(error))) => Err(error),
+        Some(Err(_)) | None => Err(failed(MicroVmStage::Egress, &inner.description.session_id)),
+    }
 }
 
 struct EgressFlow {
@@ -3156,7 +3299,7 @@ async fn accept_egress(
         },
         None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {
-                host: EgressHost::try_from("<invalid>".to_owned())?,
+                host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
                 verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
             }],
             response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
@@ -3179,6 +3322,10 @@ async fn send_egress_response(
         Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. }) => {
             (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
         }
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressDnsTimedOut,
+        }) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
         Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
     match body {
@@ -3298,19 +3445,24 @@ async fn send_egress_frame(
     addressed.extend_from_slice(&request_id.to_be_bytes());
     addressed.extend_from_slice(&payload);
     let failed_id = id.clone();
-    tokio::task::spawn_blocking(move || {
-        let _guard = lock(&request_inner.egress_send_lock, &id)?;
-        transport.send(GuestFrame::new(
-            GuestChannel::Egress,
-            id,
-            request_inner.nonce,
-            request_inner.next_sequence()?,
-            addressed,
-            FrameLimits::default(),
-        )?)
-    })
+    tokio::time::timeout(
+        EGRESS_WRITE_TIMEOUT,
+        tokio::task::spawn_blocking(move || {
+            let _guard = lock(&request_inner.egress_send_lock, &id)?;
+            transport.send(GuestFrame::new(
+                GuestChannel::Egress,
+                id,
+                request_inner.nonce,
+                request_inner.next_sequence()?,
+                addressed,
+                FrameLimits::default(),
+            )?)
+        }),
+    )
     .await
+    .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))?
     .map_err(|_| failed(MicroVmStage::Egress, &failed_id))?
+    .map_err(|_| refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled))
 }
 
 fn forward_cli_event(inner: &SessionInner, event: SessionEvent) -> Result<()> {
@@ -3370,7 +3522,7 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     if frame.channel() == GuestChannel::Control {
         let exit: GuestExit = serde_json::from_slice(frame.payload())
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
-        if exit == GuestExit::Lost {
+        if matches!(exit, GuestExit::Lost | GuestExit::Refused { .. }) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let mut recorded = lock(&inner.exit, &inner.description.session_id)?;
@@ -4664,7 +4816,10 @@ impl AgentRunner for MicroVmRunner {
             )?
             .with_egress_account_id(egress_account_id);
             if let Some(environment) = environment.as_ref() {
-                spec = spec.with_network_policy(environment.setup_network.clone());
+                spec = spec.with_network_policy(
+                    environment.setup_network.clone(),
+                    environment.agent_network.clone(),
+                );
             }
             let mut guest_command = None;
             let mut deferred_profile = None;
@@ -4924,7 +5079,9 @@ impl AgentRunner for MicroVmRunner {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }
-                if let Err(error) = session.switch_network_policy(&environment.agent_network) {
+                if let Err(error) = session
+                    .switch_network_policy(&environment.setup_network, &environment.agent_network)
+                {
                     session.stop(DEFAULT_STOP_GRACE).await?;
                     return Err(error);
                 }
@@ -5462,6 +5619,27 @@ impl GuestTransport for NativeGuestTransport {
         clear_idle_read_timeout(stream.as_ref(), session, MicroVmStage::Egress)?;
         let descriptor = guest_stream_descriptor(stream.as_ref())
             .ok_or_else(|| failed(MicroVmStage::Egress, session))?;
+        let timeout = libc::timeval {
+            tv_sec: EGRESS_WRITE_TIMEOUT
+                .as_secs()
+                .try_into()
+                .map_err(|_| failed(MicroVmStage::Egress, session))?,
+            tv_usec: u64::from(EGRESS_WRITE_TIMEOUT.subsec_micros())
+                .try_into()
+                .map_err(|_| failed(MicroVmStage::Egress, session))?,
+        };
+        if unsafe {
+            libc::setsockopt(
+                descriptor,
+                libc::SOL_SOCKET,
+                libc::SO_SNDTIMEO,
+                (&raw const timeout).cast(),
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            )
+        } != 0
+        {
+            return Err(failed(MicroVmStage::Egress, session));
+        }
         let borrowed = unsafe { BorrowedFd::borrow_raw(descriptor) };
         let abort = rustix::io::dup(borrowed).map_err(|_| failed(MicroVmStage::Egress, session))?;
         *self.egress_abort.lock().map_err(|_| failed(MicroVmStage::Egress, session))? = Some(abort);

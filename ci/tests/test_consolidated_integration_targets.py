@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 161),
-    'crates/store': ('store', 118),
+    'crates/store': ('store', 119),
     'src-tauri': ('ngg', 92),
     'crates/providers': ('providers', 56),
     'crates/shared-types': ('shared-types', 64),

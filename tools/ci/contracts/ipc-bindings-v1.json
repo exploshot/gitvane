@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "a2f98219cc75bc4d7b29cc5bfa099a72107c27f5",
-  "commandCount": 416,
+  "baselineCommit": "aef3db929c9095903498a5d18ea660b46eb3e8ba",
+  "commandCount": 418,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -66,6 +66,8 @@
     "activate_user_layer",
     "remove_user_layer",
     "get_agent_environment_status",
+    "get_agent_egress_host_approval",
+    "approve_agent_egress_hosts",
     "rebuild_agent_environment",
     "prune_agent_environments",
     "begin_model_provider_login",
@@ -420,6 +422,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 292934,
-  "sha256": "35943c8be21aab7f9934c374390b48d57a7bad2ee5ef51620308c77b526f4f96"
+  "byteLength": 294079,
+  "sha256": "61245914083816e0482412869bfae927f4f8b5e3b0a884018e4e4c91457a6dc3"
 }

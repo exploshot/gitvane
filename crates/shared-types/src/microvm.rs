@@ -194,6 +194,7 @@ fn validate_digest(digest: &str) -> Result<()> {
 pub enum GuestExit {
     Code { code: i32 },
     Signal { signal: i32 },
+    Refused { reason: MicroVmRefusal },
     Lost,
 }
 
@@ -201,6 +202,10 @@ pub enum GuestExit {
 #[serde(rename_all = "camelCase")]
 pub enum EgressDenyReason {
     HostNotAllowed,
+    HostApprovalRequired,
+    FlowLimit,
+    SocketStalled,
+    ResolutionTimedOut,
     AddressForbidden,
     InvalidRequest,
     RedirectNotAllowed,

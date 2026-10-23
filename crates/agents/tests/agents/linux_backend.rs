@@ -42,6 +42,7 @@ const MODIFIED_SCRATCH_BYTE: u8 = 1;
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
+const VIRTIO_PID_LOCK: &str = "virtiofs.sock.pid";
 const PROBE_EXIT_DEADLINE: Duration = Duration::from_secs(2);
 const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SIGNAL_SUCCESS: i32 = 0;
@@ -70,7 +71,7 @@ const SNAPSHOT_FILES: [&str; 4] =
 const FAKE_PROCESS: &str = r##"#!/bin/sh
 printf '%s\n' "$0" > '@EXEC_PATH@'
 exec python3 - "$@" <<'PY'
-import json, os, select, socket, sys
+import fcntl, json, os, select, socket, sys
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -100,6 +101,10 @@ if '--kernel' in sys.argv:
 listeners = []
 if '--socket-path' in sys.argv:
     paths = [option('--socket-path')]
+    pid_lock = open(paths[0] + '.pid', 'w')
+    fcntl.flock(pid_lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    pid_lock.write(str(os.getpid()))
+    pid_lock.flush()
 elif '--restore' in sys.argv:
     source = Path(unquote(urlparse(option('--restore').split('source_url=', 1)[1]).path))
     config = json.loads((source / 'config.json').read_text())
@@ -1053,6 +1058,88 @@ fn snapshot_capture_profile_switch_refusal_does_not_retry_cold_launch() {
     assert!(!fixture.runtime.join(SESSION_ID).exists());
     assert!(!fixture.root.path().join("virtiofsd.pid").exists());
     assert!(!fixture.root.path().join("cloud-hypervisor.pid").exists());
+}
+
+#[test]
+fn snapshot_template_and_session_remove_reaped_virtio_pid_locks() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("snapshot and session launch");
+    let snapshots = fixture.runtime.join("snapshots");
+    let cache = snapshots.join(sidecars.snapshot_key(&plan));
+    assert!(cache.is_dir());
+    assert_eq!(fs::read_dir(&snapshots).expect("snapshot entries").count(), 1);
+    let session_lock = fixture.runtime.join(SESSION_ID).join(VIRTIO_PID_LOCK);
+    assert!(session_lock.is_file());
+    handle.stop(Duration::from_secs(1)).expect("session teardown");
+    assert!(!session_lock.exists());
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn held_virtio_pid_lock_remains_residue_until_released() {
+    let fixture = fixture();
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let handle =
+        LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+            .expect("session launch");
+    let lock_path = fixture.runtime.join(SESSION_ID).join(VIRTIO_PID_LOCK);
+    let lock = fs::File::open(&lock_path).expect("pid lock");
+    let virtio = pid(fixture.root.path(), "virtiofsd");
+    assert_eq!(unsafe { libc::kill(virtio, libc::SIGKILL) }, SIGNAL_SUCCESS);
+    let deadline = Instant::now() + PROBE_EXIT_DEADLINE;
+    loop {
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(PROBE_POLL_INTERVAL);
+    }
+    let error = handle.stop(Duration::from_secs(1)).expect_err("held pid lock residue");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("held lock must leave teardown residue");
+    };
+    assert!(!residue.is_empty());
+    assert!(residue.iter().any(|item| item.identifier == lock_path.display().to_string()));
+    assert!(lock_path.is_file());
+    drop(lock);
+    handle.stop(Duration::from_secs(1)).expect("retry teardown");
+    assert!(!fixture.runtime.join(SESSION_ID).exists());
+}
+
+#[test]
+fn template_launch_error_survives_pid_lock_cleanup_failure() {
+    let fixture = fixture();
+    let sidecar = fixture.sidecars.join("virtiofsd");
+    let script = fs::read_to_string(&sidecar).expect("virtiofsd script");
+    let changed = script.replace(
+        "pid_lock = open(paths[0] + '.pid', 'w')",
+        "os.mkdir(paths[0] + '.pid')\n    sys.exit(1)",
+    );
+    assert_ne!(changed, script);
+    make_sidecar_writable(&sidecar);
+    fs::write(&sidecar, changed).expect("virtiofsd script");
+    write_manifest(&fixture.sidecars);
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let error = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &FakeHost::new())
+        .err()
+        .expect("template launch error");
+    assert!(matches!(error, Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }));
+    let templates: Vec<_> = fs::read_dir(&fixture.runtime)
+        .expect("runtime entries")
+        .map(|entry| entry.expect("runtime entry").path())
+        .filter(|path| {
+            path.file_name().expect("runtime name").to_string_lossy().starts_with("template-")
+        })
+        .collect();
+    assert_eq!(templates.len(), 1);
+    assert!(templates[0].join(VIRTIO_PID_LOCK).is_dir());
 }
 
 #[test]

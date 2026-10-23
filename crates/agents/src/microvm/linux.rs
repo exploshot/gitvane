@@ -42,6 +42,7 @@ const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const VIRTIO_SOCKET: &str = "virtiofs.sock";
+const VIRTIO_PID_LOCK_SUFFIX: &str = ".pid";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
 const SNAPSHOT_ROOT: &str = "snapshots";
@@ -795,7 +796,9 @@ fn prepare_snapshot(
     let environment =
         LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
     if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), &environment) {
-        template.cleanup(Duration::ZERO, false)?;
+        if template.cleanup(Duration::ZERO, false).is_err() {
+            let _residue_dir = template_dir.keep();
+        }
         return Err(error);
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
@@ -1344,6 +1347,10 @@ impl LinuxDriver {
         let mut ignored_exit = None;
         reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut ignored_exit, &mut residue);
         if state.vm.is_none() && state.virtiofsd.is_none() {
+            let pid_lock = self.directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"));
+            if remove_virtio_pid_lock(&pid_lock).is_err() {
+                residue.push(socket_residue(&pid_lock));
+            }
             for path in [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs] {
                 match std::fs::symlink_metadata(path) {
                     Ok(metadata) if metadata.file_type().is_socket() => {
@@ -1375,6 +1382,31 @@ impl LinuxDriver {
         state.stopped = Some(result.clone());
         result
     }
+}
+
+fn remove_virtio_pid_lock(path: &Path) -> io::Result<()> {
+    let lock = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let opened = lock.metadata()?;
+    let current = std::fs::symlink_metadata(path)?;
+    if !opened.is_file()
+        || opened.nlink() != SINGLE_LINK
+        || opened.dev() != current.dev()
+        || opened.ino() != current.ino()
+    {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    std::fs::remove_file(path)
 }
 
 fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {

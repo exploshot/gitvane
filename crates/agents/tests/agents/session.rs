@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -8661,7 +8661,7 @@ async fn start_live_acceptance_session(
     let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } =
         Fixture::new_on_live_scratch();
     let runtime = root.path().join("runtime");
-    fs::create_dir(&runtime).expect("runtime directory");
+    fs::DirBuilder::new().mode(PRIVATE_RUNTIME_MODE).create(&runtime).expect("runtime directory");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(live_required("NGG_MICROVM_BENCH_SIDECAR_DIR")),

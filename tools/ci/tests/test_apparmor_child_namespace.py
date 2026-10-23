@@ -92,17 +92,39 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             self.assertRegex(block, re.compile(r'^\s*/ r,\s*$', re.MULTILINE))
         self.assertEqual(profile.count('flags=(attach_disconnected)'), 3)
         parent_ptrace = re.findall(r'^\s*ptrace[^\n]*$', rules['gitvane'], re.MULTILINE)
-        self.assertEqual(parent_ptrace, ['  ptrace (read, readby) peer=gitvane,'])
+        self.assertEqual(parent_ptrace, [
+            '  ptrace (read, readby) peer=gitvane,',
+            '  ptrace (read) peer=gitvane-cloud-hypervisor,',
+            '  ptrace (read) peer=gitvane-virtiofsd,',
+        ])
         self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
             for name, block in rules.items()
         }
-        self.assertEqual(capabilities['gitvane'], [])
+        self.assertEqual(capabilities['gitvane'], ['sys_ptrace'])
         self.assertEqual(capabilities['gitvane-cloud-hypervisor'], [])
-        self.assertEqual(len(capabilities['gitvane-virtiofsd']), 3)
+        self.assertEqual(len(capabilities['gitvane-virtiofsd']), 11)
         self.assertEqual(set(capabilities['gitvane-virtiofsd']),
-                         {'sys_admin', 'setuid', 'setgid'})
+                         {'sys_admin', 'setuid', 'setgid', 'setpcap', 'chown',
+                          'dac_override', 'dac_read_search', 'fowner', 'fsetid',
+                          'mknod', 'setfcap'})
+
+        mount_rules = {
+            name: re.findall(r'^  (?:mount|umount|pivot_root)[^\n]*$', block,
+                             re.MULTILINE)
+            for name, block in rules.items()
+        }
+        self.assertEqual(mount_rules['gitvane'], [])
+        self.assertEqual(mount_rules['gitvane-cloud-hypervisor'], [])
+        self.assertEqual(mount_rules['gitvane-virtiofsd'], [
+            '  mount options=(rw, make-rslave) -> /,',
+            '  mount fstype=proc options=(rw, nosuid, nodev, noexec, relatime) proc -> /proc/,',
+            '  mount options=(rw, bind) /proc/self/fd/ -> /proc/,',
+            '  mount options=(rw, rbind) /**/ -> /**/,',
+            '  pivot_root /**/,',
+            '  umount /,',
+        ])
 
     def test_signal_and_ptrace_peers_are_only_bundled_profiles(self):
         profile = PROFILE.read_text()
@@ -110,7 +132,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 12)
+        self.assertEqual(len(rules), 14)
         for rule in rules:
             peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
             self.assertEqual(len(peer), 1)

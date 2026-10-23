@@ -1905,9 +1905,11 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
         .as_str()
         .get(..SESSION_DIRECTORY_ID_BYTES)
         .ok_or_else(|| failed(MicroVmStage::Reconcile, session))?;
+    let actual_directory_name = path.file_name().and_then(|name| name.to_str());
     if !path.is_absolute()
         || proof.vm.pid == proof.virtiofsd.pid
-        || path.file_name().and_then(|name| name.to_str()) != Some(directory_name)
+        || (actual_directory_name != Some(directory_name)
+            && actual_directory_name != Some(session.as_str()))
         || proof.api_socket != path.join(API_SOCKET)
         || proof.vsock_socket != path.join(VSOCK_SOCKET)
         || proof.virtiofs_socket != path.join(VIRTIO_SOCKET)

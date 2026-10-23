@@ -115,8 +115,18 @@ class MicroVmLiveRunner(unittest.TestCase):
             and any(isinstance(target, ast.Name) and target.id == 'EXPECTED_IGNORED_TESTS'
                     for target in node.targets)
         )['agents/agents_integration']
-        self.assertGreaterEqual(len(inventory), len(runner.LIVE_TESTS))
-        self.assertTrue(set(runner.LIVE_TESTS).issubset(inventory))
+        self.assertGreaterEqual(len(inventory), len(linux_names))
+        self.assertTrue(set(linux_names).issubset(inventory))
+        parser_path = ROOT / 'tools/ci/repin.py'
+        parser_spec = importlib.util.spec_from_file_location('repin', parser_path)
+        parser = importlib.util.module_from_spec(parser_spec)
+        parser_spec.loader.exec_module(parser)
+        macos_inventory = parser.target_tests(
+            ROOT / 'crates/agents/tests/agents/main.rs',
+            'aarch64-apple-darwin',
+        )
+        self.assertGreaterEqual(len(macos_inventory), len(runner.LIVE_TESTS))
+        self.assertTrue(set(runner.LIVE_TESTS).issubset(macos_inventory))
 
     def test_runner_executes_each_live_test_exactly_once(self):
         self.assertGreaterEqual(len(runner.LIVE_TESTS), 2)

@@ -50,7 +50,16 @@ const MAX_SPARSE_DIGEST_READS: u64 = 4;
 
 #[cfg(target_os = "macos")]
 fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
-    use agents::microvm::backend::prepare_macos_launch_scratch_for_test;
+    use agents::microvm::backend::prepare_macos_session_artifacts_for_test;
+
+    let startup = include_str!("../../src/microvm/macos.rs");
+    assert_eq!(
+        startup
+            .matches("prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?")
+            .count(),
+        1
+    );
+    assert_eq!(startup.matches("prepare_launch_scratch(plan, snapshot, state)?").count(), 1);
 
     let root = tempfile::tempdir_in(root).expect("scratch root");
     fs::write(root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
@@ -68,6 +77,10 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let template = root.path().join("template");
     fs::create_dir(&template).expect("template directory");
+    let template_share = template.with_extension("share");
+    fs::create_dir(&template_share).expect("template share");
+    fs::set_permissions(&template_share, fs::Permissions::from_mode(0o700))
+        .expect("template share mode");
     let source = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -79,7 +92,9 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
     fs::set_permissions(template.join("scratch.raw"), fs::Permissions::from_mode(0o600))
         .expect("template mode");
     assert_eq!(
-        prepare_macos_launch_scratch_for_test(&plan, &template).expect("launch copy"),
+        prepare_macos_session_artifacts_for_test(&plan, &template)
+            .expect("production restore setup")
+            .0,
         VmStartKind::Restore
     );
     let before = scratch.metadata().expect("bounded allocation");
@@ -362,6 +377,16 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         fixture_path.join("runtime"),
     )
     .expect("session artifacts");
+    let launch_source = include_str!("../../src/microvm/session.rs");
+    let worker = launch_source
+        .split_once("fn launch_worker_vm(")
+        .expect("worker launch")
+        .1
+        .split_once("\npub fn validate_worker_mount(")
+        .expect("worker launch end")
+        .0;
+    assert_eq!(worker.matches("let plan = config.artifacts.fresh_device_plan(").count(), 1);
+    assert_eq!(worker.matches("&scratch_for_plan,\n    )?;").count(), 1);
     agents::microvm::backend::take_scratch_pin_digest_calls_for_test();
     let launch_plan = artifacts
         .fresh_device_plan(
@@ -384,6 +409,10 @@ fn preallocated_blank_scratch_pins_without_a_second_quota() {
         )
         .expect("worker launch plan");
     assert_eq!(agents::microvm::backend::take_scratch_pin_digest_calls_for_test(), 0);
+    let scanned = DevicePlan::from_spec_with_share(&spec, &share).expect("scanned control plan");
+    assert_eq!(agents::microvm::backend::take_scratch_pin_digest_calls_for_test(), 1);
+    assert_eq!(scanned.scratch_digest(), launch_plan.scratch_digest());
+    drop(scanned);
     assert_eq!(
         launch_plan.scratch_source().metadata().expect("worker pin").len(),
         PREALLOCATED_SCRATCH_BYTES
@@ -642,6 +671,7 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     let snapshot = root.path().join("published");
     let (pending, scratch) = prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
         .expect("template storage");
+    let pending_path = pending.path().to_path_buf();
     let (_, template_stage, template_devices) =
         stage_macos_template_artifacts_for_test(&plan, pending.path(), &snapshot, &scratch)
             .expect("capture devices");
@@ -663,6 +693,10 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
             .expect("publish"),
         VmStartKind::ColdBoot
     );
+    drop(pending);
+    assert!(!pending_path.exists());
+    assert!(snapshot.join("state.vzvmsave").is_file());
+    assert!(template_share.is_dir());
     let (kind, restore_devices) =
         prepare_macos_session_artifacts_for_test(&plan, &snapshot).expect("restore startup");
     assert_eq!(kind, VmStartKind::Restore);

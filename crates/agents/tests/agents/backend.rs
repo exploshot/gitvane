@@ -1312,7 +1312,10 @@ fn macos_error_state_can_be_released_before_cold_fallback() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_restore_fallback_releases_scratch_before_restage() {
-    use agents::microvm::backend::release_macos_staged_scratch_for_restage_for_test;
+    use agents::microvm::backend::{
+        release_macos_staged_scratch_for_restage_for_test,
+        restage_macos_after_failed_restore_for_test, stage_macos_artifacts_for_test,
+    };
     use agents::microvm::overlay::StagedScratch;
 
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
@@ -1325,10 +1328,10 @@ fn macos_restore_fallback_releases_scratch_before_restage() {
         .expect("replacement boundary")
         .0;
     let stopped = fallback.find("actor.stop(Duration::ZERO)?").expect("stopped actor");
-    let released =
-        fallback.find("release_staged_scratch_for_restage(").expect("staged scratch release");
-    let restaged = fallback.find("stage_artifacts(plan)?").expect("cold fallback stage");
-    assert!(stopped < released && released < restaged);
+    let restaged = fallback
+        .find("restage_after_failed_restore(plan, &mut actor.staged_scratch)?")
+        .expect("cold fallback restage");
+    assert!(stopped < restaged);
     let root = TempDir::new().expect("scratch root");
     let scratch_path = root.path().join("scratch.raw");
     let scratch = fs::File::create(&scratch_path).expect("scratch file");
@@ -1342,6 +1345,32 @@ fn macos_restore_fallback_releases_scratch_before_restage() {
     assert!(staged.is_none());
     let restaged = StagedScratch::create(&scratch_path, &scratch).expect("cold fallback stage");
     drop(restaged);
+    assert!(!root.path().join(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME).exists());
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("pinned scratch plan");
+    let (_, first_stage, _) = stage_macos_artifacts_for_test(&plan).expect("initial VM stage");
+    let scratch_path = root.path().join("scratch");
+    let source_bytes = fs::read(&scratch_path).expect("original scratch bytes");
+    assert_eq!(source_bytes, SCRATCH_BYTES);
+    fs::write(&scratch_path, CHANGED_SCRATCH_BYTES).expect("failed restore changed scratch");
+    assert_ne!(fs::read(&scratch_path).expect("changed scratch bytes"), source_bytes);
+    let mut staged = Some(first_stage);
+    let (_, restaged, _) =
+        restage_macos_after_failed_restore_for_test(&plan, &mut staged).expect("atomic restage");
+    assert!(staged.is_none());
+    assert_eq!(fs::read(&scratch_path).expect("cold boot scratch bytes"), source_bytes);
+    drop(restaged);
+
+    plan.scratch_source().write_at(CHANGED_SCRATCH_BYTES, 0).expect("corrupt pinned source");
+    fs::write(&scratch_path, CHANGED_SCRATCH_BYTES).expect("change scratch again");
+    let (_, staged_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("failure stage");
+    let mut staged = Some(staged_scratch);
+    assert!(matches!(
+        restage_macos_after_failed_restore_for_test(&plan, &mut staged),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })
+    ));
+    assert!(staged.is_none());
     assert!(!root.path().join(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME).exists());
 }
 

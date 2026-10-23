@@ -237,8 +237,10 @@ beside any accepted record. `first_cycle_start_ns` and
 `spawn` reports p50/p95/max across public session start calls.
 `cold_start` includes cold boots and cold fallbacks; `warm_start` includes only
 successful restores. Both report p50/p95/max and their sample counts, so an
-absent restore population remains `null`. `teardown` reports p50/p95/max from
-stop request through cleanup. Host RAM, signing mode, scratch filesystem,
+absent restore population remains `null` on Linux. On macOS, an accepted record
+requires every repeat cycle to report a successful restore callback and a
+restored start; a cold fallback rejects the run. `teardown` reports p50/p95/max
+from stop request through cleanup. Host RAM, signing mode, scratch filesystem,
 manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
 repetitions accompany the per-cycle evidence. Report misses against the plan's
 200 ms target without changing the data. Match artifact digests and source

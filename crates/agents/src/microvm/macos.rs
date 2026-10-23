@@ -1077,6 +1077,23 @@ fn release_staged_scratch_for_restage(
     Ok(())
 }
 
+fn restage_after_failed_restore(
+    plan: &DevicePlan,
+    staged: &mut Option<StagedScratch>,
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    release_staged_scratch_for_restage(staged, plan.session_id())?;
+    restore_scratch_source(plan)?;
+    stage_artifacts(plan)
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn restage_after_failed_restore_for_test(
+    plan: &DevicePlan,
+    staged: &mut Option<StagedScratch>,
+) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
+    restage_after_failed_restore(plan, staged)
+}
+
 #[cfg(feature = "test-support")]
 pub(crate) fn release_staged_scratch_for_restage_for_test(
     staged: &mut Option<StagedScratch>,
@@ -1172,11 +1189,8 @@ impl VzActor {
                         None => VmStartKind::Restore,
                         Some(_) => {
                             actor.stop(Duration::ZERO)?;
-                            release_staged_scratch_for_restage(
-                                &mut actor.staged_scratch,
-                                plan.session_id(),
-                            )?;
-                            let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+                            let (artifacts, scratch, devices) =
+                                restage_after_failed_restore(plan, &mut actor.staged_scratch)?;
                             let (replacement, _) = Self::build(
                                 plan,
                                 artifacts,

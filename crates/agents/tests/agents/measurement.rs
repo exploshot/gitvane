@@ -378,7 +378,7 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
             start_kind: Some(if index == 0 { VmStartKind::ColdBoot } else { VmStartKind::Restore }),
         }))
     };
-    let record = measure_microvm(MeasurementSpec {
+    let mut record = measure_microvm(MeasurementSpec {
         cycles: harness::DEFAULT_LIVE_CYCLES,
         host: &host,
         clock: Arc::new(FakeClock::new()),
@@ -388,6 +388,17 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     })
     .await
     .expect("default measurement");
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect("warm restore record");
     assert_eq!(harness::DEFAULT_LIVE_CYCLES, 20);
     assert!(!record.cycles.is_empty());
     assert_eq!(record.repetitions, harness::DEFAULT_LIVE_CYCLES);
@@ -403,6 +414,42 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
+    record.cycles[1].boot_trace = None;
+    assert!(matches!(
+        harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
+
+    let cold_factory = |index: usize,
+                        clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 {
+                VmStartKind::ColdBoot
+            } else {
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+            }),
+        }))
+    };
+    let cold_only = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &cold_factory,
+    })
+    .await
+    .expect("cold-only measurement");
+    assert_eq!(cold_only.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert!(cold_only.warm_start.is_none());
+    assert!(matches!(
+        harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
 
     let failed_factory = |index: usize,
                           clock: Arc<dyn MeasurementClock>|

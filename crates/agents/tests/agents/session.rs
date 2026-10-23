@@ -7988,6 +7988,9 @@ async fn live_microvm_subscription_reaches_ready() {
             panic!("live measurement: {error}")
         }
     };
+    #[cfg(target_os = "macos")]
+    measurement_harness::require_warm_restores(&record, LIVE_CYCLES)
+        .expect("every repeat cycle must restore the VM");
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");

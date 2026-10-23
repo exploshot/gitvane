@@ -1241,6 +1241,14 @@ pub fn release_macos_staged_scratch_for_restage_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn restage_macos_after_failed_restore_for_test(
+    plan: &DevicePlan,
+    staged: &mut Option<super::overlay::StagedScratch>,
+) -> Result<(Arc<tempfile::TempDir>, super::overlay::StagedScratch, Vec<Device>)> {
+    super::macos::restage_after_failed_restore_for_test(plan, staged)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn prepare_macos_template_storage_for_test(
     plan: &DevicePlan,
     root: &Path,

@@ -898,6 +898,34 @@ pub struct MeasurementRecord {
     pub resources: Vec<ResourceCycle>,
 }
 
+pub fn require_warm_restores(
+    record: &MeasurementRecord,
+    expected_cycles: usize,
+) -> MeasurementResult<()> {
+    if expected_cycles < 2
+        || record.repetitions != expected_cycles
+        || record.cycles.len() != expected_cycles
+        || !matches!(
+            record.cycles[0].start_kind,
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_))
+        )
+        || record.cycles.iter().skip(1).any(|cycle| cycle.start_kind != Some(VmStartKind::Restore))
+        || record.cycles.iter().skip(1).any(|cycle| cycle.restore_failure.is_some())
+        || record.cycles.iter().skip(1).any(|cycle| {
+            !cycle.boot_trace.as_ref().is_some_and(|trace| {
+                trace.events.iter().any(|event| {
+                    matches!(event.kind, BootTraceKind::VzRestoreCompleted { failure: None })
+                })
+            })
+        })
+        || record.cold_start.as_ref().map(|sample| sample.samples) != Some(1)
+        || record.warm_start.as_ref().map(|sample| sample.samples) != Some(expected_cycles - 1)
+    {
+        return Err(MeasurementError::Invalid("warm restore cycles required"));
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub struct FailedMeasurementRecord<'a> {
     pub status: &'static str,

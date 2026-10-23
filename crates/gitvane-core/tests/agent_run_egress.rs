@@ -134,6 +134,75 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
     )));
     assert_eq!(calls.load(Ordering::Acquire), 2);
 }
+
+#[tokio::test]
+async fn setup_hosts_require_durable_approval_without_credentials() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gateway = ProviderSessionGateway::configured_with_components(
+        Arc::clone(&store),
+        Arc::new(PublicResolver(Arc::clone(&calls))),
+        Arc::new(OkTransport),
+    );
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let hosts = vec![PACKAGE_HOST.to_owned()];
+    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, false).expect("setup policy");
+    let unapproved = gateway
+        .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("unapproved decision");
+    assert!(matches!(unapproved.decisions.as_slice(), [decision] if matches!(
+        &decision.verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)
+    )));
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+    let digest =
+        workspace_runtime::agent_environment::agent_host_set_digest(&hosts).expect("digest");
+    store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
+    gateway.switch_policy(&session, REPOSITORY_ID, &hosts, false).expect("approved setup policy");
+    let approved = gateway
+        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("approved decision");
+    assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
+        &decision.verdict,
+        GatewayEgressVerdict::Allowed
+    )));
+    assert_eq!(approved.response.expect("response").status, 200);
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
+async fn storeless_gateway_refuses_repository_hosts_in_both_phases() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gateway = ProviderSessionGateway::with_components(
+        providers::egress::EgressPolicy::new(Vec::new()),
+        Arc::new(providers::egress::NoCredentials),
+        Arc::new(PublicResolver(Arc::clone(&calls))),
+        Arc::new(OkTransport),
+    );
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let hosts = vec![PACKAGE_HOST.to_owned()];
+    for credentials_enabled in [false, true] {
+        gateway
+            .switch_policy(&session, REPOSITORY_ID, &hosts, credentials_enabled)
+            .expect("policy");
+        let outcome = gateway
+            .request(session.clone(), nonce, EGRESS_REVISION, package_request(&capability))
+            .await
+            .expect("decision");
+        assert!(matches!(outcome.decisions.as_slice(), [decision] if matches!(
+            &decision.verdict,
+            GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)
+        )));
+    }
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+}
 const EGRESS_REVISION: u64 = 1;
 const SESSION_THREE: &str = "33333333333333333333333333333333";
 const ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";

@@ -239,13 +239,15 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(request[66:module.HEADER_BYTES], struct.pack('>Q', request_id))
             self.assertFalse(bridge.failed)
 
-    def test_incomplete_client_times_out_and_next_client_is_forwarded(self):
+    def test_incomplete_client_refusal_and_next_client_reach_host(self):
         host, remote = socket.socketpair()
         stalled, stalled_peer = socket.socketpair()
         client, client_peer = socket.socketpair()
         forwarded = []
 
         def answer():
+            refusal = module.read_message(remote)
+            forwarded.append(refusal)
             frame = module.read_message(remote)
             forwarded.append(frame)
             module.write_message(
@@ -263,7 +265,7 @@ class GuestEgressTests(unittest.TestCase):
             stalled_peer.sendall(struct.pack('>I', 8) + b'{')
             with mock.patch.object(module, 'CLIENT_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
                 module.serve_client(stalled, bridge)
-                self.assertEqual(bridge.sequence, 0)
+                self.assertEqual(bridge.sequence, 1)
                 payload = json.dumps({
                     'account_id': ACCOUNT_ID,
                     'url': f'https://{HOST}/',
@@ -274,10 +276,14 @@ class GuestEgressTests(unittest.TestCase):
                 module.serve_client(client, bridge)
             worker.join(1)
             self.assertFalse(worker.is_alive())
-            self.assertEqual(bridge.sequence, 1)
-            self.assertEqual(len(forwarded), 1)
-            self.assertEqual(json.loads(forwarded[0][module.HEADER_BYTES + 5:])['account_id'],
-                              ACCOUNT_ID)
+            self.assertEqual(bridge.sequence, 2)
+            self.assertEqual(len(forwarded), 2)
+            self.assertEqual(forwarded[0][module.HEADER_BYTES:],
+                             bytes((module.EGRESS_REQUEST,)) +
+                             struct.pack('>I', module.CREDIT_PER_FRAME) +
+                             module.INVALID_EGRESS_REQUEST)
+            self.assertEqual(json.loads(forwarded[1][module.HEADER_BYTES + 5:])['account_id'],
+                               ACCOUNT_ID)
             self.assertEqual(module.read_message(client_peer), struct.pack('>HI', HTTP_OK, 2) + b'ok')
 
     def test_large_response_chunks_arrive_complete_and_in_order(self):

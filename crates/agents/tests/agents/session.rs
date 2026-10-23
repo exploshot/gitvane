@@ -5977,6 +5977,59 @@ async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
 }
 
 #[tokio::test]
+async fn guest_validation_refusal_and_following_request_reach_run_stream() {
+    const EXPECTED_DECISIONS: usize = 2;
+    let valid = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": "https://allowed.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("valid request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![
+            egress_json_with_credit(b"{}".to_vec(), 1),
+            egress_json_with_credit(valid, TEST_EGRESS_MAILBOX_CREDITS),
+        ],
+    );
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let mut decisions = Vec::new();
+    for _ in 0..EXPECTED_DECISIONS {
+        decisions.push(
+            tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .expect("event deadline")
+                .expect("decision"),
+        );
+    }
+    assert_eq!(decisions.len(), EXPECTED_DECISIONS);
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|event| matches!(
+                event,
+                SessionEvent::EgressDenied { reason: EgressDenyReason::InvalidRequest, .. }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::EgressAllowed { .. }))
+            .count(),
+        1
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
     let payload = serde_json::to_vec(&serde_json::json!({
         "capability": b"pending capability",
@@ -6091,6 +6144,99 @@ async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_sessi
         blocked.store(false, Ordering::Release);
         session.stop(STOP_GRACE).await.expect("stop");
     }
+}
+
+#[tokio::test]
+async fn full_run_stream_does_not_block_excess_flow_monitoring() {
+    const FLOW_CAPACITY: usize = 8;
+    const FIRST_REFUSAL_SEQUENCE: u64 = FLOW_CAPACITY as u64 + 1;
+    const COMPLETED_REFUSALS: usize = 2;
+    const BLOCKED_REFUSALS: usize = 2;
+    const EXIT_DEADLINE: Duration = Duration::from_millis(500);
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"pending capability",
+        "account_id": "101",
+        "url": "https://api.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let initial = (0..FLOW_CAPACITY)
+        .map(|_| egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS))
+        .collect();
+    let fixture = Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), initial);
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(PendingGateway { started: Arc::new(Notify::new()) }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let drained = Arc::clone(&fixture.frames_drained);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let replies = Arc::clone(&fixture.egress_replies);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let early_exit = Arc::clone(&fixture.early_exit);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
+    let log = Arc::clone(&fixture.log);
+    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    tokio::time::timeout(EXIT_DEADLINE, drained.notified()).await.expect("initial requests");
+    let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
+    let saturated =
+        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    assert!(saturated > COMPLETED_REFUSALS);
+    for _ in 0..saturated {
+        session
+            .record_egress_denial(host.clone(), EgressDenyReason::HostNotAllowed)
+            .expect("fill run stream");
+    }
+    let guest_nonce = nonce.lock().expect("guest nonce").expect("installed nonce");
+    let send_request = |sequence| {
+        let frame = GuestFrame::new(
+            GuestChannel::Egress,
+            session.description().session_id.clone(),
+            guest_nonce,
+            sequence,
+            egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS),
+            agents::microvm::protocol::FrameLimits::default(),
+        )
+        .expect("request frame");
+        frames.lock().expect("frames").push_back(frame);
+        available.notify_one();
+    };
+    for index in 0..COMPLETED_REFUSALS {
+        send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
+        tokio::time::timeout(EXIT_DEADLINE, async {
+            while replies.lock().expect("replies").len() <= index {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("completed refusal reply");
+    }
+    assert_eq!(events.len(), SESSION_EVENT_QUEUE_CAPACITY);
+    for index in COMPLETED_REFUSALS..COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1 {
+        send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
+    }
+    tokio::time::timeout(EXIT_DEADLINE, async {
+        while !frames.lock().expect("frames").is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("excess requests consumed");
+    early_exit.store(true, Ordering::Release);
+    exit_notify.notify_one();
+    tokio::time::timeout(EXIT_DEADLINE, async {
+        while !log.lock().expect("log").contains(&"backend_stop") {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("monitor stopped backend with full run stream");
+    drop(events);
+    drop(session);
 }
 
 #[tokio::test]
@@ -9037,7 +9183,7 @@ print(json.dumps(results, sort_keys=True), flush=True)
     assert!(decisions.iter().any(|event| matches!(event,
         SessionEvent::EgressDenied {
             host,
-            reason: EgressDenyReason::ResolutionChanged,
+            reason: EgressDenyReason::AddressForbidden,
             ..
         } if host.as_str() == REBIND_HOST
     )));
@@ -9094,7 +9240,7 @@ struct LiveRebindingResolver(Arc<AtomicUsize>);
 impl providers::egress::Resolver for LiveRebindingResolver {
     fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>> {
         let address = if host == "registry.npmjs.org" && self.0.fetch_add(1, Ordering::AcqRel) > 0 {
-            "9.9.9.9"
+            LIVE_PRIVATE_EGRESS_ADDRESS
         } else {
             LIVE_PUBLIC_EGRESS_ADDRESS
         };

@@ -208,14 +208,14 @@ impl SessionGateway for ProviderSessionGateway {
                     .map_err(|_| unavailable())
             })
             .collect::<Result<Vec<_>>>()?;
-        let approved = if credentials_enabled && !hosts.is_empty() {
+        let approved = if !hosts.is_empty() {
             match self.profile_store.as_ref() {
                 Some(store) => {
                     let digest =
                         workspace_runtime::agent_environment::agent_host_set_digest(hosts)?;
                     store::agent_egress_hosts_approved(store, repository_id, &digest)?
                 }
-                None => true,
+                None => false,
             }
         } else {
             true

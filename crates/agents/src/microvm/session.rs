@@ -91,12 +91,13 @@ const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
-const MAX_PENDING_EGRESS_REFUSALS: usize = 1;
+const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
 const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
 const EGRESS_CREDIT: u8 = 1;
 const EGRESS_CANCEL: u8 = 2;
+const INVALID_EGRESS_HOST: &str = "<invalid>";
 const EGRESS_OPCODE_BYTES: usize = std::mem::size_of::<u8>();
 const EGRESS_CREDIT_BYTES: usize = std::mem::size_of::<u32>();
 const EGRESS_ERROR_REPLY_CREDITS: usize = 1;
@@ -2881,7 +2882,7 @@ impl SessionInner {
     fn emit_socket_stalled(&self) -> Result<()> {
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
         let sequence = self.next_sequence()?;
-        let host = EgressHost::try_from("<invalid>".to_owned())?;
+        let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
         self.event_tx
             .try_send(SessionEvent::EgressDenied {
                 sequence,
@@ -2993,8 +2994,15 @@ async fn monitor(inner: Arc<SessionInner>) {
                             }
                         } else if validation.is_ok() {
                             if refusals.len() >= MAX_PENDING_EGRESS_REFUSALS {
-                                let completed = refusals.join_next().await;
-                                if let Err(error) = complete_egress_refusal(&inner, completed) {
+                                if let Some(completed) = refusals.try_join_next() {
+                                    if let Err(error) = complete_egress_refusal(&inner, Some(completed)) {
+                                        break Err(error);
+                                    }
+                                } else {
+                                    let error = refused(MicroVmStage::Egress, MicroVmRefusal::EgressSocketStalled);
+                                    if let Err(event_error) = inner.emit_socket_stalled() {
+                                        break Err(error.with_cleanup(event_error));
+                                    }
                                     break Err(error);
                                 }
                             }
@@ -3002,7 +3010,7 @@ async fn monitor(inner: Arc<SessionInner>) {
                             let request_id = frame.sequence();
                             refusals.spawn(async move {
                                 refusal_inner.emit_egress(GatewayEgressDecision {
-                                    host: EgressHost::try_from("<invalid>".to_owned())?,
+                                    host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
                                     verdict: GatewayEgressVerdict::Denied(EgressDenyReason::FlowLimit),
                                 }).await?;
                                 send_egress_response(
@@ -3177,7 +3185,7 @@ async fn accept_egress(
         },
         None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {
-                host: EgressHost::try_from("<invalid>".to_owned())?,
+                host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
                 verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
             }],
             response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),

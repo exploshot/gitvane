@@ -32,6 +32,7 @@ const OTHER_HOST: &str = "elsewhere.example.test";
 const PUBLIC_V4: &str = "8.8.8.8";
 const PUBLIC_V6: &str = "2606:4700:4700::1111";
 const OTHER_PUBLIC_V4: &str = "9.9.9.9";
+static DNS_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const FIRST_ACCOUNT: &str = "101";
 const SECOND_ACCOUNT: &str = "202";
 const MODEL_ACCOUNT_ID: &str = "11111111-1111-1111-1111-111111111111";
@@ -504,11 +505,12 @@ struct FakeResolver {
 }
 
 #[derive(Clone)]
-struct SlowResolver;
+struct SlowResolver(Arc<AtomicBool>);
 
 impl Resolver for SlowResolver {
     fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
         std::thread::sleep(Duration::from_secs(3));
+        self.0.store(true, Ordering::Release);
         Ok(vec![PUBLIC_V4.parse().expect("public address")])
     }
 
@@ -813,13 +815,16 @@ async fn live_egress_uses_pinned_address_and_tls_authority() {
 
 #[tokio::test]
 async fn stalled_dns_returns_typed_refusal_without_blocking_runtime() {
+    let _dns_guard = DNS_TEST_LOCK.lock().await;
+    let completed = Arc::new(AtomicBool::new(false));
+    let resolver = SlowResolver(Arc::clone(&completed));
     let transport = FakeHttpTransport::new(vec![reply(200, None)]);
     let service = EgressService::new(policy());
     let slow = service.execute(
         session('a'),
         request(ALLOWED_HOST),
         &[],
-        &SlowResolver,
+        &resolver,
         &transport,
         &NoCredentials,
     );
@@ -852,11 +857,19 @@ async fn stalled_dns_returns_typed_refusal_without_blocking_runtime() {
         .await
         .expect("quick exchange");
     assert_eq!(quick.response.expect("quick response").status, 200);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !completed.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("blocking resolver completed");
 }
 
 #[tokio::test]
 async fn concurrent_dns_resolvers_are_bounded_while_workers_block() {
-    const START_WAIT: Duration = Duration::from_millis(300);
+    let _dns_guard = DNS_TEST_LOCK.lock().await;
+    const START_WAIT: Duration = Duration::from_secs(1);
     let request_count = MAX_CONCURRENT_DNS_RESOLUTIONS + 1;
     let resolver = BlockingResolver {
         active: Arc::new(AtomicUsize::new(0)),
@@ -886,17 +899,22 @@ async fn concurrent_dns_resolvers_are_bounded_while_workers_block() {
         });
     }
     barrier.wait().await;
-    tokio::time::sleep(START_WAIT).await;
+    let reached = tokio::time::timeout(START_WAIT, async {
+        while resolver.peak.load(Ordering::Acquire) < MAX_CONCURRENT_DNS_RESOLUTIONS {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
     let peak = resolver.peak.load(Ordering::Acquire);
     resolver.release.store(true, Ordering::Release);
+    reached.expect("resolver permits exercised");
     let mut completed = 0;
     while let Some(result) = requests.join_next().await {
         result.expect("request");
         completed += 1;
     }
     assert_eq!(completed, request_count);
-    assert!(peak > 0);
-    assert!(peak <= MAX_CONCURRENT_DNS_RESOLUTIONS);
+    assert_eq!(peak, MAX_CONCURRENT_DNS_RESOLUTIONS);
     assert_eq!(resolver.active.load(Ordering::Acquire), 0);
 }
 

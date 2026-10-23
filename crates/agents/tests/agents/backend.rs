@@ -708,7 +708,8 @@ fn macos_template_validation_requires_released_scratch_link() {
 #[test]
 fn macos_template_restore_preserves_saved_configuration_until_session_binding() {
     use agents::microvm::backend::{
-        TemplateCaptureIssue, macos_machine_identifier_for_test,
+        SnapshotFallbackReason, TemplateCaptureIssue, macos_cached_template_start_for_test,
+        macos_configured_machine_identifier_for_test, macos_machine_identifier_for_test,
         macos_template_capture_issue_for_test, macos_template_restore_devices_for_test,
         prepare_macos_session_artifacts_for_test, prepare_macos_template_storage_for_test,
         publish_macos_template_for_test, stage_macos_template_artifacts_for_test,
@@ -760,6 +761,11 @@ fn macos_template_restore_preserves_saved_configuration_until_session_binding() 
             .expect("restored machine identifier"),
         captured_identifier
     );
+    assert_eq!(
+        macos_configured_machine_identifier_for_test(&plan, &snapshot.join("machine-id"),)
+            .expect("configured restore identifier"),
+        captured_identifier
+    );
     assert!(template_share.is_dir());
     let (kind, restore_devices) =
         prepare_macos_session_artifacts_for_test(&plan, &snapshot).expect("restore startup");
@@ -797,6 +803,19 @@ fn macos_template_restore_preserves_saved_configuration_until_session_binding() 
         macos_template_capture_issue_for_test(&snapshot).expect("missing identifier validation"),
         Some(TemplateCaptureIssue::State)
     );
+    fs::write(snapshot.join("machine-id"), b"malformed identifier")
+        .expect("malformed saved machine identifier");
+    fs::set_permissions(snapshot.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("malformed identifier mode");
+    assert_eq!(
+        macos_template_capture_issue_for_test(&snapshot).expect("malformed identifier validation"),
+        Some(TemplateCaptureIssue::State)
+    );
+    assert_eq!(
+        macos_cached_template_start_for_test(&plan, &snapshot)
+            .expect("malformed identifier cold fallback"),
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
+    );
     fs::write(snapshot.join("machine-id"), &captured_identifier)
         .expect("restore saved machine identifier");
     fs::set_permissions(snapshot.join("machine-id"), fs::Permissions::from_mode(0o600))
@@ -815,6 +834,39 @@ fn macos_template_restore_preserves_saved_configuration_until_session_binding() 
         ),
         Err(Error::MicroVmRefused { stage: MicroVmStage::Boot, .. })
     ));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_save_restore_validation_failure_is_recorded() {
+    use agents::microvm::backend::{
+        BootTraceKind, RestoreFailureReason, macos_save_restore_validation_failure_for_test,
+    };
+    use shared_errors::VzErrorDomain;
+
+    let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
+    let (supported, trace) =
+        macos_save_restore_validation_failure_for_test(&session_id).expect("validation trace");
+    assert!(!supported);
+    assert!(!trace.events.is_empty());
+    assert!(trace.events.iter().any(|event| {
+        matches!(
+            event.kind,
+            BootTraceKind::VzRestoreCompleted {
+                failure: Some(RestoreFailureReason::ConfigurationValidation {
+                    domain: VzErrorDomain::Virtualization,
+                    code: 2
+                })
+            }
+        )
+    }));
+    assert_eq!(
+        super::measurement_harness::restore_failure_from_trace(&trace),
+        Some(RestoreFailureReason::ConfigurationValidation {
+            domain: VzErrorDomain::Virtualization,
+            code: 2,
+        })
+    );
 }
 
 #[cfg(target_os = "macos")]

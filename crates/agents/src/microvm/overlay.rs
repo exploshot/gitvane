@@ -10,9 +10,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use rustix::fs::{
-    AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, linkat, mkdirat, open,
-    openat, unlinkat,
+    AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, open, openat, unlinkat,
 };
+#[cfg(not(target_os = "macos"))]
+use rustix::fs::{FallocateFlags, fallocate};
 use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
@@ -22,6 +23,8 @@ use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
+#[cfg(target_os = "macos")]
+const STAT_BLOCK_BYTES: u64 = 512;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
 const WRITABLE_MODE_BITS: u32 = 0o222;
@@ -325,8 +328,7 @@ impl ScratchLayer {
     pub fn reset_environment(&self) -> Result<()> {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
-        fallocate(&self.scratch, FallocateFlags::empty(), 0, bytes)
-            .map_err(|_| failed(MicroVmStage::Boot))?;
+        allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
         self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))?;
         Ok(())
     }
@@ -547,12 +549,40 @@ fn initialize(
     );
     fchmod(&scratch, Mode::from_raw_mode(FILE_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
-    fallocate(&scratch, FallocateFlags::empty(), 0, quota.0)
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
+    allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
     scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
     Ok((directory, scratch, creation_metadata))
+}
+
+fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let length =
+            libc::off_t::try_from(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        let mut allocation: libc::fstore_t = unsafe { std::mem::zeroed() };
+        allocation.fst_flags = libc::F_ALLOCATEALL;
+        allocation.fst_posmode = libc::F_PEOFPOSMODE;
+        allocation.fst_length = length;
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut allocation) } != 0 {
+            return Err(refused(stage, MicroVmRefusal::DiskLimit));
+        }
+        file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        let allocated = file
+            .metadata()
+            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?
+            .blocks()
+            .checked_mul(STAT_BLOCK_BYTES)
+            .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
+        if allocated < bytes {
+            return Err(refused(stage, MicroVmRefusal::DiskLimit));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    fallocate(file, FallocateFlags::empty(), 0, bytes)
+        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok(())
 }
 
 fn discard_directory(

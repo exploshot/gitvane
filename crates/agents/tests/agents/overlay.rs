@@ -152,7 +152,10 @@ fn scratch_root_inventory_detects_new_residue_without_requiring_empty_root() {
 #[cfg(target_os = "macos")]
 #[test]
 fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
-    use agents::microvm::backend::{pin_fresh_scratch_source_for_test, sparse_digest_for_test};
+    use agents::microvm::backend::{
+        pin_fresh_scratch_source_for_test, sparse_digest_for_test,
+        take_scratch_pin_digest_calls_for_test,
+    };
 
     let temporary = temp();
     let scratch_root = root(&temporary.path().join("scratch"));
@@ -163,14 +166,32 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
     let path = layer.scratch_path();
     let device = layer.scratch_device();
     let write_only = fs::OpenOptions::new().write(true).open(&path).expect("write-only scratch");
+    take_scratch_pin_digest_calls_for_test();
     let (pinned, blank_digest, pristine) =
         pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || Ok(()))
             .expect("fresh pin");
     assert!(pristine);
+    assert_eq!(take_scratch_pin_digest_calls_for_test(), 0);
     assert_eq!(
         sparse_digest_for_test(&pinned, &session_id).expect("pinned digest").0,
         blank_digest
     );
+    let repeated_session = session(SESSION_B);
+    let repeated_layer = ScratchLayer::create(&repeated_session, &scratch_root, &image, quota())
+        .expect("repeat scratch layer");
+    let (repeated, repeated_digest, repeated_pristine) = pin_fresh_scratch_source_for_test(
+        repeated_layer.scratch_device().file(),
+        &repeated_layer.scratch_path(),
+        &repeated_session,
+        &repeated_layer,
+        || Ok(()),
+    )
+    .expect("repeat fresh pin");
+    assert!(repeated_pristine);
+    assert_eq!(repeated_digest, blank_digest);
+    assert_eq!(take_scratch_pin_digest_calls_for_test(), 0);
+    drop(repeated);
+    assert!(repeated_layer.discard().expect("discard repeat layer").is_empty());
 
     let raced = pin_fresh_scratch_source_for_test(&write_only, &path, &session_id, &layer, || {
         device.file().write_at(b"x", 0).expect("mutate fresh scratch");
@@ -193,6 +214,33 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
         blank_digest
     );
     assert!(layer.discard().expect("discard layer").is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scratch_preallocation_prevents_host_block_growth() {
+    let temporary = temp();
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = base(&temporary.path().join("base.img"));
+    let layer = ScratchLayer::create(&session(SESSION_A), &scratch_root, &image, quota())
+        .expect("preallocated scratch");
+    let scratch = layer.scratch_device();
+    let before = scratch.file().metadata().expect("initial allocation");
+    assert_eq!(before.len(), SCRATCH_BYTES);
+    assert!(before.blocks() * STAT_BLOCK_BYTES >= SCRATCH_BYTES);
+    assert_eq!(
+        scratch.file().write_at(b"x", SCRATCH_BYTES - 1).expect("write allocated extent"),
+        1
+    );
+    scratch.file().sync_all().expect("sync scratch");
+    let after = scratch.file().metadata().expect("written allocation");
+    assert!(scratch_allocation_is_bounded(
+        before.len(),
+        before.blocks(),
+        after.len(),
+        after.blocks()
+    ));
+    assert!(layer.discard().expect("discard scratch").is_empty());
 }
 
 #[cfg(target_os = "macos")]

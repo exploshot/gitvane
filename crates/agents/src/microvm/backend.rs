@@ -87,6 +87,7 @@ pub enum RestoreFailureReason {
     StateFileIo,
     ShareBindingFailed,
     ResumeFailed,
+    ConfigurationValidation { domain: shared_errors::VzErrorDomain, code: i64 },
     Framework { domain: shared_errors::VzErrorDomain, code: i64 },
     DispatchTimeout,
     DispatchDisconnected,
@@ -836,7 +837,6 @@ where
         observed()?;
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
-        pinned.sync_all().map_err(|_| failed())?;
         if !scratch.is_fresh_blank(source)? {
             return Err(failed());
         }
@@ -851,7 +851,6 @@ where
     if original == zero_digest {
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
-        pinned.sync_all().map_err(|_| failed())?;
         if disk_digest(source, session_id)? != original {
             return Err(failed());
         }
@@ -1377,6 +1376,29 @@ pub fn macos_machine_identifier_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<Vec<u8>> {
     super::macos::machine_identifier_for_test(path, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_save_restore_validation_failure_for_test(
+    session_id: &MicroVmSessionId,
+) -> Result<(bool, BootTraceSnapshot)> {
+    super::macos::save_restore_validation_failure_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_machine_identifier_for_test(
+    plan: &DevicePlan,
+    path: &Path,
+) -> Result<Vec<u8>> {
+    super::macos::configured_machine_identifier_for_test(plan, path)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_cached_template_start_for_test(
+    plan: &DevicePlan,
+    snapshot: &Path,
+) -> Result<VmStartKind> {
+    super::macos::cached_template_start_for_test(plan, snapshot)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

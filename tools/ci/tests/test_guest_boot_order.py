@@ -66,12 +66,16 @@ class GuestBootOrderTests(unittest.TestCase):
 
     def test_restored_snapshot_rechecks_actual_worktree(self):
         source = SERVICE.read_text()
-        without_task_recovery = source.replace(
-            'prepare_runtime_mount() != 0 || recover_agent_overlays() != 0',
-            'prepare_runtime_mount() != 0',
-            1,
+        task = function_body(
+            source,
+            'static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,\n'
+            '    struct task *task)\n{',
         )
-        self.assertNotEqual(source, without_task_recovery)
+        recovery_call = 'recover_agent_overlays()'
+        self.assertEqual(task.count(recovery_call), 1)
+        without_task_recovery = source.replace(
+            task, task.replace(recovery_call, '0', 1), 1,
+        )
         self.assertFalse(listener_precedes_recovery(without_task_recovery))
 
 

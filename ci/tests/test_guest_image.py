@@ -386,7 +386,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('CONFIG_PCI_MSI=y', options)
         self.assertIn('CONFIG_SMP=y', options)
         self.assertIn('CONFIG_ARM_GIC_V3_ITS=y', options)
-        self.assertIn('CONFIG_ARM_GIC_V3_ITS_PCI=y', options)
+        self.assertNotIn('CONFIG_ARM_GIC_V3_ITS_PCI=y', options)
 
     def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()

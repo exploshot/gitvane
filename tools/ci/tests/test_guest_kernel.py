@@ -83,6 +83,7 @@ class GuestKernelTests(unittest.TestCase):
             selected = set(re.findall(r'CONFIG_(\w+)=y', fragment))
             self.assertGreater(len(selected), 0)
             self.assertEqual(selected, validator.KERNEL_ARCH_OPTIONS[architecture])
+        self.assertNotIn('ARM_GIC_V3_ITS_PCI', validator.KERNEL_ARCH_OPTIONS['aarch64-linux'])
 
 
 if __name__ == '__main__':

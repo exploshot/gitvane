@@ -838,6 +838,62 @@ fn macos_template_restore_preserves_saved_configuration_until_session_binding() 
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_saved_machine_identity_is_exclusive_and_pinned_through_configuration() {
+    use agents::microvm::backend::{
+        SnapshotFallbackReason, VmStartKind, macos_configured_pinned_machine_identifier_for_test,
+        macos_machine_identifier_for_test, macos_session_identity_for_test,
+        prepare_macos_template_storage_for_test,
+    };
+
+    let (root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = root.path().join("published");
+    let (pending, _scratch) =
+        prepare_macos_template_storage_for_test(&plan, root.path(), &snapshot)
+            .expect("template storage");
+    let snapshot = pending.path();
+    let machine_id = snapshot.join("machine-id");
+    let captured = macos_machine_identifier_for_test(&machine_id, plan.session_id())
+        .expect("captured identifier");
+    assert!(!captured.is_empty());
+    let (first_kind, first_bytes, first_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("first session");
+    assert_eq!(first_kind, VmStartKind::Restore);
+    assert_eq!(first_bytes.as_deref(), Some(captured.as_slice()));
+    let first_lock = first_lock.expect("first identity lock");
+    let (second_kind, second_bytes, second_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("second session");
+    assert_eq!(second_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::IdentityBusy));
+    assert!(second_bytes.is_none());
+    assert!(second_lock.is_none());
+
+    fs::remove_file(&machine_id).expect("remove accepted identifier");
+    assert_eq!(
+        macos_configured_pinned_machine_identifier_for_test(
+            &plan,
+            first_bytes.as_deref().expect("pinned identifier")
+        )
+        .expect("configure pinned identifier"),
+        captured
+    );
+    drop(first_lock);
+    let (missing_kind, missing_bytes, missing_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("missing identifier");
+    assert_eq!(missing_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid));
+    assert!(missing_bytes.is_none());
+    assert!(missing_lock.is_none());
+
+    fs::write(&machine_id, b"malformed identifier").expect("replacement identifier");
+    fs::set_permissions(&machine_id, fs::Permissions::from_mode(0o600)).expect("replacement mode");
+    let (replaced_kind, replaced_bytes, replaced_lock) =
+        macos_session_identity_for_test(snapshot, plan.session_id()).expect("replaced identifier");
+    assert_eq!(replaced_kind, VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid));
+    assert!(replaced_bytes.is_none());
+    assert!(replaced_lock.is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_save_restore_validation_failure_is_recorded() {
     use agents::microvm::backend::{
         BootTraceKind, RestoreFailureReason, macos_save_restore_validation_failure_for_test,

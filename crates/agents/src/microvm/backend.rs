@@ -687,6 +687,7 @@ pub enum SnapshotFallbackReason {
     Unsupported,
     RestoredSetup,
     Invalid,
+    IdentityBusy,
     CaptureFailed,
     TaskMaterial,
     RestoreFailed,
@@ -1379,6 +1380,14 @@ pub fn macos_machine_identifier_for_test(
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_session_identity_for_test(
+    snapshot: &Path,
+    session_id: &MicroVmSessionId,
+) -> Result<(VmStartKind, Option<Vec<u8>>, Option<File>)> {
+    super::macos::session_identity_for_test(snapshot, session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_save_restore_validation_failure_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<(bool, BootTraceSnapshot)> {
@@ -1391,6 +1400,14 @@ pub fn macos_configured_machine_identifier_for_test(
     path: &Path,
 ) -> Result<Vec<u8>> {
     super::macos::configured_machine_identifier_for_test(plan, path)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_pinned_machine_identifier_for_test(
+    plan: &DevicePlan,
+    bytes: &[u8],
+) -> Result<Vec<u8>> {
+    super::macos::configured_pinned_machine_identifier_for_test(plan, bytes)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

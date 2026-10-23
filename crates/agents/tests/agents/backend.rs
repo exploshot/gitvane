@@ -647,7 +647,7 @@ fn macos_template_restore_uses_empty_share_until_session_binding() {
     assert_eq!(template_shares[0].0, &pending.path().join("empty-share"));
     assert_eq!(
         fs::read(pending.path().join("scratch.raw")).expect("template scratch"),
-        fs::read(&spec.scratch_disk).expect("session scratch")
+        fs::read(root.path().join("scratch")).expect("session scratch")
     );
     fs::write(pending.path().join("empty-share").join("unexpected"), b"data")
         .expect("alter empty share");

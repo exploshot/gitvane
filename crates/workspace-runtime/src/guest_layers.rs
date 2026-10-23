@@ -160,10 +160,6 @@ pub fn pinned_artifact(
             GuestArtifactPin::new(reference, manifest_digest, manifest_bytes)?,
         );
     }
-    let required = ARCHITECTURES.len() * REQUIRED_ARTIFACTS;
-    if seen.len() != required && seen.len() != ARCHITECTURES.len() * ARTIFACTS.len() {
-        return Err(invalid());
-    }
     for arch in ARCHITECTURES {
         for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
             if !seen.contains(format!("{arch}/{name}").as_str()) {

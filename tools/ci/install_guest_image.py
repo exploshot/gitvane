@@ -104,6 +104,8 @@ def sha256_pinned(path, expected_bytes):
 def read_pins(source, architecture):
     if not source:
         raise ValueError('pins file is empty')
+    if architecture not in ARCHITECTURES:
+        raise ValueError('unsupported host architecture')
     pins = {}
     for line in source.splitlines():
         key, separator, value = line.partition('=')
@@ -122,9 +124,10 @@ def read_pins(source, architecture):
         if key in pins:
             raise ValueError('duplicate pins artifact')
         pins[key] = (reference, manifest_digest, int(manifest_bytes))
-    required = {f'{arch}/{artifact}' for arch in ARCHITECTURES for artifact in CORE_ARTIFACTS}
-    optional = {f'{arch}/{BUILDER_ARTIFACT}' for arch in ARCHITECTURES}
-    if not required <= set(pins) or set(pins) - required not in (set(), optional):
+    present_architectures = {key.partition('/')[0] for key in pins}
+    required = {f'{arch}/{artifact}' for arch in present_architectures
+                for artifact in CORE_ARTIFACTS}
+    if architecture not in present_architectures or not required <= set(pins):
         raise ValueError('missing pins artifact')
     return {artifact: pins[f'{architecture}/{artifact}'] for artifact in ARTIFACTS
             if f'{architecture}/{artifact}' in pins}

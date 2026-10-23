@@ -747,16 +747,22 @@ pub fn sparse_digest_for_test(
 
 pub(crate) fn restore_scratch_source(plan: &DevicePlan) -> Result<()> {
     let (_, _, scratch) = plan.artifact_files();
+    let invalid_pin = || Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: plan.session_id().clone(),
+        cause: None,
+    };
+    if disk_digest(plan.scratch_source(), plan.session_id())? != plan.scratch_digest() {
+        return Err(invalid_pin());
+    }
     if disk_digest(scratch, plan.session_id())? == plan.scratch_digest() {
         return Ok(());
     }
     copy_sparse_preallocated(plan.scratch_source(), scratch, plan.session_id())?;
-    if disk_digest(scratch, plan.session_id())? != plan.scratch_digest() {
-        return Err(Error::MicroVmFailed {
-            stage: MicroVmStage::Boot,
-            session_id: plan.session_id().clone(),
-            cause: None,
-        });
+    if disk_digest(plan.scratch_source(), plan.session_id())? != plan.scratch_digest()
+        || disk_digest(scratch, plan.session_id())? != plan.scratch_digest()
+    {
+        return Err(invalid_pin());
     }
     Ok(())
 }
@@ -766,6 +772,18 @@ fn pin_scratch_source(
     path: &Path,
     session_id: &MicroVmSessionId,
 ) -> Result<(File, [u8; SHA256_BYTES], bool)> {
+    pin_scratch_source_with_observer(source, path, session_id, || Ok(()))
+}
+
+fn pin_scratch_source_with_observer<F>(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+    observed: F,
+) -> Result<(File, [u8; SHA256_BYTES], bool)>
+where
+    F: FnOnce() -> Result<()>,
+{
     let failed = || Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
@@ -773,6 +791,7 @@ fn pin_scratch_source(
     };
     let parent = path.parent().ok_or_else(failed)?;
     let original = disk_digest(source, session_id)?;
+    observed()?;
     let length = source.metadata().map_err(|_| failed())?.len();
     let mut zero_digest = Sha256::new();
     zero_digest.update(SPARSE_DIGEST_DOMAIN);
@@ -782,12 +801,15 @@ fn pin_scratch_source(
         let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
         pinned.set_len(length).map_err(|_| failed())?;
         pinned.sync_all().map_err(|_| failed())?;
+        if disk_digest(source, session_id)? != original {
+            return Err(failed());
+        }
         return Ok((pinned, original, true));
     }
     let pinned = tempfile::tempfile_in(parent).map_err(|_| failed())?;
     copy_sparse(source, &pinned, session_id)?;
     let digest = disk_digest(&pinned, session_id)?;
-    if digest != original {
+    if digest != original || disk_digest(source, session_id)? != original {
         return Err(failed());
     }
     Ok((pinned, digest, false))
@@ -800,6 +822,19 @@ pub fn pin_scratch_source_for_test(
     session_id: &MicroVmSessionId,
 ) -> Result<(File, [u8; SHA256_BYTES], bool)> {
     pin_scratch_source(source, path, session_id)
+}
+
+#[cfg(feature = "test-support")]
+pub fn pin_scratch_source_after_digest_for_test<F>(
+    source: &File,
+    path: &Path,
+    session_id: &MicroVmSessionId,
+    observed: F,
+) -> Result<(File, [u8; SHA256_BYTES], bool)>
+where
+    F: FnOnce() -> Result<()>,
+{
+    pin_scratch_source_with_observer(source, path, session_id, observed)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1216,6 +1251,13 @@ pub fn fail_macos_session_start_for_test(
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn failed_macos_actor_active_for_test(session_id: &MicroVmSessionId) -> Result<bool> {
     super::macos::failed_boot_actor_active_for_test(session_id)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_error_state_lifecycle_for_test(
+    plan: &DevicePlan,
+) -> Result<(GuestExit, bool, bool, bool)> {
+    super::macos::VzActor::error_state_lifecycle_for_test(plan)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

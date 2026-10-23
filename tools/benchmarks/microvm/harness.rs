@@ -755,6 +755,8 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
     }
     let entries =
         std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    let mut templates = Vec::new();
+    let mut locks = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
@@ -779,6 +781,7 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
             {
                 return Ok(false);
             }
+            locks.push(key.to_owned());
             continue;
         }
         if !entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?.is_dir()
@@ -786,8 +789,9 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
         {
             return Ok(false);
         }
+        templates.push(key.to_owned());
     }
-    Ok(true)
+    Ok(!templates.is_empty() && locks.iter().all(|key| templates.contains(key)))
 }
 
 #[cfg(target_os = "macos")]

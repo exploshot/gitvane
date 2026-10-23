@@ -7563,6 +7563,17 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     let measured = probe.snapshot().expect("resource snapshot with lock");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
     assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+    let orphan_lock = snapshot.join(format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&orphan_lock, b"").expect("orphan snapshot lock");
+    fs::set_permissions(&orphan_lock, fs::Permissions::from_mode(0o600)).expect("orphan lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with orphan lock");
+    assert!(
+        measured
+            .scratch_files
+            .iter()
+            .any(|path| path.ends_with(&format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH))))
+    );
+    fs::remove_file(&orphan_lock).expect("remove orphan lock");
     fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
     let measured = probe.snapshot().expect("resource snapshot with invalid lock");
     assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
@@ -7584,6 +7595,10 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
     let measured = probe.snapshot().expect("resource snapshot with incomplete template");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_dir_all(&template).expect("remove incomplete template");
+    let measured = probe.snapshot().expect("resource snapshot with lock only");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
 }
 
 #[tokio::test]

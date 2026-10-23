@@ -1300,13 +1300,23 @@ fn macos_cached_capture_failure_observes_published_template() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_error_state_can_be_released_before_cold_fallback() {
-    use agents::microvm::backend::macos_vm_terminal_for_test;
+    use agents::microvm::backend::{
+        macos_error_state_lifecycle_for_test, macos_vm_terminal_for_test,
+    };
     use objc2_virtualization::VZVirtualMachineState;
 
     assert!(macos_vm_terminal_for_test(VZVirtualMachineState::Stopped));
     assert!(macos_vm_terminal_for_test(VZVirtualMachineState::Error));
     assert!(!macos_vm_terminal_for_test(VZVirtualMachineState::Running));
     assert!(!macos_vm_terminal_for_test(VZVirtualMachineState::Paused));
+    let (_root, spec) = fixture();
+    let plan = DevicePlan::from_spec(&spec).expect("device plan");
+    let (stopped, active, scratch_released, destroyed) =
+        macos_error_state_lifecycle_for_test(&plan).expect("Error state lifecycle");
+    assert_eq!(stopped, GuestExit::Lost);
+    assert!(!active);
+    assert!(scratch_released);
+    assert!(destroyed);
 }
 
 #[cfg(target_os = "macos")]
@@ -1328,10 +1338,11 @@ fn macos_restore_fallback_releases_scratch_before_restage() {
         .expect("replacement boundary")
         .0;
     let stopped = fallback.find("actor.stop(Duration::ZERO)?").expect("stopped actor");
+    let destroyed = fallback.find("actor.destroy_stopped_machine()?").expect("destroyed actor");
     let restaged = fallback
         .find("restage_after_failed_restore(plan, &mut actor.staged_scratch)?")
         .expect("cold fallback restage");
-    assert!(stopped < restaged);
+    assert!(stopped < destroyed && destroyed < restaged);
     let root = TempDir::new().expect("scratch root");
     let scratch_path = root.path().join("scratch.raw");
     let scratch = fs::File::create(&scratch_path).expect("scratch file");
@@ -1363,6 +1374,14 @@ fn macos_restore_fallback_releases_scratch_before_restage() {
     drop(restaged);
 
     plan.scratch_source().write_at(CHANGED_SCRATCH_BYTES, 0).expect("corrupt pinned source");
+    let (_, staged_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("invalid pin stage");
+    let mut staged = Some(staged_scratch);
+    assert!(matches!(
+        restage_macos_after_failed_restore_for_test(&plan, &mut staged),
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })
+    ));
+    assert!(staged.is_none());
+    assert!(!root.path().join(agents::microvm::overlay::STAGED_SCRATCH_DIRECTORY_NAME).exists());
     fs::write(&scratch_path, CHANGED_SCRATCH_BYTES).expect("change scratch again");
     let (_, staged_scratch, _) = stage_macos_artifacts_for_test(&plan).expect("failure stage");
     let mut staged = Some(staged_scratch);
@@ -1392,6 +1411,11 @@ fn macos_template_cleanup_failures_are_capture_fallbacks() {
         .expect("template production boundary")
         .0;
     assert_eq!(ensure.matches("return capture_cleanup_failure(").count(), 2);
+    let destroyed = ensure
+        .find("actor.stop(Duration::ZERO).and_then(|_| actor.destroy_stopped_machine())")
+        .expect("template VM destroyed after stop");
+    let finalized = ensure.find("finalize_template_capture(").expect("capture finalized");
+    assert!(destroyed < finalized);
     assert_eq!(
         macos_template_cleanup_failure_for_test(
             &session_id,

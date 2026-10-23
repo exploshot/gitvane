@@ -1113,6 +1113,8 @@ pub struct VzActor {
     staged_artifacts: Option<Arc<TempDir>>,
     staged_scratch: Option<StagedScratch>,
     template_storage: Option<TempDir>,
+    #[cfg(feature = "test-support")]
+    test_state_override: Mutex<Option<VZVirtualMachineState>>,
 }
 
 impl VzActor {
@@ -1126,6 +1128,46 @@ impl VzActor {
         started: Instant,
     ) -> Result<BackendHandle> {
         Self::start_with_mode(plan, started, SessionStartMode::RetainFailedActor)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn error_state_lifecycle_for_test(
+        plan: &DevicePlan,
+    ) -> Result<(GuestExit, bool, bool, bool)> {
+        let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+        let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
+        let (actor, _) =
+            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        let scratch_path = actor
+            .staged_scratch
+            .as_ref()
+            .ok_or_else(|| failure(MicroVmStage::Mount, plan.session_id()))?
+            .path()
+            .to_path_buf();
+        *actor
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))? =
+            Some(VZVirtualMachineState::Error);
+        let stopped = actor.stop(Duration::ZERO)?;
+        let active = actor.in_process_vm_active()?;
+        drop(actor);
+        let scratch_released = !scratch_path.exists();
+        let (artifacts, scratch, devices) = stage_artifacts(plan)?;
+        let trace = Arc::new(BootTrace::new(Instant::now(), plan.session_id().clone()));
+        let (mut actor, _) =
+            Self::build(plan, artifacts, scratch, devices, false, trace, BootPhase::Session)?;
+        *actor
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, plan.session_id()))? =
+            Some(VZVirtualMachineState::Error);
+        actor.destroy_stopped_machine()?;
+        let destroyed = actor.machine == 0;
+        let (_, scratch, _) = restage_after_failed_restore(plan, &mut actor.staged_scratch)?;
+        drop(scratch);
+        drop(actor);
+        Ok((stopped, active, scratch_released, destroyed))
     }
 
     fn start_with_mode(
@@ -1189,6 +1231,7 @@ impl VzActor {
                         None => VmStartKind::Restore,
                         Some(_) => {
                             actor.stop(Duration::ZERO)?;
+                            actor.destroy_stopped_machine()?;
                             let (artifacts, scratch, devices) =
                                 restage_after_failed_restore(plan, &mut actor.staged_scratch)?;
                             let (replacement, _) = Self::build(
@@ -1294,6 +1337,8 @@ impl VzActor {
             staged_artifacts: Some(staged_artifacts),
             staged_scratch: Some(staged_scratch),
             template_storage: None,
+            #[cfg(feature = "test-support")]
+            test_state_override: Mutex::new(None),
         };
         let reader =
             std::thread::Builder::new().name(CONSOLE_READER_NAME.to_owned()).spawn(move || {
@@ -1385,7 +1430,8 @@ impl VzActor {
             boot_trace.record(BootTraceKind::TemplatePaused)?;
             actor.save_template(&pending.path().join(TEMPLATE_STATE))
         })();
-        if let Err(error) = actor.stop(Duration::ZERO) {
+        if let Err(error) = actor.stop(Duration::ZERO).and_then(|_| actor.destroy_stopped_machine())
+        {
             actor.template_storage = Some(pending);
             retain_failed_actor(actor);
             return capture_cleanup_failure(error, MicroVmStage::Stop, &boot_trace);
@@ -1687,6 +1733,17 @@ impl VzActor {
     }
 
     fn state(&self) -> Result<VZVirtualMachineState> {
+        if self.machine == 0 {
+            return Err(failure(MicroVmStage::Stop, &self.session_id));
+        }
+        #[cfg(feature = "test-support")]
+        if let Some(state) = *self
+            .test_state_override
+            .lock()
+            .map_err(|_| failure(MicroVmStage::Stop, &self.session_id))?
+        {
+            return Ok(state);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
         let pointer = self.machine;
         self.queue.exec_sync(move || {
@@ -1695,6 +1752,17 @@ impl VzActor {
             let _ = tx.send(state);
         });
         rx.recv().map_err(|_| failure(MicroVmStage::Stop, &self.session_id))
+    }
+
+    fn destroy_stopped_machine(&mut self) -> Result<()> {
+        if !vm_terminal(self.state()?) {
+            return Err(failure(MicroVmStage::Stop, &self.session_id));
+        }
+        let pointer = std::mem::replace(&mut self.machine, 0);
+        self.queue.exec_sync(move || {
+            drop(unsafe { Box::from_raw(pointer as *mut Retained<VZVirtualMachine>) });
+        });
+        Ok(())
     }
 }
 
@@ -2031,10 +2099,16 @@ impl BackendDriver for VzActor {
     }
 
     fn in_process_vm_active(&self) -> Result<bool> {
+        if self.machine == 0 {
+            return Ok(false);
+        }
         Ok(!vm_terminal(self.state()?))
     }
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        if self.machine == 0 {
+            return Ok(GuestExit::Lost);
+        }
         if vm_terminal(self.state()?) {
             return Ok(GuestExit::Lost);
         }
@@ -2221,6 +2295,10 @@ impl BackendDriver for VzActor {
 
 impl Drop for VzActor {
     fn drop(&mut self) {
+        if self.machine == 0 {
+            let _ = self.console_output.shutdown(std::net::Shutdown::Both);
+            return;
+        }
         if !self.state().is_ok_and(vm_terminal) {
             let _ = self.stop(Duration::ZERO);
         }

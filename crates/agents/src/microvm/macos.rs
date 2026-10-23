@@ -1430,17 +1430,12 @@ impl VzActor {
             return Ok(TemplateState::Fallback(plan.scratch_mismatch_reason()));
         }
         boot_trace.record(BootTraceKind::TemplateScratchVerified)?;
-        let share = pending.path().join(TEMPLATE_SHARE);
         let scratch = pending.path().join(TEMPLATE_SCRATCH);
         boot_trace.record(BootTraceKind::TemplateArtifactsStarted)?;
         let (staged_artifacts, staged_scratch, mut devices) =
             stage_artifacts_with_scratch(plan, &scratch, &destination)?;
         boot_trace.record(BootTraceKind::TemplateArtifactsStaged)?;
-        for device in &mut devices {
-            if let Device::Share { host_path, .. } = device {
-                *host_path = share.clone();
-            }
-        }
+        use_template_share(&mut devices, pending.path(), plan.session_id())?;
         let (mut actor, save_supported) = Self::build(
             plan,
             staged_artifacts,
@@ -2064,7 +2059,10 @@ pub fn stage_template_artifacts_for_test(
     pending: &Path,
     scratch: &File,
 ) -> Result<(Arc<TempDir>, StagedScratch, Vec<Device>)> {
-    stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)
+    let (artifacts, staged_scratch, mut devices) =
+        stage_artifacts_with_scratch(plan, &pending.join(TEMPLATE_SCRATCH), scratch)?;
+    use_template_share(&mut devices, pending, plan.session_id())?;
+    Ok((artifacts, staged_scratch, devices))
 }
 
 #[cfg(feature = "test-support")]

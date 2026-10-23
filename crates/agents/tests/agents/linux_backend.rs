@@ -40,6 +40,8 @@ const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
 const DENSE_SETUP_BYTES: usize = 4 * 1024 * 1024;
 const MODIFIED_SCRATCH_BYTE: u8 = 1;
+const EXT4_MAGIC_OFFSET: usize = 1080;
+const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
@@ -1015,12 +1017,11 @@ fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
 }
 
 #[test]
-fn blank_scratch_source_is_preserved_across_linux_snapshot_restore() {
-    let fixture = fixture();
+fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
+    let blank = vec![0_u8; DENSE_SETUP_BYTES];
+    let fixture = fixture_with_scratch(&blank);
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
-    let blank = vec![0_u8; SCRATCH.len()];
     let scratch_path = fixture.root.path().join("scratch");
-    fs::write(&scratch_path, &blank).expect("blank scratch source");
     let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
@@ -1030,9 +1031,12 @@ fn blank_scratch_source_is_preserved_across_linux_snapshot_restore() {
     first.stop(Duration::from_secs(1)).expect("capture stop");
     let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
     assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);
-    fs::write(&scratch_path, &blank).expect("fresh blank scratch");
+    let mut formatted = blank.clone();
+    formatted[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
+    fs::write(&scratch_path, &formatted).expect("guest-formatted task scratch");
+    assert_eq!(fs::read(template.join("scratch.raw")).expect("cached image"), blank);
     let restored = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
-        .expect("restore blank template");
+        .expect("restore after task scratch format");
     assert_eq!(restored.start_timing().expect("restore timing").kind, VmStartKind::Restore);
     assert_eq!(fs::read(&scratch_path).expect("attached scratch"), blank);
     restored.stop(Duration::from_secs(1)).expect("restore stop");

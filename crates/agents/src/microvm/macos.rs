@@ -590,23 +590,26 @@ pub(crate) fn failed_boot_trace_round_trip_for_test(
         .ok_or_else(|| failure(MicroVmStage::Boot, session_id))
 }
 
-#[derive(Clone, Copy)]
 enum SessionStartMode {
     Normal,
     #[cfg(feature = "test-support")]
     RetainFailedActor,
     #[cfg(feature = "test-support")]
     FailBeforeActor,
+    #[cfg(feature = "test-support")]
+    InspectConfiguredIdentity(Arc<Mutex<Option<Vec<u8>>>>),
 }
 
 impl SessionStartMode {
-    fn retain_failed_actor(self) -> bool {
+    fn retain_failed_actor(&self) -> bool {
         match self {
             Self::Normal => false,
             #[cfg(feature = "test-support")]
             Self::RetainFailedActor => true,
             #[cfg(feature = "test-support")]
             Self::FailBeforeActor => false,
+            #[cfg(feature = "test-support")]
+            Self::InspectConfiguredIdentity(_) => false,
         }
     }
 }
@@ -1258,6 +1261,8 @@ struct SaveRestoreConfig {
     machine_identifier: Option<Vec<u8>>,
     identity_lock: Option<File>,
     supported: bool,
+    #[cfg(feature = "test-support")]
+    identity_observer: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
 impl VzActor {
@@ -1279,6 +1284,23 @@ impl VzActor {
     }
 
     #[cfg(feature = "test-support")]
+    pub(crate) fn configured_session_identity_for_test(plan: &DevicePlan) -> Result<Vec<u8>> {
+        let observer = Arc::new(Mutex::new(None));
+        let started = Instant::now();
+        let trace = Arc::new(BootTrace::new(started, plan.session_id().clone()));
+        let handle = Self::start_traced(
+            plan,
+            started,
+            SessionStartMode::InspectConfiguredIdentity(Arc::clone(&observer)),
+            trace,
+        )?;
+        drop(handle);
+        let identifier =
+            observer.lock().map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?.take();
+        identifier.ok_or_else(|| failure(MicroVmStage::Boot, plan.session_id()))
+    }
+
+    #[cfg(feature = "test-support")]
     pub(crate) fn error_state_lifecycle_for_test(
         plan: &DevicePlan,
     ) -> Result<(GuestExit, bool, bool, bool)> {
@@ -1289,7 +1311,13 @@ impl VzActor {
             artifacts,
             scratch,
             devices,
-            SaveRestoreConfig { machine_identifier: None, identity_lock: None, supported: false },
+            SaveRestoreConfig {
+                machine_identifier: None,
+                identity_lock: None,
+                supported: false,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
+            },
             trace,
             BootPhase::Session,
         )?;
@@ -1315,7 +1343,13 @@ impl VzActor {
             artifacts,
             scratch,
             devices,
-            SaveRestoreConfig { machine_identifier: None, identity_lock: None, supported: false },
+            SaveRestoreConfig {
+                machine_identifier: None,
+                identity_lock: None,
+                supported: false,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
+            },
             trace,
             BootPhase::Session,
         )?;
@@ -1358,7 +1392,7 @@ impl VzActor {
         }
         boot_trace.record(BootTraceKind::DevicePlanReady)?;
         #[cfg(feature = "test-support")]
-        if matches!(mode, SessionStartMode::FailBeforeActor) {
+        if matches!(&mode, SessionStartMode::FailBeforeActor) {
             return Err(failure(MicroVmStage::Boot, plan.session_id()));
         }
         let snapshot = snapshot_for_plan(plan)?;
@@ -1391,10 +1425,25 @@ impl VzActor {
             staged_artifacts,
             staged_scratch,
             devices,
-            SaveRestoreConfig { machine_identifier, identity_lock, supported: snapshot_supported },
+            SaveRestoreConfig {
+                machine_identifier,
+                identity_lock,
+                supported: snapshot_supported,
+                #[cfg(feature = "test-support")]
+                identity_observer: match &mode {
+                    SessionStartMode::InspectConfiguredIdentity(observer) => {
+                        Some(Arc::clone(observer))
+                    }
+                    _ => None,
+                },
+            },
             Arc::clone(&boot_trace),
             BootPhase::Session,
         )?;
+        #[cfg(feature = "test-support")]
+        if matches!(&mode, SessionStartMode::InspectConfiguredIdentity(_)) {
+            return Ok(BackendHandle::from_driver(Box::new(actor)));
+        }
         let startup = (|| -> Result<VmStartKind> {
             actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
             let kind = match template {
@@ -1419,6 +1468,8 @@ impl VzActor {
                                     machine_identifier: None,
                                     identity_lock: None,
                                     supported: false,
+                                    #[cfg(feature = "test-support")]
+                                    identity_observer: None,
                                 },
                                 Arc::clone(&actor.boot_trace),
                                 BootPhase::Session,
@@ -1507,6 +1558,11 @@ impl VzActor {
                         &vm_queue,
                     )
                 };
+                #[cfg(feature = "test-support")]
+                if let Some(observer) = save_restore.identity_observer.as_ref() {
+                    *observer.lock().map_err(|_| failure(MicroVmStage::Boot, &failure_id))? =
+                        Some(configured_identifier(&config, &failure_id)?);
+                }
                 let pointer = Box::into_raw(Box::new(vm)) as usize;
                 Ok((pointer, console_input, console_output, save_supported))
             });
@@ -1610,6 +1666,8 @@ impl VzActor {
                 )?),
                 identity_lock: None,
                 supported: true,
+                #[cfg(feature = "test-support")]
+                identity_observer: None,
             },
             Arc::clone(&boot_trace),
             BootPhase::Template,
@@ -3255,9 +3313,17 @@ pub(crate) fn configured_pinned_machine_identifier_for_test(
         Some(bytes),
         plan.session_id(),
     )?;
+    configured_identifier(&config, plan.session_id())
+}
+
+#[cfg(feature = "test-support")]
+fn configured_identifier(
+    config: &VZVirtualMachineConfiguration,
+    session_id: &MicroVmSessionId,
+) -> Result<Vec<u8>> {
     let platform = unsafe { config.platform() }
         .downcast::<VZGenericPlatformConfiguration>()
-        .map_err(|_| failure(MicroVmStage::Boot, plan.session_id()))?;
+        .map_err(|_| failure(MicroVmStage::Boot, session_id))?;
     Ok(unsafe { platform.machineIdentifier().dataRepresentation() }.to_vec())
 }
 

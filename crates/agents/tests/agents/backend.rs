@@ -894,6 +894,46 @@ fn macos_saved_machine_identity_is_exclusive_and_pinned_through_configuration() 
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_session_vm_configuration_uses_published_machine_identifier() {
+    use agents::microvm::backend::{
+        macos_configured_session_identity_for_test, macos_machine_identifier_for_test,
+        macos_snapshot_for_plan_for_test, prepare_macos_template_storage_for_test,
+        publish_macos_template_for_test,
+    };
+
+    let (root, _) = fixture();
+    let session_root = tempfile::tempdir_in(root.path()).expect("session root");
+    fs::write(session_root.path().join("kernel"), KERNEL_BYTES).expect("kernel");
+    fs::write(session_root.path().join("base"), BASE_BYTES).expect("base");
+    fs::write(session_root.path().join("scratch"), SCRATCH_BYTES).expect("scratch");
+    fs::create_dir(session_root.path().join("share")).expect("share");
+    let spec = fixture_spec(&session_root, SCRATCH_BYTES.len() as u64);
+    let plan = DevicePlan::from_spec(&spec).expect("plan");
+    let snapshot = macos_snapshot_for_plan_for_test(&plan)
+        .expect("snapshot selection")
+        .expect("session snapshot");
+    let cache = snapshot.parent().expect("snapshot cache");
+    let (pending, _scratch) =
+        prepare_macos_template_storage_for_test(&plan, cache, &snapshot).expect("template");
+    let identifier =
+        macos_machine_identifier_for_test(&pending.path().join("machine-id"), plan.session_id())
+            .expect("saved identifier");
+    let state = pending.path().join("state.vzvmsave");
+    fs::write(&state, b"saved state").expect("state");
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).expect("state mode");
+    assert_eq!(
+        publish_macos_template_for_test(pending.path(), &snapshot, plan.session_id())
+            .expect("publish template"),
+        VmStartKind::ColdBoot
+    );
+    assert_eq!(
+        macos_configured_session_identity_for_test(&plan).expect("session VM configuration"),
+        identifier
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_save_restore_validation_failure_is_recorded() {
     use agents::microvm::backend::{
         BootTraceKind, RestoreFailureReason, macos_save_restore_validation_failure_for_test,

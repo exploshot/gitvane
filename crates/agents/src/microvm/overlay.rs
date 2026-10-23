@@ -556,7 +556,7 @@ fn initialize(
     Ok((directory, scratch, creation_metadata))
 }
 
-fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let length =

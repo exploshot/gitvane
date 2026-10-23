@@ -16,13 +16,13 @@ use std::{
 #[cfg(target_os = "macos")]
 use std::{collections::HashSet, sync::OnceLock, time::Instant};
 
-use rustix::fs::{FallocateFlags, Mode, OFlags, fallocate, open};
+use rustix::fs::{Mode, OFlags, open};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::microvm::{GuestArchitecture, GuestExit, read_bounded_sha256};
 
-use super::overlay::ScratchLayer;
+use super::overlay::{ScratchLayer, allocate_scratch};
 
 pub const MIN_VCPUS: u8 = 1;
 pub const MAX_VCPUS: u8 = 8;
@@ -1098,9 +1098,10 @@ fn copy_sparse_inner(
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
     if preallocate {
-        fallocate(destination, FallocateFlags::empty(), 0, length).map_err(|_| failed())?;
+        allocate_scratch(destination, length, MicroVmStage::Boot)?;
+    } else {
+        destination.set_len(length).map_err(|_| failed())?;
     }
-    destination.set_len(length).map_err(|_| failed())?;
     let mut offset = 0_u64;
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
     while offset < length {
@@ -1151,6 +1152,15 @@ pub(crate) fn copy_sparse_preallocated(
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
     copy_sparse_inner(source, destination, session_id, true)
+}
+
+#[cfg(feature = "test-support")]
+pub fn copy_sparse_preallocated_for_test(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+) -> Result<()> {
+    copy_sparse_preallocated(source, destination, session_id)
 }
 
 fn open_regular(
@@ -1453,6 +1463,11 @@ pub fn macos_take_failed_boot_trace_for_test() -> std::io::Result<Option<BootTra
 #[cfg(all(feature = "test-support", target_os = "macos"))]
 pub fn macos_fail_before_actor_for_test(plan: &DevicePlan, started: Instant) -> Result<()> {
     super::macos::VzActor::fail_before_actor_for_test(plan, started)
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn macos_configured_session_identity_for_test(plan: &DevicePlan) -> Result<Vec<u8>> {
+    super::macos::VzActor::configured_session_identity_for_test(plan)
 }
 
 #[cfg(all(feature = "test-support", target_os = "macos"))]

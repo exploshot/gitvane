@@ -34,6 +34,8 @@ const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
 const SESSION_C: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SCRATCH_BYTES: u64 = 4096;
+#[cfg(target_os = "macos")]
+const TEMPLATE_COPY_BYTES: u64 = 4 * 1024 * 1024;
 const EXT4_SUPERBLOCK_OFFSET: u64 = 1024;
 const OVER_CEILING_BYTES: u64 = 65 * 1024 * 1024 * 1024;
 const BASE_BYTES: &[u8] = b"small fake ext4 rootfs";
@@ -219,19 +221,34 @@ fn fresh_scratch_pin_keeps_blank_isolated_and_detects_races() {
 #[cfg(target_os = "macos")]
 #[test]
 fn scratch_preallocation_prevents_host_block_growth() {
+    use agents::microvm::backend::copy_sparse_preallocated_for_test;
+
     let temporary = temp();
     let scratch_root = root(&temporary.path().join("scratch"));
     let image = base(&temporary.path().join("base.img"));
-    let layer = ScratchLayer::create(&session(SESSION_A), &scratch_root, &image, quota())
+    let session_id = session(SESSION_A);
+    let copy_quota = ScratchQuota::new(TEMPLATE_COPY_BYTES).expect("template copy quota");
+    let layer = ScratchLayer::create(&session_id, &scratch_root, &image, copy_quota)
         .expect("preallocated scratch");
     let scratch = layer.scratch_device();
-    let before = scratch.file().metadata().expect("initial allocation");
-    assert_eq!(before.len(), SCRATCH_BYTES);
-    assert!(before.blocks() * STAT_BLOCK_BYTES >= SCRATCH_BYTES);
-    assert_eq!(
-        scratch.file().write_at(b"x", SCRATCH_BYTES - 1).expect("write allocated extent"),
-        1
-    );
+    let source = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(temporary.path().join("template-scratch.raw"))
+        .expect("template scratch");
+    source.set_len(TEMPLATE_COPY_BYTES).expect("template length");
+    source.write_at(b"t", TEMPLATE_COPY_BYTES - 1).expect("template extent");
+    copy_sparse_preallocated_for_test(&source, scratch.file(), &session_id)
+        .expect("template scratch copy");
+    let before = scratch.file().metadata().expect("copied allocation");
+    assert_eq!(before.len(), TEMPLATE_COPY_BYTES);
+    assert!(before.blocks() * STAT_BLOCK_BYTES >= TEMPLATE_COPY_BYTES);
+    let mut copied = [0_u8];
+    scratch.file().read_at(&mut copied, TEMPLATE_COPY_BYTES - 1).expect("copied extent");
+    assert_eq!(copied, *b"t");
+    let interior = TEMPLATE_COPY_BYTES / 2;
+    assert_eq!(scratch.file().write_at(b"x", interior).expect("write allocated extent"), 1);
     scratch.file().sync_all().expect("sync scratch");
     let after = scratch.file().metadata().expect("written allocation");
     assert!(scratch_allocation_is_bounded(

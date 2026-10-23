@@ -528,7 +528,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('test -c /dev/kvm', guest_job)
         self.assertNotIn('chmod 0666 /dev/kvm', guest_job)
         self.assertNotIn('sudo install', guest_job)
-        self.assertNotIn('apparmor_parser', guest_job)
+        self.assertIn('name: Load enforced guest acceptance profile', guest_job)
+        self.assertIn('python3 tools/ci/prepare_guest_image_apparmor.py "$policy"', guest_job)
+        self.assertIn('sudo apparmor_parser -a "$policy"', guest_job)
+        self.assertIn('sudo apparmor_parser -R "$RUNNER_TEMP/gitvane-guest-acceptance.apparmor"', guest_job)
+        self.assertLess(guest_job.index('name: Load enforced guest acceptance profile'), guest_job.index(boot))
         self.assertNotIn('/usr/lib/GitVane/sidecars', guest_job)
         self.assertIn('name: Fetch native sidecars into workspace', guest_job)
         self.assertIn('name: Build native session driver test', guest_job)
@@ -547,6 +551,25 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertLess(publish.index('verify_guest_acceptance.py'), publish.index('Publish and sign guest images'))
         self.assertIn('for arch in aarch64-linux x86_64-linux; do', publish)
         self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"', publish)
+
+    def test_release_tag_is_written_after_all_artifacts_and_signatures(self):
+        publish = WORKFLOW.read_text().split('\n  publish:', 1)[1]
+        self.assertIn('"$RUNNER_TEMP/oras" push --oci-layout', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" manifest index create --oci-layout', publish)
+        self.assertIn('python3 tools/ci/verify_guest_release_index.py "$pins"', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" cp --from-oci-layout', publish)
+        self.assertIn('"$RUNNER_TEMP/cosign" sign --yes "$reference"', publish)
+        self.assertIn('"$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"', publish)
+        self.assertEqual(publish.count('"$RUNNER_TEMP/oras" tag '), 1)
+        self.assertLess(publish.index('"$RUNNER_TEMP/oras" cp --from-oci-layout'),
+                        publish.index('"$RUNNER_TEMP/cosign" sign --yes "$reference"'))
+        self.assertLess(publish.index('verify_guest_release_index.py'),
+                        publish.index('"$RUNNER_TEMP/oras" cp --from-oci-layout'))
+        self.assertLess(publish.index('"$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"'),
+                        publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
+        self.assertLess(publish.index('name: guest-image-digest-pins'),
+                        publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
 
 
 if __name__ == '__main__':

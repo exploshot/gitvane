@@ -18,6 +18,8 @@ ARTIFACTS = ('manifest.json', 'kernel', 'rootfs.squashfs')
 SIDECAR_NAMES = ('cloud-hypervisor', 'virtiofsd')
 SIDECAR_SCHEMA = 1
 TEST_NAME = 'session::live_guest_reads_embedded_manifest_from_base_image'
+APPARMOR_EXEC = 'aa-exec'
+APPARMOR_PROFILE = 'gitvane'
 BOOT_METRIC = re.compile(r'GITVANE_LAUNCH_TO_READY_NS=(\d+)')
 PASSED_RESULT = re.compile(
     r'test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; '
@@ -121,7 +123,8 @@ def accept(arch):
         try:
             environment, manifest = acceptance_environment(root, arch, image, sidecars, binary, stage, scratch)
             result = subprocess.run(
-                [str(binary), '--ignored', '--exact', TEST_NAME, '--nocapture'],
+                [APPARMOR_EXEC, '-p', APPARMOR_PROFILE, '--', str(binary),
+                 '--ignored', '--exact', TEST_NAME, '--nocapture'],
                 env=environment, cwd=root, capture_output=True, text=True,
                 timeout=TEST_TIMEOUT_SECONDS, check=False,
             )

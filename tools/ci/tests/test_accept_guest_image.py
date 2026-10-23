@@ -148,6 +148,10 @@ class GuestImageAcceptanceTests(unittest.TestCase):
                 acceptance.accept('x86_64-linux')
             validator.assert_called_once_with(root / 'dist/guest-images/x86_64-linux', 'x86_64-linux')
             self.assertEqual(process.call_count, 1)
+            self.assertEqual(process.call_args.args[0], [
+                acceptance.APPARMOR_EXEC, '-p', acceptance.APPARMOR_PROFILE, '--', str(binary),
+                '--ignored', '--exact', acceptance.TEST_NAME, '--nocapture',
+            ])
             record = json.loads((root / 'dist/guest-acceptance/x86_64-linux.json').read_text())
             self.assertEqual(record['sourceRevision'], environment['GITHUB_SHA'])
             self.assertEqual(record['rootfsShippedBytes'], len(rootfs))

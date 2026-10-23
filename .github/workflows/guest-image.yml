@@ -20,9 +20,13 @@ on:
       - src-tauri/linux/apparmor/gitvane
       - tools/benchmarks/microvm/guest_io.py
       - tools/ci/accept_guest_image.py
+      - tools/ci/prepare_guest_image_apparmor.py
       - tools/ci/tests/test_accept_guest_image.py
+      - tools/ci/tests/test_prepare_guest_image_apparmor.py
       - tools/ci/verify_guest_acceptance.py
       - tools/ci/tests/test_verify_guest_acceptance.py
+      - tools/ci/verify_guest_release_index.py
+      - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -46,9 +50,13 @@ on:
       - src-tauri/linux/apparmor/gitvane
       - tools/benchmarks/microvm/guest_io.py
       - tools/ci/accept_guest_image.py
+      - tools/ci/prepare_guest_image_apparmor.py
       - tools/ci/tests/test_accept_guest_image.py
+      - tools/ci/tests/test_prepare_guest_image_apparmor.py
       - tools/ci/verify_guest_acceptance.py
       - tools/ci/tests/test_verify_guest_acceptance.py
+      - tools/ci/verify_guest_release_index.py
+      - tools/ci/tests/test_verify_guest_release_index.py
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
@@ -127,11 +135,32 @@ jobs:
       - name: Build native session driver test
         run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make microvm-measurement-testbin TESTBIN_ARCH=native
 
+      - name: Load enforced guest acceptance profile
+        env:
+          NGG_GUEST_CI_SIDECARS: ${{ github.workspace }}/dist/sidecars/${{ matrix.arch }}
+          NGG_GUEST_CI_TEST_BINARY: ${{ github.workspace }}/dist/microvm/agents_integration
+        run: |
+          set -euo pipefail
+          test "$(cat /sys/module/apparmor/parameters/enabled)" = Y
+          command -v apparmor_parser
+          command -v aa-exec
+          policy="$RUNNER_TEMP/gitvane-guest-acceptance.apparmor"
+          python3 tools/ci/prepare_guest_image_apparmor.py "$policy"
+          sudo apparmor_parser -a "$policy"
+          touch "$RUNNER_TEMP/gitvane-guest-acceptance-profile-loaded"
+
       - name: Boot through session driver and read embedded manifest
         env:
           NGG_GUEST_CI_SIDECARS: ${{ github.workspace }}/dist/sidecars/${{ matrix.arch }}
           NGG_GUEST_CI_TEST_BINARY: ${{ github.workspace }}/dist/microvm/agents_integration
         run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"
+
+      - name: Unload guest acceptance profile
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/gitvane-guest-acceptance-profile-loaded" ]; then
+            sudo apparmor_parser -R "$RUNNER_TEMP/gitvane-guest-acceptance.apparmor"
+          fi
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -280,6 +309,9 @@ jobs:
           repository="ghcr.io/$owner/gitvane-agent-guest"
           short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
           pins="$RUNNER_TEMP/guest-image-pins.txt"
+          layout="$RUNNER_TEMP/guest-image-layout"
+          tags=()
+          references=()
           : > "$pins"
           for arch in aarch64-linux x86_64-linux; do
             for artifact in base codex claude-code rust-toolchain nix-builder; do
@@ -293,31 +325,47 @@ jobs:
                 media="$GUEST_LAYER_MEDIA_TYPE"
               fi
               tag="$short_sha-$arch-$artifact"
+              tags+=("$tag")
               (
                 cd "$image"
                 if [ "$artifact" = base ]; then
-                  "$RUNNER_TEMP/oras" push --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" --format json \
-                    "$repository:$tag" "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
+                  "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
+                    "$layout:$tag" "kernel:$GUEST_KERNEL_MEDIA_TYPE" \
                     "$disk:$media" "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
-                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" > "$RUNNER_TEMP/push-$arch-$artifact.json"
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
                 else
-                  "$RUNNER_TEMP/oras" push --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" --format json \
-                    "$repository:$tag" "$disk:$media" \
+                  "$RUNNER_TEMP/oras" push --oci-layout --image-spec v1.1 --artifact-type "$GUEST_ARTIFACT_TYPE" \
+                    "$layout:$tag" "$disk:$media" \
                     "manifest.json:$GUEST_MANIFEST_MEDIA_TYPE" \
-                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE" > "$RUNNER_TEMP/push-$arch-$artifact.json"
+                    "size-report.json:$GUEST_REPORT_MEDIA_TYPE"
                 fi
               )
-              reference="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["reference"])' "$RUNNER_TEMP/push-$arch-$artifact.json")"
-              case "$reference" in
-                "$repository"@sha256:*) ;;
+              digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$tag")"
+              case "$digest" in
+                sha256:*) ;;
                 *) exit 1 ;;
               esac
-              "$RUNNER_TEMP/cosign" sign --yes "$reference"
+              reference="$repository@$digest"
+              references+=("$reference")
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
           python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
-          cat "$pins" >> "$GITHUB_STEP_SUMMARY"
+          "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
+          "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
+          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
+          release_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$short_sha")"
+          case "$release_digest" in
+            sha256:*) ;;
+            *) exit 1 ;;
+          esac
+          "$RUNNER_TEMP/oras" cp --from-oci-layout "$layout:$short_sha" "$repository"
+          for reference in "${references[@]}"; do
+            "$RUNNER_TEMP/oras" manifest fetch "$reference" > /dev/null
+            "$RUNNER_TEMP/cosign" sign --yes "$reference"
+          done
+          "$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"
+          printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
@@ -330,3 +378,13 @@ jobs:
           name: guest-image-digest-pins
           path: ${{ runner.temp }}/guest_image_pins.txt
           if-no-files-found: error
+
+      - name: Commit signed guest image release
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          repository="ghcr.io/$owner/gitvane-agent-guest"
+          short_sha="${GITHUB_SHA:0:SHORT_SHA_LENGTH}"
+          release_digest="$(cat "$RUNNER_TEMP/guest-image-release-digest")"
+          "$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"
+          cat "$RUNNER_TEMP/guest-image-pins.txt" >> "$GITHUB_STEP_SUMMARY"

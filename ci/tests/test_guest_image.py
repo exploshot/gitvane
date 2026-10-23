@@ -435,12 +435,12 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
         self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
         runner_pairs = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (\[[^\n]+\]|ubuntu-24\.04)\n\s+runner_arch: (ARM64|X64)',
             workflow,
         )
         self.assertEqual(len(runner_pairs), 2)
         self.assertEqual(set(runner_pairs), {
-            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
+            ('aarch64-linux', '[self-hosted, linux, ARM64, kvm]', 'ARM64'),
             ('x86_64-linux', 'ubuntu-24.04', 'X64'),
         })
         self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
@@ -479,7 +479,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(source.count('nix build -L --rebuild --no-link'), 1)
         self.assertIn('GUEST_IMAGE_REBUILD ?= false', makefile)
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
-        publish_conditions = re.findall(r'^    if: (.+)$', workflow, re.MULTILINE)
+        publish = workflow.split('\n  publish:', 1)[1]
+        publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
         build_steps = re.findall(r'^        run: make guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
@@ -499,10 +500,17 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         guest_job = workflow.split('\n  publish:', 1)[0]
         self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
+        self.assertIn(
+            "    if: github.event_name != 'pull_request' || "
+            'github.event.pull_request.head.repo.full_name == github.repository',
+            guest_job,
+        )
+        self.assertEqual(len(re.findall(r'^    if: ', guest_job, re.MULTILINE)), 1)
         self.assertNotRegex(guest_job, r'(?m)^        if:')
         boot = 'run: python3 tools/ci/accept_guest_image.py "${{ matrix.arch }}"'
         self.assertEqual(workflow.count(boot), 1)
         self.assertIn('name: Require native KVM', guest_job)
+        self.assertIn('test -c /dev/kvm', guest_job)
         self.assertIn('name: Build native VM acceptance tools', guest_job)
         self.assertIn('name: Stage native VM acceptance runtime', guest_job)
         self.assertIn(

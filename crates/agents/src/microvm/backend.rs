@@ -974,6 +974,15 @@ pub(crate) fn copy_sparse(
     destination: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
+    copy_sparse_inner(source, destination, session_id, false)
+}
+
+fn copy_sparse_inner(
+    source: &File,
+    destination: &File,
+    session_id: &MicroVmSessionId,
+    preallocate: bool,
+) -> Result<()> {
     let failed = || Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
@@ -981,6 +990,9 @@ pub(crate) fn copy_sparse(
     };
     let length = source.metadata().map_err(|_| failed())?.len();
     destination.set_len(0).map_err(|_| failed())?;
+    if preallocate {
+        fallocate(destination, FallocateFlags::empty(), 0, length).map_err(|_| failed())?;
+    }
     destination.set_len(length).map_err(|_| failed())?;
     let mut offset = 0_u64;
     let mut buffer = [0_u8; HASH_BUFFER_BYTES];
@@ -1031,15 +1043,7 @@ pub(crate) fn copy_sparse_preallocated(
     destination: &File,
     session_id: &MicroVmSessionId,
 ) -> Result<()> {
-    copy_sparse(source, destination, session_id)?;
-    let failed = || Error::MicroVmFailed {
-        stage: MicroVmStage::Boot,
-        session_id: session_id.clone(),
-        cause: None,
-    };
-    let length = destination.metadata().map_err(|_| failed())?.len();
-    fallocate(destination, FallocateFlags::empty(), 0, length).map_err(|_| failed())?;
-    destination.sync_all().map_err(|_| failed())
+    copy_sparse_inner(source, destination, session_id, true)
 }
 
 fn open_regular(

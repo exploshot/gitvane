@@ -63,7 +63,7 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
         .open(root.path().join("scratch"))
         .expect("session scratch");
     scratch.set_len(PREALLOCATED_SCRATCH_BYTES).expect("scratch length");
-    scratch.write_at(b"t", 0).expect("scratch data");
+    scratch.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("scratch data");
     let spec = fixture_spec(&root, PREALLOCATED_SCRATCH_BYTES);
     let plan = DevicePlan::from_spec(&spec).expect("plan");
     let template = root.path().join("template");
@@ -75,7 +75,7 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
         .open(template.join("scratch.raw"))
         .expect("template scratch");
     source.set_len(PREALLOCATED_SCRATCH_BYTES).expect("template length");
-    source.write_at(b"t", 0).expect("template data");
+    source.write_at(b"t", PREALLOCATED_SCRATCH_BYTES - 1).expect("template data");
     fs::set_permissions(template.join("scratch.raw"), fs::Permissions::from_mode(0o600))
         .expect("template mode");
     assert_eq!(
@@ -84,8 +84,14 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
     );
     let before = scratch.metadata().expect("bounded allocation");
     assert_eq!(before.len(), PREALLOCATED_SCRATCH_BYTES);
-    assert!(before.blocks() * STAT_BLOCK_BYTES >= PREALLOCATED_SCRATCH_BYTES);
-    scratch.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("fill bounded disk");
+    assert_eq!(before.blocks() * STAT_BLOCK_BYTES, PREALLOCATED_SCRATCH_BYTES);
+    let interior = PREALLOCATED_SCRATCH_BYTES / 2;
+    let mut byte = [0_u8];
+    scratch.read_at(&mut byte, PREALLOCATED_SCRATCH_BYTES - 1).expect("copied end extent");
+    assert_eq!(byte, *b"t");
+    scratch.read_at(&mut byte, interior).expect("interior before guest write");
+    assert_eq!(byte, [0]);
+    scratch.write_at(b"x", interior).expect("fill bounded disk interior");
     scratch.sync_all().expect("sync bounded disk");
     let after = scratch.metadata().expect("allocation after write");
     assert_eq!(after.len(), before.len());
@@ -99,7 +105,7 @@ fn assert_template_scratch_launch_preallocates(root: &std::path::Path) {
         .expect("sparse control");
     sparse.set_len(PREALLOCATED_SCRATCH_BYTES).expect("sparse length");
     let sparse_before = sparse.metadata().expect("sparse initial allocation");
-    sparse.write_at(b"x", PREALLOCATED_SCRATCH_BYTES - 1).expect("grow sparse control");
+    sparse.write_at(b"x", interior).expect("grow sparse control");
     sparse.sync_all().expect("sync sparse control");
     assert!(sparse.metadata().expect("sparse allocation").blocks() > sparse_before.blocks());
 }

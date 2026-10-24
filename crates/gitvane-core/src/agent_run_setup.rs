@@ -224,7 +224,8 @@ pub fn initialize_run_services(
     integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let RunServiceIntegrations { mcp_host, bus } = integrations;
-    let (registry, pool, dispatcher) = initialize_model_pool(&store, app_data_dir)?;
+    let (registry, pool, dispatcher) =
+        initialize_model_pool(&store, &model_provider_profile_root(app_data_dir))?;
     let launch = RunLaunchConfig::from_host_environment();
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(

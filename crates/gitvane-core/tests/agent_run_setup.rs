@@ -1,5 +1,8 @@
 use agents::microvm::session::McpHostChannel;
-use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
+use agents::{
+    AccountPool, AgentLaunchRequest, LaneLaunch, LeaseService, ModelAccount, PoolPackage,
+    SystemAccountPoolClock, SystemLeaseClock,
+};
 #[cfg(target_os = "linux")]
 use gitvane_core::agent_run_setup::packaged_gui_resource_directory;
 #[cfg(target_os = "macos")]
@@ -20,7 +23,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
 };
-use shared_types::agent_tooling::{AgentRole, RunToolGrant};
+use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 #[cfg(target_os = "macos")]
@@ -29,7 +32,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
-use workspace_runtime::agent_run_accounts::configured_pool;
+use workspace_runtime::agent_run_accounts::{configured_pool, initialize_model_pool};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -372,6 +375,56 @@ fn desktop_pool_initialization_retries_with_latest_registry_revision() {
     let statuses = pool.snapshot().expect("pool snapshot");
     assert_eq!(statuses.len(), registry.accounts().len());
     assert!(statuses.iter().any(|status| status.id.as_str() == SECOND_ACCOUNT_ID));
+}
+
+#[test]
+fn subscription_dispatch_uses_model_provider_profile_root() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let account = profile(FIRST_ACCOUNT_ID);
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
+    store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account.clone()))
+        .expect("configured account");
+    let profile_root = model_provider_profile_root(directory.path());
+    let profile_directory = profile_root.join(account.directory_name());
+    std::fs::create_dir_all(&profile_directory).expect("profile directory");
+    let (registry, pool, dispatcher) =
+        initialize_model_pool(&store, &profile_root).expect("model pool");
+    assert_eq!(registry.accounts().len(), 1);
+    assert!(pool.is_some());
+    let dispatcher = dispatcher.expect("lane dispatcher");
+    let model = ModelField::new(MODEL_FAMILY.to_owned()).expect("model");
+    let input = AgentRunInput::new(
+        BoundedText::new(INSTRUCTIONS.to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    let request =
+        AgentLaunchRequest::new(input, vec![model.clone()], Vec::new()).expect("launch request");
+    let package = PoolPackage::new(
+        AgentRunId::from_bytes(RUN_ID_BYTES),
+        MODEL_FAMILY.to_owned(),
+        Some(account.id),
+        false,
+    )
+    .expect("pool package");
+    let mut dispatch = dispatcher
+        .dispatch(&package, &model, &request)
+        .expect("subscription dispatch")
+        .expect("account lease");
+    let LaneLaunch::Subscription(command) = &dispatch.launch else {
+        panic!("subscription launch");
+    };
+    assert_eq!(command.environment[0].1, profile_directory.to_string_lossy());
+    dispatch.lease.release().expect("release account lease");
+    std::fs::remove_dir(&profile_directory).expect("remove profile directory");
+    std::fs::create_dir(directory.path().join(profile_directory.file_name().expect("name")))
+        .expect("misplaced profile directory");
+    assert!(matches!(
+        dispatcher.dispatch(&package, &model, &request),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
 }
 
 struct TestMcpHost;

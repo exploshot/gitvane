@@ -59,7 +59,10 @@ pub fn configured_pool(
 
 pub type ModelPool = (AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>);
 
-pub fn initialize_model_pool(store: &Arc<SqlStore>, app_data_dir: &Path) -> Result<ModelPool> {
+pub fn initialize_model_pool(
+    store: &Arc<SqlStore>,
+    model_provider_profile_root: &Path,
+) -> Result<ModelPool> {
     let (registry, pool) = configured_pool(store, |registry, revision| {
         AccountPool::new_durable_at_revision(
             registry,
@@ -78,7 +81,7 @@ pub fn initialize_model_pool(store: &Arc<SqlStore>, app_data_dir: &Path) -> Resu
                 Box::new(ApiKeyLane::for_account_tools()?),
                 Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
             ],
-            app_data_dir.to_path_buf(),
+            model_provider_profile_root.to_path_buf(),
         )?)),
         None => None,
     };

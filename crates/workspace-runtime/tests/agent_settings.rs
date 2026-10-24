@@ -20,7 +20,11 @@ fn each_run_role_uses_its_configured_cli() {
     assert_eq!(cli_for_role(&settings, RunKind::Reviewer).expect("reviewer"), AgentCli::ClaudeCode);
     assert_eq!(cli_for_role(&settings, RunKind::Author).expect("feature"), AgentCli::Codex);
     assert_eq!(cli_for_role(&settings, RunKind::Conflict).expect("conflict"), AgentCli::ClaudeCode);
-    assert!(cli_for_role(&settings, RunKind::LocalTask).is_err());
+    assert_eq!(
+        cli_for_role(&settings, RunKind::LocalTask).expect("local task"),
+        AgentCli::ClaudeCode
+    );
+    assert!(cli_for_role(&settings, RunKind::UserLayerBuild).is_err());
 }
 
 #[test]

@@ -166,6 +166,8 @@ const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000095";
 const FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000096";
 const LAST_FALLBACK_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000097";
 const MODEL_FAMILY: &str = "codex";
+const CLAUDE_MODEL_FAMILY: &str = "claude";
+const CLAUDE_MODEL_ID: &str = "claude-sonnet-4";
 const API_MODEL_ID: &str = "gpt-4.1-mini";
 const MODEL_ACCOUNT_CAP: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
@@ -4766,6 +4768,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
+    let profile_directory = fixture._scratch.path().join(profile.directory_name());
     let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
         AccountPool::new(
@@ -4863,6 +4866,23 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
+    std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
+        .expect("reject symlinked profile directory");
+    let mut rejected_path = request(&fixture.path);
+    rejected_path.kind = RunKind::Reviewer;
+    rejected_path.required_isolation = IsolationClass::MicroVm;
+    rejected_path.input = rejected_path
+        .input
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
+    let rejected_path_id = rejected_path.run_id;
+    assert!(matches!(
+        fixture.services.submit(rejected_path).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::PathRejected })
+    ));
+    let rejected_path_run = fixture.services.get(rejected_path_id).await.expect("settled run");
+    assert_eq!(rejected_path_run.state, RunState::Failed);
+    assert_eq!(rejected_path_run.failure, Some(RunFailure::ToolPathRejected));
+    assert_account_available(&pool);
     let mut legacy = request(&fixture.path);
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;
@@ -4873,6 +4893,98 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let settled = fixture.services.get(queued.run_id).await.expect("terminal run");
     assert_eq!(settled.state, RunState::Failed);
     assert_eq!(settled.failure, Some(RunFailure::ModelRequired));
+}
+
+#[tokio::test]
+async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() {
+    let mut fixture = microvm_fixture().await;
+    let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
+    let profile = AccountProfile {
+        id: account_id.clone(),
+        tool: AccountToolKind::ClaudeCode,
+        label: CLAUDE_MODEL_FAMILY.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: MODEL_ACCOUNT_CAP,
+        created_at_unix_seconds: ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
+    };
+    std::fs::create_dir(fixture._scratch.path().join(profile.directory_name()))
+        .expect("profile directory");
+    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::ClaudeCode,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![CLAUDE_MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("account pool"),
+    );
+    let dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("lane dispatcher"),
+    );
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.reviewer_cli = shared_types::AgentCli::Codex;
+    settings.agents.codex_model =
+        Some(ModelField::new(API_MODEL_ID.to_owned()).expect("Codex model"));
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("save model default");
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    fixture.services = fixture
+        .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner { dispatches: Arc::clone(&dispatches) }))
+        .with_account_pool(Arc::clone(&pool))
+        .with_lane_dispatcher(dispatcher);
+    let mut request = request(&fixture.path);
+    request.required_isolation = IsolationClass::MicroVm;
+    let run_id = request.run_id;
+    assert!(matches!(
+        fixture.services.submit(request).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let stored = fixture.store.get_agent_run(run_id).await.expect("settled run");
+    assert_eq!(stored.run.state, RunState::Failed);
+    assert_eq!(stored.run.failure, Some(RunFailure::ModelUnavailable));
+    assert_eq!(
+        stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
+        API_MODEL_ID
+    );
+    let snapshot = pool.snapshot().expect("pool snapshot");
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].running, 0);
+    assert!(dispatches.lock().expect("recorded dispatches").is_empty());
+    settings.agents.reviewer_cli = shared_types::AgentCli::ClaudeCode;
+    settings.agents.claude_code_model =
+        Some(ModelField::new(CLAUDE_MODEL_ID.to_owned()).expect("Claude model"));
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("save reviewer default");
+    let mut compatible = request(&fixture.path);
+    compatible.required_isolation = IsolationClass::MicroVm;
+    let compatible_id = compatible.run_id;
+    assert!(matches!(
+        fixture.services.submit(compatible).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let stored = fixture.store.get_agent_run(compatible_id).await.expect("settled run");
+    assert_eq!(stored.run.state, RunState::Failed);
+    assert_eq!(
+        stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
+        CLAUDE_MODEL_ID
+    );
+    let dispatches = dispatches.lock().expect("recorded dispatches");
+    assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
+    assert_eq!(dispatches[0].1.as_ref().map(AccountId::as_str), Some(MODEL_ACCOUNT_ID));
 }
 
 #[tokio::test]

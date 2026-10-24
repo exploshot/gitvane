@@ -37,11 +37,11 @@ pub fn validate_agent_settings(settings: &AppSettings) -> Result<()> {
 pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
     match kind {
         RunKind::Author => Ok(settings.agents.feature_cli),
-        RunKind::Reviewer => Ok(settings.agents.reviewer_cli),
+        RunKind::Reviewer | RunKind::LocalTask => Ok(settings.agents.reviewer_cli),
         RunKind::Conflict => Ok(settings.agents.conflict_cli),
-        RunKind::LocalTask | RunKind::UserLayerBuild => {
-            Err(Error::Validation { reason: "local tasks have no default agent CLI".to_owned() })
-        }
+        RunKind::UserLayerBuild => Err(Error::Validation {
+            reason: "user layer builds have no default agent CLI".to_owned(),
+        }),
     }
 }
 

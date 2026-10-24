@@ -1336,43 +1336,25 @@ impl RunServices {
         if record.run.required_isolation == IsolationClass::OsSandbox {
             return Ok(None);
         }
-        let Some(pool) = self.current_account_pool()? else {
+        if self.current_account_pool()?.is_none() {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
             return Ok(None);
-        };
+        }
         let run = &record.run;
         let family = match &self.pool_family {
             Some(family) => family.clone(),
-            None if run.required_isolation == IsolationClass::MicroVm => match run.kind {
-                RunKind::LocalTask => {
-                    let families = pool
-                        .snapshot()?
-                        .into_iter()
-                        .filter(|account| account.enabled)
-                        .flat_map(|account| account.model_families)
-                        .collect::<std::collections::HashSet<_>>();
-                    if families.len() != 1 {
-                        return Err(Error::Validation {
-                            reason: "local task account model family is ambiguous".to_owned(),
-                        });
-                    }
-                    families.into_iter().next().ok_or_else(|| Error::Validation {
-                        reason: "local task account model family is missing".to_owned(),
-                    })?
+            None if run.required_isolation == IsolationClass::MicroVm => {
+                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
+                match cli {
+                    AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
+                    AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
                 }
-                _ => {
-                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
-                    match cli {
-                        AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
-                        AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
-                    }
-                }
-            },
+            }
             None => return Ok(None),
         };
         Ok(Some(
@@ -1520,11 +1502,7 @@ impl RunServices {
             let model = match request.kind {
                 RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
                     let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    let cli = if request.kind == RunKind::LocalTask {
-                        settings.agents.reviewer_cli
-                    } else {
-                        crate::operational_settings::cli_for_role(&settings, request.kind)?
-                    };
+                    let cli = crate::operational_settings::cli_for_role(&settings, request.kind)?;
                     crate::operational_settings::model_for_cli(&settings, cli)
                 }
                 RunKind::UserLayerBuild => None,
@@ -1771,8 +1749,8 @@ impl RunServices {
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
             Ok(awaiting_approval) => awaiting_approval,
-            Err(error @ Error::AgentTooling { .. }) => {
-                self.fail_queued(run.run_id, RunFailure::Admission).await?;
+            Err(error @ Error::AgentTooling { reason }) => {
+                self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
                 return Err(error);
             }
             Err(error) => {
@@ -1823,17 +1801,15 @@ impl RunServices {
         let account = self.acquire_account(&record);
         let account = match account {
             Ok(account) => account,
-            Err(
-                error @ Error::AgentTooling {
-                    reason:
-                        AgentToolingRejection::ModelUnavailable | AgentToolingRejection::ModelRejected,
-                },
-            ) => {
+            Err(error @ Error::AgentTooling { reason }) => {
+                self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
                 self.fail_queued(run.run_id, RunFailure::ModelUnavailable).await?;
                 return Err(error);
             }
-            Err(error @ Error::AgentTooling { .. })
-            | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
@@ -2932,11 +2908,9 @@ impl RunServices {
                     }
                     Error::AgentRun { reason: AgentRunError::InvalidRequest }
                     | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
-                    Error::AgentTooling {
-                        reason:
-                            AgentToolingRejection::ModelUnavailable
-                            | AgentToolingRejection::ModelRejected,
-                    } => RunTransition::Failed(RunFailure::ModelUnavailable),
+                    Error::AgentTooling { reason } => {
+                        RunTransition::Failed(tooling_run_failure(reason))
+                    }
                     Error::MicroVmRefused {
                         reason: MicroVmRefusal::UserLayerBaseIncompatible,
                         ..
@@ -5494,6 +5468,24 @@ fn now_ms() -> Result<i64> {
 
 fn run_error(reason: AgentRunError) -> Error {
     Error::AgentRun { reason }
+}
+
+fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
+    match reason {
+        AgentToolingRejection::Denied => RunFailure::ToolDenied,
+        AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
+        AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
+        AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,
+        AgentToolingRejection::RejectedResult => RunFailure::ToolResultRejected,
+        AgentToolingRejection::PathRejected => RunFailure::ToolPathRejected,
+        AgentToolingRejection::ModelRejected => RunFailure::ModelRejected,
+        AgentToolingRejection::ModelUnavailable => RunFailure::ModelUnavailable,
+        AgentToolingRejection::LimitExceeded => RunFailure::ToolLimitExceeded,
+        AgentToolingRejection::ProtocolRejected => RunFailure::ToolProtocolRejected,
+        AgentToolingRejection::StreamRejected => RunFailure::ToolStreamRejected,
+        AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
+        AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
+    }
 }
 
 fn isolation_unavailable() -> Error {

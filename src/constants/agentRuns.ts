@@ -247,6 +247,18 @@ export const AGENT_RUN_COPY = {
   runFailed: 'Agent run failed',
   modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
   modelUnavailable: 'The selected model is unavailable for this agent CLI.',
+  modelRejected: 'The selected model was rejected by the agent CLI.',
+  toolDenied: 'The agent tool call was denied.',
+  toolStaleGrant: 'The agent tool grant expired.',
+  toolTimedOut: 'The agent tool call timed out.',
+  toolCancelled: 'The agent tool call was cancelled.',
+  toolResultRejected: 'The agent tool result was rejected.',
+  toolPathRejected: 'The agent tool path was rejected.',
+  toolLimitExceeded: 'The agent tool limit was exceeded.',
+  toolProtocolRejected: 'The agent tool protocol was rejected.',
+  toolStreamRejected: 'The agent tool stream was rejected.',
+  toolServerActivationRejected: 'The agent tool server activation was rejected.',
+  toolServerLaunchRejected: 'The agent tool server launch was rejected.',
   invalidRequest: 'The agent run request is invalid.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
@@ -349,6 +361,18 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
     case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable
+    case 'modelRejected': return AGENT_RUN_COPY.modelRejected
+    case 'toolDenied': return AGENT_RUN_COPY.toolDenied
+    case 'toolStaleGrant': return AGENT_RUN_COPY.toolStaleGrant
+    case 'toolTimedOut': return AGENT_RUN_COPY.toolTimedOut
+    case 'toolCancelled': return AGENT_RUN_COPY.toolCancelled
+    case 'toolResultRejected': return AGENT_RUN_COPY.toolResultRejected
+    case 'toolPathRejected': return AGENT_RUN_COPY.toolPathRejected
+    case 'toolLimitExceeded': return AGENT_RUN_COPY.toolLimitExceeded
+    case 'toolProtocolRejected': return AGENT_RUN_COPY.toolProtocolRejected
+    case 'toolStreamRejected': return AGENT_RUN_COPY.toolStreamRejected
+    case 'toolServerActivationRejected': return AGENT_RUN_COPY.toolServerActivationRejected
+    case 'toolServerLaunchRejected': return AGENT_RUN_COPY.toolServerLaunchRejected
     case 'invalidRequest': return AGENT_RUN_COPY.invalidRequest
     case 'environmentConfigurationInvalid': return AGENT_RUN_COPY.environmentConfigurationInvalid
     case 'environmentConfigurationVersion': return AGENT_RUN_COPY.environmentConfigurationVersion

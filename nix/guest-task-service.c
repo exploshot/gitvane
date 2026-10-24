@@ -2477,10 +2477,127 @@ static int signal_task_failure(int channel)
     return sent == (ssize_t)sizeof(failure) ? 0 : -1;
 }
 
-static int serve_listener(int listener)
+static int valid_mcp_frame(const uint8_t *frame, uint32_t length,
+    const struct profile_state *profile)
+{
+    if (!profile->handshaken
+        || length <= PROFILE_FRAME_METADATA_BYTES
+        || length > PROFILE_FRAME_METADATA_BYTES + MCP_HELLO_MAX_BYTES
+        || frame[0] != PROFILE_FRAME_VERSION
+        || frame[1] != MCP_FRAME_CHANNEL
+        || number64(frame + PROFILE_SEQUENCE_OFFSET) == 0
+        || number64(frame + PROFILE_SEQUENCE_OFFSET) == UINT64_MAX
+        || memcmp(frame + 2, profile->identity, PROFILE_IDENTITY_BYTES) != 0) {
+        return 0;
+    }
+    const uint8_t *hello = frame + PROFILE_PAYLOAD_OFFSET;
+    size_t hello_length = length - PROFILE_PAYLOAD_OFFSET;
+    return hello[0] == '{' && hello[hello_length - 1] == '}'
+        && memchr(hello, '\n', hello_length) == NULL
+        && memchr(hello, '\0', hello_length) == NULL;
+}
+
+static int send_mcp_hello(int channel, const uint8_t *hello, size_t length)
+{
+    uint8_t prefix[FRAME_PREFIX_BYTES];
+    put32(prefix, (uint32_t)length);
+    const uint8_t *parts[] = { prefix, hello };
+    const size_t lengths[] = { sizeof(prefix), length };
+    for (size_t part = 0; part < 2; part++) {
+        for (size_t offset = 0; offset < lengths[part];) {
+            ssize_t sent = send(channel, parts[part] + offset,
+                lengths[part] - offset, MSG_NOSIGNAL);
+            if (sent < 0 && errno == EINTR) { continue; }
+            if (sent <= 0) { return -1; }
+            offset += (size_t)sent;
+        }
+    }
+    return 0;
+}
+
+static int copy_mcp_bytes(int source, int destination)
+{
+    uint8_t bytes[MCP_COPY_BYTES];
+    ssize_t received;
+    do { received = read(source, bytes, sizeof(bytes)); }
+    while (received < 0 && errno == EINTR);
+    if (received <= 0) { return (int)received; }
+    for (size_t offset = 0; offset < (size_t)received;) {
+        ssize_t sent = send(destination, bytes + offset,
+            (size_t)received - offset, MSG_NOSIGNAL);
+        if (sent < 0 && errno == EINTR) { continue; }
+        if (sent <= 0) { return -1; }
+        offset += (size_t)sent;
+    }
+    return 1;
+}
+
+static int bridge_mcp(int host, int listener, const uint8_t *hello, size_t length)
+{
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    uint64_t deadline_ms = started_ms + MCP_ATTACH_TIMEOUT_MS;
+    int relay = -1;
+    while (relay < 0) {
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms);
+        struct pollfd pending[2] = {
+            { .fd = host, .events = POLLIN },
+            { .fd = listener, .events = POLLIN }
+        };
+        int ready = poll(pending, 2, wait_ms);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready < 0 || pending[0].revents
+                & (POLLIN | POLLERR | POLLHUP | POLLNVAL)
+            || pending[1].revents & (POLLERR | POLLHUP | POLLNVAL)) { return -1; }
+        if (pending[1].revents & POLLIN) {
+            relay = accept(listener, NULL, NULL);
+            if (relay < 0 && errno != EINTR) { return -1; }
+        }
+    }
+    close(listener);
+    if (send_mcp_hello(relay, hello, length) != 0) {
+        close(relay); return -1;
+    }
+    int open_host = 1;
+    int open_relay = 1;
+    while (open_host || open_relay) {
+        struct pollfd streams[2] = {
+            { .fd = open_host ? host : -1, .events = POLLIN },
+            { .fd = open_relay ? relay : -1, .events = POLLIN }
+        };
+        int ready = poll(streams, 2, -1);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready < 0) { close(relay); return -1; }
+        for (size_t index = 0; index < 2; index++) {
+            if (streams[index].fd < 0) { continue; }
+            if (streams[index].revents & (POLLERR | POLLNVAL)) {
+                close(relay); return -1;
+            }
+            if (streams[index].revents & (POLLIN | POLLHUP)) {
+                int destination = index == 0 ? relay : host;
+                int result = copy_mcp_bytes(streams[index].fd, destination);
+                if (result < 0) { close(relay); return -1; }
+                if (result == 0) {
+                    if (shutdown(destination, SHUT_WR) != 0) {
+                        close(relay); return -1;
+                    }
+                    if (index == 0) { open_host = 0; }
+                    else { open_relay = 0; }
+                }
+            }
+        }
+    }
+    close(relay);
+    return 0;
+}
+
+static int serve_listener(int listener, int mcp_listener)
 {
     report_step("listening");
     pid_t active = 0;
+    pid_t mcp_bridge = 0;
     int active_channel = -1;
     int control_channel = -1;
     int output_channel = -1;
@@ -2490,6 +2607,11 @@ static int serve_listener(int listener)
     int pending_closed = 0;
     struct profile_state profile = { .directory = -1 };
     for (;;) {
+        if (mcp_bridge != 0) {
+            pid_t reaped = waitpid(mcp_bridge, NULL, WNOHANG);
+            if (reaped == mcp_bridge) { mcp_bridge = 0; }
+            else if (reaped < 0 && errno != EINTR) { close(listener); return 1; }
+        }
         if (active != 0) {
             int status;
             pid_t reaped = waitpid(active, &status, WNOHANG);
@@ -2605,6 +2727,9 @@ static int serve_listener(int listener)
             && bytes[1] == PROFILE_FRAME_CHANNEL;
         int is_output = result == 0 && control_channel >= 0 && output_channel < 0
             && output_registration(bytes, length, &profile) == 0;
+        int is_mcp = result == 0 && length >= PROFILE_FRAME_METADATA_BYTES
+            && bytes[0] == PROFILE_FRAME_VERSION
+            && bytes[1] == MCP_FRAME_CHANNEL;
         if (is_control && !is_output) {
             result = control_channel < 0
                 ? session_control(channel, bytes, length, &profile, read_deadline_ms) : -1;
@@ -2616,14 +2741,31 @@ static int serve_listener(int listener)
                 output_channel = channel; channel = -1;
                 report_step("session output registered");
             }
+        } else if (is_mcp) {
+            result = mcp_bridge == 0 && valid_mcp_frame(bytes, length, &profile) ? 0 : -1;
+            if (result == 0) {
+                pid_t child = fork();
+                if (child == 0) {
+                    close(listener);
+                    if (control_channel >= 0) { close(control_channel); }
+                    if (output_channel >= 0) { close(output_channel); }
+                    if (active_channel >= 0) { close(active_channel); }
+                    if (input_channel >= 0) { close(input_channel); }
+                    _exit(bridge_mcp(channel, mcp_listener,
+                        bytes + PROFILE_PAYLOAD_OFFSET,
+                        length - PROFILE_PAYLOAD_OFFSET) == 0 ? 0 : 1);
+                }
+                result = child > 0 ? 0 : -1;
+                if (child > 0) { mcp_bridge = child; }
+            }
         } else if (result == 0) {
             result = parse_task(bytes, length, &task);
             report_step(result == 0 ? "request decoded" : "request rejected");
         }
-        if (!is_control && !is_output && result == 0
+        if (!is_control && !is_output && !is_mcp && result == 0
             && strcmp(task.program, INBOX_DOORBELL_PROGRAM) == 0) {
             result = serve_inbox_doorbell(channel, &task);
-        } else if (!is_control && !is_output && result == 0 && active == 0) {
+        } else if (!is_control && !is_output && !is_mcp && result == 0 && active == 0) {
             uint64_t launch_started_ms;
             if (monotonic_ms(&launch_started_ms) != 0) {
                 result = send_dispatch_failure(channel);
@@ -2648,6 +2790,7 @@ static int serve_listener(int listener)
                     int fork_failure = errno;
                     if (child == 0) {
                         close(input_pair[0]);
+                        close(mcp_listener);
                         if (control_channel >= 0) { close(control_channel); }
                         if (output_channel >= 0) { close(output_channel); }
                         _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
@@ -2688,7 +2831,7 @@ static int serve_listener(int listener)
                     }
                 }
             }
-        } else if (!is_control && !is_output && result == 0) {
+        } else if (!is_control && !is_output && !is_mcp && result == 0) {
             report_step("busy request refused");
             result = send_busy(channel);
         }
@@ -2718,5 +2861,16 @@ int main(int argc, char **argv)
         || listen(listener, 1) != 0) {
         close(listener); return 1;
     }
-    return serve_listener(listener);
+    int mcp_listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (mcp_listener < 0) { close(listener); return 1; }
+    struct sockaddr_un mcp_address = { .sun_family = AF_UNIX };
+    mcp_address.sun_path[0] = '\0';
+    memcpy(mcp_address.sun_path + 1, MCP_SOCKET_NAME, sizeof(MCP_SOCKET_NAME) - 1);
+    socklen_t mcp_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
+        + sizeof(MCP_SOCKET_NAME));
+    if (bind(mcp_listener, (struct sockaddr *)&mcp_address, mcp_length) != 0
+        || listen(mcp_listener, 1) != 0) {
+        close(mcp_listener); close(listener); return 1;
+    }
+    return serve_listener(listener, mcp_listener);
 }

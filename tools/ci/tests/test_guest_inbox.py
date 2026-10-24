@@ -68,6 +68,29 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('read_all_until(channel, bytes, length, read_deadline_ms)', listener)
         self.assertIn('close(channel); continue;', listener)
 
+    def test_guest_mcp_channel_validates_frame_and_sends_relay_hello(self):
+        image = (ROOT / 'nix/agent-guest-image.nix').read_text()
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        relay = (ROOT / 'nix/guest-mcp-relay.c').read_text()
+        header = (ROOT / 'nix/guest-mcp-channel.h').read_text()
+        host = (ROOT / 'crates/agents/src/microvm/session.rs').read_text()
+        protocol = (ROOT / 'crates/agents/src/microvm/protocol.rs').read_text()
+        self.assertIn('const MCP_CHANNEL_ID: u8 = 5;', protocol)
+        self.assertIn('#define MCP_FRAME_CHANNEL 5', header)
+        self.assertIn('#define MCP_SOCKET_NAME "gitvane-mcp-channel"', header)
+        self.assertEqual(image.count('-include ${./guest-mcp-channel.h}'), 2)
+        self.assertIn('inner.services.transport.open_mcp(&inner.backend, &hello)', host)
+        self.assertIn('hello.to_vec()', host)
+        self.assertIn('bytes[1] == MCP_FRAME_CHANNEL', service)
+        self.assertIn('memcmp(frame + 2, profile->identity, PROFILE_IDENTITY_BYTES)', service)
+        self.assertIn('bridge_mcp(channel, mcp_listener,', service)
+        self.assertIn('send_mcp_hello(relay, hello, length)', service)
+        self.assertIn('connect(channel, (struct sockaddr *)&address, address_length)', relay)
+        self.assertIn('send_hello(channel) != 0', relay)
+        self.assertLess(relay.index('send_hello(channel) != 0'),
+                        relay.index('copy_bytes(STDIN_FILENO, channel)'))
+        self.assertNotIn('VMADDR_CID_HOST', relay)
+
 
 if __name__ == '__main__':
     unittest.main()

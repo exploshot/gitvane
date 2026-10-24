@@ -1103,7 +1103,7 @@ struct LinuxDriver {
     session_id: MicroVmSessionId,
     console_tail: Arc<ConsoleTail>,
     restore_failure: Option<RestoreFailureReason>,
-    output_readers: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    output_readers: Mutex<Vec<std::thread::JoinHandle<Result<()>>>>,
     directory: PathBuf,
     paths: SocketPaths,
     state: Mutex<Children>,
@@ -1115,8 +1115,18 @@ impl LinuxDriver {
             .output_readers
             .lock()
             .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        let mut reader_error = None;
         for reader in readers.drain(..) {
-            reader.join().map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+            let result = reader
+                .join()
+                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))
+                .and_then(|result| result);
+            if let Err(error) = result {
+                reader_error.get_or_insert(error);
+            }
+        }
+        if let Some(error) = reader_error {
+            return Err(error);
         }
         self.console_tail.snapshot()
     }
@@ -1293,15 +1303,17 @@ impl LinuxDriver {
             state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
         if let Some(mut output) = child.stdout.take() {
             let tail = Arc::clone(&self.console_tail);
-            let reader = std::thread::spawn(move || {
+            let session_id = self.session_id.clone();
+            let reader = std::thread::spawn(move || -> Result<()> {
                 let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-                while let Ok(count) = output.read(&mut buffer) {
+                loop {
+                    let count = output
+                        .read(&mut buffer)
+                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
                     if count == 0 {
-                        break;
+                        return Ok(());
                     }
-                    if tail.record(&buffer[..count]).is_err() {
-                        break;
-                    }
+                    tail.record(&buffer[..count])?;
                 }
             });
             self.output_readers
@@ -1311,15 +1323,17 @@ impl LinuxDriver {
         }
         if let Some(mut output) = child.stderr.take() {
             let tail = Arc::clone(&self.console_tail);
-            let reader = std::thread::spawn(move || {
+            let session_id = self.session_id.clone();
+            let reader = std::thread::spawn(move || -> Result<()> {
                 let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-                while let Ok(count) = output.read(&mut buffer) {
+                loop {
+                    let count = output
+                        .read(&mut buffer)
+                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
                     if count == 0 {
-                        break;
+                        return Ok(());
                     }
-                    if tail.record(&buffer[..count]).is_err() {
-                        break;
-                    }
+                    tail.record(&buffer[..count])?;
                 }
             });
             self.output_readers
@@ -1458,9 +1472,13 @@ impl LinuxDriver {
                 residue.push(socket_residue(&self.directory));
             }
         }
+        let reader_error =
+            if state.vm.is_none() { self.console_after_cleanup().err() } else { None };
         let result = if !residue.is_empty() {
             Err(Error::MicroVmTeardown { session_id: self.session_id.clone(), residue })
         } else if let Some(error) = power_error {
+            Err(error)
+        } else if let Some(error) = reader_error {
             Err(error)
         } else {
             Ok(match state.exit {

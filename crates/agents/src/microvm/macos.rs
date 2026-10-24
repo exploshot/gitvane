@@ -971,7 +971,11 @@ pub(crate) fn restore_completion_for_test(
                 callback_tx.as_ref().ok_or_else(|| failure(MicroVmStage::Boot, session_id))?,
             );
         }
-        Some(RestoreFailureReason::InvalidStateFile) => {
+        Some(
+            RestoreFailureReason::InvalidStateFile
+            | RestoreFailureReason::LinuxVmExited { .. }
+            | RestoreFailureReason::LinuxLaunchFailed { .. },
+        ) => {
             return Err(failure(MicroVmStage::Boot, session_id));
         }
         Some(RestoreFailureReason::ConfigurationValidation { .. }) => {

@@ -3854,7 +3854,11 @@ async fn failed_guest_stream_closes_transport_without_socket_residue() {
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     fixture.stream_failed.store(true, Ordering::Release);
     let report = session.stop(STOP_GRACE).await.expect("teardown after stream failure");
-    assert!(report.guest_stopped);
+    assert!(
+        report.guest_stopped,
+        "guest did not stop; console: {}",
+        String::from_utf8_lossy(console)
+    );
     assert!(report.residue.is_empty());
     let log = fixture.log.lock().expect("log");
     assert!(log.contains(&"close_stdin"));
@@ -8477,8 +8481,9 @@ impl BackendDriver for DelayedNativeDriver {
     }
 
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        let stopped = self.native.stop(grace);
         *self.console.lock().expect("console capture") = self.native.console_tail()?;
-        self.native.stop(grace)
+        stopped
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
@@ -8517,7 +8522,7 @@ impl BackendDriver for DelayedNativeDriver {
 }
 
 #[test]
-fn delayed_native_driver_captures_console_before_stop() {
+fn delayed_native_driver_captures_console_after_stop() {
     struct StoppingConsoleDriver {
         stopped: Arc<AtomicBool>,
     }
@@ -8561,7 +8566,7 @@ fn delayed_native_driver_captures_console_before_stop() {
     };
     assert_eq!(driver.console_tail().expect("console tail"), Some(b"setup failure".to_vec()));
     assert_eq!(driver.stop(STOP_GRACE).expect("stop"), GuestExit::Lost);
-    assert_eq!(console.lock().expect("console").as_deref(), Some(b"setup failure".as_slice()));
+    assert_eq!(console.lock().expect("console").as_deref(), Some(b"stopped".as_slice()));
 }
 
 struct DelayedNativeStream {
@@ -8817,8 +8822,7 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MANIFEST_MODE],
     );
     let result = session.run_guest_task(&task).await;
-    let report = session.stop(STOP_GRACE).await.expect("live teardown");
-    assert!(report.guest_stopped);
+    let stopped = session.stop(STOP_GRACE).await;
     let console = match console.lock() {
         Ok(console) => console,
         Err(error) => panic!("guest console lock: {error}"),
@@ -8827,6 +8831,13 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         Some(console) => console,
         None => panic!("guest console tail unavailable"),
     };
+    let report = match stopped {
+        Ok(report) => report,
+        Err(error) => {
+            panic!("live teardown: {error}; console: {}", String::from_utf8_lossy(console))
+        }
+    };
+    assert!(report.guest_stopped);
     let result = match result {
         Ok(result) => result,
         Err(error) => {

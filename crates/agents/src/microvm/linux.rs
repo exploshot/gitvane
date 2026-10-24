@@ -70,7 +70,7 @@ const SCRATCH_DISK_IO_OPTIONS: &str = "readonly=off,_disable_io_uring=on,_disabl
 const SCRATCH_DISK_INDEX: usize = 1;
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
 const SNAPSHOT_FILE_MODE: u32 = 0o600;
-const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
+const TEMPLATE_READY_MARKER: &[u8] = b"gitvane-init: awaiting worktree virtiofs";
 const KVM_DEVICE: &str = "/dev/kvm";
 const RUNTIME_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -833,7 +833,7 @@ fn prepare_snapshot(
         return Err(error);
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
-        template.await_guest_ready()?;
+        template.await_template_ready()?;
         match send_api_request(
             &template.paths.api,
             SNAPSHOT_PAUSE_REQUEST,
@@ -995,7 +995,8 @@ fn send_api_request(
                 .map_err(|_| failed(MicroVmStage::Boot, session))?;
             let mut response = Vec::new();
             let read = api.take(MAX_API_FAILURE_BYTES).read_to_end(&mut response);
-            let status: String = String::from_utf8_lossy(&status[..count - 1])
+            let status: String = String::from_utf8_lossy(&status[..count])
+                .trim_end_matches('\r')
                 .chars()
                 .flat_map(char::escape_default)
                 .collect();
@@ -1199,11 +1200,11 @@ impl LinuxDriver {
         }
     }
 
-    fn await_guest_ready(&self) -> Result<()> {
+    fn await_template_ready(&self) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
             let tail = self.console_tail.snapshot()?;
-            if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
+            if tail.windows(TEMPLATE_READY_MARKER.len()).any(|part| part == TEMPLATE_READY_MARKER) {
                 return Ok(());
             }
             if Instant::now() >= deadline || !self.probe_liveness()? {

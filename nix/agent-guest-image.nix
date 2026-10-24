@@ -28,6 +28,8 @@ let
   temporaryMode = "1777";
   scratchMagicOffset = 1080;
   scratchMagicHex = "53ef";
+  worktreeMountAttempts = 1200;
+  worktreeMountRetryDelay = "0.1";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
@@ -142,6 +144,9 @@ let
       CONFIG_PARAVIRT=y
       CONFIG_KVM_GUEST=y
       CONFIG_PVH=y
+      CONFIG_ACPI=y
+      CONFIG_HOTPLUG_PCI=y
+      CONFIG_HOTPLUG_PCI_ACPI=y
       CONFIG_PCI_MSI=y
       CONFIG_SMP=y
       CONFIG_SERIAL_8250=y
@@ -371,7 +376,16 @@ let
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
     step worktree-virtiofs
-    ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
+    printf 'gitvane-init: awaiting worktree virtiofs\n'
+    attempt=0
+    until ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree 2>/dev/null; do
+      attempt=$((attempt + 1))
+      if [ "$attempt" -ge ${toString worktreeMountAttempts} ]; then
+        ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree && break
+        exit 1
+      fi
+      ${busybox}/bin/sleep ${worktreeMountRetryDelay}
+    done
     export HOME=/run/gitvane
     export PATH=/bin:/run/gitvane/layers/user/bin
     step services

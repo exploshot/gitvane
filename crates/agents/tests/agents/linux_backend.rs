@@ -70,6 +70,8 @@ const RESTORE_EXIT_CODE: i32 = 42;
 const RESTORE_RESUME_FAILURE_MARKER: &str = "restore-resume-failure";
 const RESTORE_ATTACH_LOG: &str = "restore-attach";
 const RESTORE_ATTACH_FAILURE_MARKER: &str = "restore-attach-failure";
+const RESTORE_ATTACH_MALFORMED_MARKER: &str = "restore-attach-malformed";
+const RESTORE_RESUME_MALFORMED_MARKER: &str = "restore-resume-malformed";
 const RESTORE_ATTACH_FAILURE_DETAIL: &str = "share backend rejected";
 const RESTORE_RESUME_FAILURE_DETAIL: &str = "restore state rejected";
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
@@ -113,7 +115,10 @@ if '--shared-dir' in sys.argv:
     Path('@VIRTIO_SHARE_IDENTITY@').write_text(f'{actual.st_dev} {actual.st_ino}')
 Path('@PID@').write_text(str(os.getpid()))
 if '--kernel' in sys.argv:
-    print('gitvane-service: task listening', flush=True)
+    if '--fs' in sys.argv:
+        print('gitvane-service: task listening', flush=True)
+    else:
+        print('gitvane-init: awaiting worktree virtiofs', flush=True)
 listeners = []
 if '--socket-path' in sys.argv:
     paths = [option('--socket-path')]
@@ -179,6 +184,8 @@ while True:
             if Path('@RESTORE_ATTACH_FAILURE_MARKER@').exists():
                 reply = b'["Error from API","The VM could not add FS","share backend rejected"]'
                 client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Length: ' + str(len(reply)).encode() + b'\r\n\r\n' + reply)
+            elif Path('@RESTORE_ATTACH_MALFORMED_MARKER@').exists():
+                client.sendall(b'\n')
             else:
                 Path('@RESTORE_ATTACH_LOG@').write_text(json.dumps(body))
                 reply = b'{}'
@@ -191,8 +198,11 @@ while True:
                 client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
                 client.close()
                 sys.exit(@RESTORE_EXIT_CODE@)
+            elif Path('@RESTORE_RESUME_MALFORMED_MARKER@').exists():
+                client.sendall(b'\n')
             else:
                 client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+                print('gitvane-service: task listening', flush=True)
             client.close()
         else:
             client.close()
@@ -397,12 +407,20 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
                 &root.path().join(RESTORE_RESUME_FAILURE_MARKER).display().to_string(),
             )
             .replace(
+                "@RESTORE_RESUME_MALFORMED_MARKER@",
+                &root.path().join(RESTORE_RESUME_MALFORMED_MARKER).display().to_string(),
+            )
+            .replace(
                 "@RESTORE_ATTACH_LOG@",
                 &root.path().join(RESTORE_ATTACH_LOG).display().to_string(),
             )
             .replace(
                 "@RESTORE_ATTACH_FAILURE_MARKER@",
                 &root.path().join(RESTORE_ATTACH_FAILURE_MARKER).display().to_string(),
+            )
+            .replace(
+                "@RESTORE_ATTACH_MALFORMED_MARKER@",
+                &root.path().join(RESTORE_ATTACH_MALFORMED_MARKER).display().to_string(),
             )
             .replace(
                 "@LATE_TEMPLATE_CHANGE@",
@@ -993,6 +1011,36 @@ fn snapshot_request_and_published_files_exclude_task_material() {
 }
 
 #[test]
+fn guest_init_waits_for_share_hotplug_before_starting_services() {
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let init = image
+        .split_once("  init = pkgs.writeScript \"gitvane-guest-init\"")
+        .expect("guest init")
+        .1
+        .split_once("  startService = pkgs.writeScript")
+        .expect("end of guest init")
+        .0;
+    let ready = init.find("gitvane-init: awaiting worktree virtiofs").expect("template marker");
+    let mount = init
+        .find("until ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree")
+        .expect("mount retry after hotplug");
+    let service = init.find("step services").expect("services after mount");
+    assert!(ready < mount && mount < service);
+    assert!(init[mount..service].contains("${busybox}/bin/sleep ${worktreeMountRetryDelay}"));
+    assert!(init[mount..service].contains("${toString worktreeMountAttempts}"));
+    let x86 = image
+        .split_once("if system == \"x86_64-linux\" then ''")
+        .expect("x86 kernel config")
+        .1
+        .split_once("'' else ''")
+        .expect("end of x86 kernel config")
+        .0;
+    assert!(x86.contains("CONFIG_ACPI=y"));
+    assert!(x86.contains("CONFIG_HOTPLUG_PCI=y"));
+    assert!(x86.contains("CONFIG_HOTPLUG_PCI_ACPI=y"));
+}
+
+#[test]
 fn template_snapshot_attaches_virtiofs_after_restore() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
@@ -1112,6 +1160,58 @@ fn restore_share_attach_rejection_surfaces_api_cause() {
             assert_eq!(operation, LinuxRestoreOperation::AttachShare);
             assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
             assert!(response.contains(RESTORE_ATTACH_FAILURE_DETAIL));
+        }
+        kind => panic!("unexpected restore failure: {kind:?}"),
+    }
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
+fn malformed_share_attach_status_is_typed_without_panicking() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_ATTACH_MALFORMED_MARKER), b"")
+        .expect("send malformed share attach status");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after malformed status");
+    match fallback.start_timing().expect("timing").kind {
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxApiRejected { operation, status, .. },
+        )) => {
+            assert_eq!(operation, LinuxRestoreOperation::AttachShare);
+            assert!(status.is_empty());
+        }
+        kind => panic!("unexpected restore failure: {kind:?}"),
+    }
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
+fn malformed_resume_status_is_typed_without_panicking() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_RESUME_MALFORMED_MARKER), b"")
+        .expect("send malformed resume status");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after malformed status");
+    match fallback.start_timing().expect("timing").kind {
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxApiRejected { operation, status, .. },
+        )) => {
+            assert_eq!(operation, LinuxRestoreOperation::Resume);
+            assert!(status.is_empty());
         }
         kind => panic!("unexpected restore failure: {kind:?}"),
     }

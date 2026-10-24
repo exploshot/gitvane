@@ -4947,11 +4947,11 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
         .with_runner_for_test(Arc::new(RecordingLaneRunner { dispatches: Arc::clone(&dispatches) }))
         .with_account_pool(Arc::clone(&pool))
         .with_lane_dispatcher(dispatcher);
-    let mut request = request(&fixture.path);
-    request.required_isolation = IsolationClass::MicroVm;
-    let run_id = request.run_id;
+    let mut incompatible = request(&fixture.path);
+    incompatible.required_isolation = IsolationClass::MicroVm;
+    let run_id = incompatible.run_id;
     assert!(matches!(
-        fixture.services.submit(request).await,
+        fixture.services.submit(incompatible).await,
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
     let stored = fixture.store.get_agent_run(run_id).await.expect("settled run");

@@ -1757,11 +1757,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
-      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['cargo', 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
-      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
-      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', 'target/release/verify_daemon_bundle', `target/release/${DAEMON_BINARY}`])
+      .withExec(['cargo', 'zigbuild', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
+      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
+      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, `target/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`])
     return builder.directory(DAEMON_MACOS_OUTPUT)
   }
 

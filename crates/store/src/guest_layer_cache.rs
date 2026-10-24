@@ -28,6 +28,7 @@ const OPERATION_LOCK_FILE: &str = ".guest-layer-operation.lock";
 const BASE_VIEW_LOCK_FILE: &str = ".guest-base-view.lock";
 const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 pub const GUEST_DISK_FILE_MODE: u32 = 0o400;
+const GUEST_DISK_MODE: Mode = Mode::from_raw_mode(GUEST_DISK_FILE_MODE as _);
 const WORLD_READABLE_GUEST_DISK_MODE: u32 = 0o444;
 const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const CACHE_VERSION: u32 = 2;
@@ -718,7 +719,7 @@ impl GuestLayerCache {
             &Path::new(temporary_name).join(BASE_DISK_FILE),
             disk_digest,
             disk_bytes,
-            Mode::RUSR,
+            GUEST_DISK_MODE,
         )?;
         if existing {
             self.data.rename(
@@ -979,9 +980,9 @@ impl GuestLayerCache {
         let destination = self.object_path(&layer.sha256)?;
         let relative = Path::new(OBJECT_DIRECTORY).join(&layer.sha256);
         let existing = self.root.file_exists(&relative)?;
-        let needs_install = if existing {
+        let existing_file = if existing {
             match self.root.verify_guest_disk(&relative, &layer.sha256, layer.bytes) {
-                Ok(()) => false,
+                Ok(()) => None,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::InvalidGuestDigest, ..
                 }) => {
@@ -991,22 +992,23 @@ impl GuestLayerCache {
                     if !self.root.matches_file(&relative, &file)? {
                         return Err(invalid());
                     }
-                    self.root.remove_file(&relative)?;
-                    true
+                    Some(file)
                 }
                 Err(error) => return Err(error),
             }
         } else {
-            true
+            None
         };
-        if needs_install {
+        if !existing || existing_file.is_some() {
             let (mut temporary, temporary_relative) =
                 self.root.temporary_file(Path::new(OBJECT_DIRECTORY))?;
             copy_pinned_verified(&mut input, &mut temporary, &layer.sha256, layer.bytes)?;
-            fchmod(&temporary, Mode::RUSR).map_err(|_| unavailable())?;
+            fchmod(&temporary, GUEST_DISK_MODE).map_err(|_| unavailable())?;
             temporary.sync_all().map_err(|_| unavailable())?;
-            self.root.rename(&temporary_relative, &relative, RenameFlags::NOREPLACE)?;
+            let flags = if existing { RenameFlags::empty() } else { RenameFlags::NOREPLACE };
+            self.root.rename(&temporary_relative, &relative, flags)?;
         }
+        drop(existing_file);
         let mut installed = self.installed()?;
         installed.retain(|existing| existing.name != layer.name);
         installed.push(layer.clone());

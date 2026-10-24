@@ -12,6 +12,9 @@ use store::guest_layer_cache::{
 };
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
+const LEGACY_GUEST_DISK_FILE_MODE: u32 = 0o600;
+const UNWRITABLE_OBJECT_DIRECTORY_MODE: u32 = 0o500;
+const PRIVATE_OBJECT_DIRECTORY_MODE: u32 = 0o700;
 const STAGED_NAME: &str = "layer.squashfs";
 const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCK_CONTENTION_OBSERVATION: Duration = Duration::from_millis(100);
@@ -927,6 +930,37 @@ fn writable_installed_object_is_replaced_with_read_only_copy() {
             .verified_layer(&layer.name, &layer.sha256, layer.bytes)
             .expect("read-only layer status")
             .is_some()
+    );
+}
+
+#[test]
+fn failed_repair_preserves_indexed_object() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let layer = InstalledGuestLayer {
+        name: "codex".to_owned(),
+        sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+        bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
+    };
+    let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(LEGACY_GUEST_DISK_FILE_MODE))
+        .expect("legacy mode");
+    let directory = object.parent().expect("object directory");
+    fs::set_permissions(directory, fs::Permissions::from_mode(UNWRITABLE_OBJECT_DIRECTORY_MODE))
+        .expect("unwritable directory");
+    let repair = cache.install(layer.clone(), &source);
+    fs::set_permissions(directory, fs::Permissions::from_mode(PRIVATE_OBJECT_DIRECTORY_MODE))
+        .expect("restore directory");
+    assert!(repair.is_err());
+    assert_eq!(cache.installed().expect("installed index"), vec![layer.clone()]);
+    assert!(cache.object_exists(&layer.sha256).expect("indexed object"));
+    assert_eq!(fs::read(&object).expect("original object"), LAYER_BYTES);
+    assert_eq!(
+        fs::metadata(&object).expect("original mode").mode() & 0o777,
+        LEGACY_GUEST_DISK_FILE_MODE
     );
 }
 

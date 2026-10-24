@@ -93,6 +93,8 @@ pub enum RestoreFailureReason {
     DispatchDisconnected,
     CallbackTimeout,
     CallbackDisconnected,
+    LinuxVmExited { exit: GuestExit },
+    LinuxLaunchFailed { stage: MicroVmStage },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -690,7 +692,7 @@ pub enum SnapshotFallbackReason {
     IdentityBusy,
     CaptureFailed,
     TaskMaterial,
-    RestoreFailed,
+    RestoreFailed(RestoreFailureReason),
     SetupDiskMismatch,
     BlankScratchDigestMismatch,
 }

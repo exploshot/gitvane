@@ -17,7 +17,7 @@ use std::{
 use agents::microvm::{
     backend::{
         BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
-        RELAY_PORT, SnapshotFallbackReason, VmStartKind,
+        RELAY_PORT, RestoreFailureReason, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
         CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
@@ -64,6 +64,8 @@ const DIFFERENT_PARENT_PROFILE: &str = "another-profile (enforce)";
 const SNAPSHOT_MARKER: &str = "snapshot-enabled";
 const LATE_TEMPLATE_CHANGE: &str = "late-template-change";
 const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
+const RESTORE_EXIT_MARKER: &str = "restore-exit";
+const RESTORE_EXIT_CODE: i32 = 42;
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
 const EXPECTED_CACHE_ENTRIES: usize = 2;
@@ -83,6 +85,9 @@ def option(name):
     return sys.argv[index + 1]
 
 Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
+if '--restore' in sys.argv and Path('@RESTORE_EXIT_MARKER@').exists():
+    print('restore setup failure', file=sys.stderr, flush=True)
+    sys.exit(@RESTORE_EXIT_CODE@)
 late_change = Path('@LATE_TEMPLATE_CHANGE@')
 if late_change.exists():
     target = Path(late_change.read_text())
@@ -351,6 +356,11 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
             .replace("@PID@", &root.path().join(format!("{name}.pid")).display().to_string())
             .replace("@HANDSHAKE@", &root.path().join("handshake").display().to_string())
             .replace("@SNAPSHOT_MARKER@", &root.path().join(SNAPSHOT_MARKER).display().to_string())
+            .replace(
+                "@RESTORE_EXIT_MARKER@",
+                &root.path().join(RESTORE_EXIT_MARKER).display().to_string(),
+            )
+            .replace("@RESTORE_EXIT_CODE@", &RESTORE_EXIT_CODE.to_string())
             .replace(
                 "@LATE_TEMPLATE_CHANGE@",
                 &root.path().join(LATE_TEMPLATE_CHANGE).display().to_string(),
@@ -816,6 +826,13 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     assert_eq!(lines.iter().filter(|line| line.starts_with("--net")).count(), 0);
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=on")).count(), 1);
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=off")).count(), 1);
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains("readonly=off,_disable_io_uring=on,_disable_aio=on"))
+            .count(),
+        1
+    );
     assert!(lines.windows(2).any(|pair| pair == ["--seccomp", "true"]));
     assert_eq!(lines.windows(2).filter(|pair| *pair == ["--rng", "src=/dev/urandom"]).count(), 1);
     let virtio_args = fs::read_to_string(fixture.root.path().join("virtiofsd.args")).expect("args");
@@ -926,10 +943,42 @@ fn late_template_scratch_change_restores_source_before_cold_boot() {
         .expect("cold launch after late template change");
     assert_eq!(
         fallback.start_timing().expect("timing").kind,
-        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxLaunchFailed { stage: MicroVmStage::Boot }
+        ))
     );
     assert_eq!(fs::read(fixture.root.path().join("scratch")).expect("attached scratch"), SCRATCH);
     assert_ne!(fs::read(image).expect("changed template"), SCRATCH);
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
+fn restore_vm_exit_is_typed_and_its_console_is_retained() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_EXIT_MARKER), b"").expect("exit restored VM");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after restore exit");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxVmExited {
+                exit: shared_types::microvm::GuestExit::Code { code: RESTORE_EXIT_CODE },
+            }
+        ))
+    );
+    let console = fallback.console_tail().expect("console tail").expect("captured console");
+    assert!(
+        console
+            .windows(b"restore setup failure".len())
+            .any(|part| part == b"restore setup failure")
+    );
     fallback.stop(Duration::from_secs(1)).expect("stop fallback");
 }
 
@@ -1038,6 +1087,12 @@ fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
     let restored = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("restore after task scratch format");
     assert_eq!(restored.start_timing().expect("restore timing").kind, VmStartKind::Restore);
+    let config_path = fixture.runtime.join(session_directory_name()).join("restore/config.json");
+    let config: serde_json::Value =
+        serde_json::from_slice(&fs::read(config_path).expect("restored config")).expect("json");
+    let scratch_disk = &config["disks"][1];
+    assert_eq!(scratch_disk["disable_io_uring"], true);
+    assert_eq!(scratch_disk["disable_aio"], true);
     assert_eq!(fs::read(&scratch_path).expect("attached scratch"), blank);
     restored.stop(Duration::from_secs(1)).expect("restore stop");
     let mut different = blank.clone();

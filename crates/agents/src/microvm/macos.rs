@@ -1454,7 +1454,7 @@ impl VzActor {
                     match actor.restore(&snapshot.join(TEMPLATE_STATE), plan)? {
                         None if built_now => VmStartKind::ColdBoot,
                         None => VmStartKind::Restore,
-                        Some(_) => {
+                        Some(reason) => {
                             actor.stop(Duration::ZERO)?;
                             actor.destroy_stopped_machine()?;
                             let (artifacts, scratch, devices) =
@@ -1478,7 +1478,9 @@ impl VzActor {
                             drop(stopped);
                             actor.boot_trace.record(BootTraceKind::SessionVmBuilt)?;
                             actor.operate(VmOperation::Start)?;
-                            VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+                            VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+                                reason,
+                            ))
                         }
                     }
                 }

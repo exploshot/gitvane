@@ -8447,12 +8447,16 @@ impl SessionBackend for DelayedNativeBackend {
     ) -> Result<BackendHandle> {
         *self.launch_started.lock().expect("launch timer") = Some(Instant::now());
         let native = NativeSessionBackend.launch(spec, share, scratch)?;
-        Ok(BackendHandle::from_driver(Box::new(DelayedNativeDriver {
-            native,
-            armed: Arc::clone(&self.armed),
-            delayed: Arc::clone(&self.delayed),
-            console: Arc::clone(&self.console),
-        })))
+        let timing = native.start_timing().expect("native start timing");
+        Ok(BackendHandle::from_timed_driver(
+            Box::new(DelayedNativeDriver {
+                native,
+                armed: Arc::clone(&self.armed),
+                delayed: Arc::clone(&self.delayed),
+                console: Arc::clone(&self.console),
+            }),
+            timing,
+        ))
     }
 
     fn recover(&self, record: &MicroVmRecord, attempt: RunAttempt) -> Result<TeardownReport> {
@@ -8468,6 +8472,10 @@ struct DelayedNativeDriver {
 }
 
 impl BackendDriver for DelayedNativeDriver {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.native.console_tail()
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
         *self.console.lock().expect("console capture") = self.native.console_tail()?;
         self.native.stop(grace)
@@ -8551,6 +8559,7 @@ fn delayed_native_driver_captures_console_before_stop() {
         delayed: Arc::new(AtomicBool::new(false)),
         console: Arc::clone(&console),
     };
+    assert_eq!(driver.console_tail().expect("console tail"), Some(b"setup failure".to_vec()));
     assert_eq!(driver.stop(STOP_GRACE).expect("stop"), GuestExit::Lost);
     assert_eq!(console.lock().expect("console").as_deref(), Some(b"setup failure".as_slice()));
 }
@@ -8771,6 +8780,7 @@ async fn start_live_acceptance_session(
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
+    eprintln!("GITVANE_START_KIND={:?}", session.vm_start_timing().expect("start kind").kind);
     let launch_to_ready =
         launch_started.lock().expect("launch timer").expect("native launch").elapsed();
     eprintln!("GITVANE_LAUNCH_TO_READY_NS={}", launch_to_ready.as_nanos());

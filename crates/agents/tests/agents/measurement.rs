@@ -430,7 +430,9 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
             start_kind: Some(if index == 0 {
                 VmStartKind::ColdBoot
             } else {
-                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+                    agents::microvm::backend::RestoreFailureReason::DispatchTimeout,
+                ))
             }),
         }))
     };

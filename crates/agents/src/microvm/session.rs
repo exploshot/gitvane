@@ -32,6 +32,7 @@ use store::{
 };
 use tokio::sync::{Semaphore, mpsc, watch};
 
+use crate::cli_driver::{ANTHROPIC_BASE_URL_KEY, GUEST_EGRESS_ACCOUNT_KEY};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
     AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
@@ -4046,17 +4047,41 @@ fn profile_control_payload(prefix: &[u8], cli: &str) -> Vec<u8> {
     payload
 }
 
-fn guest_subscription_command(command: &GuestCommandSpec, cli: &str) -> Result<GuestCommandSpec> {
-    let (key, path) = match cli {
-        CODEX_CLI => (CODEX_HOME_KEY, CODEX_GUEST_PROFILE),
-        CLAUDE_CLI => (CLAUDE_CONFIG_DIR_KEY, CLAUDE_GUEST_PROFILE),
-        _ => return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)),
+pub fn guest_subscription_command(
+    command: &GuestCommandSpec,
+    cli: &str,
+) -> Result<GuestCommandSpec> {
+    let (key, path, allowed): (&str, &str, &[&str]) = match cli {
+        CODEX_CLI => {
+            (CODEX_HOME_KEY, CODEX_GUEST_PROFILE, &[CODEX_HOME_KEY, GUEST_EGRESS_ACCOUNT_KEY])
+        }
+        CLAUDE_CLI => (
+            CLAUDE_CONFIG_DIR_KEY,
+            CLAUDE_GUEST_PROFILE,
+            &[CLAUDE_CONFIG_DIR_KEY, GUEST_EGRESS_ACCOUNT_KEY, ANTHROPIC_BASE_URL_KEY],
+        ),
+        _ => {
+            return Err(refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+            ));
+        }
     };
-    if command.environment.len() != 1 || command.environment[0].0 != key {
-        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+    let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
+    let expected = allowed.iter().copied().collect::<BTreeSet<_>>();
+    if command.environment.len() != allowed.len() || actual != expected {
+        return Err(refused(
+            MicroVmStage::Preflight,
+            MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        ));
     }
     let mut guest = command.clone();
-    guest.environment[0].1 = path.to_owned();
+    guest.environment.retain(|(name, _)| name.as_str() != GUEST_EGRESS_ACCOUNT_KEY);
+    for (name, value) in &mut guest.environment {
+        if name.as_str() == key {
+            *value = path.to_owned();
+        }
+    }
     Ok(guest)
 }
 

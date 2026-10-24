@@ -2909,7 +2909,7 @@ impl RunServices {
                     Error::AgentRun { reason: AgentRunError::InvalidRequest }
                     | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
                     Error::AgentTooling { reason } => {
-                        RunTransition::Failed(tooling_run_failure(reason))
+                        RunTransition::Failed(tooling_run_failure(*reason))
                     }
                     Error::MicroVmRefused {
                         reason: MicroVmRefusal::UserLayerBaseIncompatible,

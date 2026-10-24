@@ -144,8 +144,10 @@ class GuestImageDefinitionTests(unittest.TestCase):
         runtime = image.split('runtimeMount = pkgs.writeScript "gitvane-runtime-mount"', 1)[1].split("  '';", 1)[0]
         runtime_steps = re.findall(r'^\s+step ([a-z-]+)$', runtime, re.MULTILINE)
         self.assertEqual(runtime_steps, [
-            'scratch-restore', 'scratch-format', 'scratch-mount', 'scratch-permissions',
-            'store-overlay', 'optional-layers', 'user-layer',
+            'scratch-restore', 'scratch-format', 'scratch-sync', 'scratch-mount',
+            'scratch-permissions', 'store-directories', 'store-var-bind',
+            'store-base-bind', 'store-overlay', 'optional-layers', 'user-layer',
+            'store-registration', 'ready',
         ])
         self.assertIn('set -eu', init)
         self.assertIn('trap \'status=$?;', init)

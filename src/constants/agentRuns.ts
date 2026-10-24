@@ -260,6 +260,7 @@ export const AGENT_RUN_COPY = {
   toolServerActivationRejected: 'The agent tool server activation was rejected.',
   toolServerLaunchRejected: 'The agent tool server launch was rejected.',
   invalidRequest: 'The agent run request is invalid.',
+  outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
@@ -374,6 +375,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'toolServerActivationRejected': return AGENT_RUN_COPY.toolServerActivationRejected
     case 'toolServerLaunchRejected': return AGENT_RUN_COPY.toolServerLaunchRejected
     case 'invalidRequest': return AGENT_RUN_COPY.invalidRequest
+    case 'outputUnread': return AGENT_RUN_COPY.outputUnread
     case 'environmentConfigurationInvalid': return AGENT_RUN_COPY.environmentConfigurationInvalid
     case 'environmentConfigurationVersion': return AGENT_RUN_COPY.environmentConfigurationVersion
     case 'environmentRepositoryUnavailable': return AGENT_RUN_COPY.environmentRepositoryUnavailable

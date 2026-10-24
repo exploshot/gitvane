@@ -50,6 +50,7 @@ describe('agent runs store', () => {
     ['toolServerActivationRejected', AGENT_RUN_COPY.toolServerActivationRejected],
     ['toolServerLaunchRejected', AGENT_RUN_COPY.toolServerLaunchRejected],
     ['invalidRequest', AGENT_RUN_COPY.invalidRequest],
+    ['outputUnread', AGENT_RUN_COPY.outputUnread],
     ['environmentConfigurationInvalid', AGENT_RUN_COPY.environmentConfigurationInvalid],
     ['environmentConfigurationVersion', AGENT_RUN_COPY.environmentConfigurationVersion],
     ['environmentRepositoryUnavailable', AGENT_RUN_COPY.environmentRepositoryUnavailable],

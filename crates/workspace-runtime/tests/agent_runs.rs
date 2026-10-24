@@ -60,7 +60,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
+use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_bus::BusService;
@@ -5007,7 +5007,7 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
     ));
     let stored = fixture.store.get_agent_run(run_id).await.expect("settled run");
     assert_eq!(stored.run.state, RunState::Failed);
-    assert_eq!(stored.run.failure, Some(RunFailure::ModelUnavailable));
+    assert_eq!(stored.run.failure, Some(RunFailure::InvalidRequest));
     assert_eq!(
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
@@ -5081,6 +5081,67 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
         dispatches.lock().expect("recorded lane dispatches").len(),
         EXPECTED_SETTINGS_CHANGE_DISPATCHES
     );
+}
+
+#[tokio::test]
+async fn unread_output_fails_queued_dispatch_once_with_typed_reason() {
+    let fixture = live_fixture().await;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let run_request = request(&fixture.path);
+    let run_id = run_request.run_id;
+    let submitted = tokio::spawn(async move { services.submit(run_request).await });
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("queue admission deadline");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    AgentRunRepository::reserve_pending_output(&mut connection, run_id, MAX_RETAINED_RUN_OUTPUTS)
+        .expect("reserve output");
+    AgentRunRepository::promote_pending_output(&mut connection, run_id)
+        .expect("mark output unread");
+    drop(connection);
+    gate.release.notify_one();
+    let result = tokio::time::timeout(TEST_OPERATION_DEADLINE, submitted)
+        .await
+        .expect("queued dispatch deadline")
+        .expect("submit task");
+    assert!(matches!(result, Err(Error::AgentRun { reason: AgentRunError::OutputUnread { .. } })));
+    let failed = fixture.services.get(run_id).await.expect("failed run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::OutputUnread));
+    assert!(fixture.store.agent_run_has_unread_output(run_id).await.expect("unread output"));
+    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
+    let settled = fixture.services.get(run_id).await.expect("terminal run");
+    assert_eq!(settled.state, RunState::Failed);
+    assert_eq!(settled.failure, Some(RunFailure::OutputUnread));
+    assert_eq!(settled.revision, failed.revision);
+}
+
+#[tokio::test]
+async fn unread_output_fails_background_queued_dispatch_without_retry() {
+    let fixture = live_fixture().await;
+    let queued =
+        fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    AgentRunRepository::reserve_pending_output(
+        &mut connection,
+        queued.run_id,
+        MAX_RETAINED_RUN_OUTPUTS,
+    )
+    .expect("reserve output");
+    AgentRunRepository::promote_pending_output(&mut connection, queued.run_id)
+        .expect("mark output unread");
+    drop(connection);
+    fixture.services.reconcile().await.expect("start queued dispatch");
+    let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::OutputUnread));
+    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
+    let settled = fixture.services.get(queued.run_id).await.expect("terminal run");
+    assert_eq!(settled.state, RunState::Failed);
+    assert_eq!(settled.failure, Some(RunFailure::OutputUnread));
+    assert_eq!(settled.revision, failed.revision);
 }
 
 #[tokio::test]

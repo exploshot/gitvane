@@ -1849,7 +1849,7 @@ impl RunServices {
                 return Err(error);
             }
             Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
-                self.fail_queued(run.run_id, RunFailure::ModelUnavailable).await?;
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
                 return Err(error);
             }
             Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
@@ -4514,6 +4514,12 @@ impl RunServices {
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {
                     self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::OutputUnread { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::OutputUnread).await?;
                     if submitted_run == Some(run_id) {
                         return Err(error);
                     }

@@ -288,6 +288,7 @@ pub enum RunFailure {
     ToolServerActivationRejected,
     ToolServerLaunchRejected,
     InvalidRequest,
+    OutputUnread,
     EnvironmentConfigurationInvalid,
     EnvironmentConfigurationVersion,
     EnvironmentRepositoryUnavailable,

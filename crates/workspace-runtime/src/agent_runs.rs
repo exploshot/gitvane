@@ -1295,6 +1295,11 @@ impl RunServices {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn lane_dispatcher_for_test(&self) -> Option<&LaneDispatcher> {
+        self.lane_dispatcher.as_deref()
+    }
+
     pub fn with_no_accounts(mut self) -> Self {
         self.account_pool = None;
         self.durable_account_pool = true;

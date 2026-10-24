@@ -32,7 +32,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
-use workspace_runtime::agent_run_accounts::{configured_pool, initialize_model_pool};
+use workspace_runtime::agent_run_accounts::configured_pool;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -389,11 +389,21 @@ fn subscription_dispatch_uses_model_provider_profile_root() {
     let profile_root = model_provider_profile_root(directory.path());
     let profile_directory = profile_root.join(account.directory_name());
     std::fs::create_dir_all(&profile_directory).expect("profile directory");
-    let (registry, pool, dispatcher) =
-        initialize_model_pool(&store, &profile_root).expect("model pool");
-    assert_eq!(registry.accounts().len(), 1);
-    assert!(pool.is_some());
-    let dispatcher = dispatcher.expect("lane dispatcher");
+    let (services, runner) = initialize_run_services(
+        Arc::clone(&store),
+        directory.path(),
+        Ok(None),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        Arc::new(
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        ),
+        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: None },
+    )
+    .expect("run services");
+    assert!(runner.is_none());
+    let dispatcher = services.lane_dispatcher_for_test().expect("lane dispatcher");
     let model = ModelField::new(MODEL_FAMILY.to_owned()).expect("model");
     let input = AgentRunInput::new(
         BoundedText::new(INSTRUCTIONS.to_owned()).expect("instructions"),

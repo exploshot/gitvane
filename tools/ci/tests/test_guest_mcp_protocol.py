@@ -67,10 +67,12 @@ class GuestMcpProtocolTests(unittest.TestCase):
             (worktree / profile.MOUNT_FILE).chmod(profile.PROFILE_FILE_MODE)
             (worktree / profile.SHARE_CHALLENGE_FILE).write_bytes(profile.MOUNT_CHALLENGE)
             service = root / 'guest-task-service'
+            relay_program = root / 'guest-mcp-relay'
             built = subprocess.run(
                 [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
                  '-x', 'c', '-', '-o', str(service)],
-                input=profile.listener_harness_source(root, worktree), text=True,
+                input=profile.listener_harness_source(
+                    root, worktree, relay_program=relay_program), text=True,
                 capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
@@ -84,7 +86,6 @@ class GuestMcpProtocolTests(unittest.TestCase):
             inbox_include = root / 'inbox.h'
             mcp_include.write_text(mcp_header.replace('gitvane-mcp-channel', mcp_name))
             inbox_include.write_text(inbox_header.replace('gitvane-inbox-doorbell', inbox_name))
-            relay_program = root / 'guest-mcp-relay'
             built = subprocess.run(
                 [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                  '-include', str(mcp_include), '-include', str(inbox_include),
@@ -140,6 +141,10 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 host.settimeout(SOCKET_TIMEOUT_SECONDS)
                 host.connect(str(root / 'task.sock'))
                 host.sendall(profile.record(profile.frame(hello_bytes, 4, MCP_CHANNEL)))
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as rogue:
+                    rogue.settimeout(SOCKET_TIMEOUT_SECONDS)
+                    rogue.connect('\0' + f'gitvane-mcp-{root.name}')
+                    self.assertEqual(rogue.recv(1), b'')
                 with subprocess.Popen(
                     [str(relay_program)], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,

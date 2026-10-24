@@ -129,9 +129,16 @@ def harness_source(directory):
     ])
 
 
-def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False):
+def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False,
+                            relay_program=None):
     source = SERVICE.read_text()
     header = HEADER.read_text()
+    mcp_header = MCP_HEADER.read_text()
+    if relay_program is not None:
+        expected_program = '"/bin/gitvane-mcp-relay"'
+        if mcp_header.count(expected_program) != 1:
+            raise AssertionError('guest relay program must occur exactly once')
+        mcp_header = mcp_header.replace(expected_program, json.dumps(str(relay_program)))
     (directory / 'mountinfo').write_text(MOUNTINFO_LINE)
     parser = [
         'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
@@ -224,6 +231,10 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#include <sys/wait.h>',
         '#include <time.h>',
         '#include <unistd.h>',
+        '#ifndef __linux__',
+        'struct ucred { pid_t pid; uid_t uid; gid_t gid; };',
+        '#define SO_PEERCRED SO_TYPE',
+        '#endif',
         '#define GUEST_DEVICE_DELTA 1',
         'static int guest_fstat(int fd, struct stat *metadata) {',
         '    int result = fstat(fd, metadata);',
@@ -238,7 +249,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#define INBOX_DOORBELL_COMMAND "notify:"',
         f'#define CONCURRENT_TASK_RUNTIME_MS {CONCURRENT_TASK_RUNTIME_MS}' if concurrent else '',
         SHA_HEADER.read_text(),
-        MCP_HEADER.read_text(),
+        mcp_header,
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'static uint16_t number16('),

@@ -2532,6 +2532,26 @@ static int copy_mcp_bytes(int source, int destination)
     return 1;
 }
 
+static int authenticated_mcp_relay(int channel)
+{
+    struct ucred peer;
+    socklen_t peer_length = sizeof(peer);
+    if (getsockopt(channel, SOL_SOCKET, SO_PEERCRED, &peer, &peer_length) != 0
+        || peer_length != sizeof(peer) || peer.pid <= 0
+        || peer.uid != geteuid() || peer.gid != getegid()) { return 0; }
+    char executable[64];
+    int length = snprintf(executable, sizeof(executable),
+        "/proc/%ld/exe", (long)peer.pid);
+    if (length < 0 || (size_t)length >= sizeof(executable)) { return 0; }
+    struct stat expected;
+    struct stat connected;
+    return stat(MCP_RELAY_PROGRAM, &expected) == 0
+        && stat(executable, &connected) == 0
+        && S_ISREG(expected.st_mode)
+        && expected.st_dev == connected.st_dev
+        && expected.st_ino == connected.st_ino;
+}
+
 static int bridge_mcp(int host, int listener, const uint8_t *hello, size_t length)
 {
     uint64_t started_ms;
@@ -2554,6 +2574,10 @@ static int bridge_mcp(int host, int listener, const uint8_t *hello, size_t lengt
         if (pending[1].revents & POLLIN) {
             relay = accept(listener, NULL, NULL);
             if (relay < 0 && errno != EINTR) { return -1; }
+            if (relay >= 0 && !authenticated_mcp_relay(relay)) {
+                close(relay);
+                relay = -1;
+            }
         }
     }
     close(listener);

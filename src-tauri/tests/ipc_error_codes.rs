@@ -33,7 +33,7 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 27;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 28;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 5;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -126,6 +126,7 @@ fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
+        (AgentRunError::ModelRequired, IpcErrorCode::AgentRunModelRequired),
         (AgentRunError::NotFound { run_id: "run".into() }, IpcErrorCode::AgentRunNotFound),
         (
             AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },

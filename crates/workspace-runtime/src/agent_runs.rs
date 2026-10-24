@@ -1512,7 +1512,25 @@ impl RunServices {
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let mut request = self.authorize_request(request)?;
-        if self.lane_dispatcher.is_some() || request.required_isolation == IsolationClass::MicroVm {
+        let stored_input = match self.store.get_agent_run(request.run_id).await {
+            Ok(record) => {
+                Some(record.input.ok_or_else(|| run_error(AgentRunError::InvalidRequest))?)
+            }
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(input) = stored_input {
+            if request.input.provider_model().is_none()
+                && let Some(model) = input.provider_model()
+            {
+                request.input = request.input.with_provider_model(model.clone());
+            }
+            if let Some(cli) = input.selected_cli() {
+                request.input = request.input.with_selected_cli(cli);
+            }
+        } else if self.lane_dispatcher.is_some()
+            || request.required_isolation == IsolationClass::MicroVm
+        {
             let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
             let cli = match request.kind {
                 RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {

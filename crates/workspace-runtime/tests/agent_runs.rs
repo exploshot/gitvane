@@ -4845,15 +4845,32 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     defaulted.kind = RunKind::Reviewer;
     defaulted.required_isolation = IsolationClass::MicroVm;
     let defaulted_id = defaulted.run_id;
+    let replay_request = defaulted.clone();
     assert!(matches!(
         fixture.services.submit(defaulted).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
     ));
     let stored = fixture.store.get_agent_run(defaulted_id).await.expect("defaulted run");
     assert_eq!(
-        stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
+        stored
+            .input
+            .as_ref()
+            .expect("recorded input")
+            .provider_model()
+            .expect("resolved model")
+            .as_str(),
         API_MODEL_ID
     );
+    assert_eq!(
+        stored.input.as_ref().expect("recorded input").selected_cli(),
+        Some(shared_types::AgentCli::Codex)
+    );
+    settings.agents.reviewer_cli = shared_types::AgentCli::ClaudeCode;
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("change reviewer CLI");
+    let replay = fixture.services.submit(replay_request).await.expect("defaulted run replay");
+    assert_eq!(replay, stored.run);
+    settings.agents.reviewer_cli = shared_types::AgentCli::Codex;
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("restore reviewer CLI");
     let mut defaulted_local_task = request(&fixture.path);
     defaulted_local_task.kind = RunKind::LocalTask;
     defaulted_local_task.required_isolation = IsolationClass::MicroVm;
@@ -5534,7 +5551,8 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     submitted.input = submitted
         .input
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("model"));
-    let expected_input = submitted.input.clone();
+    let expected_input = submitted.input.clone().with_selected_cli(shared_types::AgentCli::Codex);
+    let replay_request = submitted.clone();
     let started = fixture.services.submit(submitted).await.expect("first dispatch");
     let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
     let calls = dispatches.lock().expect("dispatches");
@@ -5562,6 +5580,12 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     assert!(snapshot.iter().any(|account| {
         account.id == first && account.running == 0 && account.cooling.is_some()
     }));
+    drop(calls);
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.reviewer_cli = shared_types::AgentCli::ClaudeCode;
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("change reviewer CLI");
+    let replay = fixture.services.submit(replay_request).await.expect("same run replay");
+    assert_eq!(replay, completed);
 }
 
 #[tokio::test]

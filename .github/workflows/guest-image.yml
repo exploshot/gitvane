@@ -84,7 +84,9 @@ jobs:
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
       - name: Build native guest image
-        run: PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
+        run: |
+          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' > "$RUNNER_TEMP/guest-image.override.mk"
+          PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Verify guest image
         env:

@@ -497,10 +497,15 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
-        build_steps = re.findall(r'^        run: PATH="\$GITHUB_WORKSPACE/\.guest-ci-tools:\$PATH" make guest-image (.+)$', workflow, re.MULTILINE)
+        build_steps = re.findall(r'^          PATH="\$GITHUB_WORKSPACE/\.guest-ci-tools:\$PATH" make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
+        self.assertIn("DAGGER_RUN='dagger --mod ci call --progress plain'", build_steps[0])
+        self.assertIn("'override DAGGER_RUN := dagger --mod ci call --progress plain' > \"$RUNNER_TEMP/guest-image.override.mk\"", workflow)
+        make_lines = [line for line in workflow.splitlines() if re.search(r'\bmake\s', line)]
+        self.assertEqual(len(make_lines), 1)
+        self.assertTrue(all("DAGGER_RUN='dagger --mod ci call --progress plain'" in line for line in make_lines))
 
     def test_ptrace_smoke_runs_on_both_native_builds(self):
         flake = FLAKE.read_text()

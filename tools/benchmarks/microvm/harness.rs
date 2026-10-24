@@ -181,7 +181,7 @@ impl MeasurementError {
     pub fn failed_cycle_trace(&self) -> Option<(&BootTraceSnapshot, Option<RestoreFailureReason>)> {
         match self {
             Self::FailedCycle { boot_trace, restore_failure, .. } => {
-                Some((boot_trace, *restore_failure))
+                Some((boot_trace, restore_failure.clone()))
             }
             Self::WithSecondary { primary, .. } => primary.failed_cycle_trace(),
             _ => None,
@@ -514,8 +514,8 @@ pub struct CycleTimings {
 }
 
 pub fn restore_failure_from_trace(trace: &BootTraceSnapshot) -> Option<RestoreFailureReason> {
-    trace.events.iter().find_map(|event| match event.kind {
-        BootTraceKind::VzRestoreCompleted { failure } => failure,
+    trace.events.iter().find_map(|event| match &event.kind {
+        BootTraceKind::VzRestoreCompleted { failure } => failure.clone(),
         _ => None,
     })
 }
@@ -940,15 +940,15 @@ pub fn require_warm_restores(
         || record.repetitions != expected_cycles
         || record.cycles.len() != expected_cycles
         || !matches!(
-            record.cycles[0].start_kind,
-            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_))
+            &record.cycles[0].start_kind,
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_) | VmStartKind::Restore)
         )
         || record.cycles.iter().skip(1).any(|cycle| cycle.start_kind != Some(VmStartKind::Restore))
         || record.cycles.iter().skip(1).any(|cycle| cycle.restore_failure.is_some())
         || record.cycles.iter().skip(1).any(|cycle| {
             !cycle.boot_trace.as_ref().is_some_and(|trace| {
                 trace.events.iter().any(|event| {
-                    matches!(event.kind, BootTraceKind::VzRestoreCompleted { failure: None })
+                    matches!(&event.kind, BootTraceKind::VzRestoreCompleted { failure: None })
                 })
             })
         })
@@ -990,7 +990,11 @@ pub fn rejected_measurement_record<'a>(
     RejectedMeasurementRecord {
         status: FAILED_RECORD_STATUS,
         error: error.to_string(),
-        restore_failure: record.cycles.iter().skip(1).find_map(|cycle| cycle.restore_failure),
+        restore_failure: record
+            .cycles
+            .iter()
+            .skip(1)
+            .find_map(|cycle| cycle.restore_failure.clone()),
         measurement: record,
     }
 }
@@ -1599,11 +1603,12 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
         .ok_or(MeasurementError::Invalid("missing measured cycle"))?;
     let mut cold_values = Vec::new();
     let mut warm_values = Vec::new();
-    for cycle in &cycles {
-        match cycle.start_kind {
+    for (index, cycle) in cycles.iter().enumerate() {
+        match &cycle.start_kind {
             Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_)) => {
                 cold_values.push(start_duration(cycle)?);
             }
+            Some(VmStartKind::Restore) if index == 0 => cold_values.push(start_duration(cycle)?),
             Some(VmStartKind::Restore) => warm_values.push(start_duration(cycle)?),
             None => {}
         }

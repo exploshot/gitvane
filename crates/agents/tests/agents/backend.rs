@@ -947,7 +947,7 @@ fn macos_save_restore_validation_failure_is_recorded() {
     assert!(!trace.events.is_empty());
     assert!(trace.events.iter().any(|event| {
         matches!(
-            event.kind,
+            &event.kind,
             BootTraceKind::VzRestoreCompleted {
                 failure: Some(RestoreFailureReason::ConfigurationValidation {
                     domain: VzErrorDomain::Virtualization,
@@ -2104,7 +2104,7 @@ fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
     assert_eq!(trace.events.len(), 5);
     assert!(!trace.truncated);
     assert_eq!(
-        trace.events.iter().map(|event| event.kind).collect::<Vec<_>>(),
+        trace.events.iter().map(|event| event.kind.clone()).collect::<Vec<_>>(),
         vec![
             BootTraceKind::KernelFirstConsoleByte { phase: BootPhase::Session },
             BootTraceKind::Guest {
@@ -2646,7 +2646,7 @@ fn driver_start_timing_distinguishes_cold_boot_and_restore() {
     for kind in [VmStartKind::ColdBoot, VmStartKind::Restore] {
         let handle = BackendHandle::from_timed_driver(
             Box::new(FakeDriver { outcome: Mutex::new(None) }),
-            VmStartTiming { kind, elapsed: TIMING_SAMPLE },
+            VmStartTiming { kind: kind.clone(), elapsed: TIMING_SAMPLE },
         );
         assert_eq!(handle.start_timing(), Some(VmStartTiming { kind, elapsed: TIMING_SAMPLE }));
     }

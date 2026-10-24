@@ -33,8 +33,9 @@ use url::Url;
 
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
-    KERNEL_COMMAND_LINE, RestoreFailureReason, ShareBinding, SnapshotFallbackReason, VmStartKind,
-    VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
+    KERNEL_COMMAND_LINE, LinuxRestoreOperation, RestoreFailureReason, ShareBinding,
+    SnapshotFallbackReason, VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest,
+    restore_scratch_source,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -58,9 +59,11 @@ const SNAPSHOT_PAUSE_REQUEST: &[u8] =
 const SNAPSHOT_RESUME_REQUEST: &[u8] =
     b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 const SNAPSHOT_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
+const FS_HOTPLUG_SUCCESS: &[u8] = b"HTTP/1.1 200 ";
 const SNAPSHOT_REQUEST_PATH: &str = "/api/v1/vm.snapshot";
+const FS_HOTPLUG_REQUEST_PATH: &str = "/api/v1/vm.add-fs";
 const SNAPSHOT_CONTENT_TYPE: &str = "application/json";
-const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v4\0";
+const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v5\0";
 const RAW_DISK_OPTIONS: &str = "image_type=raw,sparse=off";
 const RAW_DISK_CONFIG_TYPE: &str = "Raw";
 const SCRATCH_DISK_IO_OPTIONS: &str = "readonly=off,_disable_io_uring=on,_disable_aio=on";
@@ -602,7 +605,8 @@ impl LinuxBackend {
         };
         let environment =
             LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-        let result = driver.launch(plan, plan.share_file(), snapshot.path(), None, &environment);
+        let result =
+            driver.launch(plan, plan.share_file(), snapshot.path(), None, false, &environment);
         let kind = match result {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
@@ -632,7 +636,7 @@ impl LinuxBackend {
                         stopped: None,
                     }),
                 };
-                let cold = driver.launch(plan, plan.share_file(), None, None, &environment);
+                let cold = driver.launch(plan, plan.share_file(), None, None, false, &environment);
                 if let Err(cold_error) = cold {
                     driver.cleanup(Duration::ZERO, false)?;
                     return Err(cold_error);
@@ -695,7 +699,7 @@ fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> R
 }
 
 enum SnapshotDecision {
-    Ready { path: PathBuf, built_now: bool },
+    Ready { path: PathBuf },
     Fallback(SnapshotFallbackReason),
 }
 
@@ -709,9 +713,8 @@ impl SnapshotDecision {
 
     fn start_kind(&self) -> VmStartKind {
         match self {
-            Self::Ready { built_now: true, .. } => VmStartKind::ColdBoot,
-            Self::Ready { built_now: false, .. } => VmStartKind::Restore,
-            Self::Fallback(reason) => VmStartKind::ColdBootFallback(*reason),
+            Self::Ready { .. } => VmStartKind::Restore,
+            Self::Fallback(reason) => VmStartKind::ColdBootFallback(reason.clone()),
         }
     }
 }
@@ -768,7 +771,7 @@ fn prepare_snapshot(
     };
     if cache_present {
         return if snapshot_files_valid(&cache, plan.session_id())? {
-            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) })
         } else {
             Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::Invalid))
         };
@@ -821,7 +824,9 @@ fn prepare_snapshot(
     };
     let environment =
         LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-    if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), &environment) {
+    if let Err(error) =
+        template.launch(plan, &share, None, Some(&pristine_scratch), true, &environment)
+    {
         if template.cleanup(Duration::ZERO, false).is_err() {
             let _residue_dir = template_dir.keep();
         }
@@ -829,8 +834,14 @@ fn prepare_snapshot(
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
         template.await_guest_ready()?;
-        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id(), None)
-        {
+        match send_api_request(
+            &template.paths.api,
+            SNAPSHOT_PAUSE_REQUEST,
+            plan.session_id(),
+            SNAPSHOT_SUCCESS,
+            None,
+            None,
+        ) {
             Ok(()) => {}
             Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
                 return Ok(Some(SnapshotFallbackReason::CaptureFailed));
@@ -891,9 +902,9 @@ fn prepare_snapshot(
     let root_file = File::open(&root).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
     match renameat_with(&root_file, pending_name, &root_file, key.as_str(), RenameFlags::NOREPLACE)
     {
-        Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: true }),
+        Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) }),
         Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
-            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) })
         }
         Err(_) => Err(failed(MicroVmStage::Boot, plan.session_id())),
     }
@@ -948,11 +959,18 @@ fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
+struct ApiFailure {
+    status: String,
+    response: String,
+}
+
 fn send_api_request(
     path: &Path,
     request: &[u8],
     session: &MicroVmSessionId,
+    success: &[u8],
     failure_tail: Option<&ConsoleTail>,
+    failure_capture: Option<&mut Option<ApiFailure>>,
 ) -> Result<()> {
     let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Boot, session))?;
     api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
@@ -971,24 +989,27 @@ fn send_api_request(
         }
         count += 1;
     }
-    if !status[..count].starts_with(SNAPSHOT_SUCCESS) || !status[..count].ends_with(b"\r") {
+    if !status[..count].starts_with(success) || !status[..count].ends_with(b"\r") {
         if let Some(tail) = failure_tail {
             api.set_read_timeout(Some(API_FAILURE_READ_TIMEOUT))
                 .map_err(|_| failed(MicroVmStage::Boot, session))?;
             let mut response = Vec::new();
             let read = api.take(MAX_API_FAILURE_BYTES).read_to_end(&mut response);
-            let mut diagnostic = String::from("cloud-hypervisor resume response: ");
-            diagnostic.extend(
-                String::from_utf8_lossy(&status[..count]).chars().flat_map(char::escape_default),
-            );
-            diagnostic.push(' ');
-            diagnostic
-                .extend(String::from_utf8_lossy(&response).chars().flat_map(char::escape_default));
+            let status: String = String::from_utf8_lossy(&status[..count - 1])
+                .chars()
+                .flat_map(char::escape_default)
+                .collect();
+            let mut response: String =
+                String::from_utf8_lossy(&response).chars().flat_map(char::escape_default).collect();
             if let Err(error) = read {
-                diagnostic.push_str(&format!(" [response read: {:?}]", error.kind()));
+                response.push_str(&format!(" [response read: {:?}]", error.kind()));
             }
+            let mut diagnostic = format!("cloud-hypervisor API response: {status} {response}");
             diagnostic.push('\n');
             tail.record(diagnostic.as_bytes())?;
+            if let Some(capture) = failure_capture {
+                *capture = Some(ApiFailure { status, response });
+            }
         }
         return Err(failed(MicroVmStage::Boot, session));
     }
@@ -1002,7 +1023,7 @@ fn send_snapshot_request(path: &Path, body: &[u8], session: &MicroVmSessionId) -
     )
     .into_bytes();
     request.extend_from_slice(body);
-    send_api_request(path, &request, session, None)
+    send_api_request(path, &request, session, SNAPSHOT_SUCCESS, None, None)
 }
 
 fn snapshot_url(path: &Path, session: &MicroVmSessionId) -> Result<String> {
@@ -1050,15 +1071,10 @@ fn remap_snapshot_config(
             disk.insert("disable_aio".to_owned(), serde_json::Value::Bool(true));
         }
     }
-    let fs = object.get_mut("fs").and_then(serde_json::Value::as_array_mut).ok_or_else(invalid)?;
-    if fs.len() != 1 {
+    let fs = object.get("fs").ok_or_else(invalid)?;
+    if !fs.is_null() {
         return Err(invalid());
     }
-    let socket = fs[0].as_object_mut().and_then(|fs| fs.get_mut("socket")).ok_or_else(invalid)?;
-    if !socket.is_string() {
-        return Err(invalid());
-    }
-    *socket = serde_json::Value::String(paths.virtiofs.to_string_lossy().into_owned());
     let vsock =
         object.get_mut("vsock").and_then(serde_json::Value::as_object_mut).ok_or_else(invalid)?;
     let socket = vsock.get_mut("socket").ok_or_else(invalid)?;
@@ -1165,15 +1181,15 @@ impl LinuxDriver {
     }
 
     fn restore_failure(&self, error: &Error) -> Result<RestoreFailureReason> {
+        if let Some(reason) = &self.restore_failure {
+            return Ok(reason.clone());
+        }
         let mut state = self.lock()?;
         if let Some(vm) = state.vm.as_mut()
             && let Some(status) =
                 vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
         {
             return Ok(RestoreFailureReason::LinuxVmExited { exit: map_exit(status) });
-        }
-        if let Some(reason) = self.restore_failure {
-            return Ok(reason);
         }
         match error {
             Error::MicroVmFailed { stage, .. } => {
@@ -1252,6 +1268,7 @@ impl LinuxDriver {
         share: &File,
         restore: Option<&Path>,
         scratch_override: Option<&File>,
+        template: bool,
         environment: &LaunchEnvironment<'_>,
     ) -> Result<()> {
         let LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required } =
@@ -1310,6 +1327,7 @@ impl LinuxDriver {
                 &self.paths,
                 [kernel, base, scratch],
                 &self.session_id,
+                !template,
             )?,
         }
         vm.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1377,15 +1395,72 @@ impl LinuxDriver {
         drop(state);
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
-        if restore.is_some()
-            && let Err(error) = send_api_request(
+        if restore.is_some() {
+            self.attach_share(plan)?;
+            let mut failure = None;
+            if let Err(error) = send_api_request(
                 &self.paths.api,
                 SNAPSHOT_RESUME_REQUEST,
                 &self.session_id,
+                SNAPSHOT_SUCCESS,
                 Some(self.console_tail.as_ref()),
-            )
-        {
-            self.restore_failure = Some(RestoreFailureReason::ResumeFailed);
+                Some(&mut failure),
+            ) {
+                self.restore_failure = Some(match failure {
+                    Some(failure) => RestoreFailureReason::LinuxApiRejected {
+                        operation: LinuxRestoreOperation::Resume,
+                        status: failure.status,
+                        response: failure.response,
+                    },
+                    None => RestoreFailureReason::ResumeFailed,
+                });
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn attach_share(&mut self, plan: &DevicePlan) -> Result<()> {
+        let mut shares = plan.devices().iter().filter_map(|device| match device {
+            Device::Share { guest_tag, .. } => Some(*guest_tag),
+            _ => None,
+        });
+        let tag = shares.next().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        if shares.next().is_some() {
+            return Err(failed(MicroVmStage::Boot, &self.session_id));
+        }
+        let socket = self
+            .paths
+            .virtiofs
+            .to_str()
+            .ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        let body = serde_json::to_vec(&serde_json::json!({
+            "tag": tag,
+            "socket": socket,
+        }))
+        .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let mut request = format!(
+            "PUT {FS_HOTPLUG_REQUEST_PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {SNAPSHOT_CONTENT_TYPE}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        request.extend_from_slice(&body);
+        let mut failure = None;
+        if let Err(error) = send_api_request(
+            &self.paths.api,
+            &request,
+            &self.session_id,
+            FS_HOTPLUG_SUCCESS,
+            Some(self.console_tail.as_ref()),
+            Some(&mut failure),
+        ) {
+            if let Some(failure) = failure {
+                self.restore_failure = Some(RestoreFailureReason::LinuxApiRejected {
+                    operation: LinuxRestoreOperation::AttachShare,
+                    status: failure.status,
+                    response: failure.response,
+                });
+            }
             return Err(error);
         }
         Ok(())
@@ -1707,6 +1782,7 @@ fn build_vm_args(
     paths: &SocketPaths,
     files: [&File; 3],
     session: &MicroVmSessionId,
+    attach_share: bool,
 ) -> Result<()> {
     for path in [&paths.virtiofs, &paths.vsock, &paths.api] {
         if path.as_os_str().as_encoded_bytes().contains(&b',') {
@@ -1753,7 +1829,10 @@ fn build_vm_args(
             }
             Device::Share { guest_tag, .. } => {
                 share += 1;
-                vm.arg("--fs").arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
+                if attach_share {
+                    vm.arg("--fs")
+                        .arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
+                }
             }
             Device::Vsock { guest_cid, .. } => {
                 vsock += 1;

@@ -80,7 +80,7 @@ pub enum TemplateCaptureIssue {
     Scratch,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RestoreFailureReason {
     InvalidStateFile,
@@ -95,9 +95,17 @@ pub enum RestoreFailureReason {
     CallbackDisconnected,
     LinuxVmExited { exit: GuestExit },
     LinuxLaunchFailed { stage: MicroVmStage },
+    LinuxApiRejected { operation: LinuxRestoreOperation, status: String, response: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxRestoreOperation {
+    AttachShare,
+    Resume,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BootTraceKind {
     DevicePlanStarted,
@@ -675,7 +683,7 @@ impl DevicePlan {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VmStartKind {
     ColdBoot,
@@ -683,7 +691,7 @@ pub enum VmStartKind {
     Restore,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotFallbackReason {
     Unsupported,
@@ -911,7 +919,7 @@ where
     pin_scratch_source_with_observer(source, path, session_id, observed, Some(scratch))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmStartTiming {
     pub kind: VmStartKind,
     pub elapsed: Duration,
@@ -1299,7 +1307,7 @@ impl BackendHandle {
         self.inner.record_boot_event(kind)
     }
     pub fn start_timing(&self) -> Option<VmStartTiming> {
-        self.start_timing
+        self.start_timing.clone()
     }
     pub fn from_driver(inner: Box<dyn BackendDriver>) -> Self {
         Self { inner, start_timing: None }

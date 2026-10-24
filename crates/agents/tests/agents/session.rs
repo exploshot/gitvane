@@ -8813,6 +8813,7 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 async fn live_guest_reads_embedded_manifest_from_base_image() {
     let (_root, session, _events, _armed, _delayed, console, _worktree, _sql) =
         start_live_acceptance_session(None).await;
+    let start_kind = session.vm_start_timing().expect("start kind").kind;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MANIFEST_MODE],
@@ -8836,6 +8837,12 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
     assert!(
         report.guest_stopped,
         "guest did not stop; console: {}",
+        String::from_utf8_lossy(console)
+    );
+    assert_eq!(
+        start_kind,
+        agents::microvm::backend::VmStartKind::Restore,
+        "session cold booted; console: {}",
         String::from_utf8_lossy(console)
     );
     let result = match result {

@@ -16,8 +16,9 @@ use std::{
 
 use agents::microvm::{
     backend::{
-        BackendSpec, DevicePlan, GuestArtifacts, GuestLayerDisk, GuestResources, MIN_MEMORY_BYTES,
-        MIN_VCPUS, RELAY_PORT, RestoreFailureReason, SnapshotFallbackReason, VmStartKind,
+        BackendSpec, DevicePlan, GuestArtifacts, GuestLayerDisk, GuestResources,
+        LinuxRestoreOperation, MIN_MEMORY_BYTES, MIN_VCPUS, RELAY_PORT, RestoreFailureReason,
+        SnapshotFallbackReason, VmStartKind,
     },
     linux::{
         CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
@@ -67,6 +68,9 @@ const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
 const RESTORE_EXIT_MARKER: &str = "restore-exit";
 const RESTORE_EXIT_CODE: i32 = 42;
 const RESTORE_RESUME_FAILURE_MARKER: &str = "restore-resume-failure";
+const RESTORE_ATTACH_LOG: &str = "restore-attach";
+const RESTORE_ATTACH_FAILURE_MARKER: &str = "restore-attach-failure";
+const RESTORE_ATTACH_FAILURE_DETAIL: &str = "share backend rejected";
 const RESTORE_RESUME_FAILURE_DETAIL: &str = "restore state rejected";
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
@@ -90,6 +94,8 @@ Path('@ARGS@').write_text('\n'.join(sys.argv[1:]))
 if '--restore' in sys.argv and Path('@RESTORE_EXIT_MARKER@').exists():
     print('restore setup failure', file=sys.stderr, flush=True)
     sys.exit(@RESTORE_EXIT_CODE@)
+if '--restore' in sys.argv:
+    Path('@RESTORE_ATTACH_LOG@').unlink(missing_ok=True)
 late_change = Path('@LATE_TEMPLATE_CHANGE@')
 if late_change.exists():
     target = Path(late_change.read_text())
@@ -118,6 +124,7 @@ if '--socket-path' in sys.argv:
 elif '--restore' in sys.argv:
     source = Path(unquote(urlparse(option('--restore').split('source_url=', 1)[1]).path))
     config = json.loads((source / 'config.json').read_text())
+    assert config['fs'] is None
     paths = [option('--api-socket'), config['vsock']['socket']]
 else:
     paths = [option('--api-socket'), option('--vsock').split('socket=', 1)[1]]
@@ -143,6 +150,7 @@ while True:
             client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
         elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.snapshot' in message:
+            assert '--fs' not in sys.argv
             Path('@SNAPSHOT_REQUEST_LOG@').write_bytes(message)
             body = message.split(b'\r\n\r\n', 1)[1]
             destination = Path(unquote(urlparse(json.loads(body)['destination_url']).path))
@@ -154,7 +162,7 @@ while True:
             configuration = {
                 'payload': {'kernel': option('--kernel')},
                 'disks': [{'path': path, 'sparse': True} for path in disks],
-                'fs': [{'socket': option('--fs').split('socket=', 1)[1]}],
+                'fs': None,
                 'vsock': {'socket': option('--vsock').split('socket=', 1)[1]}
             }
             (destination / 'config.json').write_text(json.dumps(configuration))
@@ -162,10 +170,27 @@ while True:
             (destination / 'memory-ranges').write_bytes(b'pristine-guest-memory')
             client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
+        elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.add-fs' in message:
+            assert '--restore' in sys.argv
+            assert '--fs' not in sys.argv
+            body = json.loads(message.split(b'\r\n\r\n', 1)[1])
+            assert body['tag'] == 'gitvane-worktree'
+            assert Path(body['socket']).is_socket()
+            if Path('@RESTORE_ATTACH_FAILURE_MARKER@').exists():
+                reply = b'["Error from API","The VM could not add FS","share backend rejected"]'
+                client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Length: ' + str(len(reply)).encode() + b'\r\n\r\n' + reply)
+            else:
+                Path('@RESTORE_ATTACH_LOG@').write_text(json.dumps(body))
+                reply = b'{}'
+                client.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n' + reply)
+            client.close()
         elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.resume' in message:
+            assert Path('@RESTORE_ATTACH_LOG@').exists()
             if Path('@RESTORE_RESUME_FAILURE_MARKER@').exists():
                 body = b'["Error from API","The VM could not resume","restore state rejected"]'
                 client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+                client.close()
+                sys.exit(@RESTORE_EXIT_CODE@)
             else:
                 client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
@@ -370,6 +395,14 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
             .replace(
                 "@RESTORE_RESUME_FAILURE_MARKER@",
                 &root.path().join(RESTORE_RESUME_FAILURE_MARKER).display().to_string(),
+            )
+            .replace(
+                "@RESTORE_ATTACH_LOG@",
+                &root.path().join(RESTORE_ATTACH_LOG).display().to_string(),
+            )
+            .replace(
+                "@RESTORE_ATTACH_FAILURE_MARKER@",
+                &root.path().join(RESTORE_ATTACH_FAILURE_MARKER).display().to_string(),
             )
             .replace(
                 "@LATE_TEMPLATE_CHANGE@",
@@ -923,7 +956,7 @@ fn snapshot_request_and_published_files_exclude_task_material() {
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("template snapshot and first restore");
-    assert_eq!(first.start_timing().expect("timing").kind, VmStartKind::ColdBoot);
+    assert_eq!(first.start_timing().expect("timing").kind, VmStartKind::Restore);
     let snapshot = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
     assert_eq!(fs::read(snapshot.join("scratch.raw")).expect("pinned scratch").as_slice(), SCRATCH);
     let cache_entries = fs::read_dir(&snapshot).expect("snapshot cache").count();
@@ -957,6 +990,44 @@ fn snapshot_request_and_published_files_exclude_task_material() {
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::Invalid)
     );
     fallback.stop(Duration::from_secs(1)).expect("fallback stop");
+}
+
+#[test]
+fn template_snapshot_attaches_virtiofs_after_restore() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("capture and restore template");
+    assert_eq!(first.start_timing().expect("first timing").kind, VmStartKind::Restore);
+    let snapshot = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
+    let config: serde_json::Value = serde_json::from_slice(
+        &fs::read(snapshot.join("snapshot/config.json")).expect("snapshot config"),
+    )
+    .expect("snapshot json");
+    assert!(config["fs"].is_null());
+    let attach: serde_json::Value = serde_json::from_slice(
+        &fs::read(fixture.root.path().join(RESTORE_ATTACH_LOG)).expect("share attach request"),
+    )
+    .expect("share attach json");
+    assert_eq!(attach["tag"], "gitvane-worktree");
+    assert_eq!(
+        attach["socket"],
+        fixture
+            .runtime
+            .join(session_directory_name())
+            .join("virtiofs.sock")
+            .to_str()
+            .expect("socket path")
+    );
+    first.stop(Duration::from_secs(1)).expect("first stop");
+    let second = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("restore cached template");
+    assert_eq!(second.start_timing().expect("cached timing").kind, VmStartKind::Restore);
+    assert!(fixture.root.path().join(RESTORE_ATTACH_LOG).exists());
+    second.stop(Duration::from_secs(1)).expect("second stop");
 }
 
 #[test]
@@ -1021,6 +1092,33 @@ fn restore_vm_exit_is_typed_and_its_console_is_retained() {
 }
 
 #[test]
+fn restore_share_attach_rejection_surfaces_api_cause() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_ATTACH_FAILURE_MARKER), b"")
+        .expect("reject share attach");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after share rejection");
+    match fallback.start_timing().expect("timing").kind {
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxApiRejected { operation, status, response },
+        )) => {
+            assert_eq!(operation, LinuxRestoreOperation::AttachShare);
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+            assert!(response.contains(RESTORE_ATTACH_FAILURE_DETAIL));
+        }
+        kind => panic!("unexpected restore failure: {kind:?}"),
+    }
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
 fn restore_resume_rejection_surfaces_api_cause() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
@@ -1034,12 +1132,16 @@ fn restore_resume_rejection_surfaces_api_cause() {
         .expect("reject restore resume");
     let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("cold launch after resume rejection");
-    assert_eq!(
-        fallback.start_timing().expect("timing").kind,
+    match fallback.start_timing().expect("timing").kind {
         VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
-            RestoreFailureReason::ResumeFailed
-        ))
-    );
+            RestoreFailureReason::LinuxApiRejected { operation, status, response },
+        )) => {
+            assert_eq!(operation, LinuxRestoreOperation::Resume);
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error");
+            assert!(response.contains(RESTORE_RESUME_FAILURE_DETAIL));
+        }
+        kind => panic!("unexpected restore failure: {kind:?}"),
+    }
     let console = fallback.console_tail().expect("console tail").expect("captured response");
     let console = String::from_utf8(console).expect("text response");
     assert!(console.contains("500 Internal Server Error"));
@@ -1141,7 +1243,7 @@ fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
     let host = FakeHost::new();
     let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
         .expect("capture blank template");
-    assert_eq!(first.start_timing().expect("capture timing").kind, VmStartKind::ColdBoot);
+    assert_eq!(first.start_timing().expect("capture timing").kind, VmStartKind::Restore);
     first.stop(Duration::from_secs(1)).expect("capture stop");
     let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
     assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);

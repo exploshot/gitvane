@@ -285,12 +285,13 @@ impl BootTrace {
         let elapsed = now.checked_duration_since(self.origin).ok_or_else(|| self.failed())?;
         let elapsed_ns = u64::try_from(elapsed.as_nanos()).map_err(|_| self.failed())?;
         let mut state = self.state.lock().map_err(|_| self.failed())?;
+        let handshake_accepted = kind == BootTraceKind::HandshakeAccepted;
         if state.events.len() == BOOT_TRACE_EVENT_LIMIT {
             state.truncated = true;
         } else {
             state.events.push(BootTraceEvent { elapsed_ns, kind });
         }
-        if kind == BootTraceKind::HandshakeAccepted {
+        if handshake_accepted {
             state.handshake_accepted = true;
         }
         Ok(())
@@ -518,7 +519,7 @@ pub(crate) fn boot_trace_for_test(
     trace.snapshot()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum TemplateState {
     Ready { built_now: bool },
     Fallback(SnapshotFallbackReason),
@@ -686,7 +687,7 @@ where
         }
         Err(_) => return Err(failure(MicroVmStage::Boot, session_id)),
     }
-    if let Some(reason) = *cached
+    if let Some(reason) = cached.clone()
         && !snapshot_present(snapshot)?
     {
         return Ok(TemplateState::Fallback(reason));
@@ -694,9 +695,9 @@ where
     let template = build()?;
     *cached = if let TemplateState::Fallback(
         reason @ (SnapshotFallbackReason::Unsupported | SnapshotFallbackReason::CaptureFailed),
-    ) = template
+    ) = &template
     {
-        Some(reason)
+        Some(reason.clone())
     } else {
         None
     };
@@ -767,7 +768,7 @@ fn finish_template_capture(
         issue
     };
     let state = template_capture_state(capture, &issue)?;
-    let valid = matches!(state, TemplateState::Ready { .. });
+    let valid = matches!(&state, TemplateState::Ready { .. });
     boot_trace.record(BootTraceKind::TemplateCaptureValidated { valid })?;
     if let Some(issue) = issue {
         boot_trace.record(BootTraceKind::TemplateCaptureRejected { issue })?;
@@ -860,9 +861,10 @@ fn receive_restore_completion(
             (Some(RestoreFailureReason::DispatchDisconnected), Instant::now())
         }
     };
-    boot_trace.record_at(BootTraceKind::VzRestoreCompleted { failure: reason }, completed_at)?;
+    boot_trace
+        .record_at(BootTraceKind::VzRestoreCompleted { failure: reason.clone() }, completed_at)?;
     if matches!(
-        reason,
+        &reason,
         Some(
             RestoreFailureReason::DispatchTimeout
                 | RestoreFailureReason::DispatchDisconnected
@@ -879,7 +881,7 @@ fn recoverable_restore_failure(
     boot_trace: &BootTrace,
     reason: RestoreFailureReason,
 ) -> Result<Option<RestoreFailureReason>> {
-    boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason) })?;
+    boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(reason.clone()) })?;
     Ok(Some(reason))
 }
 
@@ -973,6 +975,7 @@ pub(crate) fn restore_completion_for_test(
         }
         Some(
             RestoreFailureReason::InvalidStateFile
+            | RestoreFailureReason::LinuxApiRejected { .. }
             | RestoreFailureReason::LinuxVmExited { .. }
             | RestoreFailureReason::LinuxLaunchFailed { .. },
         ) => {
@@ -1392,7 +1395,7 @@ impl VzActor {
     ) -> Result<BackendHandle> {
         boot_trace.record_at(BootTraceKind::DevicePlanStarted, started)?;
         for (kind, at) in plan.plan_events() {
-            boot_trace.record_at(*kind, *at)?;
+            boot_trace.record_at(kind.clone(), *at)?;
         }
         boot_trace.record(BootTraceKind::DevicePlanReady)?;
         #[cfg(feature = "test-support")]
@@ -1420,7 +1423,7 @@ impl VzActor {
             select_session_identity(template, snapshot.as_deref(), plan.session_id())?;
         let (template, staged_artifacts, staged_scratch, devices) =
             prepare_session_artifacts(plan, snapshot.as_deref(), template, &boot_trace)?;
-        let (machine_identifier, identity_lock) = match template {
+        let (machine_identifier, identity_lock) = match &template {
             TemplateState::Ready { .. } => (machine_identifier, identity_lock),
             TemplateState::Fallback(_) => (None, None),
         };
@@ -1918,7 +1921,8 @@ impl VzActor {
             || metadata.len() == 0
         {
             let failure = RestoreFailureReason::InvalidStateFile;
-            self.boot_trace.record(BootTraceKind::VzRestoreCompleted { failure: Some(failure) })?;
+            self.boot_trace
+                .record(BootTraceKind::VzRestoreCompleted { failure: Some(failure.clone()) })?;
             return Ok(Some(failure));
         }
         let url = match file_url(path, &self.session_id) {
@@ -2673,12 +2677,12 @@ fn prepare_session_artifacts(
             boot_trace.record(BootTraceKind::TemplateReady { built_now: *built_now })?
         }
         TemplateState::Fallback(reason) => {
-            boot_trace.record(BootTraceKind::TemplateFallback { reason: *reason })?
+            boot_trace.record(BootTraceKind::TemplateFallback { reason: reason.clone() })?
         }
     }
     boot_trace.record(BootTraceKind::SessionArtifactsStarted)?;
     let (artifacts, scratch, mut devices) = stage_artifacts(plan)?;
-    if let (TemplateState::Ready { .. }, Some(snapshot)) = (template, snapshot) {
+    if let (TemplateState::Ready { .. }, Some(snapshot)) = (&template, snapshot) {
         use_template_share(&mut devices, snapshot, plan.session_id())?;
     }
     boot_trace.record(BootTraceKind::SessionArtifactsStaged)?;

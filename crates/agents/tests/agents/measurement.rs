@@ -189,7 +189,7 @@ impl SessionCycle for FakeSessionServices {
                 },
                 boot_trace: None,
                 restore_failure: None,
-                start_kind: self.start_kind,
+                start_kind: self.start_kind.clone(),
             })
         })
     }
@@ -414,6 +414,41 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
+    let restore_factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: Some(VmStartKind::Restore),
+            }))
+        };
+    let mut restored_first = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &restore_factory,
+    })
+    .await
+    .expect("first restore measurement");
+    for cycle in restored_first.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&restored_first, harness::DEFAULT_LIVE_CYCLES)
+        .expect("first restored session retains cold timing");
+    assert_eq!(restored_first.cold_start.as_ref().expect("capture timing").samples, 1);
+    assert_eq!(
+        restored_first.warm_start.as_ref().expect("warm timing").samples,
+        DEFAULT_WARM_CYCLES
+    );
     record.cycles[1].boot_trace = None;
     assert!(matches!(
         harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES),
@@ -453,7 +488,7 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
         Err(MeasurementError::Invalid(_))
     ));
     let restore_failure = agents::microvm::backend::RestoreFailureReason::ResumeFailed;
-    cold_only.cycles[1].restore_failure = Some(restore_failure);
+    cold_only.cycles[1].restore_failure = Some(restore_failure.clone());
     cold_only.cycles[1].boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
         events: vec![agents::microvm::backend::BootTraceEvent {
             elapsed_ns: TICK_NANOS,
@@ -513,7 +548,7 @@ fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
     let failed = BootTraceSnapshot {
         events: vec![BootTraceEvent {
             elapsed_ns: 7,
-            kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+            kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason.clone()) },
         }],
         truncated: false,
     };
@@ -546,7 +581,7 @@ fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
                 },
                 BootTraceEvent {
                     elapsed_ns: 8,
-                    kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason) },
+                    kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason.clone()) },
                 },
             ],
             truncated: false,
@@ -614,9 +649,9 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
     ];
     let mut succeeded = 0;
     let mut failed = 0;
-    for expected in scenarios.iter().copied() {
-        let (actual, trace) =
-            macos_restore_completion_for_test(&id, expected).expect("restore callback result");
+    for expected in scenarios.iter().cloned() {
+        let (actual, trace) = macos_restore_completion_for_test(&id, expected.clone())
+            .expect("restore callback result");
         if expected == Some(RestoreFailureReason::ShareBindingFailed) {
             assert!(matches!(
                 actual,
@@ -627,7 +662,7 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
             ));
             failed += 1;
         } else if matches!(
-            expected,
+            &expected,
             None | Some(RestoreFailureReason::Framework { .. })
                 | Some(RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)
         ) {
@@ -648,14 +683,14 @@ fn restore_callback_and_receive_failures_reach_record_projection() {
         assert_eq!(trace.events.len(), if post_callback_failure { 2 } else { 1 });
         if post_callback_failure {
             assert!(matches!(
-                trace.events[0].kind,
+                &trace.events[0].kind,
                 agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None }
             ));
         }
         assert!(matches!(
-            trace.events.last().map(|event| event.kind),
+            trace.events.last().map(|event| &event.kind),
             Some(agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure })
-                if failure == expected
+                if failure == &expected
         ));
         if let Some(reason) = expected {
             let failure = MeasurementError::Invalid("restore failed").with_boot_trace(trace);

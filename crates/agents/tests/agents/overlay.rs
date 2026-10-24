@@ -916,29 +916,27 @@ fn killed_native_guest_reconciles_layer_and_inventories_files() {
         let trace = warmup.boot_trace();
         assert!(!trace.events.is_empty());
         if trace.events.iter().any(|event| {
-            matches!(event.kind, BootTraceKind::TemplateSaveCompleted { domain: None, code: None })
+            matches!(&event.kind, BootTraceKind::TemplateSaveCompleted { domain: None, code: None })
         }) {
             assert!(
                 trace
                     .events
                     .iter()
-                    .any(|event| matches!(event.kind, BootTraceKind::TemplateStopped))
+                    .any(|event| matches!(&event.kind, BootTraceKind::TemplateStopped))
             );
             assert!(
                 trace
                     .events
                     .iter()
-                    .any(|event| matches!(event.kind, BootTraceKind::TemplateActorReleased))
+                    .any(|event| matches!(&event.kind, BootTraceKind::TemplateActorReleased))
             );
-            assert!(
-                trace.events.iter().any(|event| matches!(
-                    event.kind,
-                    BootTraceKind::TemplateCaptureValidated { .. }
-                ))
-            );
+            assert!(trace.events.iter().any(|event| matches!(
+                &event.kind,
+                BootTraceKind::TemplateCaptureValidated { .. }
+            )));
             assert!(!trace.events.iter().any(|event| {
                 matches!(
-                    event.kind,
+                    &event.kind,
                     BootTraceKind::TemplateCaptureRejected { issue: TemplateCaptureIssue::Scratch }
                 )
             }));

@@ -170,6 +170,7 @@ pub enum MicroVmRefusal {
     InsufficientIsolation,
     SocketPathTooLong,
     UnsupportedGuestCommand,
+    InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
     GuestStreamClosed,
     GuestTaskLaunchFailed,
@@ -255,6 +256,9 @@ impl fmt::Display for MicroVmRefusal {
             Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
             Self::SocketPathTooLong => formatter.write_str("Unix socket path too long"),
             Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
+            Self::InvalidGuestLaunchEnvironment => {
+                formatter.write_str("invalid guest launch environment")
+            }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
             Self::GuestStreamClosed => formatter.write_str("guest stream closed"),
             Self::GuestTaskLaunchFailed => formatter.write_str("guest task launch failed"),

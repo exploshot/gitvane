@@ -33,8 +33,8 @@ use agents::microvm::session::{
     SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
     SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
     clear_idle_read_timeout, connect_session_stream, forward_worker_events,
-    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
-    validate_worker_mount,
+    guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
+    validate_preview_snapshot_mount, validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -4730,6 +4730,92 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
+fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> GuestCommandSpec {
+    GuestCommandSpec {
+        program,
+        arguments: vec!["exec".to_owned()],
+        environment: environment
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+        stdin: Vec::new(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
+            Vec::new(),
+        )
+        .expect("task input"),
+        resume_session: None,
+    }
+}
+
+#[test]
+fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[
+            ("CODEX_HOME", "/host/codex"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+        ],
+    );
+    let guest = guest_subscription_command(&command, "codex").expect("guest command");
+    assert_eq!(guest.environment, vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())]);
+}
+
+#[test]
+fn claude_subscription_rewrites_profile_and_preserves_guest_egress_url() {
+    let base_url = "http://127.0.0.1:43175/anthropic/00000000-0000-0000-0000-000000000075";
+    let command = subscription_command(
+        "/bin/claude",
+        &[
+            ("CLAUDE_CONFIG_DIR", "/host/claude"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ("ANTHROPIC_BASE_URL", base_url),
+        ],
+    );
+    let guest = guest_subscription_command(&command, "claude").expect("guest command");
+    assert_eq!(
+        guest.environment,
+        vec![
+            ("CLAUDE_CONFIG_DIR".to_owned(), "/run/gitvane/claude".to_owned()),
+            ("ANTHROPIC_BASE_URL".to_owned(), base_url.to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn subscription_refuses_unexpected_environment_key_at_preflight() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[
+            ("CODEX_HOME", "/host/codex"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ("PATH", "/host/bin"),
+        ],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
+}
+
+#[test]
+fn subscription_refuses_duplicate_environment_key_at_preflight() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[("CODEX_HOME", "/host/codex"), ("CODEX_HOME", "/host/second")],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
+}
+
 #[tokio::test]
 async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
@@ -4777,12 +4863,16 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let guest_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
-        environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
+        environment: vec![
+            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), selected_account.as_str().to_owned()),
+        ],
         stdin: CONTAINED_TASK.as_bytes().to_vec(),
         input: input.clone(),
         resume_session: Some(session_id),
     };
     let mut expected_command = guest_command.clone();
+    expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
     expected_command
         .environment
         .push(("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()));

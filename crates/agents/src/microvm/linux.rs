@@ -1344,13 +1344,12 @@ impl LinuxDriver {
         drop(state);
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
-        if restore.is_some() {
-            if let Err(error) =
+        if restore.is_some()
+            && let Err(error) =
                 send_api_request(&self.paths.api, SNAPSHOT_RESUME_REQUEST, &self.session_id)
-            {
-                self.restore_failure = Some(RestoreFailureReason::ResumeFailed);
-                return Err(error);
-            }
+        {
+            self.restore_failure = Some(RestoreFailureReason::ResumeFailed);
+            return Err(error);
         }
         Ok(())
     }

@@ -29,6 +29,9 @@ use shared_types::preview::GuestLiveness;
 use store::AgentEnvironmentCache;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use store::MicroVmRecord;
+use store::guest_layer_cache::{
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
+};
 
 const SESSION_A: &str = "0123456789abcdef0123456789abcdef";
 const SESSION_B: &str = "fedcba9876543210fedcba9876543210";
@@ -438,6 +441,77 @@ fn invalid_base_images_are_refused() {
         ScratchLayer::create(&session(SESSION_A), &root, &linked, quota()),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
     ));
+}
+
+#[test]
+fn installed_base_and_layer_disks_are_read_only_and_survive_reinstall() {
+    let temporary = temp();
+    let cache = GuestLayerCache::new(temporary.path()).expect("cache");
+    let manifest_bytes = b"manifest";
+    let kernel_bytes = b"kernel";
+    let disk_bytes = BASE_BYTES;
+    let manifest_digest = format!("{:x}", Sha256::digest(manifest_bytes));
+    let kernel_digest = format!("{:x}", Sha256::digest(kernel_bytes));
+    let disk_digest = format!("{:x}", Sha256::digest(disk_bytes));
+    let staged = cache.staging(&disk_digest).expect("staging").path().to_path_buf();
+    fs::write(staged.join("manifest.json"), manifest_bytes).expect("manifest");
+    fs::write(staged.join("kernel"), kernel_bytes).expect("kernel");
+    fs::write(staged.join("rootfs.squashfs"), disk_bytes).expect("disk");
+    let install = || {
+        cache.install_base_view(BaseViewInstall {
+            data_dir: temporary.path(),
+            staged: &staged,
+            manifest_digest: &manifest_digest,
+            manifest_bytes: manifest_bytes.len() as u64,
+            kernel_digest: &kernel_digest,
+            kernel_bytes: kernel_bytes.len() as u64,
+            disk_digest: &disk_digest,
+            disk_bytes: disk_bytes.len() as u64,
+        })
+    };
+    install().expect("initial base installation");
+    let view = temporary.path().join("guest-image/rootfs.squashfs");
+    let object = cache.object_path(&disk_digest).expect("base object");
+    assert_eq!(fs::metadata(&view).expect("base view mode").mode() & 0o777, GUEST_DISK_FILE_MODE);
+    assert_eq!(
+        fs::metadata(&object).expect("base object mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
+    let scratch_root = root(&temporary.path().join("scratch"));
+    let image = BaseImage::new(view.clone(), Sha256::digest(disk_bytes).into());
+    let first = ScratchLayer::create(&session(SESSION_A), &scratch_root, &image, quota())
+        .expect("scratch from installed base");
+    assert!(first.discard().expect("discard first scratch").is_empty());
+    cache
+        .install_base_from_view(&disk_digest, disk_bytes.len() as u64)
+        .expect("base object from view");
+    install().expect("reinstall read-only base view");
+    let second = ScratchLayer::create(&session(SESSION_B), &scratch_root, &image, quota())
+        .expect("scratch from reinstalled base");
+    assert!(second.discard().expect("discard second scratch").is_empty());
+    assert_eq!(
+        fs::metadata(&view).expect("reinstalled view mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
+    assert_eq!(
+        fs::metadata(&object).expect("reinstalled object mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
+    let layer = cache
+        .install(
+            InstalledGuestLayer {
+                name: "codex".to_owned(),
+                sha256: kernel_digest.clone(),
+                bytes: kernel_bytes.len() as u64,
+                nixpkgs_revision: None,
+            },
+            &staged.join("kernel"),
+        )
+        .expect("layer object");
+    assert_eq!(
+        fs::metadata(layer).expect("layer object mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
 }
 
 #[test]

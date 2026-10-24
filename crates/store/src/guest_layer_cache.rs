@@ -1,6 +1,6 @@
 use rustix::fs::{
-    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, flock, fstat, mkdirat, open,
-    openat, renameat_with, statat, unlinkat,
+    AtFlags, Dir, FileType, FlockOperation, Mode, OFlags, RenameFlags, fchmod, flock, fstat,
+    mkdirat, open, openat, renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
@@ -27,6 +27,8 @@ const LOCK_FILE: &str = ".guest-layers.lock";
 const OPERATION_LOCK_FILE: &str = ".guest-layer-operation.lock";
 const BASE_VIEW_LOCK_FILE: &str = ".guest-base-view.lock";
 const PRIVATE_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
+pub const GUEST_DISK_FILE_MODE: u32 = 0o400;
+const WORLD_READABLE_GUEST_DISK_MODE: u32 = 0o444;
 const PRIVATE_DIRECTORY_MODE: Mode = Mode::RWXU;
 const CACHE_VERSION: u32 = 2;
 const LEGACY_CACHE_VERSION: u32 = 1;
@@ -50,6 +52,11 @@ const MACOS_VAR_ROOT: &str = "/private/var";
 const MACOS_TMP_ALIAS: &str = "/tmp";
 #[cfg(target_os = "macos")]
 const MACOS_TMP_ROOT: &str = "/private/tmp";
+
+pub fn guest_disk_is_read_only(mode: u32) -> bool {
+    let permissions = mode & 0o777;
+    permissions == GUEST_DISK_FILE_MODE || permissions == WORLD_READABLE_GUEST_DISK_MODE
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InstalledGuestLayer {
@@ -239,6 +246,15 @@ impl CacheRoot {
         verify_open_file(&mut self.open(relative, OFlags::RDONLY, false)?, digest, bytes)
     }
 
+    fn verify_guest_disk(&self, relative: &Path, digest: &str, bytes: u64) -> Result<()> {
+        let mut file = self.open(relative, OFlags::RDONLY, false)?;
+        verify_open_file(&mut file, digest, bytes)?;
+        if !guest_disk_is_read_only(file.metadata().map_err(|_| invalid())?.mode()) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     fn path(&self, relative: &Path) -> Result<PathBuf> {
         let (_, parent, name) = self.parent(relative, false)?;
         Ok(parent.join(name))
@@ -278,11 +294,14 @@ impl CacheRoot {
         to: &Path,
         digest: &str,
         bytes: u64,
+        mode: Mode,
     ) -> Result<()> {
         let mut input = source.open(from, OFlags::RDONLY, false)?;
         verify_open_file(&mut input, digest, bytes)?;
         let mut output = self.open(to, OFlags::RDWR | OFlags::CREATE | OFlags::EXCL, false)?;
-        copy_pinned_verified(&mut input, &mut output, digest, bytes)
+        copy_pinned_verified(&mut input, &mut output, digest, bytes)?;
+        fchmod(&output, mode).map_err(|_| unavailable())?;
+        output.sync_all().map_err(|_| unavailable())
     }
 
     fn entries(&self, relative: &Path) -> Result<Dir> {
@@ -682,6 +701,7 @@ impl GuestLayerCache {
             &Path::new(temporary_name).join(BASE_MANIFEST_FILE),
             manifest_digest,
             manifest_bytes,
+            PRIVATE_FILE_MODE,
         )?;
         self.data.copy_from_verified(
             &self.root,
@@ -689,6 +709,7 @@ impl GuestLayerCache {
             &Path::new(temporary_name).join(BASE_KERNEL_FILE),
             kernel_digest,
             kernel_bytes,
+            PRIVATE_FILE_MODE,
         )?;
         let object_relative = Path::new(OBJECT_DIRECTORY).join(disk_digest);
         self.data.copy_from_verified(
@@ -697,6 +718,7 @@ impl GuestLayerCache {
             &Path::new(temporary_name).join(BASE_DISK_FILE),
             disk_digest,
             disk_bytes,
+            Mode::from_raw_mode(GUEST_DISK_FILE_MODE),
         )?;
         if existing {
             self.data.rename(
@@ -827,7 +849,11 @@ impl GuestLayerCache {
     ) -> Result<()> {
         let kernel = Path::new(GUEST_DIRECTORY).join(BASE_KERNEL_FILE);
         self.data.verify(&kernel, kernel_digest, kernel_bytes)?;
-        self.data.verify(&Path::new(GUEST_DIRECTORY).join(BASE_DISK_FILE), disk_digest, disk_bytes)
+        self.data.verify_guest_disk(
+            &Path::new(GUEST_DIRECTORY).join(BASE_DISK_FILE),
+            disk_digest,
+            disk_bytes,
+        )
     }
 
     pub fn install_base_from_view(&self, disk_digest: &str, disk_bytes: u64) -> Result<()> {
@@ -887,7 +913,8 @@ impl GuestLayerCache {
             return Ok(None);
         }
         let path = self.object_path(digest)?;
-        match self.root.verify(&Path::new(OBJECT_DIRECTORY).join(digest), digest, bytes) {
+        match self.root.verify_guest_disk(&Path::new(OBJECT_DIRECTORY).join(digest), digest, bytes)
+        {
             Ok(()) => Ok(Some(path)),
             Err(Error::MicroVmRefused {
                 reason: MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::InvalidGuestDigest,
@@ -902,7 +929,7 @@ impl GuestLayerCache {
             return Err(invalid());
         }
         let relative = Path::new(OBJECT_DIRECTORY).join(digest);
-        match self.root.verify(&relative, digest, bytes) {
+        match self.root.verify_guest_disk(&relative, digest, bytes) {
             Ok(()) => self.object_path(digest).map(Some),
             Err(Error::MicroVmRefused {
                 reason: MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::InvalidGuestDigest,
@@ -953,7 +980,7 @@ impl GuestLayerCache {
         let relative = Path::new(OBJECT_DIRECTORY).join(&layer.sha256);
         let existing = self.root.file_exists(&relative)?;
         let needs_install = if existing {
-            match self.root.verify(&relative, &layer.sha256, layer.bytes) {
+            match self.root.verify_guest_disk(&relative, &layer.sha256, layer.bytes) {
                 Ok(()) => false,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::InvalidGuestDigest, ..
@@ -976,6 +1003,9 @@ impl GuestLayerCache {
             let (mut temporary, temporary_relative) =
                 self.root.temporary_file(Path::new(OBJECT_DIRECTORY))?;
             copy_pinned_verified(&mut input, &mut temporary, &layer.sha256, layer.bytes)?;
+            fchmod(&temporary, Mode::from_raw_mode(GUEST_DISK_FILE_MODE))
+                .map_err(|_| unavailable())?;
+            temporary.sync_all().map_err(|_| unavailable())?;
             self.root.rename(&temporary_relative, &relative, RenameFlags::NOREPLACE)?;
         }
         let mut installed = self.installed()?;

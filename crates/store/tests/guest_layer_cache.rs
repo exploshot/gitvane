@@ -3,11 +3,13 @@ use shared_errors::{Error, MicroVmRefusal};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
+};
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
 const STAGED_NAME: &str = "layer.squashfs";
@@ -159,7 +161,7 @@ fn busy_object_lease_refuses_without_waiting() {
             &source,
         )
         .expect("install");
-    let locked = fs::OpenOptions::new().read(true).write(true).open(object).expect("object");
+    let locked = fs::File::open(object).expect("object");
     rustix::fs::flock(&locked, rustix::fs::FlockOperation::LockExclusive).expect("lock");
     assert!(matches!(
         cache.lease_object(&digest),
@@ -673,6 +675,10 @@ fn stale_base_view_is_replaced() {
     assert_eq!(fs::read(view.join(files[0])).expect("manifest"), second[0]);
     assert_eq!(fs::read(view.join(files[1])).expect("kernel"), second[1]);
     assert_eq!(fs::read(view.join(files[2])).expect("disk"), second[2]);
+    assert_eq!(
+        fs::metadata(view.join(files[2])).expect("disk mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
 }
 
 #[test]
@@ -872,6 +878,7 @@ fn corrupt_indexed_object_is_replaced() {
         nixpkgs_revision: None,
     };
     let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
     fs::write(&object, vec![b'x'; LAYER_BYTES.len()]).expect("corrupt object");
     assert!(
         cache
@@ -886,6 +893,39 @@ fn corrupt_indexed_object_is_replaced() {
         cache
             .verified_layer(&layer.name, &layer.sha256, layer.bytes)
             .expect("repaired status")
+            .is_some()
+    );
+}
+
+#[test]
+fn writable_installed_object_is_replaced_with_read_only_copy() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let layer = InstalledGuestLayer {
+        name: "codex".to_owned(),
+        sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+        bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
+    };
+    let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("old mode");
+    assert!(
+        cache
+            .verified_layer(&layer.name, &layer.sha256, layer.bytes)
+            .expect("writable layer status")
+            .is_none()
+    );
+    cache.install(layer.clone(), &source).expect("reinstall");
+    assert_eq!(
+        fs::metadata(&object).expect("reinstalled mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
+    assert!(
+        cache
+            .verified_layer(&layer.name, &layer.sha256, layer.bytes)
+            .expect("read-only layer status")
             .is_some()
     );
 }

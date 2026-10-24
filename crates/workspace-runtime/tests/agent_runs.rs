@@ -4769,13 +4769,14 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     };
     let profile_directory = fixture._scratch.path().join(profile.directory_name());
-    let registry = AccountRegistry::new(vec![profile], Vec::new(), Vec::new()).expect("registry");
+    let registry =
+        AccountRegistry::new(vec![profile.clone()], Vec::new(), Vec::new()).expect("registry");
     let pool = Arc::new(
         AccountPool::new(
             &registry,
             vec![ModelAccount {
                 id: account_id.clone(),
-                credential_id: account_id,
+                credential_id: account_id.clone(),
                 tool: AccountToolKind::Codex,
                 enabled: true,
                 concurrency_cap: MODEL_ACCOUNT_CAP,
@@ -4866,6 +4867,38 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID
     );
+    let subscription_profile =
+        AccountProfile { credential: AccountCredentialReference::SubscriptionProfile, ..profile };
+    let registry = AccountRegistry::new(vec![subscription_profile], Vec::new(), Vec::new())
+        .expect("subscription registry");
+    let subscription_pool = Arc::new(
+        AccountPool::new(
+            &registry,
+            vec![ModelAccount {
+                id: account_id.clone(),
+                credential_id: account_id,
+                tool: AccountToolKind::Codex,
+                enabled: true,
+                concurrency_cap: MODEL_ACCOUNT_CAP,
+                model_families: vec![MODEL_FAMILY.to_owned()],
+            }],
+            Arc::new(agents::SystemAccountPoolClock),
+        )
+        .expect("subscription account pool"),
+    );
+    let subscription_dispatcher = Arc::new(
+        LaneDispatcher::new(
+            Arc::clone(&subscription_pool),
+            registry,
+            vec![Box::new(SubscriptionLane)],
+            fixture._scratch.path().to_path_buf(),
+        )
+        .expect("subscription lane dispatcher"),
+    );
+    fixture.services = fixture
+        .services
+        .with_model_account_policy(Arc::clone(&subscription_pool), MODEL_FAMILY.to_owned(), true)
+        .with_lane_dispatcher(subscription_dispatcher);
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
         .expect("reject symlinked profile directory");
     let mut rejected_path = request(&fixture.path);
@@ -4882,7 +4915,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let rejected_path_run = fixture.services.get(rejected_path_id).await.expect("settled run");
     assert_eq!(rejected_path_run.state, RunState::Failed);
     assert_eq!(rejected_path_run.failure, Some(RunFailure::ToolPathRejected));
-    assert_account_available(&pool);
+    assert_account_available(&subscription_pool);
     let mut legacy = request(&fixture.path);
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;

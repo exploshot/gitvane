@@ -196,6 +196,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => "agent_environment_restore_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => "agent_environment_overlay_unavailable", Unavailable,
     Error::AgentRun { reason: AgentRunError::InvalidRequest } => "agent_run_invalid_request", InvalidInput,
+    Error::AgentRun { reason: AgentRunError::ModelRequired } => "agent_run_model_required", InvalidInput,
     Error::AgentRun { reason: AgentRunError::NotFound { .. } } => "agent_run_not_found", NotFound,
     Error::AgentRun { reason: AgentRunError::InvalidTransition { .. } } => "agent_run_invalid_transition", Refused,
     Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } } => "agent_run_revision_conflict", Conflict,

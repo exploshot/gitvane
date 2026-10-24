@@ -245,6 +245,9 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   runFailed: 'Agent run failed',
+  modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
+  modelUnavailable: 'The selected model is unavailable for this agent CLI.',
+  invalidRequest: 'The agent run request is invalid.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
@@ -344,6 +347,9 @@ export const AGENT_RUN_COPY = {
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   switch (String(failure)) {
+    case 'modelRequired': return AGENT_RUN_COPY.modelRequired
+    case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable
+    case 'invalidRequest': return AGENT_RUN_COPY.invalidRequest
     case 'environmentConfigurationInvalid': return AGENT_RUN_COPY.environmentConfigurationInvalid
     case 'environmentConfigurationVersion': return AGENT_RUN_COPY.environmentConfigurationVersion
     case 'environmentRepositoryUnavailable': return AGENT_RUN_COPY.environmentRepositoryUnavailable

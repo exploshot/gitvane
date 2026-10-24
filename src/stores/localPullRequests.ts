@@ -669,8 +669,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         dismissReviewFailure(review, 'revision', threadId)
         return true
-      } catch {
-        publishReviewFailure(review, tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionFailed, threadId)
+      } catch (reason: unknown) {
+        publishReviewFailure(review, tabId, 'revision', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.revisionFailed), threadId)
         return false
       }
     },

@@ -60,6 +60,7 @@ const OWNERS_CURSOR: &str = "v2:0123456789abcdef0123456789abcdef0123456789abcdef
 const OWNERS_FIELD_REVISION: &str =
     "v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const REQUEST: &str = "{}";
+const RUN_MODEL: &str = "gpt-4.1-mini";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
@@ -958,7 +959,7 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "env", "status"],
         &["agent", "env", "rebuild"],
         &["agent", "env", "prune"],
-        &["agent", "run", "start", "--request", REQUEST],
+        &["agent", "run", "start", "--request", REQUEST, "--model", RUN_MODEL],
         &["agent", "run", "show", RUN_ID],
         &["agent", "run", "detail", RUN_ID],
         &["agent", "run", "list"],
@@ -1045,6 +1046,7 @@ async fn headless_show_list_and_replay_refuse_recorded_runs() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;
@@ -1157,7 +1159,7 @@ async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
     let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -1204,7 +1206,10 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
         .unwrap();
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start {
+            request: serde_json::to_string(&request).unwrap(),
+            model: Some(RUN_MODEL.to_owned()),
+        },
     )
     .await;
     assert_eq!(started.command, "agent.run.start");
@@ -1214,6 +1219,8 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_eq!(run.display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
     assert_eq!(run.provider.as_deref(), Some(ORIGIN_PROVIDER));
     assert_eq!(run.ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+    let input = fixture.store.get_agent_run(run.run_id).await.unwrap().input.unwrap();
+    assert_eq!(input.provider_model().unwrap().as_str(), RUN_MODEL);
     assert_eq!(run.state, RunState::Running);
     assert_eq!(fixture.runner.starts.load(Ordering::SeqCst), 1);
 
@@ -1470,7 +1477,7 @@ async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
     let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -2077,6 +2084,7 @@ async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;
@@ -2161,6 +2169,7 @@ async fn headless_controls_return_idempotent_states_and_transition_errors() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;

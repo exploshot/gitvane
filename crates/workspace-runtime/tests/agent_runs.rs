@@ -129,6 +129,7 @@ const CONCURRENT_CRASH_RESTART_TEST: &str =
 const CRASH_RESTART_PATH_ENV: &str = "NGG_CRASH_RESTART_PATH";
 const CRASH_RESTART_MARKER_ENV: &str = "NGG_CRASH_RESTART_MARKER";
 const QUEUED_RETRY_WAIT: Duration = Duration::from_millis(30);
+const NON_TRANSIENT_RETRY_WINDOW: Duration = Duration::from_millis(300);
 const EGRESS_TEST_HOST: &str = "api.example.test";
 const EGRESS_DENIAL_SEQUENCE: u64 = 1;
 const EGRESS_EXIT_SEQUENCE: u64 = 2;
@@ -4753,7 +4754,7 @@ async fn run_services_binds_egress_to_credential_id_not_pool_account_id() {
 
 #[tokio::test]
 async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
-    let mut fixture = live_fixture().await;
+    let mut fixture = microvm_fixture().await;
     let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     let profile = AccountProfile {
         id: account_id.clone(),
@@ -4792,21 +4793,86 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     );
     fixture.services = fixture
         .services
+        .with_runner_for_test(Arc::new(RecordingLaneRunner {
+            dispatches: Arc::new(Mutex::new(Vec::new())),
+        }))
         .with_model_account_policy(Arc::clone(&pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(dispatcher);
-    let mut request = request(&fixture.path);
-    request.input = request
+    let mut missing = request(&fixture.path);
+    missing.kind = RunKind::Reviewer;
+    missing.required_isolation = IsolationClass::MicroVm;
+    let missing_id = missing.run_id;
+    assert!(matches!(
+        fixture.services.submit(missing).await,
+        Err(Error::AgentRun { reason: AgentRunError::ModelRequired })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(missing_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+    let mut missing_local_task = request(&fixture.path);
+    missing_local_task.kind = RunKind::LocalTask;
+    missing_local_task.required_isolation = IsolationClass::MicroVm;
+    assert!(matches!(
+        fixture.services.submit(missing_local_task).await,
+        Err(Error::AgentRun { reason: AgentRunError::ModelRequired })
+    ));
+    let mut explicit = request(&fixture.path);
+    explicit.kind = RunKind::Reviewer;
+    explicit.required_isolation = IsolationClass::MicroVm;
+    explicit.input = explicit
         .input
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"));
-    let run_id = request.run_id;
+    let run_id = explicit.run_id;
     assert!(matches!(
-        fixture.services.submit(request).await,
+        fixture.services.submit(explicit).await,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
     ));
     let failed = fixture.services.get(run_id).await.expect("settled run");
     assert_eq!(failed.state, RunState::Failed);
-    assert_eq!(failed.failure, Some(RunFailure::Admission));
+    assert_eq!(failed.failure, Some(RunFailure::ModelUnavailable));
     assert_account_available(&pool);
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.codex_model =
+        Some(ModelField::new(API_MODEL_ID.to_owned()).expect("configured model"));
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("save model default");
+    let mut defaulted = request(&fixture.path);
+    defaulted.kind = RunKind::Reviewer;
+    defaulted.required_isolation = IsolationClass::MicroVm;
+    let defaulted_id = defaulted.run_id;
+    assert!(matches!(
+        fixture.services.submit(defaulted).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let stored = fixture.store.get_agent_run(defaulted_id).await.expect("defaulted run");
+    assert_eq!(
+        stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
+        API_MODEL_ID
+    );
+    let mut defaulted_local_task = request(&fixture.path);
+    defaulted_local_task.kind = RunKind::LocalTask;
+    defaulted_local_task.required_isolation = IsolationClass::MicroVm;
+    let defaulted_local_task_id = defaulted_local_task.run_id;
+    assert!(matches!(
+        fixture.services.submit(defaulted_local_task).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let stored =
+        fixture.store.get_agent_run(defaulted_local_task_id).await.expect("defaulted local task");
+    assert_eq!(
+        stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
+        API_MODEL_ID
+    );
+    let mut legacy = request(&fixture.path);
+    legacy.kind = RunKind::Reviewer;
+    legacy.required_isolation = IsolationClass::MicroVm;
+    let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
+    let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::ModelRequired));
+    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
+    let settled = fixture.services.get(queued.run_id).await.expect("terminal run");
+    assert_eq!(settled.state, RunState::Failed);
+    assert_eq!(settled.failure, Some(RunFailure::ModelRequired));
 }
 
 #[tokio::test]

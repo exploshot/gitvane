@@ -33,6 +33,9 @@ describe('agent run unavailable state', () => {
       .toBe(AGENT_RUN_COPY.runSourceUnavailable)
   })
   it.each([
+    ['modelRequired', AGENT_RUN_COPY.modelRequired],
+    ['modelUnavailable', AGENT_RUN_COPY.modelUnavailable],
+    ['invalidRequest', AGENT_RUN_COPY.invalidRequest],
     ['environmentConfigurationInvalid', AGENT_RUN_COPY.environmentConfigurationInvalid],
     ['environmentConfigurationVersion', AGENT_RUN_COPY.environmentConfigurationVersion],
     ['environmentRepositoryUnavailable', AGENT_RUN_COPY.environmentRepositoryUnavailable],

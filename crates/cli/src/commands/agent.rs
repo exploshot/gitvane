@@ -19,6 +19,7 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunRequest, AgentWorktreeOwnership,
     AgentWorktreeOwnershipSnapshot, IsolationClass, RunState,
 };
+use shared_types::agent_tooling::ModelField;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::{Path, PathBuf};
@@ -328,6 +329,8 @@ pub enum RunCommand {
     Start {
         #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON request for this operation")]
         request: String,
+        #[arg(long, value_parser = crate::parse_text, help = "Model ID for this run; overrides the configured CLI default")]
+        model: Option<String>,
     },
     #[command(about = SHOW_ABOUT)]
     Show {
@@ -615,12 +618,19 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     run_with_services(command, local, store, root, &services).await
 }
 
+fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
+    let mut request: AgentRunRequest = parse_payload(request, REQUEST_INVALID)?;
+    if let Some(model) = model {
+        request.input = request.input.with_provider_model(ModelField::new(model)?);
+    }
+    Ok(request)
+}
+
 async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Failure> {
     let (name, operation) = match command {
-        RunCommand::Start { request } => (
-            START_COMMAND,
-            AgentRunOperation::Start(Box::new(parse_payload(&request, REQUEST_INVALID)?)),
-        ),
+        RunCommand::Start { request, model } => {
+            (START_COMMAND, AgentRunOperation::Start(Box::new(parse_run_request(&request, model)?)))
+        }
         RunCommand::Show { run_id } => {
             (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
         }
@@ -799,8 +809,8 @@ pub async fn run_with_services(
     let repository = repository_path(local)?;
     let history = AgentHistoryService::new(Arc::clone(&store), root);
     match command {
-        RunCommand::Start { request } => {
-            let request: AgentRunRequest = parse_payload(&request, REQUEST_INVALID)?;
+        RunCommand::Start { request, model } => {
+            let request = parse_run_request(&request, model)?;
             if request.repository_path != repository {
                 return Err(Error::Validation { reason: REPOSITORY_MISMATCH.to_owned() }.into());
             }

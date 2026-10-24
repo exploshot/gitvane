@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 38;
+const EXPECTED_RUN_ERRORS: usize = 39;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -62,6 +62,7 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Unavailable,
         ),
         (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
+        (AgentRunError::ModelRequired, "agent_run_model_required", ErrorClass::InvalidInput),
         (
             AgentRunError::NotFound { run_id: "run".into() },
             "agent_run_not_found",

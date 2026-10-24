@@ -2,6 +2,7 @@ use shared_errors::{Error, Result};
 use shared_types::AgentCli;
 use shared_types::AppSettings;
 use shared_types::agent_runtime::RunKind;
+use shared_types::agent_tooling::ModelField;
 use shared_types::durable::{
     INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX,
     MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX,
@@ -41,6 +42,13 @@ pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
         RunKind::LocalTask | RunKind::UserLayerBuild => {
             Err(Error::Validation { reason: "local tasks have no default agent CLI".to_owned() })
         }
+    }
+}
+
+pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Option<ModelField> {
+    match cli {
+        AgentCli::Codex => settings.agents.codex_model.clone(),
+        AgentCli::ClaudeCode => settings.agents.claude_code_model.clone(),
     }
 }
 

@@ -273,6 +273,9 @@ pub enum WorktreeDisposition {
 #[serde(rename_all = "camelCase")]
 pub enum RunFailure {
     Admission,
+    ModelRequired,
+    ModelUnavailable,
+    InvalidRequest,
     EnvironmentConfigurationInvalid,
     EnvironmentConfigurationVersion,
     EnvironmentRepositoryUnavailable,

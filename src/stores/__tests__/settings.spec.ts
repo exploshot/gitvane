@@ -127,6 +127,16 @@ describe('settings store', () => {
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
   })
 
+  it('persists one default model per CLI and rejects invalid IDs', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setAgentModel('codexModel', 'gpt-4.1-mini')).toBe(true)
+    expect(await settings.setAgentModel('claudeCodeModel', 'claude-sonnet-4')).toBe(true)
+    expect(settings.settings.agents.codexModel).toBe('gpt-4.1-mini')
+    expect(settings.settings.agents.claudeCodeModel).toBe('claude-sonnet-4')
+    expect(await settings.setAgentModel('codexModel', '\u0000')).toBe(false)
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
+  })
+
   it('persists sandbox limits and reads effective state', async () => {
     const settings = useSettingsStore()
     expect(await settings.setAgentNetworkPolicy('off')).toBe(true)

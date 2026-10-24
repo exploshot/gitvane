@@ -160,6 +160,7 @@ export const NUMERIC_SETTING_GROUPING_LOCALE = 'en-US'
 export const AGENT_SETTINGS_MIN_CONCURRENCY = 1
 export const AGENT_SETTINGS_MAX_CONCURRENCY = 16
 export const AGENT_SETTINGS_DEFAULT_CONCURRENCY = 4
+export const AGENT_MODEL_MAX_BYTES = 256
 export const AGENT_CONCURRENCY_CONTROL_ID = 'agent-concurrency'
 export const SANDBOX_MIN_CPU = 1
 export const SANDBOX_MAX_CPU = 8
@@ -185,6 +186,11 @@ export const AGENT_NETWORK_OPTIONS = [
 export const AGENT_NETWORK_LABELS = { off: 'Off', allowlist: 'Allowlist' } as const
 export const AGENT_SETTINGS_COPY = {
   cliGroup: 'Default agent CLI by role',
+  modelGroup: 'Default model by CLI',
+  codexModel: 'Codex model', claudeCodeModel: 'Claude Code model',
+  modelHint: 'Set a model ID before starting an agent run.',
+  modelPlaceholder: 'Model ID',
+  invalidModel: `Enter a model ID of at most ${AGENT_MODEL_MAX_BYTES} bytes without control characters.`,
   reviewer: 'Reviewer', feature: 'Feature', conflict: 'Conflict',
   concurrencyGroup: 'Agent scheduler',
   concurrency: 'Maximum concurrent agents',

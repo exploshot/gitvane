@@ -1413,7 +1413,7 @@ impl RunServices {
         let model = input
             .provider_model()
             .cloned()
-            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+            .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
         let request = AgentLaunchRequest::new(input, vec![model.clone()], Vec::new())?;
         let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
         Ok((Some(dispatch.lease), Some(dispatch.launch)))
@@ -1510,7 +1510,23 @@ impl RunServices {
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let request = self.authorize_request(request)?;
+        let mut request = self.authorize_request(request)?;
+        if self.lane_dispatcher.is_some() && request.input.provider_model().is_none() {
+            let model = match request.kind {
+                RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
+                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                    let cli = if request.kind == RunKind::LocalTask {
+                        settings.agents.reviewer_cli
+                    } else {
+                        crate::operational_settings::cli_for_role(&settings, request.kind)?
+                    };
+                    crate::operational_settings::model_for_cli(&settings, cli)
+                }
+                RunKind::UserLayerBuild => None,
+            }
+            .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+            request.input = request.input.with_provider_model(model);
+        }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
         self.launch
@@ -1802,6 +1818,15 @@ impl RunServices {
         let account = self.acquire_account(&record);
         let account = match account {
             Ok(account) => account,
+            Err(
+                error @ Error::AgentTooling {
+                    reason:
+                        AgentToolingRejection::ModelUnavailable | AgentToolingRejection::ModelRejected,
+                },
+            ) => {
+                self.fail_queued(run.run_id, RunFailure::ModelUnavailable).await?;
+                return Err(error);
+            }
             Err(error @ Error::AgentTooling { .. })
             | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
@@ -2897,6 +2922,16 @@ impl RunServices {
                     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
                         RunTransition::Failed(RunFailure::WorktreeChanged)
                     }
+                    Error::AgentRun { reason: AgentRunError::ModelRequired } => {
+                        RunTransition::Failed(RunFailure::ModelRequired)
+                    }
+                    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+                    | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
+                    Error::AgentTooling {
+                        reason:
+                            AgentToolingRejection::ModelUnavailable
+                            | AgentToolingRejection::ModelRejected,
+                    } => RunTransition::Failed(RunFailure::ModelUnavailable),
                     Error::MicroVmRefused {
                         reason: MicroVmRefusal::UserLayerBaseIncompatible,
                         ..
@@ -4434,6 +4469,25 @@ impl RunServices {
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
                     self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                    self.fail_queued(run_id, RunFailure::ModelRequired).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest })
+                | Err(error @ Error::Validation { .. }) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
                     if submitted_run == Some(run_id) {
                         return Err(error);
                     }

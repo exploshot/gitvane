@@ -230,6 +230,7 @@ pub enum IpcAgentRunRefusal {
     EnvironmentRestoreUnavailable,
     EnvironmentOverlayUnavailable,
     InvalidRequest,
+    ModelRequired,
     NotFound,
     InvalidTransition,
     RevisionConflict,
@@ -275,6 +276,7 @@ impl IpcAgentRunRefusal {
             Self::EnvironmentRestoreUnavailable => "agent_environment_restore_unavailable",
             Self::EnvironmentOverlayUnavailable => "agent_environment_overlay_unavailable",
             Self::InvalidRequest => "agent_run_invalid_request",
+            Self::ModelRequired => "agent_run_model_required",
             Self::NotFound => "agent_run_not_found",
             Self::InvalidTransition => "agent_run_invalid_transition",
             Self::RevisionConflict => "agent_run_revision_conflict",
@@ -340,6 +342,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
                 Self::EnvironmentOverlayUnavailable
             }
             shared_errors::AgentRunError::InvalidRequest => Self::InvalidRequest,
+            shared_errors::AgentRunError::ModelRequired => Self::ModelRequired,
             shared_errors::AgentRunError::NotFound { .. } => Self::NotFound,
             shared_errors::AgentRunError::InvalidTransition { .. } => Self::InvalidTransition,
             shared_errors::AgentRunError::RevisionConflict { .. } => Self::RevisionConflict,

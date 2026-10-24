@@ -372,11 +372,25 @@ fn run_refusal_uses_typed_ipc_reason() {
 }
 
 #[test]
+fn model_required_refusal_uses_typed_ipc_reason() {
+    let error =
+        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ModelRequired };
+    let value = refusal(&error).expect("model refusal must be mapped");
+    assert_eq!(value, IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::ModelRequired });
+    assert!(value.matches_code(error.code()));
+    assert_eq!(
+        serde_json::to_value(value).expect("model refusal serializes"),
+        json!({"kind":"agentRun","reason":"modelRequired"})
+    );
+}
+
+#[test]
 fn agent_run_refusals_preserve_code() {
     use shared_errors::AgentRunError;
 
     let reasons = [
         AgentRunError::InvalidRequest,
+        AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },
         AgentRunError::RevisionConflict { run_id: RUN_HEX.into() },

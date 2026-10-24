@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
 HEADER = ROOT / 'nix/guest-profile-control.h'
 SHA_HEADER = ROOT / 'nix/guest-sha256.h'
+MCP_HEADER = ROOT / 'nix/guest-mcp-channel.h'
 HOST = ROOT / 'crates/agents/src/microvm/session.rs'
 FRAME_METADATA_BYTES = 74
 FRAME_MAX_PAYLOAD_BYTES = 65536
@@ -237,6 +238,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#define INBOX_DOORBELL_COMMAND "notify:"',
         f'#define CONCURRENT_TASK_RUNTIME_MS {CONCURRENT_TASK_RUNTIME_MS}' if concurrent else '',
         SHA_HEADER.read_text(),
+        MCP_HEADER.read_text(),
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'static uint16_t number16('),
@@ -251,7 +253,8 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         *doorbell,
         *task_service,
         section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
-        section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
+        section(source, 'static int send_input_packet(',
+                'static int serve_listener(int listener, int mcp_listener)'),
         'static int recover_agent_overlays(void) { return 0; }',
         'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
         if launch_failure == 'fork' else '',
@@ -260,10 +263,11 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         if launch_failure == 'socketpair' else '',
         '#define socketpair(domain, type, protocol, pair) failed_task_socketpair()'
         if launch_failure == 'socketpair' else '',
-        section(source, 'static int serve_listener(int listener)', '\n}\n\nint main(') + '\n}',
+        section(source, 'static int serve_listener(int listener, int mcp_listener)',
+                '\n}\n\nint main(') + '\n}',
         'int main(int argc, char **argv) {',
         '    if (argc != 2) { return 2; }',
-        '    return serve_listener(atoi(argv[1]));',
+        '    return serve_listener(atoi(argv[1]), -1);',
         '}',
     ])
 
@@ -340,7 +344,8 @@ class GuestProfileControlTests(unittest.TestCase):
 
     def test_listener_keeps_the_control_channel_for_revoke(self):
         service = SERVICE.read_text()
-        listener = section(service, 'static int serve_listener(int listener)', '\n}\n\nint main(')
+        listener = section(service, 'static int serve_listener(int listener, int mcp_listener)',
+                           '\n}\n\nint main(')
         self.assertIn('int control_channel = -1;', listener)
         self.assertIn('{ .fd = control_channel, .events = POLLIN }', listener)
         self.assertIn('session_control(channel, bytes, length, &profile, read_deadline_ms)', listener)

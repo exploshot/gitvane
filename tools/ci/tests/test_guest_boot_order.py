@@ -14,13 +14,13 @@ def function_body(source, signature):
 
 def listener_precedes_recovery(source):
     main = function_body(source, 'int main(int argc, char **argv)\n{')
-    listener = function_body(source, 'static int serve_listener(int listener)\n{')
+    listener = function_body(source, 'static int serve_listener(int listener, int mcp_listener)\n{')
     task = function_body(
         source,
         'static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,\n'
         '    struct task *task)\n{',
     )
-    boot = main[:main.index('return serve_listener(listener);')]
+    boot = main[:main.index('return serve_listener(listener, mcp_listener);')]
     return (
         'recover_agent_overlays()' not in boot
         and 'poll(' not in boot
@@ -31,6 +31,7 @@ def listener_precedes_recovery(source):
         and 'recover_agent_overlays()' in task
         and boot.index('socket(AF_VSOCK, SOCK_STREAM, 0)')
         < boot.index('listen(listener, 1)')
+        < boot.index('listen(mcp_listener, 1)')
         and listener.lstrip().startswith('report_step("listening");')
         and task.index('prepare_runtime_mount()')
         < task.index('recover_agent_overlays()')

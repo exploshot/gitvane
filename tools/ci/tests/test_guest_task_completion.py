@@ -7,11 +7,11 @@ SERVICE = ROOT / 'nix/guest-task-service.c'
 
 
 def listener_holds_task_channel_until_reap(source):
-    start = source.index('static int serve_listener(int listener)\n{')
+    start = source.index('static int serve_listener(int listener, int mcp_listener)\n{')
     end = source.index('\n}\n', start)
     listener = source[start:end]
     reaped = listener.index('if (reaped == active) {')
-    launched = listener.index('if (child > 0) {')
+    launched = listener.index('if (child > 0) {', listener.index('int input_pair[2]'))
     final_close = listener.index('if (channel >= 0) { close(channel); }')
     held = listener.find('active_channel = channel;', launched)
     released = listener.find('channel = -1;', held)
@@ -23,7 +23,7 @@ def listener_holds_task_channel_until_reap(source):
 
 
 def listener_proves_cleanup_before_close(source):
-    start = source.index('static int serve_listener(int listener)\n{')
+    start = source.index('static int serve_listener(int listener, int mcp_listener)\n{')
     end = source.index('\n}\n', start)
     listener = source[start:end]
     reaped = listener.index('if (reaped == active) {')

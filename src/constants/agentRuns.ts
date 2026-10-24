@@ -263,6 +263,7 @@ export const AGENT_RUN_COPY = {
   outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
+  inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
   environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
   environmentRepositoryUnavailable: 'Agent environment repository is unavailable.',
@@ -389,6 +390,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
+    case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed
     default: return AGENT_RUN_COPY.runFailed
   }
 }

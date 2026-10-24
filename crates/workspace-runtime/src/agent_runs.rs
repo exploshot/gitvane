@@ -74,7 +74,7 @@ use store::{
     AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
     list_server_activations, matching_tool_approvals,
 };
-use tokio::sync::{Mutex as AsyncMutex, Notify};
+use tokio::sync::{Mutex as AsyncMutex, Notify, mpsc};
 
 use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
@@ -99,6 +99,9 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(400);
+const INBOX_DOORBELL_MAX_ATTEMPTS: usize = 5;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
@@ -122,13 +125,26 @@ async fn send_inbox_doorbell_live(
     handle: &RunHandle,
     fence: RepositoryLeaseFence,
     revision: u64,
+    failure_sender: &mpsc::Sender<RunFailure>,
 ) -> Result<DoorbellOutcome> {
+    let mut attempts = 0;
+    let mut interval = INBOX_DOORBELL_RETRY_INTERVAL;
     loop {
         tokio::select! {
+            biased;
             result = handle.send_inbox_doorbell(fence, revision) => {
+                attempts += 1;
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
-                    Err(error) => eprintln!("agent inbox doorbell retry: {error}"),
+                    Err(error) => {
+                        if !transient_inbox_doorbell_error(&error)
+                            || attempts >= INBOX_DOORBELL_MAX_ATTEMPTS
+                        {
+                            let _ = failure_sender.send(RunFailure::InboxDeliveryFailed).await;
+                            return Err(error);
+                        }
+                        eprintln!("agent inbox doorbell retry: {error}");
+                    }
                 }
             }
             result = handle.terminal_waiter() => {
@@ -137,13 +153,26 @@ async fn send_inbox_doorbell_live(
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(INBOX_DOORBELL_RETRY_INTERVAL) => {},
+            _ = tokio::time::sleep(interval) => {},
             result = handle.terminal_waiter() => {
                 result?;
                 return Ok(DoorbellOutcome::RunEnded);
             }
         }
+        interval = interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
     }
+}
+
+fn transient_inbox_doorbell_error(error: &Error) -> bool {
+    matches!(
+        error.root_cause(),
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestTaskBusy
+                | MicroVmRefusal::GuestTaskTimedOut
+                | MicroVmRefusal::GuestStreamClosed,
+            ..
+        } | Error::MicroVmFailed { .. }
+    )
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -742,6 +771,30 @@ impl RunServices {
                 now,
             )
             .await
+    }
+
+    async fn fail_running_inbox_delivery(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+        failure: RunFailure,
+    ) -> Result<AgentRunRecord> {
+        let stop = self
+            .lifecycle
+            .stop(
+                current.run.run_id,
+                current.run.revision,
+                entry.permit.as_ref(),
+                entry.handle.as_ref(),
+            )
+            .await?;
+        if !stop.confirmed() {
+            return Err(run_error(AgentRunError::StopUnconfirmed {
+                run_id: current.run.run_id.to_hex(),
+            }));
+        }
+        self.retry_terminal_transition(current, RunTransition::Failed(failure)).await?;
+        self.store.get_agent_run(current.run.run_id).await
     }
 
     fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
@@ -2116,6 +2169,7 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp)) => {
                 let handle = Arc::new(handle);
+                let (inbox_failure_sender, mut inbox_failure_receiver) = mpsc::channel(1);
                 let cli_session_context = subscription_cli.then(|| {
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
                     let tool = lease.leased_account()?.tool;
@@ -2161,7 +2215,8 @@ impl RunServices {
                                         send_inbox_doorbell_live(
                                             &inbox_handle,
                                             fence,
-                                            initial_revision
+                                            initial_revision,
+                                            &inbox_failure_sender,
                                         )
                                         .await?,
                                         DoorbellOutcome::RunEnded
@@ -2193,7 +2248,12 @@ impl RunServices {
                                         result = inbox_handle.terminal_waiter() => return result,
                                     };
                                     if matches!(
-                                        send_inbox_doorbell_live(&inbox_handle, fence, revision)
+                                        send_inbox_doorbell_live(
+                                            &inbox_handle,
+                                            fence,
+                                            revision,
+                                            &inbox_failure_sender,
+                                        )
                                             .await?,
                                         DoorbellOutcome::RunEnded
                                     ) {
@@ -2371,13 +2431,18 @@ impl RunServices {
                 let services = self.clone();
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
-                    let terminal_result = terminal.await;
+                    let (terminal_result, inbox_failure) = tokio::select! {
+                        biased;
+                        Some(failure) = inbox_failure_receiver.recv() => (Ok(()), Some(failure)),
+                        result = terminal => (result, None),
+                    };
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get_mut(&run_id) else {
                         return;
                     };
                     let terminal_confirmed = terminal_result.is_ok();
                     if terminal_confirmed
+                        && inbox_failure.is_none()
                         && (entry.account_lease.is_some()
                             || entry.handle.isolation() == IsolationClass::MicroVm)
                     {
@@ -2425,7 +2490,10 @@ impl RunServices {
                             return;
                         }
                     };
-                    let limit_failure = if terminal_signal.is_some() && terminal_result.is_ok() {
+                    let limit_failure = if inbox_failure.is_none()
+                        && terminal_signal.is_some()
+                        && terminal_result.is_ok()
+                    {
                         match services.runner.inspect(entry.handle.as_ref()).await {
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
                                 WorkerOutcome::Exited { code },
@@ -2690,6 +2758,7 @@ impl RunServices {
                     }
                     let idle_session = if entry.subscription_cli
                         && services.bus.is_some()
+                        && inbox_failure.is_none()
                         && terminal_result.is_ok()
                         && terminal_signal.is_none()
                     {
@@ -2708,121 +2777,133 @@ impl RunServices {
                     } else {
                         Ok(None)
                     };
-                    let retry_completed_settlement =
-                        terminal_confirmed && matches!(&idle_session, Ok(None));
-                    let settled = match idle_session {
-                        Ok(Some(session_id)) => {
-                            match lifecycle
-                                .stop(
-                                    run_id,
-                                    current.run.revision,
-                                    entry.permit.as_ref(),
-                                    entry.handle.as_ref(),
-                                )
-                                .await
-                            {
-                                Ok(report)
-                                    if report.confirmed()
-                                        && matches!(
-                                            report.verdict(),
-                                            RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
-                                                GuestExit::Refused {
-                                                    reason: MicroVmRefusal::EgressSocketStalled,
-                                                }
-                                            ))
-                                        ) =>
-                                {
-                                    match services
-                                        .terminal_transition(
-                                            &current,
-                                            RunTransition::Failed(RunFailure::EgressSocketStalled),
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => store.get_agent_run(run_id).await,
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Ok(report)
-                                    if report.confirmed()
-                                        && matches!(
-                                            report.verdict(),
-                                            RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
-                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                                            ))
-                                        ) =>
-                                {
-                                    match services
-                                        .terminal_transition(
-                                            &current,
-                                            RunTransition::Idle { session_id },
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => store.get_agent_run(run_id).await,
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Ok(report)
-                                    if report.confirmed()
-                                        && matches!(
-                                            report.verdict(),
-                                            RunnerStopVerdict::Exited(_)
-                                        ) =>
-                                {
-                                    match services
-                                        .terminal_transition(
-                                            &current,
-                                            RunTransition::Failed(RunFailure::RunnerFailed),
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => store.get_agent_run(run_id).await,
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
-                                    run_id: run_id.to_hex(),
-                                })),
-                                Err(error) => Err(error),
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("agent run session unavailable: {error}");
-                            let failure = match error.root_cause() {
-                                Error::MicroVmRefused {
-                                    reason: MicroVmRefusal::UserLayerBaseIncompatible,
-                                    ..
-                                } => RunFailure::UserLayerBaseIncompatible,
-                                Error::MicroVmRefused {
-                                    reason: MicroVmRefusal::EgressSocketStalled,
-                                    ..
-                                } => RunFailure::EgressSocketStalled,
-                                _ => RunFailure::SessionUnavailable,
-                            };
-                            match services
-                                .terminal_transition(&current, RunTransition::Failed(failure))
-                                .await
-                            {
-                                Ok(_) => store.get_agent_run(run_id).await,
-                                Err(error) => Err(error),
-                            }
-                        }
-                        Ok(None) => match terminal_result {
-                            Ok(()) => services.settle_terminal(&current, entry, now).await,
-                            Err(error) => {
-                                eprintln!("agent run terminal observation failed: {error}");
-                                lifecycle
-                                    .block_terminal_observation(
+                    let retry_completed_settlement = terminal_confirmed
+                        && inbox_failure.is_none()
+                        && matches!(&idle_session, Ok(None));
+                    let settled = if let Some(failure) = inbox_failure {
+                        services.fail_running_inbox_delivery(&current, entry, failure).await
+                    } else {
+                        match idle_session {
+                            Ok(Some(session_id)) => {
+                                match lifecycle
+                                    .stop(
                                         run_id,
                                         current.run.revision,
                                         entry.permit.as_ref(),
                                         entry.handle.as_ref(),
-                                        now,
                                     )
                                     .await
+                                {
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(
+                                                    RunnerExitEvidence::MicroVm(
+                                                        GuestExit::Refused {
+                                                            reason:
+                                                                MicroVmRefusal::EgressSocketStalled,
+                                                        }
+                                                    )
+                                                )
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Failed(
+                                                    RunFailure::EgressSocketStalled,
+                                                ),
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(
+                                                    RunnerExitEvidence::MicroVm(GuestExit::Code {
+                                                        code: SUCCESS_GUEST_EXIT_CODE
+                                                    })
+                                                )
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Idle { session_id },
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(_)
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Failed(RunFailure::RunnerFailed),
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
+                                        run_id: run_id.to_hex(),
+                                    })),
+                                    Err(error) => Err(error),
+                                }
                             }
-                        },
+                            Err(error) => {
+                                eprintln!("agent run session unavailable: {error}");
+                                let failure = match error.root_cause() {
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::UserLayerBaseIncompatible,
+                                        ..
+                                    } => RunFailure::UserLayerBaseIncompatible,
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                        ..
+                                    } => RunFailure::EgressSocketStalled,
+                                    _ => RunFailure::SessionUnavailable,
+                                };
+                                match services
+                                    .terminal_transition(&current, RunTransition::Failed(failure))
+                                    .await
+                                {
+                                    Ok(_) => store.get_agent_run(run_id).await,
+                                    Err(error) => Err(error),
+                                }
+                            }
+                            Ok(None) => match terminal_result {
+                                Ok(()) => services.settle_terminal(&current, entry, now).await,
+                                Err(error) => {
+                                    eprintln!("agent run terminal observation failed: {error}");
+                                    lifecycle
+                                        .block_terminal_observation(
+                                            run_id,
+                                            current.run.revision,
+                                            entry.permit.as_ref(),
+                                            entry.handle.as_ref(),
+                                            now,
+                                        )
+                                        .await
+                                }
+                            },
+                        }
                     };
                     match settled {
                         Ok(settled)

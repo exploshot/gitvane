@@ -305,6 +305,7 @@ pub enum RunFailure {
     WorktreeChanged,
     SourceUnavailable,
     SessionUnavailable,
+    InboxDeliveryFailed,
     UserLayerBaseIncompatible,
     RunnerLost,
     RunnerFailed,

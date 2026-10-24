@@ -21,7 +21,9 @@ use git_engine::{
     remove_clean_agent_worktree,
 };
 use git2::{Repository, Signature};
-use shared_errors::{AgentRunError, AgentToolingRejection, Error, MicroVmSessionId};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -88,6 +90,7 @@ use workspace_runtime::repository_scope::{
 };
 
 const AGENT_WORKERS: usize = 4;
+const INBOX_DOORBELL_RETRY_LIMIT: usize = 5;
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
@@ -580,7 +583,14 @@ struct DoorbellGuest {
     events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
     _event_sender: mpsc::Sender<SessionEvent>,
     revisions: mpsc::Sender<u64>,
-    first_send_failure: Option<Arc<AtomicUsize>>,
+    send_failure: Option<DoorbellFailure>,
+}
+
+#[derive(Clone)]
+enum DoorbellFailure {
+    Once(Arc<AtomicUsize>),
+    Transient(Arc<AtomicUsize>),
+    Permanent(Arc<AtomicUsize>),
 }
 
 impl MicroVmBackendHandle for DoorbellGuest {
@@ -633,18 +643,35 @@ impl MicroVmBackendHandle for DoorbellGuest {
     ) -> AgentRunFuture<()> {
         let accepted = run_id == self.run_id && fence == self.fence;
         let revisions = self.revisions.clone();
-        let fail_first = self
-            .first_send_failure
-            .as_ref()
-            .is_some_and(|attempts| attempts.fetch_add(1, Ordering::AcqRel) == 0);
+        let failure = self.send_failure.clone();
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
             }
-            if fail_first {
-                return Err(Error::AgentTooling {
-                    reason: AgentToolingRejection::ProtocolRejected,
-                });
+            match failure {
+                Some(DoorbellFailure::Once(attempts)) => {
+                    if attempts.fetch_add(1, Ordering::AcqRel) == 0 {
+                        return Err(Error::MicroVmRefused {
+                            stage: MicroVmStage::Handshake,
+                            reason: MicroVmRefusal::GuestTaskBusy,
+                        });
+                    }
+                }
+                Some(DoorbellFailure::Transient(attempts)) => {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    return Err(Error::MicroVmRefused {
+                        stage: MicroVmStage::Handshake,
+                        reason: MicroVmRefusal::GuestTaskBusy,
+                    });
+                }
+                Some(DoorbellFailure::Permanent(attempts)) => {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    return Err(Error::MicroVmRefused {
+                        stage: MicroVmStage::Stream,
+                        reason: MicroVmRefusal::InboxDoorbellDeliveryFailed { exit_code: 1 },
+                    });
+                }
+                None => {}
             }
             revisions.send(revision).await.map_err(|_| Error::AgentTooling {
                 reason: AgentToolingRejection::ProtocolRejected,
@@ -655,7 +682,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
 
 struct DoorbellRunner {
     revisions: mpsc::Sender<u64>,
-    first_send_failure: Option<Arc<AtomicUsize>>,
+    send_failure: Option<DoorbellFailure>,
     control: Option<mpsc::Sender<(mpsc::Sender<SessionEvent>, watch::Sender<RunnerLiveness>)>>,
 }
 
@@ -702,7 +729,7 @@ impl AgentRunner for CompletedAuthorRunner {
                     events: Mutex::new(Some(events)),
                     _event_sender: event_sender,
                     revisions,
-                    first_send_failure: None,
+                    send_failure: None,
                 }),
             )
         })
@@ -733,7 +760,7 @@ impl AgentRunner for DoorbellRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let revisions = self.revisions.clone();
-        let first_send_failure = self.first_send_failure.clone();
+        let send_failure = self.send_failure.clone();
         let control = self.control.clone();
         Box::pin(async move {
             assert!(context.guest_mcp.is_some());
@@ -752,7 +779,7 @@ impl AgentRunner for DoorbellRunner {
                 events: Mutex::new(Some(events)),
                 _event_sender: event_sender,
                 revisions,
-                first_send_failure,
+                send_failure,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
@@ -1027,7 +1054,7 @@ impl AgentRunner for WakeRunner {
                 events: Mutex::new(Some(events)),
                 _event_sender: sender.clone(),
                 revisions,
-                first_send_failure: None,
+                send_failure: None,
             };
             let release = if first { Some(first_release) } else { second_release };
             if let Some(release) = release {
@@ -1154,7 +1181,7 @@ impl AgentRunner for AccountSwitchRunner {
                 events: Mutex::new(Some(events)),
                 _event_sender: sender.clone(),
                 revisions,
-                first_send_failure: None,
+                send_failure: None,
             };
             tokio::spawn(async move {
                 let terminal = if first { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD };
@@ -2508,7 +2535,7 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
         .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
-            first_send_failure: None,
+            send_failure: None,
             control: Some(control),
         }))
         .with_history_root(fixture._scratch.path().to_path_buf())
@@ -2584,7 +2611,7 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
     let services = fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(
-        Arc::new(DoorbellRunner { revisions, first_send_failure: None, control: None }),
+        Arc::new(DoorbellRunner { revisions, send_failure: None, control: None }),
     );
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
@@ -2694,7 +2721,7 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
-            first_send_failure: None,
+            send_failure: None,
             control: None,
         }));
     let mut reviewer = request(&fixture.path);
@@ -3938,11 +3965,29 @@ async fn queued_guest_mail_wakes_after_subscription_starts() {
 #[tokio::test]
 async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    queued_guest_mail_reaches_guest(Some(Arc::clone(&attempts))).await;
+    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Once(Arc::clone(&attempts)))).await;
     assert_eq!(attempts.load(Ordering::Acquire), 2);
 }
 
-async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUsize>>) {
+#[tokio::test]
+async fn queued_guest_mail_permanent_doorbell_refusal_fails_run_without_retry() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Permanent(Arc::clone(&attempts)))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn queued_guest_mail_transient_doorbell_failure_stops_after_retry_limit() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Transient(Arc::clone(&attempts)))).await;
+    assert_eq!(attempts.load(Ordering::Acquire), INBOX_DOORBELL_RETRY_LIMIT);
+}
+
+async fn queued_guest_mail_reaches_guest(send_failure: Option<DoorbellFailure>) {
+    let expected_failure = matches!(
+        send_failure.as_ref(),
+        Some(DoorbellFailure::Transient(_) | DoorbellFailure::Permanent(_))
+    );
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -3956,9 +4001,10 @@ async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUs
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
-    let services = fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(
-        Arc::new(DoorbellRunner { revisions, first_send_failure, control: None }),
-    );
+    let services =
+        fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(Arc::new(
+            DoorbellRunner { revisions, send_failure, control: None },
+        ));
     let mut reviewer = request(&fixture.path);
     reviewer.kind = RunKind::Reviewer;
     reviewer.required_isolation = IsolationClass::MicroVm;
@@ -4000,6 +4046,20 @@ async fn queued_guest_mail_reaches_guest(first_send_failure: Option<Arc<AtomicUs
     assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
     let running = services.submit(reviewer).await.expect("running guest");
     assert_eq!(running.state, RunState::Running);
+    if expected_failure {
+        let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+        assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
+        assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
+        let page = bus
+            .page(
+                recipient.clone(),
+                BusPageRequest { recipient, after_seq: 0, limit: INBOX_TEST_PAGE_LIMIT },
+            )
+            .await
+            .expect("durable inbox page");
+        assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+        return;
+    }
     let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
         .await
         .expect("initial delivery deadline")

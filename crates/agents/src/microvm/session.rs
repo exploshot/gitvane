@@ -2714,15 +2714,17 @@ impl MicroVmSession {
             let mut protocol = GuestTaskProtocol::new();
             protocol.acknowledge_until(&mut stream, deadline)?;
             let (event, residue) = protocol.next(&mut stream, deadline)?;
-            if residue
-                || !matches!(
-                    event,
-                    SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. }
-                )
-            {
+            if residue {
                 return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
             }
-            Ok(())
+            match event {
+                SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } => Ok(()),
+                SessionEvent::Exited { outcome: GuestExit::Code { code }, .. } => Err(refused(
+                    MicroVmStage::Stream,
+                    MicroVmRefusal::InboxDoorbellDeliveryFailed { exit_code: code },
+                )),
+                _ => Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)),
+            }
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?

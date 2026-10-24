@@ -172,6 +172,7 @@ pub enum MicroVmRefusal {
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    InboxDoorbellDeliveryFailed { exit_code: i32 },
     GuestStreamClosed,
     GuestTaskLaunchFailed,
     GuestTaskBusy,
@@ -260,6 +261,9 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("invalid guest launch environment")
             }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::InboxDoorbellDeliveryFailed { exit_code } => {
+                write!(formatter, "inbox doorbell delivery failed with exit code {exit_code}")
+            }
             Self::GuestStreamClosed => formatter.write_str("guest stream closed"),
             Self::GuestTaskLaunchFailed => formatter.write_str("guest task launch failed"),
             Self::GuestTaskBusy => formatter.write_str("guest task already running"),

@@ -5913,6 +5913,28 @@ async fn live_guest_receives_body_free_inbox_doorbell_with_run_fence() {
 }
 
 #[tokio::test]
+async fn live_guest_nonzero_doorbell_exit_is_delivery_refusal() {
+    const DOORBELL_FAILURE_EXIT_CODE: u8 = 1;
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let mut reply = DOORBELL_REPLY.to_vec();
+    let code_index = reply.len().checked_sub(2).expect("exit frame");
+    reply[code_index] = DOORBELL_FAILURE_EXIT_CODE;
+    *fixture.doorbell_reply.lock().expect("guest reply") = reply;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    assert!(matches!(
+        session.send_inbox_doorbell(run_id, fence, REVISION).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed { exit_code },
+        }) if exit_code == i32::from(DOORBELL_FAILURE_EXIT_CODE)
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn raw_guest_mcp_install_is_refused_before_transport() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;

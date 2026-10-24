@@ -21,6 +21,14 @@ test('sidecar nix config disables syscall filtering for emulated builds', () => 
   assert.match(source, /\.withEnvVariable\('NIX_CONFIG', NIX_CONFIG\)/)
 })
 
+test('every sidecar nix build prints build logs', () => {
+  const buildCommands = [...source.matchAll(/\bnix build[^\n]*/g)].map(([command]) => command)
+  assert.equal(buildCommands.length, 2)
+  for (const command of buildCommands) {
+    assert.match(command, /(?:^|\s)--print-build-logs(?:\s|$)/)
+  }
+})
+
 test('sidecar bundle entrypoint and manifest wiring are declared', () => {
   const declared = source.match(/for name in ([a-z-]+(?: [a-z-]+)+); do/)
   assert.ok(declared)

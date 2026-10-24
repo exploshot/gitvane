@@ -88,6 +88,14 @@ jobs:
       - name: Require native runner architecture
         run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
 
+      - name: Free hosted runner disk
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          df -h
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"
+          df -h
+
       - name: Build native guest image
         run: |
           printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"

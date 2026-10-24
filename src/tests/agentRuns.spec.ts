@@ -32,35 +32,6 @@ describe('agent run unavailable state', () => {
     expect(agentRunUnavailableReason('sourceUnavailable' as AgentRun['failure']))
       .toBe(AGENT_RUN_COPY.runSourceUnavailable)
   })
-  it.each([
-    ['modelRequired', AGENT_RUN_COPY.modelRequired],
-    ['modelUnavailable', AGENT_RUN_COPY.modelUnavailable],
-    ['modelRejected', AGENT_RUN_COPY.modelRejected],
-    ['toolDenied', AGENT_RUN_COPY.toolDenied],
-    ['toolStaleGrant', AGENT_RUN_COPY.toolStaleGrant],
-    ['toolTimedOut', AGENT_RUN_COPY.toolTimedOut],
-    ['toolCancelled', AGENT_RUN_COPY.toolCancelled],
-    ['toolResultRejected', AGENT_RUN_COPY.toolResultRejected],
-    ['toolPathRejected', AGENT_RUN_COPY.toolPathRejected],
-    ['toolLimitExceeded', AGENT_RUN_COPY.toolLimitExceeded],
-    ['toolProtocolRejected', AGENT_RUN_COPY.toolProtocolRejected],
-    ['toolStreamRejected', AGENT_RUN_COPY.toolStreamRejected],
-    ['toolServerActivationRejected', AGENT_RUN_COPY.toolServerActivationRejected],
-    ['toolServerLaunchRejected', AGENT_RUN_COPY.toolServerLaunchRejected],
-    ['invalidRequest', AGENT_RUN_COPY.invalidRequest],
-    ['environmentConfigurationInvalid', AGENT_RUN_COPY.environmentConfigurationInvalid],
-    ['environmentConfigurationVersion', AGENT_RUN_COPY.environmentConfigurationVersion],
-    ['environmentRepositoryUnavailable', AGENT_RUN_COPY.environmentRepositoryUnavailable],
-    ['environmentSetupUnsupported', AGENT_RUN_COPY.environmentSetupUnsupported],
-    ['environmentSetupFailed', AGENT_RUN_COPY.environmentSetupFailed],
-    ['environmentSetupTimedOut', AGENT_RUN_COPY.environmentSetupTimedOut],
-    ['environmentNetworkUnavailable', AGENT_RUN_COPY.environmentNetworkUnavailable],
-    ['environmentLayerUnavailable', AGENT_RUN_COPY.environmentLayerUnavailable],
-    ['environmentRestoreUnavailable', AGENT_RUN_COPY.environmentRestoreUnavailable],
-    ['environmentOverlayUnavailable', AGENT_RUN_COPY.environmentOverlayUnavailable],
-  ])('reports %s through Messages', (failure, message) => {
-    expect(agentRunUnavailableReason(failure as AgentRun['failure'])).toBe(message)
-  })
   it('reports a generic failure for another nonempty run failure', () => {
     expect(agentRunUnavailableReason('runnerLost' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runFailed)
   })

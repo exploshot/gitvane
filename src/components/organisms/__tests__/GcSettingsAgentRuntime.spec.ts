@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
+import { AGENT_SETTINGS_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
 
 const commands = vi.hoisted(() => ({
@@ -37,6 +38,36 @@ describe('agent runtime settings', () => {
     await flushPromises()
     expect(settings.settings.agents.maxConcurrentAgents).toBe(3)
     expect(commands.saveAppSettings).toHaveBeenCalled()
+  })
+
+  it('saves both CLI model fields on blur', async () => {
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.findAll('input.gc-text-input-settings')).toHaveLength(2)
+    const codex = wrapper.get(`input[aria-label="${AGENT_SETTINGS_COPY.codexModel}"]`)
+    const claudeCode = wrapper.get(`input[aria-label="${AGENT_SETTINGS_COPY.claudeCodeModel}"]`)
+
+    await codex.setValue('gpt-4.1-mini')
+    expect(commands.saveAppSettings).not.toHaveBeenCalled()
+    await codex.trigger('blur')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledWith(expect.objectContaining({
+      agents: expect.objectContaining({ codexModel: 'gpt-4.1-mini' }),
+    }))
+
+    await claudeCode.setValue('claude-sonnet-4')
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
+    await claudeCode.trigger('blur')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      agents: expect.objectContaining({ codexModel: 'gpt-4.1-mini', claudeCodeModel: 'claude-sonnet-4' }),
+    }))
+    expect(settings.settings.agents.codexModel).toBe('gpt-4.1-mini')
+    expect(settings.settings.agents.claudeCodeModel).toBe('claude-sonnet-4')
   })
 
   it('shows the effective backend and persists microVM limits', async () => {

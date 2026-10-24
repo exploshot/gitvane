@@ -87,15 +87,34 @@ pub enum RestoreFailureReason {
     StateFileIo,
     ShareBindingFailed,
     ResumeFailed,
-    ConfigurationValidation { domain: shared_errors::VzErrorDomain, code: i64 },
-    Framework { domain: shared_errors::VzErrorDomain, code: i64 },
+    ConfigurationValidation {
+        domain: shared_errors::VzErrorDomain,
+        code: i64,
+    },
+    Framework {
+        domain: shared_errors::VzErrorDomain,
+        code: i64,
+    },
     DispatchTimeout,
     DispatchDisconnected,
     CallbackTimeout,
     CallbackDisconnected,
-    LinuxVmExited { exit: GuestExit },
-    LinuxLaunchFailed { stage: MicroVmStage },
-    LinuxApiRejected { operation: LinuxRestoreOperation, status: String, response: String },
+    LinuxVmExited {
+        exit: GuestExit,
+    },
+    LinuxLaunchFailed {
+        stage: MicroVmStage,
+    },
+    LinuxApiRejected {
+        operation: LinuxRestoreOperation,
+        status: String,
+        response: String,
+    },
+    LinuxApiStatusIncomplete {
+        operation: LinuxRestoreOperation,
+        status: String,
+        cause: LinuxApiStatusFailure,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -103,6 +122,15 @@ pub enum RestoreFailureReason {
 pub enum LinuxRestoreOperation {
     AttachShare,
     Resume,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxApiStatusFailure {
+    Eof,
+    Timeout,
+    TooLong,
+    ReadFailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

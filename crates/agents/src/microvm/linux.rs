@@ -33,9 +33,9 @@ use url::Url;
 
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
-    KERNEL_COMMAND_LINE, LinuxRestoreOperation, RestoreFailureReason, ShareBinding,
-    SnapshotFallbackReason, VmStartKind, VmStartTiming, VmStream, copy_sparse, disk_digest,
-    restore_scratch_source,
+    KERNEL_COMMAND_LINE, LinuxApiStatusFailure, LinuxRestoreOperation, RestoreFailureReason,
+    ShareBinding, SnapshotFallbackReason, VmStartKind, VmStartTiming, VmStream, copy_sparse,
+    disk_digest, restore_scratch_source,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -577,6 +577,8 @@ impl LinuxBackend {
         let snapshot = if plan.restored_setup() {
             restore_scratch_source(plan)?;
             SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
+        } else if cfg!(target_arch = "aarch64") {
+            SnapshotDecision::Fallback(SnapshotFallbackReason::Unsupported)
         } else {
             prepare_snapshot(
                 plan,
@@ -959,9 +961,48 @@ fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
-struct ApiFailure {
-    status: String,
-    response: String,
+enum ApiFailure {
+    Rejected { status: String, response: String },
+    IncompleteStatus { status: String, cause: LinuxApiStatusFailure },
+}
+
+impl ApiFailure {
+    fn into_restore_reason(self, operation: LinuxRestoreOperation) -> RestoreFailureReason {
+        match self {
+            Self::Rejected { status, response } => {
+                RestoreFailureReason::LinuxApiRejected { operation, status, response }
+            }
+            Self::IncompleteStatus { status, cause } => {
+                RestoreFailureReason::LinuxApiStatusIncomplete { operation, status, cause }
+            }
+        }
+    }
+}
+
+fn escaped_api_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).chars().flat_map(char::escape_default).collect()
+}
+
+fn capture_api_failure(
+    failure: ApiFailure,
+    tail: Option<&ConsoleTail>,
+    capture: Option<&mut Option<ApiFailure>>,
+) -> Result<()> {
+    let diagnostic = tail.map(|_| match &failure {
+        ApiFailure::Rejected { status, response } => {
+            format!("cloud-hypervisor API response: {status} {response}\n")
+        }
+        ApiFailure::IncompleteStatus { status, cause } => {
+            format!("cloud-hypervisor API status incomplete: {cause:?} {status}\n")
+        }
+    });
+    if let Some(capture) = capture {
+        *capture = Some(failure);
+    }
+    if let Some((tail, diagnostic)) = tail.zip(diagnostic) {
+        tail.record(diagnostic.as_bytes())?;
+    }
+    Ok(())
 }
 
 fn send_api_request(
@@ -970,7 +1011,7 @@ fn send_api_request(
     session: &MicroVmSessionId,
     success: &[u8],
     failure_tail: Option<&ConsoleTail>,
-    failure_capture: Option<&mut Option<ApiFailure>>,
+    mut failure_capture: Option<&mut Option<ApiFailure>>,
 ) -> Result<()> {
     let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Boot, session))?;
     api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
@@ -980,10 +1021,31 @@ fn send_api_request(
     let mut count = 0;
     loop {
         if count == status.len() {
+            capture_api_failure(
+                ApiFailure::IncompleteStatus {
+                    status: escaped_api_text(&status),
+                    cause: LinuxApiStatusFailure::TooLong,
+                },
+                failure_tail,
+                failure_capture.as_deref_mut(),
+            )?;
             return Err(failed(MicroVmStage::Boot, session));
         }
-        api.read_exact(&mut status[count..count + 1])
-            .map_err(|_| failed(MicroVmStage::Boot, session))?;
+        if let Err(error) = api.read_exact(&mut status[count..count + 1]) {
+            let cause = match error.kind() {
+                io::ErrorKind::UnexpectedEof => LinuxApiStatusFailure::Eof,
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                    LinuxApiStatusFailure::Timeout
+                }
+                _ => LinuxApiStatusFailure::ReadFailed,
+            };
+            capture_api_failure(
+                ApiFailure::IncompleteStatus { status: escaped_api_text(&status[..count]), cause },
+                failure_tail,
+                failure_capture.as_deref_mut(),
+            )?;
+            return Err(failed(MicroVmStage::Boot, session));
+        }
         if status[count] == b'\n' {
             break;
         }
@@ -1000,17 +1062,15 @@ fn send_api_request(
                 .chars()
                 .flat_map(char::escape_default)
                 .collect();
-            let mut response: String =
-                String::from_utf8_lossy(&response).chars().flat_map(char::escape_default).collect();
+            let mut response = escaped_api_text(&response);
             if let Err(error) = read {
                 response.push_str(&format!(" [response read: {:?}]", error.kind()));
             }
-            let mut diagnostic = format!("cloud-hypervisor API response: {status} {response}");
-            diagnostic.push('\n');
-            tail.record(diagnostic.as_bytes())?;
-            if let Some(capture) = failure_capture {
-                *capture = Some(ApiFailure { status, response });
-            }
+            capture_api_failure(
+                ApiFailure::Rejected { status, response },
+                Some(tail),
+                failure_capture,
+            )?;
         }
         return Err(failed(MicroVmStage::Boot, session));
     }
@@ -1182,7 +1242,8 @@ impl LinuxDriver {
     }
 
     fn restore_failure(&self, error: &Error) -> Result<RestoreFailureReason> {
-        if let Some(reason) = &self.restore_failure {
+        if let Some(reason @ RestoreFailureReason::LinuxApiRejected { .. }) = &self.restore_failure
+        {
             return Ok(reason.clone());
         }
         let mut state = self.lock()?;
@@ -1191,6 +1252,9 @@ impl LinuxDriver {
                 vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
         {
             return Ok(RestoreFailureReason::LinuxVmExited { exit: map_exit(status) });
+        }
+        if let Some(reason) = &self.restore_failure {
+            return Ok(reason.clone());
         }
         match error {
             Error::MicroVmFailed { stage, .. } => {
@@ -1408,11 +1472,7 @@ impl LinuxDriver {
                 Some(&mut failure),
             ) {
                 self.restore_failure = Some(match failure {
-                    Some(failure) => RestoreFailureReason::LinuxApiRejected {
-                        operation: LinuxRestoreOperation::Resume,
-                        status: failure.status,
-                        response: failure.response,
-                    },
+                    Some(failure) => failure.into_restore_reason(LinuxRestoreOperation::Resume),
                     None => RestoreFailureReason::ResumeFailed,
                 });
                 return Err(error);
@@ -1456,11 +1516,8 @@ impl LinuxDriver {
             Some(&mut failure),
         ) {
             if let Some(failure) = failure {
-                self.restore_failure = Some(RestoreFailureReason::LinuxApiRejected {
-                    operation: LinuxRestoreOperation::AttachShare,
-                    status: failure.status,
-                    response: failure.response,
-                });
+                self.restore_failure =
+                    Some(failure.into_restore_reason(LinuxRestoreOperation::AttachShare));
             }
             return Err(error);
         }

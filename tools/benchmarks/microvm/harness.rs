@@ -77,7 +77,8 @@ const SCRATCH_ROOT_ENV: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
 const INVALID_RESOURCES: &str = "host resource observation failed";
 const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
-const WARM_RESTORE_REQUIRED: &str = "warm restore cycles required";
+const COLD_AND_WARM_START_REQUIRED: &str =
+    "one cold boot or cold fallback and subsequent warm restore cycles required";
 const FAILED_RECORD_STATUS: &str = "failed";
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
 #[cfg(target_os = "linux")]
@@ -941,7 +942,7 @@ pub fn require_warm_restores(
         || record.cycles.len() != expected_cycles
         || !matches!(
             &record.cycles[0].start_kind,
-            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_) | VmStartKind::Restore)
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_))
         )
         || record.cycles.iter().skip(1).any(|cycle| cycle.start_kind != Some(VmStartKind::Restore))
         || record.cycles.iter().skip(1).any(|cycle| cycle.restore_failure.is_some())
@@ -955,7 +956,7 @@ pub fn require_warm_restores(
         || record.cold_start.as_ref().map(|sample| sample.samples) != Some(1)
         || record.warm_start.as_ref().map(|sample| sample.samples) != Some(expected_cycles - 1)
     {
-        return Err(MeasurementError::Invalid(WARM_RESTORE_REQUIRED));
+        return Err(MeasurementError::Invalid(COLD_AND_WARM_START_REQUIRED));
     }
     Ok(())
 }
@@ -1603,12 +1604,11 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
         .ok_or(MeasurementError::Invalid("missing measured cycle"))?;
     let mut cold_values = Vec::new();
     let mut warm_values = Vec::new();
-    for (index, cycle) in cycles.iter().enumerate() {
+    for cycle in &cycles {
         match &cycle.start_kind {
             Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_)) => {
                 cold_values.push(start_duration(cycle)?);
             }
-            Some(VmStartKind::Restore) if index == 0 => cold_values.push(start_duration(cycle)?),
             Some(VmStartKind::Restore) => warm_values.push(start_duration(cycle)?),
             None => {}
         }

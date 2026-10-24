@@ -411,44 +411,11 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     assert!(record.residue.is_empty());
     let json = serde_json::to_value(&record).expect("default measurement JSON");
     assert_eq!(json["cycles"].as_array().expect("cycle samples").len(), record.repetitions);
+    assert_eq!(json["cycles"][0]["start_kind"], "cold_boot");
+    assert_eq!(json["cycles"][1]["start_kind"], "restore");
     assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
     assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
-    let restore_factory =
-        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices {
-                clock,
-                residue: false,
-                in_process_vm_active: false,
-                start_kind: Some(VmStartKind::Restore),
-            }))
-        };
-    let mut restored_first = measure_microvm(MeasurementSpec {
-        cycles: harness::DEFAULT_LIVE_CYCLES,
-        host: &host,
-        clock: Arc::new(FakeClock::new()),
-        digests: digests(),
-        resource_probe: None,
-        cycle_factory: &restore_factory,
-    })
-    .await
-    .expect("first restore measurement");
-    for cycle in restored_first.cycles.iter_mut().skip(1) {
-        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
-            events: vec![agents::microvm::backend::BootTraceEvent {
-                elapsed_ns: TICK_NANOS,
-                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
-            }],
-            truncated: false,
-        });
-    }
-    harness::require_warm_restores(&restored_first, harness::DEFAULT_LIVE_CYCLES)
-        .expect("first restored session retains cold timing");
-    assert_eq!(restored_first.cold_start.as_ref().expect("capture timing").samples, 1);
-    assert_eq!(
-        restored_first.warm_start.as_ref().expect("warm timing").samples,
-        DEFAULT_WARM_CYCLES
-    );
     record.cycles[1].boot_trace = None;
     assert!(matches!(
         harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES),
@@ -535,6 +502,101 @@ async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
     })
     .await;
     assert!(matches!(failed, Err(MeasurementError::Residue(_))));
+}
+
+#[tokio::test]
+async fn first_cycle_restore_is_warm_and_fails_cold_requirement() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: Some(VmStartKind::Restore),
+            }))
+        };
+    let mut record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("first restore measurement");
+    assert_eq!(record.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.first_cycle_start_ns, TICK_NANOS * 2);
+    assert!(record.cold_start.is_none());
+    assert_eq!(record.warm_start.as_ref().expect("restore timing").samples, record.cycles.len());
+    let json = serde_json::to_value(&record).expect("first restore measurement JSON");
+    assert_eq!(json["cycles"][0]["start_kind"], "restore");
+    assert!(json["cold_start"].is_null());
+    assert_eq!(json["warm_start"]["samples"].as_u64(), Some(record.cycles.len() as u64));
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    let rejection = harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect_err("missing cold start must fail");
+    assert!(matches!(
+        rejection,
+        MeasurementError::Invalid(
+            "one cold boot or cold fallback and subsequent warm restore cycles required"
+        )
+    ));
+}
+
+#[tokio::test]
+async fn first_cycle_cold_fallback_meets_cold_requirement() {
+    let host = FakeHost { refusal: None };
+    let factory = |index: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 {
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+            } else {
+                VmStartKind::Restore
+            }),
+        }))
+    };
+    let mut record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("fallback first measurement");
+    assert_eq!(record.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.cold_start.as_ref().expect("fallback timing").samples, 1);
+    assert_eq!(record.warm_start.as_ref().expect("restore timing").samples, DEFAULT_WARM_CYCLES);
+    let json = serde_json::to_value(&record).expect("fallback first measurement JSON");
+    assert_eq!(json["cycles"][0]["start_kind"]["cold_boot_fallback"], "capture_failed");
+    assert_eq!(json["cycles"][1]["start_kind"], "restore");
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect("first cold fallback and subsequent restores");
 }
 
 #[test]

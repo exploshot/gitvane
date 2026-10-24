@@ -46,10 +46,13 @@ const KERNEL: &[u8] = b"linux kernel fixture";
 const BASE: &[u8] = b"base image fixture";
 const SCRATCH: &[u8] =
     b"scratch image fixture scratch image fixture scratch image fixture scratch image fixture";
+#[cfg(target_arch = "x86_64")]
 const DENSE_SETUP_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(target_arch = "x86_64")]
 const MODIFIED_SCRATCH_BYTE: u8 = 1;
+#[cfg(target_arch = "x86_64")]
 const EXT4_MAGIC_OFFSET: usize = 1080;
+#[cfg(target_arch = "x86_64")]
 const EXT4_MAGIC: [u8; 2] = [0x53, 0xef];
 const SHARE_IDENTITY_FILE: &str = "share.identity";
 const VIRTIO_SHARE_IDENTITY_FILE: &str = "virtiofsd.share-identity";
@@ -1593,6 +1596,7 @@ fn held_virtio_pid_lock_remains_residue_until_released() {
     assert!(!fixture.runtime.join(session_directory_name()).exists());
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn template_launch_error_survives_pid_lock_cleanup_failure() {
     let fixture = fixture();

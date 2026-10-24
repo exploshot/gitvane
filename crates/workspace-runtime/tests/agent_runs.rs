@@ -175,6 +175,7 @@ const FAILED_PROCESS_ARGUMENT: &str = "read -r task || :; exit 1";
 const FAKE_VENDOR: &str = "fake_vendor";
 const API_KEY_HANDLE: &str = "keychain:api-account";
 const EXPECTED_LANE_DISPATCHES: usize = 1;
+const EXPECTED_SETTINGS_CHANGE_DISPATCHES: usize = 2;
 const LIMIT_RETRY_ATTEMPTS: u64 = 1;
 const FAILED_TERMINAL_TRANSITIONS: usize = 6;
 const SETTLEMENT_RETRY_FAILURES: usize = 3;
@@ -5015,9 +5016,54 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         CLAUDE_MODEL_ID
     );
-    let dispatches = dispatches.lock().expect("recorded dispatches");
-    assert_eq!(dispatches.len(), EXPECTED_LANE_DISPATCHES);
-    assert_eq!(dispatches[0].1.as_ref().map(AccountId::as_str), Some(MODEL_ACCOUNT_ID));
+    {
+        let recorded = dispatches.lock().expect("recorded dispatches");
+        assert_eq!(recorded.len(), EXPECTED_LANE_DISPATCHES);
+        assert_eq!(recorded[0].1.as_ref().map(AccountId::as_str), Some(MODEL_ACCOUNT_ID));
+    }
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let mut queued_request = request(&fixture.path);
+    queued_request.required_isolation = IsolationClass::MicroVm;
+    let queued_id = queued_request.run_id;
+    let submitted = tokio::spawn(async move { services.submit(queued_request).await });
+    gate.reached.notified().await;
+    let stored = fixture.store.get_agent_run(queued_id).await.expect("queued run");
+    assert_eq!(stored.run.state, RunState::Queued);
+    let input = stored.input.expect("queued input");
+    assert_eq!(input.selected_cli(), Some(shared_types::AgentCli::ClaudeCode));
+    assert_eq!(input.provider_model().expect("queued model").as_str(), CLAUDE_MODEL_ID);
+    settings.agents.reviewer_cli = shared_types::AgentCli::Codex;
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("change reviewer CLI");
+    gate.release.notify_one();
+    let result = tokio::time::timeout(TEST_OPERATION_DEADLINE, submitted)
+        .await
+        .expect("queued dispatch deadline")
+        .expect("submit task");
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let settled = fixture.store.get_agent_run(queued_id).await.expect("settled run");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::ModelUnavailable));
+    {
+        let recorded = dispatches.lock().expect("recorded lane dispatches");
+        assert_eq!(recorded.len(), EXPECTED_SETTINGS_CHANGE_DISPATCHES);
+        assert_eq!(recorded[1].1.as_ref().map(AccountId::as_str), Some(MODEL_ACCOUNT_ID));
+    }
+    let mut legacy = request(&fixture.path);
+    legacy.required_isolation = IsolationClass::MicroVm;
+    legacy.input = legacy
+        .input
+        .with_provider_model(ModelField::new(CLAUDE_MODEL_ID.to_owned()).expect("legacy model"));
+    let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
+    let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::InvalidRequest));
+    assert_eq!(
+        dispatches.lock().expect("recorded lane dispatches").len(),
+        EXPECTED_SETTINGS_CHANGE_DISPATCHES
+    );
 }
 
 #[tokio::test]

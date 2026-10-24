@@ -1348,8 +1348,22 @@ impl RunServices {
         let family = match &self.pool_family {
             Some(family) => family.clone(),
             None if run.required_isolation == IsolationClass::MicroVm => {
-                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
+                let cli = if let Some(cli) =
+                    record.input.as_ref().and_then(AgentRunInput::selected_cli)
+                {
+                    cli
+                } else if self.lane_dispatcher.is_some() {
+                    let input = record.input.as_ref().ok_or_else(|| {
+                        run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+                    })?;
+                    if input.provider_model().is_none() {
+                        return Err(run_error(AgentRunError::ModelRequired));
+                    }
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                } else {
+                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                    crate::operational_settings::cli_for_role(&settings, run.kind)?
+                };
                 match cli {
                     AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
                     AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
@@ -1498,17 +1512,20 @@ impl RunServices {
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
         let mut request = self.authorize_request(request)?;
-        if self.lane_dispatcher.is_some() && request.input.provider_model().is_none() {
-            let model = match request.kind {
+        if self.lane_dispatcher.is_some() || request.required_isolation == IsolationClass::MicroVm {
+            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+            let cli = match request.kind {
                 RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
-                    let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    let cli = crate::operational_settings::cli_for_role(&settings, request.kind)?;
-                    crate::operational_settings::model_for_cli(&settings, cli)
+                    crate::operational_settings::cli_for_role(&settings, request.kind)?
                 }
-                RunKind::UserLayerBuild => None,
+                RunKind::UserLayerBuild => return Err(run_error(AgentRunError::InvalidRequest)),
+            };
+            if self.lane_dispatcher.is_some() && request.input.provider_model().is_none() {
+                let model = crate::operational_settings::model_for_cli(&settings, cli)
+                    .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+                request.input = request.input.with_provider_model(model);
             }
-            .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-            request.input = request.input.with_provider_model(model);
+            request.input = request.input.with_selected_cli(cli);
         }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
@@ -1766,6 +1783,14 @@ impl RunServices {
         }
         let capacity = match self.dispatch_capacity(&record) {
             Ok(capacity) => capacity,
+            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
@@ -1807,6 +1832,10 @@ impl RunServices {
             }
             Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
                 self.fail_queued(run.run_id, RunFailure::ModelUnavailable).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
                 return Err(error);
             }
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {

@@ -444,6 +444,9 @@ pub struct AgentRunInput {
     conflict_bundle: Option<crate::ConflictAgentBundle>,
     #[serde(default)]
     provider_model: Option<crate::agent_tooling::ModelField>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(skip)]
+    selected_cli: Option<crate::AgentCli>,
     #[serde(default)]
     #[specta(type = Option<String>)]
     account_pin: Option<AccountId>,
@@ -460,6 +463,8 @@ struct WireAgentRunInput {
     #[serde(default)]
     provider_model: Option<crate::agent_tooling::ModelField>,
     #[serde(default)]
+    selected_cli: Option<crate::AgentCli>,
+    #[serde(default)]
     account_pin: Option<AccountId>,
 }
 
@@ -473,6 +478,7 @@ impl AgentRunInput {
             context_refs,
             conflict_bundle: None,
             provider_model: None,
+            selected_cli: None,
             account_pin: None,
         })
     }
@@ -493,6 +499,15 @@ impl AgentRunInput {
 
     pub fn provider_model(&self) -> Option<&crate::agent_tooling::ModelField> {
         self.provider_model.as_ref()
+    }
+
+    pub fn with_selected_cli(mut self, selected_cli: crate::AgentCli) -> Self {
+        self.selected_cli = Some(selected_cli);
+        self
+    }
+
+    pub fn selected_cli(&self) -> Option<crate::AgentCli> {
+        self.selected_cli
     }
 
     pub fn with_account_pin(mut self, account_pin: AccountId) -> Self {
@@ -529,6 +544,7 @@ impl TryFrom<WireAgentRunInput> for AgentRunInput {
         let mut input = Self::new(wire.instructions, wire.context_refs)?;
         input.conflict_bundle = wire.conflict_bundle;
         input.provider_model = wire.provider_model;
+        input.selected_cli = wire.selected_cli;
         input.account_pin = wire.account_pin;
         Ok(input)
     }

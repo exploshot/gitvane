@@ -42,6 +42,7 @@ use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
+use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
     AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -3271,6 +3272,17 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub async fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunDetail> {
+        self.get(run_id).await?;
+        self.store.get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit).await
     }
 
     pub async fn remove_completed_author_worktree(&self, run_id: AgentRunId) -> Result<AgentRun> {

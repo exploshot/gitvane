@@ -511,6 +511,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         &command,
         RunCommand::Start { .. }
             | RunCommand::Show { .. }
+            | RunCommand::Detail { .. }
             | RunCommand::Output { .. }
             | RunCommand::List { .. }
             | RunCommand::Stats
@@ -536,6 +537,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
                 &command,
                 RunCommand::Start { .. }
                     | RunCommand::Show { .. }
+                    | RunCommand::Detail { .. }
                     | RunCommand::Output { .. }
                     | RunCommand::List { .. }
                     | RunCommand::Replay { .. }
@@ -634,6 +636,15 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         RunCommand::Show { run_id } => {
             (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
         }
+        RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => (
+            DETAIL_COMMAND,
+            AgentRunOperation::Detail {
+                run_id: run_id_value(run_id)?,
+                after_step_sequence,
+                after_artifact_id,
+                limit,
+            },
+        ),
         RunCommand::Output { run_id } => {
             (OUTPUT_COMMAND, AgentRunOperation::ReadOutput { run_id: run_id_value(run_id)? })
         }
@@ -668,8 +679,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
                 expected_fence: None,
             },
         ),
-        RunCommand::Detail { .. }
-        | RunCommand::Artifact { .. }
+        RunCommand::Artifact { .. }
         | RunCommand::Author { .. }
         | RunCommand::Session { .. }
         | RunCommand::Owners { .. }
@@ -682,6 +692,9 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
     };
     match result {
         AgentRunResult::Run(run) => run_output(name, &run),
+        AgentRunResult::Detail(detail) => {
+            bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
+        }
         AgentRunResult::Output(output) => validated_output(&output),
         AgentRunResult::List(page) => list_output(page),
         AgentRunResult::Stats(stats) => stats_output(&stats),

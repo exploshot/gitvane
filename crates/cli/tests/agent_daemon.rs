@@ -6,6 +6,7 @@ use clap::Parser;
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
     RunState,
@@ -34,6 +35,11 @@ const PROGRAM_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; 
 const RUN_SEED: u8 = 81;
 const GUI_RUN_SEED: u8 = 82;
 const FOREIGN_RUN_SEED: u8 = 83;
+const DETAIL_RUN_SEED: u8 = 84;
+const DETAIL_PAGE_LIMIT: u32 = 1;
+const DETAIL_ARTIFACT_COUNT: usize = 2;
+const DETAIL_ARTIFACT_KIND: &str = "remote-detail-test";
+const DETAIL_ARTIFACT_BYTES: &[u8] = b"remote detail";
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct Fixture {
@@ -60,10 +66,17 @@ fn launch() -> RunLaunchConfig {
 }
 
 async fn fixture() -> Fixture {
-    fixture_with_mapping_error(None).await
+    fixture_with_options(None, true).await
 }
 
 async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>) -> Fixture {
+    fixture_with_options(mapping_error, true).await
+}
+
+async fn fixture_with_options(
+    mapping_error: Option<shared_errors::Error>,
+    run_host: bool,
+) -> Fixture {
     let repository = common::repository();
     let runtime_base = repository.temp.path().join("runtime-base");
     std::fs::create_dir(&runtime_base).unwrap();
@@ -114,8 +127,8 @@ async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>)
         vec![(ProtocolText::try_from(LABEL.to_owned()).unwrap(), admission)],
     )
     .unwrap()
-    .with_agent_runs(Arc::clone(&services))
     .with_preview_mapping_storage(mapping_storage);
+    let binding = if run_host { binding.with_agent_runs(Arc::clone(&services)) } else { binding };
     let server = Arc::new(
         RemoteServer::new(
             binding,
@@ -136,6 +149,103 @@ async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>)
         }
     });
     Fixture { repository, runtime, store, scope, services, server: serving }
+}
+
+async fn call_remote(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
+    let runtime = fixture.runtime.path().to_path_buf();
+    let arguments = arguments.to_vec();
+    let output = tokio::task::spawn_blocking(move || {
+        Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime)
+            .args(["--grant", LABEL, "--json", "agent", "run"])
+            .args(arguments)
+            .output()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_detail_pages_steps_and_artifacts_and_refuses_without_a_run_host() {
+    let fixture = fixture().await;
+    let run_id = AgentRunId::from_bytes([DETAIL_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let started = call_remote(
+        &fixture,
+        &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
+    )
+    .await;
+    assert_eq!(started["status"], "success");
+    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let history = workspace_runtime::agent_history::AgentHistoryService::new(
+        Arc::clone(&fixture.store),
+        fixture.repository.temp.path().join("data"),
+    );
+    for _ in 0..DETAIL_ARTIFACT_COUNT {
+        history
+            .record_artifact(
+                run_id,
+                None,
+                DETAIL_ARTIFACT_KIND.to_owned(),
+                DETAIL_ARTIFACT_BYTES.to_vec(),
+                running.created_at_ms,
+            )
+            .await
+            .unwrap();
+    }
+    let first = call_remote(
+        &fixture,
+        &[
+            "detail".to_owned(),
+            run_id.to_hex(),
+            "--limit".to_owned(),
+            DETAIL_PAGE_LIMIT.to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(first["status"], "success");
+    assert_eq!(first["command"], "agent.run.detail");
+    let detail: AgentRunDetail = serde_json::from_value(first["result"].clone()).unwrap();
+    assert_eq!(detail.run.run_id, run_id);
+    assert_eq!(detail.steps.len(), DETAIL_PAGE_LIMIT as usize);
+    assert_eq!(detail.artifacts.len(), DETAIL_PAGE_LIMIT as usize);
+    let cursor = detail.next_artifact_id.unwrap();
+    let second = call_remote(
+        &fixture,
+        &[
+            "detail".to_owned(),
+            run_id.to_hex(),
+            "--after-artifact-id".to_owned(),
+            cursor.clone(),
+            "--limit".to_owned(),
+            DETAIL_PAGE_LIMIT.to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(second["status"], "success");
+    let detail: AgentRunDetail = serde_json::from_value(second["result"].clone()).unwrap();
+    assert_eq!(detail.artifacts.len(), DETAIL_PAGE_LIMIT as usize);
+    assert_ne!(detail.artifacts[0].id, cursor);
+    let current = fixture.services.get(run_id).await.unwrap();
+    fixture.services.cancel(run_id, current.revision).await.unwrap();
+    fixture.server.abort();
+
+    let without_runtime = fixture_with_options(None, false).await;
+    let refused = call_remote(&without_runtime, &["detail".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(refused["code"], "agent_run_isolation_unavailable");
+    assert_eq!(refused["class"], "refused");
+    without_runtime.server.abort();
 }
 
 async fn call_bare(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {

@@ -2,6 +2,7 @@ use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
 };
@@ -14,20 +15,48 @@ pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunOperation {
     Start(Box<AgentRunRequest>),
-    Show { run_id: AgentRunId },
-    ReadOutput { run_id: AgentRunId },
-    List { cursor: Option<String>, limit: u32 },
+    Show {
+        run_id: AgentRunId,
+    },
+    Detail {
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    },
+    ReadOutput {
+        run_id: AgentRunId,
+    },
+    List {
+        cursor: Option<String>,
+        limit: u32,
+    },
     Stats,
-    Replay { since_sequence: u64 },
-    Pause { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
-    Resume { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
-    Cancel { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
+    Replay {
+        since_sequence: u64,
+    },
+    Pause {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Resume {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Cancel {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunResult {
     Run(AgentRun),
+    Detail(AgentRunDetail),
     Output(AgentRunOutput),
     List(AgentRunPage),
     Stats(RepositoryAgentRunStatsOutcome),
@@ -43,6 +72,7 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Detail(_), AgentRunOperation::Detail { .. })
                 | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
                 | (Self::Stats(_), AgentRunOperation::Stats)
@@ -89,6 +119,13 @@ pub async fn execute(
         }
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
+        }
+        AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            admitted_run(services, admission, run_id).await?;
+            services
+                .detail(run_id, after_step_sequence, after_artifact_id, limit)
+                .await
+                .map(AgentRunResult::Detail)
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;

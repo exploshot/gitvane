@@ -5999,19 +5999,20 @@ async fn host_mcp_open_sends_relay_hello_to_guest() {
         )
         .await
         .expect("mcp channel");
-    let hello = mcp_hellos.lock().expect("mcp hellos");
-    assert_eq!(hello.len(), 1);
-    let actual: serde_json::Value = serde_json::from_slice(&hello[0]).expect("relay hello");
-    assert_eq!(
-        actual,
-        serde_json::json!({
-            "runId": run_id,
-            "fence": FENCE,
-            "vmId": channel.peer_session_id(),
-            "nonce": channel.peer_nonce(),
-        })
-    );
-    drop(hello);
+    {
+        let hello = mcp_hellos.lock().expect("mcp hellos");
+        assert_eq!(hello.len(), 1);
+        let actual: serde_json::Value = serde_json::from_slice(&hello[0]).expect("relay hello");
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "runId": run_id,
+                "fence": FENCE,
+                "vmId": channel.peer_session_id(),
+                "nonce": channel.peer_nonce(),
+            })
+        );
+    }
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

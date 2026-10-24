@@ -3854,11 +3854,7 @@ async fn failed_guest_stream_closes_transport_without_socket_residue() {
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     fixture.stream_failed.store(true, Ordering::Release);
     let report = session.stop(STOP_GRACE).await.expect("teardown after stream failure");
-    assert!(
-        report.guest_stopped,
-        "guest did not stop; console: {}",
-        String::from_utf8_lossy(console)
-    );
+    assert!(report.guest_stopped);
     assert!(report.residue.is_empty());
     let log = fixture.log.lock().expect("log");
     assert!(log.contains(&"close_stdin"));
@@ -8837,7 +8833,11 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
             panic!("live teardown: {error}; console: {}", String::from_utf8_lossy(console))
         }
     };
-    assert!(report.guest_stopped);
+    assert!(
+        report.guest_stopped,
+        "guest did not stop; console: {}",
+        String::from_utf8_lossy(console)
+    );
     let result = match result {
         Ok(result) => result,
         Err(error) => {

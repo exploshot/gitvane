@@ -15,8 +15,8 @@ export async function sidecarBundle(source: Directory, requestedArch: string): P
     .withExec(['sh', '-ec', `set -eu
       mkdir -p /sidecars
       for name in cloud-hypervisor virtiofsd; do
-        output=$(nix build --print-build-logs --no-link --print-out-paths ".#packages.${arch}.$name-sidecar")
-        nix build --print-build-logs --rebuild --no-link ".#packages.${arch}.$name-sidecar"
+        output=$(nix build --no-link --print-out-paths ".#packages.${arch}.$name-sidecar")
+        nix build --rebuild --no-link ".#packages.${arch}.$name-sidecar"
         cp "$output/bin/$name" "/sidecars/$name"
         chmod 0755 "/sidecars/$name"
       done

@@ -56,11 +56,13 @@ const RESTORE_DIRECTORY: &str = "restore";
 const SNAPSHOT_PAUSE_REQUEST: &[u8] =
     b"PUT /api/v1/vm.pause HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
 const SNAPSHOT_RESUME_REQUEST: &[u8] =
-    b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+    b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 const SNAPSHOT_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
 const SNAPSHOT_REQUEST_PATH: &str = "/api/v1/vm.snapshot";
 const SNAPSHOT_CONTENT_TYPE: &str = "application/json";
-const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v3\0";
+const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v4\0";
+const RAW_DISK_OPTIONS: &str = "image_type=raw,sparse=off";
+const RAW_DISK_CONFIG_TYPE: &str = "Raw";
 const SCRATCH_DISK_IO_OPTIONS: &str = "readonly=off,_disable_io_uring=on,_disable_aio=on";
 const SCRATCH_DISK_INDEX: usize = 1;
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
@@ -81,6 +83,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
 const MAX_API_STATUS_BYTES: usize = 128;
+const MAX_API_FAILURE_BYTES: u64 = 4096;
+const API_FAILURE_READ_TIMEOUT: Duration = Duration::from_millis(500);
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
 const PROC_START_FIELD_INDEX: usize = 19;
@@ -825,7 +829,8 @@ fn prepare_snapshot(
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
         template.await_guest_ready()?;
-        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id()) {
+        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id(), None)
+        {
             Ok(()) => {}
             Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
                 return Ok(Some(SnapshotFallbackReason::CaptureFailed));
@@ -943,7 +948,12 @@ fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
-fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> Result<()> {
+fn send_api_request(
+    path: &Path,
+    request: &[u8],
+    session: &MicroVmSessionId,
+    failure_tail: Option<&ConsoleTail>,
+) -> Result<()> {
     let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Boot, session))?;
     api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
     api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
@@ -962,6 +972,24 @@ fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> 
         count += 1;
     }
     if !status[..count].starts_with(SNAPSHOT_SUCCESS) || !status[..count].ends_with(b"\r") {
+        if let Some(tail) = failure_tail {
+            api.set_read_timeout(Some(API_FAILURE_READ_TIMEOUT))
+                .map_err(|_| failed(MicroVmStage::Boot, session))?;
+            let mut response = Vec::new();
+            let read = api.take(MAX_API_FAILURE_BYTES).read_to_end(&mut response);
+            let mut diagnostic = String::from("cloud-hypervisor resume response: ");
+            diagnostic.extend(
+                String::from_utf8_lossy(&status[..count]).chars().flat_map(char::escape_default),
+            );
+            diagnostic.push(' ');
+            diagnostic
+                .extend(String::from_utf8_lossy(&response).chars().flat_map(char::escape_default));
+            if let Err(error) = read {
+                diagnostic.push_str(&format!(" [response read: {:?}]", error.kind()));
+            }
+            diagnostic.push('\n');
+            tail.record(diagnostic.as_bytes())?;
+        }
         return Err(failed(MicroVmStage::Boot, session));
     }
     Ok(())
@@ -974,7 +1002,7 @@ fn send_snapshot_request(path: &Path, body: &[u8], session: &MicroVmSessionId) -
     )
     .into_bytes();
     request.extend_from_slice(body);
-    send_api_request(path, &request, session)
+    send_api_request(path, &request, session, None)
 }
 
 fn snapshot_url(path: &Path, session: &MicroVmSessionId) -> Result<String> {
@@ -1012,6 +1040,11 @@ fn remap_snapshot_config(
             return Err(invalid());
         }
         *path = serde_json::Value::String(format!("{PROC_FD_PATH_PREFIX}{}", file.as_raw_fd()));
+        disk.insert(
+            "image_type".to_owned(),
+            serde_json::Value::String(RAW_DISK_CONFIG_TYPE.to_owned()),
+        );
+        disk.insert("sparse".to_owned(), serde_json::Value::Bool(false));
         if index == SCRATCH_DISK_INDEX {
             disk.insert("disable_io_uring".to_owned(), serde_json::Value::Bool(true));
             disk.insert("disable_aio".to_owned(), serde_json::Value::Bool(true));
@@ -1345,8 +1378,12 @@ impl LinuxDriver {
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
         if restore.is_some()
-            && let Err(error) =
-                send_api_request(&self.paths.api, SNAPSHOT_RESUME_REQUEST, &self.session_id)
+            && let Err(error) = send_api_request(
+                &self.paths.api,
+                SNAPSHOT_RESUME_REQUEST,
+                &self.session_id,
+                Some(self.console_tail.as_ref()),
+            )
         {
             self.restore_failure = Some(RestoreFailureReason::ResumeFailed);
             return Err(error);
@@ -1691,13 +1728,15 @@ fn build_vm_args(
             }
             Device::BaseDisk { read_only: true, .. } => {
                 base += 1;
-                vm.arg("--disk")
-                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", files[1].as_raw_fd()));
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},readonly=on",
+                    files[1].as_raw_fd()
+                ));
             }
             Device::ScratchDisk { read_only: false, .. } => {
                 scratch += 1;
                 vm.arg("--disk").arg(format!(
-                    "path={PROC_FD_PATH_PREFIX}{},{SCRATCH_DISK_IO_OPTIONS}",
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},{SCRATCH_DISK_IO_OPTIONS}",
                     files[2].as_raw_fd(),
                 ));
             }
@@ -1707,8 +1746,10 @@ fn build_vm_args(
                     .get(layers)
                     .ok_or_else(|| failed(MicroVmStage::Preflight, session))?;
                 layers += 1;
-                vm.arg("--disk")
-                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", file.as_raw_fd()));
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},readonly=on",
+                    file.as_raw_fd()
+                ));
             }
             Device::Share { guest_tag, .. } => {
                 share += 1;

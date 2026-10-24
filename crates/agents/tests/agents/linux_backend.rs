@@ -16,8 +16,8 @@ use std::{
 
 use agents::microvm::{
     backend::{
-        BackendSpec, DevicePlan, GuestArtifacts, GuestResources, MIN_MEMORY_BYTES, MIN_VCPUS,
-        RELAY_PORT, RestoreFailureReason, SnapshotFallbackReason, VmStartKind,
+        BackendSpec, DevicePlan, GuestArtifacts, GuestLayerDisk, GuestResources, MIN_MEMORY_BYTES,
+        MIN_VCPUS, RELAY_PORT, RestoreFailureReason, SnapshotFallbackReason, VmStartKind,
     },
     linux::{
         CHILD_APPARMOR_FAILURE_ERRNO, CHILD_SIDECAR_FAILURE_ERRNO,
@@ -66,6 +66,8 @@ const LATE_TEMPLATE_CHANGE: &str = "late-template-change";
 const SNAPSHOT_REQUEST_LOG: &str = "snapshot-request";
 const RESTORE_EXIT_MARKER: &str = "restore-exit";
 const RESTORE_EXIT_CODE: i32 = 42;
+const RESTORE_RESUME_FAILURE_MARKER: &str = "restore-resume-failure";
+const RESTORE_RESUME_FAILURE_DETAIL: &str = "restore state rejected";
 const SNAPSHOT_SECRET: &[u8] = b"snapshot-profile-secret";
 const SNAPSHOT_NONCE: &[u8] = b"snapshot-challenge-nonce";
 const EXPECTED_CACHE_ENTRIES: usize = 2;
@@ -151,7 +153,7 @@ while True:
                      if sys.argv[index] == '--disk']
             configuration = {
                 'payload': {'kernel': option('--kernel')},
-                'disks': [{'path': path} for path in disks],
+                'disks': [{'path': path, 'sparse': True} for path in disks],
                 'fs': [{'socket': option('--fs').split('socket=', 1)[1]}],
                 'vsock': {'socket': option('--vsock').split('socket=', 1)[1]}
             }
@@ -161,7 +163,11 @@ while True:
             client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
         elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.resume' in message:
-            client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
+            if Path('@RESTORE_RESUME_FAILURE_MARKER@').exists():
+                body = b'["Error from API","The VM could not resume","restore state rejected"]'
+                client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Length: ' + str(len(body)).encode() + b'\r\n\r\n' + body)
+            else:
+                client.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n')
             client.close()
         else:
             client.close()
@@ -362,6 +368,10 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
             )
             .replace("@RESTORE_EXIT_CODE@", &RESTORE_EXIT_CODE.to_string())
             .replace(
+                "@RESTORE_RESUME_FAILURE_MARKER@",
+                &root.path().join(RESTORE_RESUME_FAILURE_MARKER).display().to_string(),
+            )
+            .replace(
                 "@LATE_TEMPLATE_CHANGE@",
                 &root.path().join(LATE_TEMPLATE_CHANGE).display().to_string(),
             )
@@ -402,6 +412,22 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
         },
     )
     .expect("spec");
+    Fixture { root, spec, sidecars, runtime }
+}
+
+fn fixture_with_layer(scratch: &[u8]) -> Fixture {
+    let Fixture { root, spec, sidecars, runtime } = fixture_with_scratch(scratch);
+    let layer = b"layer image fixture";
+    let path = root.path().join("layer");
+    fs::write(&path, layer).expect("layer image");
+    let spec = spec
+        .with_layers(vec![GuestLayerDisk::new(
+            "codex".to_owned(),
+            path,
+            Sha256::digest(layer).into(),
+            layer.len() as u64,
+        )])
+        .expect("layer spec");
     Fixture { root, spec, sidecars, runtime }
 }
 
@@ -807,7 +833,7 @@ fn linux_liveness_probe_observes_exited_vm_before_wait() {
 
 #[test]
 fn launch_has_one_vsock_no_network_and_two_disk_modes() {
-    let fixture = fixture();
+    let fixture = fixture_with_layer(SCRATCH);
     let plan = fixture.plan();
     let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
     let host = FakeHost::new();
@@ -824,8 +850,20 @@ fn launch_has_one_vsock_no_network_and_two_disk_modes() {
     assert_eq!(lines.iter().filter(|line| **line == "--vsock").count(), 1);
     assert_eq!(lines.iter().filter(|line| **line == "--fs").count(), 1);
     assert_eq!(lines.iter().filter(|line| line.starts_with("--net")).count(), 0);
-    assert_eq!(lines.iter().filter(|line| line.contains("readonly=on")).count(), 1);
+    assert_eq!(
+        lines.iter().filter(|line| line.contains("readonly=on")).count(),
+        1 + plan.layer_files().len()
+    );
     assert_eq!(lines.iter().filter(|line| line.contains("readonly=off")).count(), 1);
+    let disk_args: Vec<_> =
+        lines.windows(2).filter_map(|pair| (pair[0] == "--disk").then_some(pair[1])).collect();
+    assert!(disk_args.len() >= 2);
+    assert_eq!(disk_args.len(), plan.layer_files().len() + 2);
+    for disk in disk_args {
+        assert!(disk.contains("image_type=raw"));
+        assert!(disk.contains("sparse=off"));
+        assert!(!disk.contains("sparse=on"));
+    }
     assert_eq!(
         lines
             .iter()
@@ -983,6 +1021,33 @@ fn restore_vm_exit_is_typed_and_its_console_is_retained() {
 }
 
 #[test]
+fn restore_resume_rejection_surfaces_api_cause() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_RESUME_FAILURE_MARKER), b"")
+        .expect("reject restore resume");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after resume rejection");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::ResumeFailed
+        ))
+    );
+    let console = fallback.console_tail().expect("console tail").expect("captured response");
+    let console = String::from_utf8(console).expect("text response");
+    assert!(console.contains("500 Internal Server Error"));
+    assert!(console.contains(RESTORE_RESUME_FAILURE_DETAIL));
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[test]
 fn snapshot_capture_exposes_task_material_rejection() {
     let fixture = fixture();
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
@@ -1068,7 +1133,7 @@ fn restored_setup_skips_linux_snapshot_allocation_and_preserves_source() {
 #[test]
 fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
     let blank = vec![0_u8; DENSE_SETUP_BYTES];
-    let fixture = fixture_with_scratch(&blank);
+    let fixture = fixture_with_layer(&blank);
     fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
     let scratch_path = fixture.root.path().join("scratch");
     let plan = fixture.plan();
@@ -1080,6 +1145,17 @@ fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
     first.stop(Duration::from_secs(1)).expect("capture stop");
     let template = fixture.runtime.join("snapshots").join(sidecars.snapshot_key(&plan));
     assert_eq!(fs::read(template.join("scratch.raw")).expect("template image"), blank);
+    let template_config: serde_json::Value = serde_json::from_slice(
+        &fs::read(template.join("snapshot/config.json")).expect("template config"),
+    )
+    .expect("template json");
+    let template_disks = template_config["disks"].as_array().expect("template disks");
+    assert!(template_disks.len() >= 2);
+    assert_eq!(template_disks.len(), plan.layer_files().len() + 2);
+    for disk in template_disks {
+        assert_eq!(disk["sparse"], true);
+        assert!(disk.get("image_type").is_none());
+    }
     let mut formatted = blank.clone();
     formatted[EXT4_MAGIC_OFFSET..EXT4_MAGIC_OFFSET + EXT4_MAGIC.len()].copy_from_slice(&EXT4_MAGIC);
     fs::write(&scratch_path, &formatted).expect("guest-formatted task scratch");
@@ -1090,6 +1166,13 @@ fn guest_scratch_format_does_not_invalidate_linux_snapshot_restore() {
     let config_path = fixture.runtime.join(session_directory_name()).join("restore/config.json");
     let config: serde_json::Value =
         serde_json::from_slice(&fs::read(config_path).expect("restored config")).expect("json");
+    let disks = config["disks"].as_array().expect("restored disks");
+    assert!(disks.len() >= 2);
+    assert_eq!(disks.len(), plan.layer_files().len() + 2);
+    for disk in disks {
+        assert_eq!(disk["image_type"], "Raw");
+        assert_eq!(disk["sparse"], false);
+    }
     let scratch_disk = &config["disks"][1];
     assert_eq!(scratch_disk["disable_io_uring"], true);
     assert_eq!(scratch_disk["disable_aio"], true);

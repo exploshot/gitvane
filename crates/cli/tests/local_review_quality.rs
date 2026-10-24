@@ -38,6 +38,7 @@ const FIXTURE_FIXED_VERSION: &str = "0.3.0";
 const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
 const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
+const REVIEW_MODEL_ID: &str = "gpt-4.1-mini";
 const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
 const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
@@ -1040,6 +1041,14 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
         &["agent", "model", "add", "--profile", &profile, "--revision", revision],
     );
     assert_eq!(code, 0, "{added}");
+    let settings_store = store::open_peer_sql_store(&data).expect("settings store");
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.codex_model = Some(
+        shared_types::agent_tooling::ModelField::new(REVIEW_MODEL_ID.to_owned())
+            .expect("review model"),
+    );
+    store::put_app_settings(&settings_store, &settings).expect("persist review model");
+    drop(settings_store);
     let (code, enabled) = json_command(
         &fixture.path,
         &data,

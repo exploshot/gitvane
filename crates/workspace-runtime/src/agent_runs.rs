@@ -1394,7 +1394,7 @@ impl RunServices {
             return Ok(Some((None, None)));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        match pool.acquire(&package)? {
+        match pool.acquire_for_dispatch(&package)? {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(&pool), lease);

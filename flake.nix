@@ -115,7 +115,15 @@
             cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;
               name = "cloud-hypervisor";
-              package = pkgs.pkgsStatic.cloud-hypervisor;
+              package = pkgs.pkgsStatic.cloud-hypervisor.overrideAttrs (previous: {
+                cargoTestFlags = previous.cargoTestFlags ++ [
+                  "--skip=raw_async_aio::unit_tests::test_punch_hole"
+                  "--skip=raw_async_aio::unit_tests::test_punch_hole_multiple_operations"
+                  "--skip=raw_async_aio::unit_tests::test_write_zeroes"
+                  "--skip=raw_disk::unit_tests::aio_backend_disables_batch_requests"
+                  "--skip=raw_disk::unit_tests::try_clone_preserves_aio_backend"
+                ];
+              });
             };
             virtiofsd-sidecar = import ./nix/agent-sidecars.nix {
               inherit pkgs;

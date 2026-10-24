@@ -27,13 +27,34 @@ class SidecarBundleTests(unittest.TestCase):
         sidecars = re.findall(r'([a-z-]+)-sidecar = import ./nix/agent-sidecars.nix', flake)
         self.assertEqual(len(sidecars), 2)
         self.assertEqual(set(sidecars), {'cloud-hypervisor', 'virtiofsd'})
-        self.assertIn('package = pkgs.pkgsStatic.cloud-hypervisor;', flake)
+        self.assertIn('package = pkgs.pkgsStatic.cloud-hypervisor.overrideAttrs', flake)
         self.assertIn('pkgs.pkgsStatic.virtiofsd.override {', flake)
         self.assertIn('libcap_ng = pkgs.pkgsStatic.libcap_ng.overrideAttrs', flake)
         self.assertIn('NIX_CFLAGS_COMPILE = "-mno-outline-atomics";', flake)
         self.assertIn('else pkgs.pkgsStatic.virtiofsd;', flake)
         self.assertIn('readelf -l', DEFINITION.read_text())
         self.assertNotIn('passt', flake + DEFINITION.read_text())
+
+    def test_cloud_hypervisor_skips_only_emulated_aio_tests(self):
+        flake = FLAKE.read_text()
+        declarations = re.findall(
+            r'cloud-hypervisor-sidecar = import ./nix/agent-sidecars.nix \{(.*?)\n            \};',
+            flake, re.DOTALL)
+        self.assertEqual(len(declarations), 1)
+        declaration = declarations[0]
+        self.assertIn('package = pkgs.pkgsStatic.cloud-hypervisor.overrideAttrs (previous: {',
+                      declaration)
+        self.assertIn('cargoTestFlags = previous.cargoTestFlags ++ [', declaration)
+        skips = re.findall(r'"(--skip=[^"]+)"', declaration)
+        self.assertEqual(len(skips), 5)
+        self.assertEqual(skips, [
+            '--skip=raw_async_aio::unit_tests::test_punch_hole',
+            '--skip=raw_async_aio::unit_tests::test_punch_hole_multiple_operations',
+            '--skip=raw_async_aio::unit_tests::test_write_zeroes',
+            '--skip=raw_disk::unit_tests::aio_backend_disables_batch_requests',
+            '--skip=raw_disk::unit_tests::try_clone_preserves_aio_backend',
+        ])
+        self.assertNotIn('doCheck = false;', declaration)
 
     def test_dagger_generates_typed_manifest_fields(self):
         source = DAGGER.read_text()

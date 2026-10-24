@@ -718,7 +718,7 @@ impl GuestLayerCache {
             &Path::new(temporary_name).join(BASE_DISK_FILE),
             disk_digest,
             disk_bytes,
-            Mode::from_raw_mode(GUEST_DISK_FILE_MODE),
+            Mode::RUSR,
         )?;
         if existing {
             self.data.rename(
@@ -1003,8 +1003,7 @@ impl GuestLayerCache {
             let (mut temporary, temporary_relative) =
                 self.root.temporary_file(Path::new(OBJECT_DIRECTORY))?;
             copy_pinned_verified(&mut input, &mut temporary, &layer.sha256, layer.bytes)?;
-            fchmod(&temporary, Mode::from_raw_mode(GUEST_DISK_FILE_MODE))
-                .map_err(|_| unavailable())?;
+            fchmod(&temporary, Mode::RUSR).map_err(|_| unavailable())?;
             temporary.sync_all().map_err(|_| unavailable())?;
             self.root.rename(&temporary_relative, &relative, RenameFlags::NOREPLACE)?;
         }

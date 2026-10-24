@@ -537,7 +537,6 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
                 &command,
                 RunCommand::Start { .. }
                     | RunCommand::Show { .. }
-                    | RunCommand::Detail { .. }
                     | RunCommand::Output { .. }
                     | RunCommand::List { .. }
                     | RunCommand::Replay { .. }

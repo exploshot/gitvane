@@ -1039,6 +1039,44 @@ fn headless_show_reports_host_unavailable() {
 }
 
 #[tokio::test]
+async fn headless_detail_reads_local_history_without_a_daemon() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]);
+    let run = fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    let history = AgentHistoryService::new(Arc::clone(&fixture.store), fixture.root.clone());
+    let artifact = history
+        .record_artifact(
+            run_id,
+            None,
+            PAGED_ARTIFACT_KIND.to_owned(),
+            PAGED_ARTIFACT_BYTES.to_vec(),
+            run.created_at_ms,
+        )
+        .await
+        .unwrap();
+    let runtime_base = fixture.repository.temp.path().join("empty-runtime-base");
+    std::fs::create_dir(&runtime_base).unwrap();
+    std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", "detail", &run_id.to_hex()])
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .env("GITVANE_DAEMON_RUNTIME_BASE", &runtime_base)
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    let detail: AgentRunDetail = serde_json::from_value(reply["result"].clone()).unwrap();
+    assert_eq!(detail.run.run_id, run_id);
+    assert_eq!(detail.artifacts.len(), 1);
+    assert_eq!(detail.artifacts[0].id, artifact.id);
+}
+
+#[tokio::test]
 async fn headless_show_list_and_replay_refuse_recorded_runs() {
     let fixture = run_fixture().await;
     let run_id = AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]);

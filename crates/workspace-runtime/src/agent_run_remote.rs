@@ -121,11 +121,12 @@ pub async fn execute(
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
-            admitted_run(services, admission, run_id).await?;
-            services
-                .detail(run_id, after_step_sequence, after_artifact_id, limit)
-                .await
-                .map(AgentRunResult::Detail)
+            let detail =
+                services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+            if Path::new(&detail.run.repository_id) != admission.common() {
+                return Err(refused());
+            }
+            Ok(AgentRunResult::Detail(detail))
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;

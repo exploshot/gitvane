@@ -266,8 +266,8 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         section(source, 'static int serve_listener(int listener, int mcp_listener)',
                 '\n}\n\nint main(') + '\n}',
         'int main(int argc, char **argv) {',
-        '    if (argc != 2) { return 2; }',
-        '    return serve_listener(atoi(argv[1]), -1);',
+        '    if (argc != 2 && argc != 3) { return 2; }',
+        '    return serve_listener(atoi(argv[1]), argc == 3 ? atoi(argv[2]) : -1);',
         '}',
     ])
 

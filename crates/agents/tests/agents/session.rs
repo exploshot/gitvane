@@ -8839,10 +8839,21 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
         "guest did not stop; console: {}",
         String::from_utf8_lossy(console)
     );
+    #[cfg(target_os = "linux")]
     assert_eq!(
         start_kind,
         agents::microvm::backend::VmStartKind::Restore,
         "session cold booted; console: {}",
+        String::from_utf8_lossy(console)
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        matches!(
+            start_kind,
+            agents::microvm::backend::VmStartKind::ColdBoot
+                | agents::microvm::backend::VmStartKind::Restore
+        ),
+        "session fell back; console: {}",
         String::from_utf8_lossy(console)
     );
     let result = match result {

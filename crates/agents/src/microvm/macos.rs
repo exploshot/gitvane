@@ -977,6 +977,7 @@ pub(crate) fn restore_completion_for_test(
             RestoreFailureReason::InvalidStateFile
             | RestoreFailureReason::LinuxApiRejected { .. }
             | RestoreFailureReason::LinuxApiStatusIncomplete { .. }
+            | RestoreFailureReason::LinuxApiTransportFailed { .. }
             | RestoreFailureReason::LinuxVmExited { .. }
             | RestoreFailureReason::LinuxLaunchFailed { .. },
         ) => {

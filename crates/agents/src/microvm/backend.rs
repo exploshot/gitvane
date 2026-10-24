@@ -115,6 +115,12 @@ pub enum RestoreFailureReason {
         status: String,
         cause: LinuxApiStatusFailure,
     },
+    LinuxApiTransportFailed {
+        operation: LinuxRestoreOperation,
+        stage: LinuxApiTransportStage,
+        cause: LinuxApiTransportCause,
+        detail: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -131,6 +137,29 @@ pub enum LinuxApiStatusFailure {
     Timeout,
     TooLong,
     ReadFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxApiTransportStage {
+    Connect,
+    SetWriteTimeout,
+    SetReadTimeout,
+    Write,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinuxApiTransportCause {
+    NotFound,
+    PermissionDenied,
+    ConnectionRefused,
+    ConnectionReset,
+    ConnectionAborted,
+    BrokenPipe,
+    NotConnected,
+    Timeout,
+    Other(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

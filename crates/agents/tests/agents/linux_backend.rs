@@ -34,7 +34,8 @@ use tempfile::TempDir;
 
 #[cfg(target_arch = "x86_64")]
 use agents::microvm::backend::{
-    LinuxApiStatusFailure, LinuxRestoreOperation, RestoreFailureReason,
+    LinuxApiStatusFailure, LinuxApiTransportCause, LinuxApiTransportStage, LinuxRestoreOperation,
+    RestoreFailureReason,
 };
 #[cfg(target_arch = "x86_64")]
 use std::sync::Barrier;
@@ -84,6 +85,8 @@ const RESTORE_ATTACH_FAILURE_MARKER: &str = "restore-attach-failure";
 const RESTORE_ATTACH_MALFORMED_MARKER: &str = "restore-attach-malformed";
 const RESTORE_RESUME_MALFORMED_MARKER: &str = "restore-resume-malformed";
 const RESTORE_RESUME_EOF_MARKER: &str = "restore-resume-eof";
+const RESTORE_RESUME_EOF_EXIT_MARKER: &str = "restore-resume-eof-exit";
+const RESTORE_RESUME_CONNECT_MARKER: &str = "restore-resume-connect";
 const RESTORE_RESUME_TIMEOUT_MARKER: &str = "restore-resume-timeout";
 #[cfg(target_arch = "x86_64")]
 const INCOMPLETE_API_STATUS: &str = "HTTP/1.1 5";
@@ -214,6 +217,10 @@ while True:
             else:
                 Path('@RESTORE_ATTACH_LOG@').write_text(json.dumps(body))
                 reply = b'{}'
+                if Path('@RESTORE_RESUME_CONNECT_MARKER@').exists():
+                    listeners.remove(server)
+                    server.close()
+                    Path(option('--api-socket')).unlink()
                 client.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n' + reply)
             client.close()
         elif Path('@SNAPSHOT_MARKER@').exists() and b'vm.resume' in message:
@@ -227,6 +234,10 @@ while True:
                 client.sendall(b'\n')
             elif Path('@RESTORE_RESUME_EOF_MARKER@').exists():
                 client.sendall(INCOMPLETE_STATUS)
+            elif Path('@RESTORE_RESUME_EOF_EXIT_MARKER@').exists():
+                client.sendall(INCOMPLETE_STATUS)
+                client.close()
+                sys.exit(@RESTORE_EXIT_CODE@)
             elif Path('@RESTORE_RESUME_TIMEOUT_MARKER@').exists():
                 client.sendall(INCOMPLETE_STATUS)
                 time.sleep(API_STATUS_STALL_SECONDS)
@@ -443,6 +454,14 @@ fn fixture_with_scratch(scratch: &[u8]) -> Fixture {
             .replace(
                 "@RESTORE_RESUME_EOF_MARKER@",
                 &root.path().join(RESTORE_RESUME_EOF_MARKER).display().to_string(),
+            )
+            .replace(
+                "@RESTORE_RESUME_EOF_EXIT_MARKER@",
+                &root.path().join(RESTORE_RESUME_EOF_EXIT_MARKER).display().to_string(),
+            )
+            .replace(
+                "@RESTORE_RESUME_CONNECT_MARKER@",
+                &root.path().join(RESTORE_RESUME_CONNECT_MARKER).display().to_string(),
             )
             .replace(
                 "@RESTORE_RESUME_TIMEOUT_MARKER@",
@@ -1312,6 +1331,63 @@ fn incomplete_resume_status_eof_surfaces_transport_cause() {
             }
         ))
     );
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn incomplete_resume_status_survives_vm_exit() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_RESUME_EOF_EXIT_MARKER), b"")
+        .expect("exit after incomplete resume status");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after incomplete status and VMM exit");
+    assert_eq!(
+        fallback.start_timing().expect("timing").kind,
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxApiStatusIncomplete {
+                operation: LinuxRestoreOperation::Resume,
+                status: INCOMPLETE_API_STATUS.to_owned(),
+                cause: LinuxApiStatusFailure::Eof,
+            }
+        ))
+    );
+    fallback.stop(Duration::from_secs(1)).expect("stop fallback");
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn resume_connect_failure_surfaces_transport_cause() {
+    let fixture = fixture();
+    fs::write(fixture.root.path().join(SNAPSHOT_MARKER), b"enabled").expect("enable snapshot API");
+    let plan = fixture.plan();
+    let sidecars = fixture_sidecars(&fixture.sidecars, arch()).expect("sidecars");
+    let host = FakeHost::new();
+    let first = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("publish template");
+    first.stop(Duration::from_secs(1)).expect("stop first launch");
+    fs::write(fixture.root.path().join(RESTORE_RESUME_CONNECT_MARKER), b"")
+        .expect("remove resume API socket");
+    let fallback = LinuxBackend::start_with_host(&plan, &sidecars, &fixture.runtime, &host)
+        .expect("cold launch after resume connect failure");
+    match fallback.start_timing().expect("timing").kind {
+        VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+            RestoreFailureReason::LinuxApiTransportFailed { operation, stage, cause, detail },
+        )) => {
+            assert_eq!(operation, LinuxRestoreOperation::Resume);
+            assert_eq!(stage, LinuxApiTransportStage::Connect);
+            assert_eq!(cause, LinuxApiTransportCause::NotFound);
+            assert!(!detail.is_empty());
+        }
+        kind => panic!("unexpected restore failure: {kind:?}"),
+    }
     fallback.stop(Duration::from_secs(1)).expect("stop fallback");
 }
 

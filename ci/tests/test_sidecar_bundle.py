@@ -62,7 +62,7 @@ class SidecarBundleTests(unittest.TestCase):
         self.assertEqual(len(fields), 6)
         self.assertEqual(fields, {'schemaVersion', 'arch', 'name', 'version', 'byteLength', 'sha256'})
         self.assertIn('selectGuestArchitecture(requestedArch, await dag.defaultPlatform())', source)
-        self.assertIn('nix build --rebuild --no-link', source)
+        self.assertIn('nix build --print-build-logs --rebuild --no-link', source)
         self.assertIn('async sidecarBundle(', ENTRYPOINT.read_text())
         self.assertNotIn('passt', source)
 
@@ -143,9 +143,11 @@ class SidecarBundleTests(unittest.TestCase):
         ptrace_rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*ptrace\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(ptrace_rules), 3)
+        self.assertEqual(len(ptrace_rules), 5)
         self.assertEqual([rule.strip() for rule in ptrace_rules], [
             'ptrace (read, readby) peer=gitvane,',
+            'ptrace (read) peer=gitvane-cloud-hypervisor,',
+            'ptrace (read) peer=gitvane-virtiofsd,',
             'ptrace (readby) peer=gitvane,',
             'ptrace (readby) peer=gitvane,',
         ])

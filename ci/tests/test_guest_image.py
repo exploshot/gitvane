@@ -452,12 +452,13 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
         self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
         runner_pairs = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (\[[^\n]+\]|ubuntu-24\.04)\n\s+runner_arch: (ARM64|X64)',
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
             workflow,
         )
-        self.assertEqual(len(runner_pairs), 1)
+        self.assertEqual(len(runner_pairs), 2)
         self.assertEqual(set(runner_pairs), {
             ('x86_64-linux', 'ubuntu-24.04', 'X64'),
+            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
         })
         self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
 
@@ -502,8 +503,15 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
         self.assertIn("DAGGER_RUN='dagger --mod ci call --progress plain'", build_steps[0])
-        self.assertIn("'override DAGGER_RUN := dagger --mod ci call --progress plain' > \"$RUNNER_TEMP/guest-image.override.mk\"", workflow)
-        make_lines = [line for line in workflow.splitlines() if re.search(r'\bmake\s', line)]
+        override_lines = [line for line in workflow.splitlines()
+                          if line.lstrip().startswith("printf '%s\\n'") and 'guest-image.override.mk' in line]
+        self.assertEqual(len(override_lines), 1)
+        self.assertIn("'override DAGGER_RUN := dagger --mod ci call --progress plain'", override_lines[0])
+        self.assertIn("'override MAKE := make -f Makefile -f \"$(RUNNER_TEMP)/guest-image.override.mk\"'", override_lines[0])
+        self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
+        self.assertIn('override MAKE := make', makefile)
+        self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
+        make_lines = [line for line in workflow.splitlines() if line.startswith('          PATH=') and ' make -f Makefile ' in line]
         self.assertEqual(len(make_lines), 1)
         self.assertTrue(all("DAGGER_RUN='dagger --mod ci call --progress plain'" in line for line in make_lines))
 
@@ -517,11 +525,11 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
                       (DAGGER.parent / 'guest_arch.ts').read_text())
 
-    def test_x86_image_job_and_publish_use_only_x86_artifacts(self):
+    def test_both_image_jobs_and_publish_use_both_architectures(self):
         workflow = WORKFLOW.read_text()
         definition = DEFINITION.read_text()
         guest_job = workflow.split('\n  publish:', 1)[0]
-        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 1)
+        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
         self.assertIn(
             "    if: github.event_name != 'pull_request' || "
             'github.event.pull_request.head.repo.full_name == github.repository',
@@ -538,11 +546,14 @@ class GuestImageDefinitionTests(unittest.TestCase):
         publish = workflow.split('\n  publish:', 1)[1]
         self.assertIn('needs: guest-image', publish)
         self.assertEqual(publish.count('name: gitvane-agent-guest-x86_64-linux-'), 5)
-        self.assertNotIn('gitvane-agent-guest-aarch64-linux-', publish)
+        self.assertEqual(publish.count('name: gitvane-agent-guest-aarch64-linux-'), 5)
+        self.assertIn('name: Verify x86_64 guest image', publish)
+        self.assertIn('name: Verify aarch64 guest image', publish)
         self.assertNotIn('guest-acceptance', publish)
-        self.assertIn('for arch in x86_64-linux; do', publish)
-        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux', publish)
-        self.assertIn('verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json" --architecture x86_64-linux', publish)
+        self.assertIn('for arch in x86_64-linux aarch64-linux; do', publish)
+        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"', publish)
+        self.assertIn('verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"', publish)
+        self.assertNotIn('--architecture x86_64-linux', publish)
 
     def test_release_tag_is_written_after_all_artifacts_and_signatures(self):
         publish = WORKFLOW.read_text().split('\n  publish:', 1)[1]

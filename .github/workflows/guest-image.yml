@@ -61,6 +61,11 @@ jobs:
             runner_arch: X64
             dagger_arch: amd64
             dagger_sha256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+          - arch: aarch64-linux
+            runner: ubuntu-24.04-arm
+            runner_arch: ARM64
+            dagger_arch: arm64
+            dagger_sha256: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     env:
@@ -85,7 +90,7 @@ jobs:
 
       - name: Build native guest image
         run: |
-          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' > "$RUNNER_TEMP/guest-image.override.mk"
+          printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
           PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Verify guest image
@@ -172,9 +177,39 @@ jobs:
           name: gitvane-agent-guest-x86_64-linux-nix-builder
           path: dist/guest-images/x86_64-linux/layers/nix-builder
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-base
+          path: dist/guest-images/aarch64-linux/base
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-codex
+          path: dist/guest-images/aarch64-linux/layers/codex
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-claude-code
+          path: dist/guest-images/aarch64-linux/layers/claude-code
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-rust-toolchain
+          path: dist/guest-images/aarch64-linux/layers/rust-toolchain
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gitvane-agent-guest-aarch64-linux-nix-builder
+          path: dist/guest-images/aarch64-linux/layers/nix-builder
+
       - name: Verify x86_64 guest image
         env:
           GUEST_IMAGE_ARCH: x86_64-linux
+        run: python3 tools/ci/validate_guest_image.py
+
+      - name: Verify aarch64 guest image
+        env:
+          GUEST_IMAGE_ARCH: aarch64-linux
         run: python3 tools/ci/validate_guest_image.py
 
       - name: Install publishing tools
@@ -201,7 +236,7 @@ jobs:
           tags=()
           references=()
           : > "$pins"
-          for arch in x86_64-linux; do
+          for arch in x86_64-linux aarch64-linux; do
             for artifact in base codex claude-code rust-toolchain nix-builder; do
               if [ "$artifact" = base ]; then
                 image="dist/guest-images/$arch/base"
@@ -238,10 +273,10 @@ jobs:
               python3 tools/ci/guest_image_pins.py emit "$arch" "$artifact" "$reference" "$(sha256sum "$image/manifest.json" | cut -d ' ' -f1)" "$(stat -c%s "$image/manifest.json")" >> "$pins"
             done
           done
-          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt" --architecture x86_64-linux
+          python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"
           "$RUNNER_TEMP/oras" manifest index create --oci-layout "$layout:$short_sha" "${tags[@]}"
           "$RUNNER_TEMP/oras" manifest fetch --oci-layout "$layout:$short_sha" > "$RUNNER_TEMP/guest-image-release-index.json"
-          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json" --architecture x86_64-linux
+          python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"
           release_digest="$("$RUNNER_TEMP/oras" resolve --oci-layout "$layout:$short_sha")"
           case "$release_digest" in
             sha256:*) ;;

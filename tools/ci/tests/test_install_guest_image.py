@@ -195,16 +195,20 @@ class GuestImageInstallValidationTests(unittest.TestCase):
 
     def test_reads_all_committed_pins(self):
         committed = COMMITTED_PINS.read_text()
-        expected = len(installer.ARCHITECTURES) * len(installer.CORE_ARTIFACTS)
+        expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)
         self.assertEqual(len(committed.splitlines()), expected)
         parsed = {arch: installer.read_pins(committed, arch) for arch in installer.ARCHITECTURES}
         self.assertEqual(sum(map(len, parsed.values())), expected)
         self.assertGreater(expected, 0)
+        for artifacts in parsed.values():
+            self.assertEqual(set(artifacts), set(installer.ARTIFACTS))
 
     def test_legacy_pins_leave_builder_unavailable(self):
         committed = COMMITTED_PINS.read_text()
-        self.assertGreater(len(committed.splitlines()), 0)
-        parsed = installer.read_pins(committed, self.architecture)
+        legacy = ''.join(line for line in committed.splitlines(keepends=True)
+                         if not line.split('=', 1)[0].endswith('/' + installer.BUILDER_ARTIFACT))
+        self.assertGreater(len(legacy.splitlines()), 0)
+        parsed = installer.read_pins(legacy, self.architecture)
         self.assertNotIn(installer.BUILDER_ARTIFACT, parsed)
 
     def test_default_pins_path_is_script_relative(self):
@@ -263,14 +267,14 @@ class GuestImageInstallValidationTests(unittest.TestCase):
 
         aarch64_rows = [line for line in COMMITTED_PINS.read_text().splitlines(keepends=True)
                         if line.startswith(other_architecture + '/')]
-        self.assertEqual(len(aarch64_rows), len(installer.CORE_ARTIFACTS))
+        self.assertEqual(len(aarch64_rows), len(installer.ARTIFACTS))
         aarch64_source = ''.join(aarch64_rows)
         aarch64_pins = installer.read_pins(aarch64_source, other_architecture)
-        self.assertEqual(set(aarch64_pins), set(installer.CORE_ARTIFACTS))
+        self.assertEqual(set(aarch64_pins), set(installer.ARTIFACTS))
         combined = published + aarch64_source
         self.assertEqual(set(installer.read_pins(combined, architecture)), set(installer.ARTIFACTS))
         self.assertEqual(set(installer.read_pins(combined, other_architecture)),
-                         set(installer.CORE_ARTIFACTS))
+                         set(installer.ARTIFACTS))
         incomplete = combined.replace(aarch64_rows[0], '', 1)
         with self.assertRaisesRegex(ValueError, 'missing pins artifact'):
             installer.read_pins(incomplete, architecture)

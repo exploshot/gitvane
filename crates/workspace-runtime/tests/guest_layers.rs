@@ -30,7 +30,7 @@ const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
 const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
-const COMMITTED_PIN_COUNT: usize = 8;
+const COMMITTED_PIN_COUNT: usize = 10;
 
 #[tokio::test]
 async fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
@@ -798,12 +798,11 @@ async fn failed_fetch_removes_its_staged_bytes() {
 async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
-    const PINNED_ARTIFACTS: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
     let pin_count = include_str!("../src/guest_image_pins.txt").lines().count();
     assert_eq!(pin_count, COMMITTED_PIN_COUNT);
-    assert_eq!(pin_count, ARCHITECTURES.len() * PINNED_ARTIFACTS.len());
+    assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
     for architecture in ARCHITECTURES {
-        for artifact in PINNED_ARTIFACTS {
+        for artifact in STATUS_ARTIFACTS {
             let pin = pinned_artifact(architecture, artifact).expect("published pin");
             assert!(pin.manifest_bytes() > 0);
         }
@@ -817,20 +816,7 @@ async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
         STATUS_ARTIFACTS.to_vec()
     );
     assert!(statuses.iter().all(|entry| !entry.installed && !entry.corrupt));
-    assert!(
-        statuses
-            .iter()
-            .filter(|entry| entry.name != "nix-builder")
-            .all(|entry| entry.pinned_digest.len() == 64)
-    );
-    assert!(
-        statuses
-            .iter()
-            .find(|entry| entry.name == "nix-builder")
-            .expect("builder")
-            .pinned_digest
-            .is_empty()
-    );
+    assert!(statuses.iter().all(|entry| entry.pinned_digest.len() == 64));
 }
 
 #[tokio::test]
@@ -897,18 +883,14 @@ fn removing_base_does_not_trust_cached_optional_layer_as_pinned() {
 }
 
 #[test]
-fn absent_builder_pins_are_typed_unavailable_on_both_architectures() {
+fn published_builder_pins_are_available_on_both_architectures() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), COMMITTED_PIN_COUNT);
     for architecture in ARCHITECTURES {
-        assert!(matches!(
-            pinned_artifact(architecture, "nix-builder"),
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::GuestLayerUnavailable,
-            })
-        ));
+        let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
+        assert_eq!(pin.oci_digest().len(), 64);
+        assert!(pin.manifest_bytes() > 0);
     }
 }
 

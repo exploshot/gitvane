@@ -78,7 +78,7 @@ const ACK_DEADLINE: Duration = Duration::from_millis(30);
 #[test]
 fn uninstalled_published_guest_image_is_typed_unavailable() {
     let root = tempfile::tempdir().expect("root");
-    const EXPECTED_PUBLISHED_PINS: usize = 8;
+    const EXPECTED_PUBLISHED_PINS: usize = 10;
     assert_eq!(
         include_str!("../src/guest_image_pins.txt").lines().count(),
         EXPECTED_PUBLISHED_PINS

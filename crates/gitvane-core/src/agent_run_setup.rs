@@ -94,6 +94,34 @@ pub fn discover_daemon_resource_directory() -> Result<Option<PathBuf>> {
     }
 }
 
+pub fn resolve_gui_resource_directory<E: std::fmt::Display>(
+    bundled: std::result::Result<PathBuf, E>,
+    discover_debug: impl FnOnce() -> Result<Option<PathBuf>>,
+) -> Result<PathBuf> {
+    match bundled {
+        Ok(directory) => Ok(directory),
+        Err(error) => {
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some(directory) = discover_debug()? {
+                if !directory.is_absolute() {
+                    return Err(Error::Validation {
+                        reason: format!("{RESOURCE_DIRECTORY_ENV} must name an absolute directory"),
+                    });
+                }
+                if !resource_directory_available(&directory)? {
+                    return Err(Error::Validation {
+                        reason: format!("{RESOURCE_DIRECTORY_ENV} does not name a directory"),
+                    });
+                }
+                return Ok(directory);
+            }
+            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            let _ = discover_debug;
+            Err(Error::Ipc { detail: error.to_string() })
+        }
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub fn discover_packaged_gui_resource_directory() -> Result<Option<PathBuf>> {
     let executable = std::env::current_exe()

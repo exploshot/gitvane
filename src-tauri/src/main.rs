@@ -487,7 +487,10 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
     #[cfg(not(target_os = "linux"))]
-    let agent_resource_dir = match app.path().resource_dir() {
+    let agent_resource_dir = match gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+        app.path().resource_dir(),
+        gitvane_core::agent_run_setup::discover_daemon_resource_directory,
+    ) {
         Ok(path) => Some(path),
         Err(error) => {
             eprintln!("agent run isolation unavailable: {error}");

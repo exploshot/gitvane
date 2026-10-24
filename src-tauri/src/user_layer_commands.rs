@@ -25,7 +25,11 @@ pub async fn build_user_layer(
         workspace_runtime::user_layers::NIX_BUILDER_LAYER_NAME,
     )
     .map_err(IpcError::from)?;
-    let resource_dir = app.path().resource_dir().map_err(|_| unavailable())?;
+    let resource_dir = gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+        app.path().resource_dir(),
+        gitvane_core::agent_run_setup::discover_daemon_resource_directory,
+    )
+    .map_err(IpcError::from)?;
     let data_dir = app.path().app_data_dir().map_err(|_| unavailable())?;
     let progress_app = app.clone();
     let publish = Arc::new(move |progress: UserLayerBuildProgress| {

@@ -2,6 +2,8 @@ use agents::microvm::session::McpHostChannel;
 use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
 #[cfg(target_os = "linux")]
 use gitvane_core::agent_run_setup::packaged_gui_resource_directory;
+#[cfg(target_os = "macos")]
+use gitvane_core::agent_run_setup::resolve_gui_resource_directory;
 use gitvane_core::agent_run_setup::{
     RunServiceIntegrations, guest_image_installed, initialize_run_services,
     locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
@@ -21,6 +23,8 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{AgentRole, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
@@ -38,6 +42,56 @@ const SECOND_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001537";
 const MODEL_FAMILY: &str = "codex";
 const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn debug_gui_resources_use_explicit_discovery_after_bundle_lookup_fails() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir(&resources).expect("resource directory");
+    let bundled = directory.path().join("bundled");
+    assert_eq!(
+        resolve_gui_resource_directory(Ok::<_, &str>(bundled.clone()), || {
+            panic!("discovery must not run after a successful bundle lookup")
+        })
+        .expect("bundled resources"),
+        bundled
+    );
+    assert_eq!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(resources.clone()))
+        })
+        .expect("debug resources"),
+        resources
+    );
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || Ok(None)),
+        Err(Error::Ipc { detail }) if detail == "unknown path"
+    ));
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(PathBuf::from("relative/resources")))
+        }),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(directory.path().join("missing")))
+        }),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
+#[test]
+fn release_gui_resources_never_discover_debug_directory() {
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            panic!("release must not discover debug resources")
+        }),
+        Err(Error::Ipc { detail }) if detail == "unknown path"
+    ));
+}
 
 #[cfg(target_os = "macos")]
 #[test]

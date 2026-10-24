@@ -17,6 +17,8 @@ const KILL_GRACE_MS = 5000;
 const STALE_RECHECK_MS = 300;
 const STALE_RECHECK_ATTEMPTS = 10;
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const RESOURCE_DIRECTORY_ENV = 'GITVANE_RESOURCE_DIR';
+const MACOS_PLATFORM = 'darwin';
 
 function wantsForceClean() {
   return process.argv.includes(FORCE_CLEAN_FLAG) || process.env[FORCE_CLEAN_ENV] === '1';
@@ -102,13 +104,21 @@ function abandonLaunch(error) {
 }
 
 async function spawnDevServer() {
+  const macosResources = process.platform === MACOS_PLATFORM
+    ? { [RESOURCE_DIRECTORY_ENV]: process.env[RESOURCE_DIRECTORY_ENV] ?? repositoryDirectory }
+    : {};
   launch = superviseChild(
     'pnpm',
     ['exec', 'tauri', 'dev', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'],
     {
       cwd: repositoryDirectory,
       stdio: 'inherit',
-      env: { ...process.env, GITVANE_MCP_ENABLED: '1', GITVANE_MCP_TOKEN: rotatePrivateToken() },
+      env: {
+        ...process.env,
+        ...macosResources,
+        GITVANE_MCP_ENABLED: '1',
+        GITVANE_MCP_TOKEN: rotatePrivateToken(),
+      },
       killGraceMs: KILL_GRACE_MS,
     },
   );

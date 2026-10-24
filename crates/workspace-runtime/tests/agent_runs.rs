@@ -5555,21 +5555,26 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     let replay_request = submitted.clone();
     let started = fixture.services.submit(submitted).await.expect("first dispatch");
     let completed = wait_for_removed_completion(&fixture.services, started.run_id).await;
-    let calls = dispatches.lock().expect("dispatches");
-    assert!(!calls.is_empty());
-    assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
-    assert_eq!(completed.run_id, started.run_id);
-    assert_eq!(completed.worktree_id, started.worktree_id);
-    assert_eq!(calls[0].run_id, calls[1].run_id);
-    assert_eq!(calls[0].worktree, calls[1].worktree);
-    assert_eq!(calls[0].input, expected_input);
-    assert_eq!(calls[1].input, expected_input);
-    assert_eq!(calls[0].command_input, expected_input);
-    assert_eq!(calls[1].command_input, expected_input);
-    assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
-    assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
-    assert_ne!(calls[0].environment, calls[1].environment);
-    assert_eq!(calls[1].resume_session.as_ref().map(CliSessionId::as_str), Some(CODEX_SESSION_ID));
+    {
+        let calls = dispatches.lock().expect("dispatches");
+        assert!(!calls.is_empty());
+        assert_eq!(calls.len(), EXPECTED_SWITCH_DISPATCHES);
+        assert_eq!(completed.run_id, started.run_id);
+        assert_eq!(completed.worktree_id, started.worktree_id);
+        assert_eq!(calls[0].run_id, calls[1].run_id);
+        assert_eq!(calls[0].worktree, calls[1].worktree);
+        assert_eq!(calls[0].input, expected_input);
+        assert_eq!(calls[1].input, expected_input);
+        assert_eq!(calls[0].command_input, expected_input);
+        assert_eq!(calls[1].command_input, expected_input);
+        assert_eq!(calls[0].account_id.as_str(), MODEL_ACCOUNT_ID);
+        assert_eq!(calls[1].account_id.as_str(), FALLBACK_ACCOUNT_ID);
+        assert_ne!(calls[0].environment, calls[1].environment);
+        assert_eq!(
+            calls[1].resume_session.as_ref().map(CliSessionId::as_str),
+            Some(CODEX_SESSION_ID)
+        );
+    }
     let first = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("first account");
     assert!(matches!(
         pool.cooling_until(&first).expect("cooldown"),
@@ -5580,7 +5585,6 @@ async fn rate_limit_fallback_switch_reuses_run_and_input() {
     assert!(snapshot.iter().any(|account| {
         account.id == first && account.running == 0 && account.cooling.is_some()
     }));
-    drop(calls);
     let mut settings = shared_types::AppSettings::default();
     settings.agents.reviewer_cli = shared_types::AgentCli::ClaudeCode;
     store::put_app_settings(fixture.store.as_ref(), &settings).expect("change reviewer CLI");

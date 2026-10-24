@@ -551,9 +551,18 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('name: Verify aarch64 guest image', publish)
         self.assertNotIn('guest-acceptance', publish)
         self.assertIn('for arch in x86_64-linux aarch64-linux; do', publish)
-        self.assertIn('guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"', publish)
-        self.assertIn('verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"', publish)
-        self.assertNotIn('--architecture x86_64-linux', publish)
+        pin_commands = [line.strip() for line in publish.splitlines()
+                        if 'tools/ci/guest_image_pins.py ' in line and ' emit ' not in line]
+        release_index_commands = [line.strip() for line in publish.splitlines()
+                                  if 'tools/ci/verify_guest_release_index.py ' in line]
+        self.assertEqual(len(pin_commands), 1)
+        self.assertEqual(len(release_index_commands), 1)
+        self.assertEqual(pin_commands, [
+            'python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"',
+        ])
+        self.assertEqual(release_index_commands, [
+            'python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"',
+        ])
 
     def test_release_tag_is_written_after_all_artifacts_and_signatures(self):
         publish = WORKFLOW.read_text().split('\n  publish:', 1)[1]

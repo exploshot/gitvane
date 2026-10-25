@@ -461,7 +461,7 @@ impl RunMcpHost for TestMcpHost {
 }
 
 #[tokio::test]
-async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_submission() {
+async fn desktop_setup_wires_empty_account_lanes_and_refuses_without_vm() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
     let bus = BusService::new(store.bus().expect("bus store"));
@@ -481,7 +481,9 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
     )
     .expect("run services");
     assert!(runner.is_none());
-    assert!(!services.conflict_available());
+    let profile_root = model_provider_profile_root(directory.path());
+    assert_eq!(services.lane_profile_root_for_test(), Some(profile_root.as_path()));
+    assert!(!services.conflict_available().expect("conflict availability"));
     let run_id = AgentRunId::from_bytes(RUN_ID_BYTES);
     let request = AgentRunRequest::new(
         run_id,
@@ -558,7 +560,7 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
         .expect("run services survive an unreadable guest image");
         outcomes.push((
             runner.is_none(),
-            services.conflict_available(),
+            services.conflict_available().expect("conflict availability"),
             services.effective_isolation().ok(),
         ));
     }

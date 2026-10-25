@@ -47,7 +47,7 @@ async fn admitted_path(
 pub async fn get_local_agent_review_capability(
     services: State<'_, Arc<RunServices>>,
 ) -> Result<bool, IpcError> {
-    Ok(services.local_reviewer_available())
+    services.local_reviewer_available().map_err(IpcError::from)
 }
 
 #[tauri::command]

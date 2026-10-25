@@ -78,6 +78,21 @@ async function mountInbox(attachTo?: Element, openFilters = false) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('renders cached pull requests while account approval remains unresolved', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = true
+    providers.accountsLoading = true
+    providers.unavailable = [{ connectionId: account.connectionId,
+      detail: CREDENTIAL_STORE_COPY.unavailable, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      credentialStoreReason: 'promptPending', canDisconnect: true }]
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
+    expect(providers.accountsLoading).toBe(true)
+  })
   it('reports denied keychain access with a retry action in Messages', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,

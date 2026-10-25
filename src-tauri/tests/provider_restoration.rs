@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 use std::time::Duration;
 
@@ -27,6 +28,7 @@ const RECONCILIATION_WAIT: Duration = Duration::from_secs(5);
 const FIRST_RECONCILIATION: u8 = 1;
 const SUPERSEDED_RECONCILIATION: u8 = 2;
 const LATEST_RECONCILIATION: u8 = 3;
+const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
     Arc::new(store::open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
@@ -63,6 +65,81 @@ impl ApiCredentialStore for Credentials {
         self.present.lock().unwrap().remove(&scope.id());
         Ok(())
     }
+}
+
+struct StalledCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledCredentials {
+    fn load(&self, _scope: &AccountScope) -> Result<ApiToken> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().unwrap().recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        ApiToken::new("fixture-credential-never-in-profile")
+    }
+
+    fn save(&self, _scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _scope: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    store::put_provider_profile(&database, &profile(1)).unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    let accounts = tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_accounts())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(accounts.unavailable.len(), population);
+    assert_eq!(
+        accounts.unavailable[0].credential_store_reason,
+        Some(shared_errors::CredentialStoreUnavailableReason::PromptPending)
+    );
+    let (cached, reconnect) =
+        tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(cached.is_empty());
+    assert_eq!(reconnect.len(), population);
+    assert!(reconnect[0].credential_pending);
+    release_tx.send(()).unwrap();
+    restoring.await.unwrap().unwrap();
 }
 fn profile(id: u64) -> ProviderProfile {
     ProviderProfile {

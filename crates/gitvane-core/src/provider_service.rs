@@ -346,6 +346,7 @@ pub struct ProviderService {
     transport_factory: Arc<dyn ProviderTransportFactory>,
     sessions: Arc<SessionDependencies>,
     pub state: tokio::sync::Mutex<ProviderConnections>,
+    restore_lock: tokio::sync::Mutex<()>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
 }
@@ -443,6 +444,7 @@ impl ProviderService {
                 unavailable: Vec::new(),
                 credential_unavailable: HashMap::new(),
             }),
+            restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
@@ -498,6 +500,7 @@ impl ProviderService {
             transport_factory,
             sessions,
             state: tokio::sync::Mutex::new(restored),
+            restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
@@ -531,6 +534,96 @@ impl ProviderService {
         self.restore_inner(None).await
     }
 
+    pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {
+        let mut listing = self.accounts().await?;
+        let database = Arc::clone(&self.database);
+        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid("Provider profile listing task failed"))??;
+        for entry in loaded.unavailable {
+            if listing.accounts.iter().any(|account| account.connection_id == entry.connection_id)
+                || listing
+                    .unavailable
+                    .iter()
+                    .any(|account| account.connection_id == entry.connection_id)
+            {
+                continue;
+            }
+            listing.unavailable.push(ProviderAccountUnavailable {
+                connection_id: entry.connection_id,
+                detail: entry.error.to_string(),
+                error_code: entry.error.code().to_owned(),
+                can_disconnect: false,
+                credential_store_reason: credential_store_reason(&entry.error),
+            });
+        }
+        for profile in loaded.profiles {
+            let connection_id = &profile.account.connection_id;
+            if listing.accounts.iter().any(|account| &account.connection_id == connection_id)
+                || listing.unavailable.iter().any(|account| &account.connection_id == connection_id)
+            {
+                continue;
+            }
+            let error = Error::CredentialStoreUnavailable {
+                reason: CredentialStoreUnavailableReason::PromptPending,
+            };
+            listing.unavailable.push(ProviderAccountUnavailable {
+                connection_id: connection_id.clone(),
+                detail: error.to_string(),
+                error_code: error.code().to_owned(),
+                can_disconnect: true,
+                credential_store_reason: credential_store_reason(&error),
+            });
+        }
+        listing.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+        Ok(listing)
+    }
+
+    pub async fn cached_inbox_accounts(
+        &self,
+    ) -> Result<(Vec<InboxAccountId>, Vec<ReconnectAccount>), Error> {
+        let listing = self.accounts().await?;
+        let mut connected = listing
+            .accounts
+            .iter()
+            .map(|account| {
+                Ok(InboxAccountId {
+                    connection_id: account.connection_id.clone(),
+                    provider_account_id: store::RecordId::parse(&account.provider_account_id)?,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let database = Arc::clone(&self.database);
+        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid("Provider profile listing task failed"))??;
+        let mut reconnect = Vec::new();
+        for profile in loaded.profiles {
+            let connection_id = profile.account.connection_id.clone();
+            if connected.iter().any(|account| account.connection_id == connection_id) {
+                continue;
+            }
+            let provider_account_id = self.registered_account_id(&profile).await?;
+            if let Some(id) = &provider_account_id {
+                connected.push(InboxAccountId {
+                    connection_id: connection_id.clone(),
+                    provider_account_id: id.clone(),
+                });
+            }
+            let unavailable =
+                listing.unavailable.iter().find(|account| account.connection_id == connection_id);
+            reconnect.push(ReconnectAccount {
+                connection_id,
+                provider_account_id,
+                credential_pending: unavailable.is_none_or(|account| {
+                    account.credential_store_reason
+                        == Some(CredentialStoreUnavailableReason::PromptPending)
+                }),
+            });
+        }
+        Ok((connected, reconnect))
+    }
+
     pub async fn restore_with_personal_access(
         &self,
         connection_id: &str,
@@ -543,8 +636,8 @@ impl ProviderService {
         token_override_connection_id: Option<&str>,
     ) -> Result<ProviderAccountListing, Error> {
         {
-            let mut state = self.state.lock().await;
-            let existing = state.connections.clone();
+            let _restore = self.restore_lock.lock().await;
+            let existing = self.state.lock().await.connections.clone();
             let database = Arc::clone(&self.database);
             let loaded =
                 tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
@@ -574,6 +667,7 @@ impl ProviderService {
             })
             .await
             .map_err(|_| invalid("Provider restoration task failed"))??;
+            let mut state = self.state.lock().await;
             restored.account_ids = retained_account_ids(&state, &restored);
             *state = restored;
             let restored: Vec<Arc<Connection>> = state.connections.values().cloned().collect();

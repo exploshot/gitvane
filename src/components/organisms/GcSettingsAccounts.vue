@@ -6,6 +6,7 @@ import GcProviderIcon from '@/components/atoms/GcProviderIcon.vue'
 import GcProviderConnectionForm from '@/components/organisms/GcProviderConnectionForm.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import type { ProviderConnectRequest } from '@/types/generated/bindings'
 
@@ -15,7 +16,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => providers.ac
 const showConnect = ref(false)
 const connectFormDismissed = ref(false)
 const connectFormVisible = computed(() => showConnect.value
-  || (!providers.accounts.length && !connectFormDismissed.value))
+  || (providers.accountsLoaded && !providers.accounts.length && !providers.unavailable.length && !connectFormDismissed.value))
 
 onMounted(() => { void providers.loadAccounts() })
 
@@ -39,10 +40,12 @@ function toggleConnect(): void {
 <template>
   <GcSettingsGroup :title="copy.title">
 
+    <p v-if="!providers.accountsLoaded && providers.accountsLoading" role="status" class="gc-settings-row gc-settings-description">{{ copy.restoringAccounts }}</p>
     <template v-if="providers.unavailable.length">
       <div v-for="entry in providers.unavailable" :key="entry.connectionId" class="gc-settings-row" data-settings-accounts-unavailable>
         <div>
           <h4 class="gc-settings-label">{{ entry.connectionId }}</h4>
+          <p v-if="entry.credentialStoreReason === 'promptPending'" role="status" class="gc-settings-description">{{ CREDENTIAL_STORE_COPY.unavailable }}</p>
         </div>
         <GcButton size="compact" v-if="entry.canDisconnect" :disabled="providers.busy" @click="providers.disconnect(entry.connectionId)">{{ copy.disconnect }}</GcButton>
       </div>
@@ -60,7 +63,7 @@ function toggleConnect(): void {
       </div>
       <GcButton size="compact" :disabled="providers.busy" @click="providers.disconnect(account.connectionId)">{{ copy.disconnect }}</GcButton>
     </div>
-    <p v-if="!providers.accounts.length && !providers.accountsLoading" class="gc-settings-row gc-settings-description">{{ copy.noAccounts }}</p>
+    <p v-if="providers.accountsLoaded && !providers.accounts.length && !providers.unavailable.length" class="gc-settings-row gc-settings-description">{{ copy.noAccounts }}</p>
     <div class="gc-settings-row">
       <GcButton size="compact" data-settings-accounts-toggle @click="toggleConnect">{{ connectFormVisible ? copy.closeConnect : copy.addAccount }}</GcButton>
     </div>

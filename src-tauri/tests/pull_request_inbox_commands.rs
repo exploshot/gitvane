@@ -559,6 +559,32 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         authored.items.iter().map(|row| row.connection_id.as_str()).collect();
     assert_eq!(owners, HashSet::from(["first", "second"]));
     assert_eq!(authored.accounts.len(), expected_statuses);
+
+    let cached_population =
+        authored.items.iter().filter(|row| row.connection_id == "first").count();
+    assert!(cached_population >= 1);
+    let cached = list_pull_request_inbox_with(
+        &store,
+        &[account_id("first", &first_id)],
+        &[ReconnectAccount {
+            connection_id: "first".into(),
+            provider_account_id: Some(first_id),
+            credential_pending: true,
+        }],
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 50,
+            provider_account_id: None,
+            connection_id: None,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached.items.len(), cached_population);
+    assert_eq!(cached.accounts.len(), 1);
+    assert_eq!(cached.accounts[0].state, PrInboxAccountState::CredentialPending);
 }
 
 #[tokio::test]

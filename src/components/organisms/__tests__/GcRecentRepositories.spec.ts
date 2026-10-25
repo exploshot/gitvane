@@ -9,7 +9,9 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useProvidersStore } from '@/stores/providers'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_COPY } from '@/constants/copy'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
   RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
@@ -85,6 +87,28 @@ function mountRecent() {
 }
 
 describe('GcRecentRepositories', () => {
+  it('shows loading then renders cached repositories while account approval is unresolved', async () => {
+    let completeRead: ((value: { status: 'ok'; data: { path: string; openedAt: number }[] }) => void) | undefined
+    loadRecentRepositories.mockImplementationOnce(() => new Promise(resolve => { completeRead = resolve }))
+    const { wrapper, recent, pinia } = mountRecent()
+    const providers = useProvidersStore(pinia)
+    providers.accountsLoading = true
+    expect(wrapper.get('[role="status"]').text()).toContain(WORKSPACE_COPY.checking)
+    expect(wrapper.text()).not.toContain(DASHBOARD_COPY.noRecent)
+    const entries = Array.from({ length: RECENT_REPOSITORIES_PREVIEW }, (_, index) => ({
+      path: `/repos/cached-${index}`, openedAt: index + 1,
+    }))
+    const population = entries.length
+    expect(population).toBeGreaterThanOrEqual(2)
+    const loading = recent.load()
+    if (completeRead === undefined) throw new Error('Recent repository read did not start')
+    completeRead({ status: 'ok', data: entries })
+    await loading
+    await flushPromises()
+    expect(recent.repositories).toHaveLength(population)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(RECENT_REPOSITORIES_PREVIEW)
+    expect(providers.accountsLoading).toBe(true)
+  })
   it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {
     const { wrapper, recent, repository } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]

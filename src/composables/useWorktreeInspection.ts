@@ -24,11 +24,11 @@ export function useWorktreeInspection() {
   const connections = useRemoteConnectionsStore()
   const operations = useWorktreeInspectionOperationsStore()
   const path = ref<string | null>(null)
-  const owner = shallowRef<{ repository: string | null; epoch: number; generation: number } | null>(null)
+  const owner = shallowRef<{ repository: string | null; epoch: number } | null>(null)
   const ownsInspection = () => owner.value !== null && owner.value.repository === store.repoPath
-    && owner.value.epoch === store.activeTabEpoch && owner.value.generation === store.loadGeneration
+    && owner.value.epoch === store.activeTabEpoch
   function captureOwner(): void {
-    owner.value = { repository: store.repoPath, epoch: store.activeTabEpoch, generation: store.loadGeneration }
+    owner.value = { repository: store.repoPath, epoch: store.activeTabEpoch }
   }
 
   function resolveOpPath(parent: string | null, target: string | null): string | null {
@@ -59,6 +59,7 @@ export function useWorktreeInspection() {
   const counts = useDiffFileStats()
   let generation = 0
   let fileGeneration = 0
+  let pendingReload: { path: string; comparison: WorkingComparison; selectedPath: string | null } | null = null
   let contentScope: string | null = null
   const scope = () => JSON.stringify([store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, operationScope.value, comparison.value])
   watch(() => [store.activeTabEpoch, store.repoPath, store.loadGeneration, path.value, operationScope.value, comparison.value], (current, previous) => {
@@ -82,6 +83,7 @@ export function useWorktreeInspection() {
   const selectedFile = computed(() => files.value.find(file => diffFilePath(file) === selectedPath.value))
   function close(): void {
     generation += 1
+    pendingReload = null
     counts.stop()
     path.value = null
     selectedPath.value = null
@@ -305,15 +307,25 @@ export function useWorktreeInspection() {
     error.value = view?.error ?? null
     contentScope = scope()
   }
-  // NGG-151: a repo reload within the same tab still closes the inspection;
-  // a genuine tab switch parks and restores it instead of discarding it.
+  // NGG-151
   watch(
     () => [store.activeTabId, store.repoPath, store.loadGeneration] as const,
     (current, previous) => {
       if (previous && current.every((value, index) => value === previous[index])) return
-      const [currentTabId] = current
+      const [currentTabId, currentPath] = current
       const previousTabId = previous?.[0] ?? null
-      if (previousTabId === currentTabId) { close(); return }
+      if (previousTabId === currentTabId) {
+        if (currentPath !== previous?.[1]) { close(); return }
+        if (path.value !== null) pendingReload = { path: path.value, comparison: comparison.value, selectedPath: selectedPath.value }
+        generation += 1
+        fileGeneration += 1
+        counts.stop()
+        listLoading.value = false
+        fileLoading.value = false
+        captureOwner()
+        return
+      }
+      pendingReload = null
       generation += 1
       counts.stop()
       if (previousTabId !== null) workspace.setInspectionView(previousTabId, snapshotInspectionView())
@@ -349,6 +361,12 @@ export function useWorktreeInspection() {
       }
     },
   )
+  watch(() => [store.loadState, store.worktreeLoadState, store.worktreeRows] as const, () => {
+    const pending = pendingReload
+    if (pending === null || store.loadState !== 'ready' || store.worktreeLoadState !== 'ready') return
+    pendingReload = null
+    if (store.worktreeRows.some(entry => entry.worktree.path === pending.path)) void inspect(pending.path, pending)
+  }, { flush: 'post' })
   watch(() => [store.worktreeLoadState, store.worktreeRows.some(entry => entry.worktree.path === path.value)] as const, ([loadState, exists]) => {
     if (path.value === null || exists || loadState !== 'ready') return
     store.selectUncommitted()

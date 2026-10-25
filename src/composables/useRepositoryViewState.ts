@@ -248,11 +248,48 @@ const viewPersistence = useWorktreeViewPersistence({
   key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value])),
   path: repoPath,
   ready: computed(() => repository.loadState === 'ready' && ['ready', 'error'].includes(repository.worktreeLoadState)),
+  failed: computed(() => repository.loadState === 'error'),
   capture: captureView,
   restore: restoreView,
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const restoringView = viewPersistence.restoring
+let reloadScroll: {
+  tabId: TabId | null
+  path: string
+  generation: number
+  state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>
+} | null = null
+watch(() => [repository.activeTabId, repoPath.value, repository.loadGeneration, repository.loadState] as const,
+  ([tabId, path, generation, loadState], previous) => {
+    if (previous === undefined) return
+    if (generation !== previous[2]) {
+      if (tabId !== previous[0] || path === null || path !== previous[1] || previous[3] !== 'ready') {
+        reloadScroll = null
+        return
+      }
+      const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
+      const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
+      reloadScroll = {
+        tabId, path, generation,
+        state: {
+          graphScrollAnchor: graph === null ? graphScrollAnchor.value
+            : historyScrollSurface(graph)?.capture(graph.scrollTop)
+              ?? captureHistoryScrollAnchor(repository.commitGraph, graph.scrollTop),
+          diffScrollTop: diff === null ? diffScrollTop.value : scrollPosition(diff.scrollTop),
+          diffScrollLeft: diff === null ? diffScrollLeft.value : scrollPosition(diff.scrollLeft),
+        },
+      }
+    }
+    const pending = reloadScroll
+    if (pending === null) return
+    if (loadState === 'error') { reloadScroll = null; return }
+    if (loadState !== 'ready' || previous[3] === 'ready' || pending.tabId !== tabId
+      || pending.path !== path || pending.generation !== generation) return
+    reloadScroll = null
+    if (!restoringView.value) void restoreScroll(pending.state,
+      () => repository.activeTabId === tabId && repoPath.value === path && repository.loadGeneration === generation)
+  }, { flush: 'sync' })
 let persistenceDisposed = false
 onBeforeUnmount(() => { persistenceDisposed = true })
 let failedInspectionOwner: string | null = null

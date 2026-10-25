@@ -24,6 +24,7 @@ export interface WorktreeViewAdapter {
   key: Readonly<Ref<string | null>>
   path: Readonly<Ref<string | null>>
   ready: Readonly<Ref<boolean>>
+  failed: Readonly<Ref<boolean>>
   capture: () => WorktreeViewState
   restore: (state: NormalizedWorktreeViewState, current: () => boolean) => Promise<string | null>
 }
@@ -220,14 +221,14 @@ function createSession(adapter: WorktreeViewAdapter) {
     return drain([activePath])
   }
   function waitForReady(current: () => boolean): Promise<boolean> {
-    if (!current()) return Promise.resolve(false)
+    if (!current() || adapter.failed.value) return Promise.resolve(false)
     if (adapter.ready.value) return Promise.resolve(true)
     return new Promise(resolve => {
-      const stop = watch([adapter.key, adapter.path, adapter.ready], () => {
-        if (current() && !adapter.ready.value) return
+      const stop = watch([adapter.key, adapter.path, adapter.ready, adapter.failed], () => {
+        if (current() && !adapter.ready.value && !adapter.failed.value) return
         stop()
         releaseReadyWait = null
-        resolve(current() && adapter.ready.value)
+        resolve(current() && adapter.ready.value && !adapter.failed.value)
       }, { flush: 'sync' })
       releaseReadyWait = () => { stop(); releaseReadyWait = null; resolve(false) }
     })
@@ -268,6 +269,11 @@ function createSession(adapter: WorktreeViewAdapter) {
     restoring.value = ready && key !== null && path !== null
     if (!ready || key === null || path === null) return
     const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
+    const awaitReady = async () => {
+      const readyNow = await waitForReady(current)
+      if (!readyNow && current() && adapter.failed.value) failRestore(path, copy.restoreFailed)
+      return readyNow
+    }
     try {
       await pendingWrites
       if (!current()) return
@@ -293,7 +299,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         recovered = result.data.recovery !== null
         state = result.data.state
       }
-      if (!adapter.ready.value && !(await waitForReady(current))) return
+      if (!adapter.ready.value && !(await awaitReady())) return
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { failRestore(path, copy.invalid); return }
@@ -306,7 +312,7 @@ function createSession(adapter: WorktreeViewAdapter) {
           seedGraphPin(path, restored.pinnedRef ?? null)
           seedGraphFilter(path, restored.graphSeedFilter ?? null)
           while (current()) {
-            if (!adapter.ready.value && !(await waitForReady(current))) return
+            if (!adapter.ready.value && !(await awaitReady())) return
             const attemptRevision = readinessRevision
             const readyCurrent = () => current() && adapter.ready.value && readinessRevision === attemptRevision
             const restoredNotice = await adapter.restore(restored, readyCurrent)

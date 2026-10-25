@@ -60,6 +60,7 @@ import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/repositoryView'
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
@@ -1989,6 +1990,9 @@ it('retains a locate request when refresh removes the selected commit from the l
 })
 
 const STUB_DIFF_VIEWPORT_HEIGHT = 200
+const RELOAD_GRAPH_COMMIT_COUNT = 30
+const RELOAD_SCROLL_ROW = 12
+const RELOAD_SCROLL_OFFSET_PX = 5
 const retainedFile = { ...diffFile, oldPath: 'retained.ts', newPath: 'retained.ts' }
 const tabViewStubs = {
   GcWorkspaceSidebar: { props: ['query', 'collapsed'], emits: ['update:query', 'toggleCollapsed', 'inspectWorktree'], template: '<aside />' },
@@ -2606,6 +2610,87 @@ it('waits for reloaded worktree rows before applying a pending inspection restor
   wrapper.unmount()
 })
 
+it('ends a pending workspace restore when its repository reload fails', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const messages = useMessagesStore(pinia)
+  let finish!: (value: { status: 'ok'; data: { state: null; recovery: null } }) => void
+  commands.getWorktreeViewState.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await nextTick()
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  repository.$patch({ loadState: 'loading', worktreeLoadState: 'loading' })
+  finish({ status: 'ok', data: { state: null, recovery: null } })
+  await flushPromises()
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  repository.$patch({ loadState: 'error', error: { code: 'git', message: 'Reload failed' } })
+  await flushPromises()
+  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
+  expect(tasks.failures.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
+  expect(messages.items.filter(item => item.key === 'workspace-view:restore:/restore-repo')).toHaveLength(1)
+  wrapper.unmount()
+})
+
+it('keeps the active worktree inspection through a same-tab repository reload', async () => {
+  const pinia = createPinia()
+  const repository = useRepositoryStore(pinia)
+  const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha,
+    locked: false, lockReason: null, prunable: false }
+  const row = { worktree: tree, state: { worktree: tree, isCurrent: false,
+    status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } }, error: null }
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [retainedFile] })
+  commands.getDiffFile.mockResolvedValue({ status: 'ok', data: retainedFile })
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [row] })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/linked')
+  await flushPromises()
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
+  repository.$patch({ loadGeneration: repository.loadGeneration + 1,
+    loadState: 'loading', worktreeLoadState: 'loading', worktreeRows: [] })
+  await flushPromises()
+  expect(wrapper.find('[data-ui="empty-state"]').exists()).toBe(true)
+  repository.$patch({ loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [row] })
+  await flushPromises()
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe('retained.ts')
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+it('restores the current history scroll anchor after a same-tab repository reload', async () => {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  const tabId = workspace.openRepositoryTab('/restore-repo')
+  const repository = useRepositoryStore(pinia)
+  const commits = Array.from({ length: RELOAD_GRAPH_COMMIT_COUNT }, (_, index) => ({ ...childCommit,
+    sha: index.toString(16).padStart(40, 'a') }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
+    commitGraph: commits, commitGraphLayout: graphData(commits).layout })
+  const graphStub = defineComponent({
+    props: ['query', 'revealTarget', 'selectedWorktree'],
+    template: '<div data-ui="history-scroll" />',
+    mounted() { Object.defineProperty(this.$el, 'clientHeight', { configurable: true, value: STUB_DIFF_VIEWPORT_HEIGHT }) },
+  })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia],
+    stubs: { ...tabViewStubs, GcCommitGraphPanel: graphStub } } })
+  await flushPromises()
+  const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
+  graph.element.scrollTop = COMMIT_ROW_HEIGHT_PX * RELOAD_SCROLL_ROW + RELOAD_SCROLL_OFFSET_PX
+  await graph.trigger('scroll')
+  readyRepositoryReads()
+  const nextCommits = [{ ...childCommit, sha: 'f'.repeat(40) }, ...commits]
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData(nextCommits) })
+  expect(await repository.loadRepository('/restore-repo', tabId)).toEqual({ status: 'ready' })
+  await flushPromises()
+  expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop).toBe(COMMIT_ROW_HEIGHT_PX * (RELOAD_SCROLL_ROW + 1) + RELOAD_SCROLL_OFFSET_PX)
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
 it('does not restore again after three linked-worktree commits reload an open repository', async () => {
   const pinia = createPinia()
   const workspace = useWorkspaceStore(pinia)
@@ -2614,6 +2699,7 @@ it('does not restore again after three linked-worktree commits reload an open re
   const tasks = useBackgroundTasksStore(pinia)
   const messages = useMessagesStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
+  const addMessage = vi.spyOn(messages, 'add')
   repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
     commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
     selectedSha: childCommit.sha, selectedPath: 'retained.ts',
@@ -2625,6 +2711,9 @@ it('does not restore again after three linked-worktree commits reload an open re
   expect(restores()).toHaveLength(1)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   await wrapper.get('.repo-viewbar input').setValue('current session')
+  await flushPromises()
+  const initialMessages = messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))
+  const initialMessageCalls = addMessage.mock.calls.length
   readyRepositoryReads()
   const generations: number[] = []
   for (const head of [rootCommit, childCommit, { ...childCommit, sha: 'c'.repeat(40) }]) {
@@ -2642,6 +2731,9 @@ it('does not restore again after three linked-worktree commits reload an open re
     expect(repository.selectedCommit?.sha).toBe(childCommit.sha)
     expect(repository.selectedPath).toBe('retained.ts')
     expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
+    expect(restores()).toHaveLength(1)
+    expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
+    expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
   }
   expect(new Set(generations).size).toBeGreaterThanOrEqual(3)
   expect(restores()).toHaveLength(1)
@@ -2663,6 +2755,7 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const messages = useMessagesStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
   const addMessage = vi.spyOn(messages, 'add')
+  const refresh = vi.spyOn(repository, 'refreshRepository')
   readyRepositoryReads()
   commands.stackRevision.mockResolvedValue({ status: 'ok', data: 0 })
   commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: {
@@ -2691,6 +2784,7 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const initialMessages = messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))
   const initialMessageCalls = addMessage.mock.calls.length
   const initialViewMessageCalls = viewMessageCalls().length
+  const initialRefreshCalls = refresh.mock.calls.length
   const revisions: number[] = []
   for (const head of [rootCommit, childCommit, { ...childCommit, sha: 'c'.repeat(40) }]) {
     commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head]) })
@@ -2711,6 +2805,7 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
     expect(viewMessageCalls()).toHaveLength(initialViewMessageCalls)
   }
+  expect(refresh.mock.calls.length - initialRefreshCalls).toBeGreaterThanOrEqual(3)
   expect(new Set(revisions).size).toBeGreaterThanOrEqual(3)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   controller.unmount()

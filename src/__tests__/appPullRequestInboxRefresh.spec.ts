@@ -7,6 +7,7 @@ import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
 import { PROVIDER_ACCOUNTS_RESTORED_EVENT } from '@/constants/providers'
+import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -98,6 +99,27 @@ it('starts corpus event listeners when the app mounts without a dependency diff'
     const corpusEvents = event.listen.mock.calls.map(call => call[0]).filter(name =>
       name === ADVISORY_CORPUS_STATUS_EVENT || name === ADVISORY_CORPUS_ERROR_EVENT)
     expect(corpusEvents).toEqual([ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('reloads accounts after the restoration listener is registered', async () => {
+  const deferred = { complete: null as (() => void) | null }
+  event.listen.mockImplementation((name: string) => {
+    if (name !== PROVIDER_ACCOUNTS_RESTORED_EVENT) return Promise.resolve(event.unlisten)
+    return new Promise<() => void>(resolve => { deferred.complete = () => resolve(event.unlisten) })
+  })
+  vi.mocked(bootstrapProviderAccounts).mockClear()
+  const wrapper = shallowMount(App, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(event.listen).toHaveBeenCalledWith(PROVIDER_ACCOUNTS_RESTORED_EVENT, expect.any(Function))
+    expect(bootstrapProviderAccounts).not.toHaveBeenCalledWith(true)
+    expect(deferred.complete).not.toBeNull()
+    deferred.complete?.()
+    await flushPromises()
+    expect(bootstrapProviderAccounts).toHaveBeenCalledWith(true)
   } finally {
     wrapper.unmount()
   }

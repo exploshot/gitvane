@@ -141,6 +141,47 @@ async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
     release_tx.send(()).unwrap();
     restoring.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn disconnect_during_keychain_approval_is_not_reversed_by_restore() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let saved = profile(1);
+    let connection_id = saved.account.connection_id.clone();
+    store::put_provider_profile(&database, &saved).unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(LOCAL_READ_DEADLINE, service.disconnect(&connection_id))
+        .await
+        .unwrap()
+        .unwrap();
+    release_tx.send(()).unwrap();
+    let listing = restoring.await.unwrap().unwrap();
+    let remaining = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert_eq!(remaining, 0);
+    assert_eq!(listing.accounts.len(), remaining);
+    assert_eq!(listing.unavailable.len(), remaining);
+}
 fn profile(id: u64) -> ProviderProfile {
     ProviderProfile {
         account: ProviderAccount {

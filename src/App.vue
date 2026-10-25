@@ -142,7 +142,7 @@ onMounted(async () => {
     } catch (reason) { console.error(reason) }
   }
   await factRefreshReady
-  void bootstrapProviderAccounts()
+  void bootstrapProviderAccounts(true)
 })
 
 onMounted(async () => {

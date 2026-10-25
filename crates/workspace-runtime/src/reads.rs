@@ -17,7 +17,7 @@ use shared_types::{
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
+const METADATA_REFRESH_RETRIES: usize = 3;
+const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -794,17 +796,41 @@ pub async fn execute_read_in_lane(
                 authority.scope.validate_repository_admission(&authority.admission)?;
                 context.checkpoint()?;
                 let path = authority.canonical_path()?;
-                let result = authority.admission.with_binding(|| {
-                    dispatch_read(
-                        path,
-                        operation,
-                        &services,
-                        &authority,
-                        environment,
-                        &|| context.checkpoint(),
-                        &|completed, total| context.report(completed, total),
-                    )
-                })?;
+                let automatic_refresh = matches!(
+                    &operation,
+                    ReadOperation::Branches {}
+                        | ReadOperation::Status {}
+                        | ReadOperation::Worktrees {}
+                        | ReadOperation::WorktreeState { .. }
+                        | ReadOperation::WorktreeStates { .. }
+                        | ReadOperation::CommitGraph { .. }
+                        | ReadOperation::ChangeToken {}
+                );
+                let mut attempts = 0;
+                let result = loop {
+                    let result = authority.admission.with_binding(|| {
+                        dispatch_read(
+                            path,
+                            operation.clone(),
+                            &services,
+                            &authority,
+                            environment,
+                            &|| context.checkpoint(),
+                            &|completed, total| context.report(completed, total),
+                        )
+                    });
+                    match result {
+                        Err(Error::RepositoryMetadataChanged { .. })
+                            if automatic_refresh && attempts < METADATA_REFRESH_RETRIES =>
+                        {
+                            authority.scope.validate_repository_admission(&authority.admission)?;
+                            context.checkpoint()?;
+                            attempts += 1;
+                            std::thread::sleep(METADATA_REFRESH_SETTLE);
+                        }
+                        result => break result?,
+                    }
+                };
                 authority.scope.validate_repository_admission(&authority.admission)?;
                 context.checkpoint()?;
                 Ok(result)

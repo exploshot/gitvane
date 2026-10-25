@@ -67,7 +67,8 @@ const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 
 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
-  getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
+  getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(),
+  listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
   stackRevision: vi.fn(), listStacksForRepository: vi.fn(), getWorktreeOverlaps: vi.fn(),
   getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(),
@@ -2815,6 +2816,16 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const addMessage = vi.spyOn(messages, 'add')
   const refresh = vi.spyOn(repository, 'refreshRepository')
   readyRepositoryReads()
+  const linkedCommits = [childCommit, rootCommit]
+  let linkedHead = childCommit
+  commands.getCommitGraphPage.mockImplementation(async () => {
+    const graph = graphData([...linkedCommits])
+    return { status: 'ok', data: { snapshotId: linkedHead.sha, refs: [], ...graph,
+      openingRails: [], nextCursor: null, hasMore: false, truncation: null } }
+  })
+  commands.getCommitGraphRefsPage.mockImplementation(async (_path, request) => ({ status: 'ok', data: {
+    snapshotId: request.snapshotId, refs: [], totalRefs: 0, nextOffset: null,
+  } }))
   commands.stackRevision.mockResolvedValue({ status: 'ok', data: 0 })
   commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: {
     stacks: [], candidates: [], rejected: [], discoveryState: 'available',
@@ -2846,8 +2857,6 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const initialViewMessageCalls = viewMessageCalls().length
   const initialRefreshCalls = refresh.mock.calls.length
   const revisions: number[] = []
-  const linkedCommits = [childCommit, rootCommit]
-  let linkedHead = childCommit
   for (const sha of ['c', 'd', 'e']) {
     const head = { ...childCommit, sha: sha.repeat(40), parents: [linkedHead.sha] }
     linkedCommits.unshift(head)

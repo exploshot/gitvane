@@ -1,24 +1,37 @@
 #![cfg(unix)]
 
 use crate::common;
-use agents::{DirectProcessRunner, LeaseService, SystemLeaseClock};
+use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
+use agents::{
+    AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseService, MicroVmBackendHandle,
+    RunContext, RunHandle, RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SystemLeaseClock,
+};
 use clap::Parser;
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::commands::agent::{OwnershipFieldResult, OwnershipPage};
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+use sha2::{Digest, Sha256};
+use shared_errors::{Error, MicroVmSessionId};
 use shared_types::agent_history::AgentRunDetail;
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
-    RunState,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
+    RunKind, RunState,
+};
+use shared_types::microvm::{
+    GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
 };
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
 use std::ffi::OsString;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use store::NewMicroVmRecord;
 use tokio::net::UnixListener;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use workspace_runtime::agent_author::AuthorArtifact;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
@@ -42,6 +55,20 @@ const DETAIL_ARTIFACT_COUNT: usize = 2;
 const DETAIL_ARTIFACT_KIND: &str = "remote-detail-test";
 const DETAIL_ARTIFACT_BYTES: &[u8] = b"remote detail";
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
+const MICROVM_RUN_SEED: u8 = 85;
+const AUTHOR_RUN_SEED: u8 = 86;
+const REMOTE_FOREIGN_RUN_SEED: u8 = 87;
+const GUEST_PROGRAM: &str = "codex";
+const AUTHOR_TITLE: &str = "Remote author";
+const AUTHOR_FILE: &str = "remote-author.txt";
+const MICROVM_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MICROVM_BASE_BYTES: &[u8] = b"remote microVM base";
+const MICROVM_SCRATCH_BYTES: u64 = 4096;
+const MICROVM_SCRATCH_USED_BYTES: u64 = 0;
+const MICROVM_EVENT_CAPACITY: usize = 1;
+const MICROVM_EXIT_SEQUENCE: u64 = 1;
+const MICROVM_SUCCESS_CODE: i32 = 0;
+const RUN_SETTLEMENT_DEADLINE: Duration = Duration::from_secs(10);
 
 struct Fixture {
     repository: common::Fixture,
@@ -52,7 +79,133 @@ struct Fixture {
     server: JoinHandle<()>,
 }
 
-fn launch() -> RunLaunchConfig {
+struct FakeMicroVmRunner;
+
+struct FakeMicroVmHandle {
+    session_id: MicroVmSessionId,
+    status: watch::Sender<RunnerLiveness>,
+    events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
+    _sender: mpsc::Sender<SessionEvent>,
+}
+
+impl MicroVmBackendHandle for FakeMicroVmHandle {
+    fn session_id(&self) -> MicroVmSessionId {
+        self.session_id.clone()
+    }
+
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn terminal_status(&self) -> watch::Receiver<RunnerLiveness> {
+        self.status.subscribe()
+    }
+
+    fn probe_liveness(&self) -> AgentRunFuture<bool> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn take_events(&self) -> shared_errors::Result<mpsc::Receiver<SessionEvent>> {
+        self.events
+            .lock()
+            .unwrap()
+            .take()
+            .ok_or(Error::AgentRun { reason: shared_errors::AgentRunError::Persistence })
+    }
+
+    fn cancel(&self) {}
+
+    fn stop(&self) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id.clone();
+        self.status.send_replace(RunnerLiveness::Fenced);
+        Box::pin(async move {
+            Ok(TeardownReport {
+                session_id,
+                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+}
+
+impl AgentRunner for FakeMicroVmRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            let author =
+                context.task.starts_with(workspace_runtime::agent_author::NEW_AUTHOR_PREFIX);
+            if author {
+                let repository = git2::Repository::open(&context.worktree.canonical_path).unwrap();
+                let parent = repository.head().unwrap().peel_to_commit().unwrap();
+                std::fs::write(
+                    context.worktree.canonical_path.join(AUTHOR_FILE),
+                    context.run_id.to_hex(),
+                )
+                .unwrap();
+                let mut index = repository.index().unwrap();
+                index.add_path(std::path::Path::new(AUTHOR_FILE)).unwrap();
+                let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+                let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+                repository
+                    .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
+                    .unwrap();
+            }
+            let liveness = if author {
+                RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code: MICROVM_SUCCESS_CODE,
+                }))
+            } else {
+                RunnerLiveness::Alive
+            };
+            let (status, _) = watch::channel(liveness);
+            let (sender, receiver) = mpsc::channel(MICROVM_EVENT_CAPACITY);
+            if author {
+                sender
+                    .try_send(SessionEvent::Exited {
+                        sequence: MICROVM_EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: MICROVM_SUCCESS_CODE },
+                    })
+                    .unwrap();
+            }
+            RunHandle::micro_vm(
+                context.run_id,
+                context.attempt,
+                Box::new(FakeMicroVmHandle {
+                    session_id: MicroVmSessionId::try_from(context.run_id.to_hex())?,
+                    status,
+                    events: Mutex::new(Some(receiver)),
+                    _sender: sender,
+                }),
+            )
+        })
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        handle.inspect_micro_vm()
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        handle.stop_micro_vm()
+    }
+
+    fn recover_lost(
+        &self,
+        _run_id: AgentRunId,
+        _attempt: RunAttempt,
+        _fence: agents::RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+fn launch(micro_vm: bool) -> RunLaunchConfig {
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).unwrap();
     launch
@@ -63,20 +216,35 @@ fn launch() -> RunLaunchConfig {
             vec![(OsString::from("PATH"), std::env::var_os("PATH").unwrap())],
         )
         .unwrap();
+    if micro_vm {
+        launch
+            .insert_guest(
+                LOCAL_TASK_PROFILE.to_owned(),
+                GUEST_PROGRAM.to_owned(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .unwrap();
+    }
     launch
 }
 
 async fn fixture() -> Fixture {
-    fixture_with_options(None, true).await
+    fixture_with_options(None, true, false).await
+}
+
+async fn microvm_fixture() -> Fixture {
+    fixture_with_options(None, true, true).await
 }
 
 async fn fixture_with_mapping_error(mapping_error: Option<shared_errors::Error>) -> Fixture {
-    fixture_with_options(mapping_error, true).await
+    fixture_with_options(mapping_error, true, false).await
 }
 
 async fn fixture_with_options(
     mapping_error: Option<shared_errors::Error>,
     run_host: bool,
+    micro_vm: bool,
 ) -> Fixture {
     let repository = common::repository();
     let runtime_base = repository.temp.path().join("runtime-base");
@@ -101,20 +269,22 @@ async fn fixture_with_options(
     let leases = Arc::new(
         LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).unwrap(),
     );
+    let runner: Arc<dyn AgentRunner> = if micro_vm {
+        Arc::new(FakeMicroVmRunner)
+    } else {
+        Arc::new(DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&store)))
+    };
     let services = RunServices::new(
         Arc::clone(&scope),
         Arc::clone(&store),
         scheduler.clone(),
         Arc::clone(&leases),
         DEFAULT_RUN_CAPACITY,
-        launch(),
+        launch(micro_vm),
     )
     .unwrap()
     .with_history_root(repository.temp.path().join("data"))
-    .with_runner_for_test(Arc::new(DirectProcessRunner::new(
-        Arc::clone(&leases),
-        Arc::clone(&store),
-    )));
+    .with_runner_for_test(runner);
     services.reconcile().await.unwrap();
     let services = Arc::new(services);
     let mapping_storage = match mapping_error {
@@ -171,7 +341,7 @@ async fn call_remote(fixture: &Fixture, arguments: &[String]) -> serde_json::Val
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remote_artifact_author_session_and_ownership_reads_are_bounded() {
+async fn remote_artifact_and_ownership_reads_are_bounded() {
     let fixture = fixture().await;
     let run_id = AgentRunId::from_bytes([DETAIL_RUN_SEED; 16]);
     let request = AgentRunRequest::new(
@@ -230,10 +400,6 @@ async fn remote_artifact_author_session_and_ownership_reads_are_bounded() {
     )
     .await;
     assert_eq!(oversized["code"], "agent_history_invalid_request");
-    let author = call_remote(&fixture, &["author".to_owned(), run_id.to_hex()]).await;
-    assert_eq!(author["code"], "agent_run_invalid_request");
-    let session = call_remote(&fixture, &["session".to_owned(), run_id.to_hex()]).await;
-    assert_eq!(session["code"], "agent_run_isolation_unavailable");
     let owners = call_remote(&fixture, &["owners".to_owned()]).await;
     assert_eq!(owners["status"], "success");
     let page: OwnershipPage = serde_json::from_value(owners["result"].clone()).unwrap();
@@ -267,6 +433,173 @@ async fn remote_artifact_author_session_and_ownership_reads_are_bounded() {
     )
     .await;
     assert_eq!(invalid["code"], "validation");
+    let current = fixture.services.get(run_id).await.unwrap();
+    fixture.services.cancel(run_id, current.revision).await.unwrap();
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_microvm_author_and_session_reads_succeed() {
+    let fixture = microvm_fixture().await;
+    let run_id = AgentRunId::from_bytes([MICROVM_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let started = call_remote(
+        &fixture,
+        &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
+    )
+    .await;
+    assert_eq!(started["status"], "success");
+    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(running.required_isolation, IsolationClass::MicroVm);
+    assert_eq!(running.actual_isolation, Some(IsolationClass::MicroVm));
+
+    let mut description = serde_json::to_value(
+        SessionDescription::new(
+            run_id,
+            IsolationClass::MicroVm,
+            GuestArchitecture::X86_64,
+            MICROVM_DIGEST.to_owned(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    description["sessionId"] = serde_json::json!(run_id.to_hex());
+    let description: SessionDescription = serde_json::from_value(description).unwrap();
+    let base_path = fixture.repository.temp.path().join("remote-microvm-base.img");
+    std::fs::write(&base_path, MICROVM_BASE_BYTES).unwrap();
+    std::fs::set_permissions(&base_path, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let scratch_path = fixture.repository.temp.path().join("remote-microvm-scratch");
+    std::fs::create_dir(&scratch_path).unwrap();
+    std::fs::set_permissions(&scratch_path, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let layer = ScratchLayer::create(
+        &description.session_id,
+        &ScratchRoot::new(scratch_path).unwrap(),
+        &BaseImage::new(base_path, Sha256::digest(MICROVM_BASE_BYTES).into()),
+        ScratchQuota::new(MICROVM_SCRATCH_BYTES).unwrap(),
+    )
+    .unwrap();
+    let record = fixture.store.get_agent_run(run_id).await.unwrap();
+    fixture
+        .store
+        .record_microvm_preparing(NewMicroVmRecord {
+            session: description.clone(),
+            run_fence: record.lease_fence.unwrap(),
+            sidecar_digest: None,
+            process_identity: "remote-microvm-fixture".to_owned(),
+            scratch_path: layer.scratch_path().to_str().unwrap().to_owned(),
+            worktree_identity: "remote-microvm-worktree".to_owned(),
+            user_layer: None,
+        })
+        .await
+        .unwrap();
+    let session = call_remote(&fixture, &["session".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(session["status"], "success");
+    assert_eq!(session["command"], "agent.run.session");
+    let returned: SessionDescription = serde_json::from_value(session["result"].clone()).unwrap();
+    assert_eq!(returned, description.with_scratch_used_bytes(Some(MICROVM_SCRATCH_USED_BYTES)));
+
+    let author_id = AgentRunId::from_bytes([AUTHOR_RUN_SEED; 16]);
+    let base = fixture.repository.head.to_string();
+    let author_request = AgentRunRequest::new(
+        author_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::Author,
+        format!("author:{base}:{AUTHOR_TITLE}"),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(BoundedText::new("Author change".to_owned()).unwrap(), Vec::new())
+            .unwrap(),
+    )
+    .unwrap();
+    let started = call_remote(
+        &fixture,
+        &[
+            "start".to_owned(),
+            "--request".to_owned(),
+            serde_json::to_string(&author_request).unwrap(),
+        ],
+    )
+    .await;
+    assert_eq!(started["status"], "success");
+    tokio::time::timeout(RUN_SETTLEMENT_DEADLINE, async {
+        loop {
+            let run = fixture.services.get(author_id).await.unwrap();
+            if run.state == RunState::Completed {
+                break;
+            }
+            assert!(!matches!(run.state, RunState::Failed | RunState::Cancelled));
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let author = call_remote(&fixture, &["author".to_owned(), author_id.to_hex()]).await;
+    assert_eq!(author["status"], "success");
+    assert_eq!(author["command"], "agent.run.author");
+    let artifact: AuthorArtifact = serde_json::from_value(author["result"].clone()).unwrap();
+    assert!(matches!(artifact, AuthorArtifact::New { title, base_oid, head_oid, .. }
+        if title == AUTHOR_TITLE && base_oid == base && head_oid != base));
+
+    let current = fixture.services.get(run_id).await.unwrap();
+    fixture.services.cancel(run_id, current.revision).await.unwrap();
+    fixture.server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_inspection_reads_refuse_a_foreign_repository_run() {
+    let fixture = fixture().await;
+    let foreign = common::repository();
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&foreign.path).unwrap(),
+            &foreign.path,
+            GrantSource::HostConfiguration,
+        )
+        .unwrap();
+    let run_id = AgentRunId::from_bytes([REMOTE_FOREIGN_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        foreign.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let running = fixture.services.submit_external(request).await.unwrap();
+    assert_eq!(fixture.services.get(run_id).await.unwrap(), running);
+    let artifact = workspace_runtime::agent_history::AgentHistoryService::new(
+        Arc::clone(&fixture.store),
+        fixture.repository.temp.path().join("data"),
+    )
+    .record_artifact(
+        run_id,
+        None,
+        DETAIL_ARTIFACT_KIND.to_owned(),
+        DETAIL_ARTIFACT_BYTES.to_vec(),
+        running.created_at_ms,
+    )
+    .await
+    .unwrap();
+    let artifact_read =
+        call_remote(&fixture, &["artifact".to_owned(), run_id.to_hex(), artifact.id]).await;
+    assert_eq!(artifact_read["code"], "repository_not_in_session");
+    assert_eq!(artifact_read["class"], "refused");
+    let author = call_remote(&fixture, &["author".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(author["code"], "repository_not_in_session");
+    assert_eq!(author["class"], "refused");
+    let session = call_remote(&fixture, &["session".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(session["code"], "repository_not_in_session");
+    assert_eq!(session["class"], "refused");
     let current = fixture.services.get(run_id).await.unwrap();
     fixture.services.cancel(run_id, current.revision).await.unwrap();
     fixture.server.abort();
@@ -345,7 +678,7 @@ async fn remote_detail_pages_steps_and_artifacts_and_refuses_without_a_run_host(
     fixture.services.cancel(run_id, current.revision).await.unwrap();
     fixture.server.abort();
 
-    let without_runtime = fixture_with_options(None, false).await;
+    let without_runtime = fixture_with_options(None, false, false).await;
     let refused = call_remote(&without_runtime, &["detail".to_owned(), run_id.to_hex()]).await;
     assert_eq!(refused["code"], "agent_run_isolation_unavailable");
     assert_eq!(refused["class"], "refused");
@@ -849,7 +1182,7 @@ async fn daemon_refuses_to_control_gui_owned_run() {
         GitScheduler::new(Default::default()).unwrap(),
         Arc::clone(&leases),
         DEFAULT_RUN_CAPACITY,
-        launch(),
+        launch(false),
     )
     .unwrap()
     .with_runner_for_test(Arc::new(DirectProcessRunner::new(leases, Arc::clone(&fixture.store))));

@@ -102,6 +102,7 @@ const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::
 const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(400);
 const INBOX_DOORBELL_MAX_ATTEMPTS: usize = 5;
+const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
@@ -134,7 +135,6 @@ async fn send_inbox_doorbell_live(
     revision: u64,
 ) -> Result<DoorbellOutcome> {
     let mut attempts = 0;
-    let mut interval = INBOX_DOORBELL_RETRY_INTERVAL;
     loop {
         tokio::select! {
             biased;
@@ -159,13 +159,43 @@ async fn send_inbox_doorbell_live(
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(interval) => {},
+            _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
             result = handle.terminal_waiter() => {
                 result?;
                 return Ok(DoorbellOutcome::RunEnded);
             }
         }
+    }
+}
+
+fn inbox_doorbell_retry_interval(attempt: usize) -> std::time::Duration {
+    let mut interval = INBOX_DOORBELL_RETRY_INTERVAL;
+    for _ in 1..attempt {
         interval = interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
+    }
+    interval
+}
+
+#[cfg(feature = "test-support")]
+pub fn inbox_doorbell_retry_interval_for_test(attempt: usize) -> std::time::Duration {
+    inbox_doorbell_retry_interval(attempt)
+}
+
+fn finish_inbox_subscription(
+    bus: &crate::agent_bus::BusService,
+    subscription_id: u64,
+) -> Result<()> {
+    let mut remaining = INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS;
+    loop {
+        match bus.finish_subscription(subscription_id) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Err(error);
+                }
+            }
+        }
     }
 }
 
@@ -2332,9 +2362,18 @@ impl RunServices {
                                 }
                             }
                             .await;
-                            match (delivery, bus.finish_subscription(subscription.subscription_id)) {
-                                (Err(error), _) => Err(error),
-                                (Ok(Some(failure)), _) => Ok(Some(failure)),
+                            let cleanup = finish_inbox_subscription(&bus, subscription.subscription_id);
+                            match (delivery, cleanup) {
+                                (Err(error), Err(cleanup_error)) => {
+                                    eprintln!("agent inbox subscription cleanup failed: {cleanup_error}");
+                                    Err(error)
+                                }
+                                (Err(error), Ok(())) => Err(error),
+                                (Ok(Some(failure)), Err(error)) => {
+                                    eprintln!("agent inbox subscription cleanup failed: {error}");
+                                    Ok(Some(failure))
+                                }
+                                (Ok(Some(failure)), Ok(())) => Ok(Some(failure)),
                                 (Ok(None), cleanup) => cleanup.map(|()| None),
                             }
                         }

@@ -72,8 +72,8 @@ use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
-    RunProvenance, RunServices, classify_run_replay, require_isolation,
-    validate_active_server_definitions,
+    RunProvenance, RunServices, classify_run_replay, inbox_doorbell_retry_interval_for_test,
+    require_isolation, validate_active_server_definitions,
 };
 use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
@@ -91,13 +91,18 @@ use workspace_runtime::repository_scope::{
 
 const AGENT_WORKERS: usize = 4;
 const INBOX_DOORBELL_RETRY_LIMIT: usize = 5;
+const INBOX_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(400),
+];
 const INBOX_RETRY_MIN_DELAYS: [Duration; 4] = [
     Duration::from_millis(80),
     Duration::from_millis(160),
     Duration::from_millis(320),
     Duration::from_millis(320),
 ];
-const INBOX_RETRY_CAP_DEADLINE: Duration = Duration::from_millis(750);
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 1;
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -4032,6 +4037,9 @@ async fn queued_guest_mail_permanent_doorbell_refusal_fails_run_without_retry() 
 
 #[tokio::test]
 async fn queued_guest_mail_transient_doorbell_failure_stops_after_retry_limit() {
+    let scheduled: Vec<_> =
+        (1..INBOX_DOORBELL_RETRY_LIMIT).map(inbox_doorbell_retry_interval_for_test).collect();
+    assert_eq!(scheduled.as_slice(), INBOX_RETRY_DELAYS.as_slice());
     let attempts = Arc::new(AtomicUsize::new(0));
     let times = Arc::new(Mutex::new(Vec::new()));
     queued_guest_mail_reaches_guest(
@@ -4048,7 +4056,19 @@ async fn queued_guest_mail_transient_doorbell_failure_stops_after_retry_limit() 
     for (delay, minimum) in delays.iter().zip(INBOX_RETRY_MIN_DELAYS) {
         assert!(*delay >= minimum);
     }
-    assert!(*delays.last().expect("last retry delay") < INBOX_RETRY_CAP_DEADLINE);
+}
+
+#[tokio::test]
+async fn queued_guest_mail_refusal_retries_subscription_cleanup() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
+        None,
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
 }
 
 #[tokio::test]
@@ -4206,7 +4226,7 @@ async fn runner_liveness_error_keeps_terminal_observation_failure() {
 }
 
 #[tokio::test]
-async fn subscription_cleanup_failure_fails_running_guest() {
+async fn subscription_cleanup_failure_retries_and_completes_running_guest() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
@@ -4249,14 +4269,31 @@ async fn subscription_cleanup_failure_fails_running_guest() {
         code: i32::from(SUCCESS_EXIT_CODE),
     })));
     gate.release.notify_one();
-    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
+    let completed = wait_for_state(&services, running.run_id, RunState::Completed).await;
+    assert_eq!(completed.failure, None);
+    let recipient = BusPrincipalId(running.run_id.to_hex());
+    assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
 }
 
 async fn queued_guest_mail_reaches_guest(
     send_failure: Option<DoorbellFailure>,
     transition_failures: Option<Arc<AtomicUsize>>,
     before_stop: Option<Arc<RunGate>>,
+) {
+    queued_guest_mail_reaches_guest_with_cleanup(
+        send_failure,
+        transition_failures,
+        before_stop,
+        false,
+    )
+    .await;
+}
+
+async fn queued_guest_mail_reaches_guest_with_cleanup(
+    send_failure: Option<DoorbellFailure>,
+    transition_failures: Option<Arc<AtomicUsize>>,
+    before_stop: Option<Arc<RunGate>>,
+    fail_subscription_finish_once: bool,
 ) {
     let failure_injection = transition_failures.clone();
     let expected_failure = match send_failure.as_ref() {
@@ -4280,6 +4317,9 @@ async fn queued_guest_mail_reaches_guest(
         .expect("guest profile");
     let fixture = fixture_with_launch(launch).await;
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    if fail_subscription_finish_once {
+        bus.fail_next_subscription_finish_for_test();
+    }
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
     let services =

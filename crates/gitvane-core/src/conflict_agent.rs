@@ -214,7 +214,7 @@ pub async fn dispatch(
 ) -> Result<AgentRun> {
     let PausedNodeTarget { repository, operation_id, branch_name } = target;
     checkpoint()?;
-    if !services.conflict_available() {
+    if !services.conflict_available()? {
         return Err(refused(ConflictAgentRefusal::Unavailable));
     }
     let operation = load_operation(store, repository.identity_path()?, operation_id).await?;

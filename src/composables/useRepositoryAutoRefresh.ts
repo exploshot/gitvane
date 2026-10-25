@@ -268,7 +268,7 @@ function createTabController(
       closedEndpoint = null
       closedSession = null
     }),
-    watch(watchKind, schedule),
+    watch(watchKind, () => schedule()),
     watch(() => {
       const tab = store.resolveTab(tabId)
       return tab === null || tab.state.branchCheckoutPending || tab.state.worktreeMutationPending

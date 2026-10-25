@@ -122,9 +122,14 @@ fn admission_marks_missing_git_directory_unavailable() {
     git2::Repository::init(&checkout).expect("checkout");
     let scope = RepositoryScope::default();
     enroll(&scope, &checkout);
+    let admission = scope.admit(&checkout).expect("admission");
     std::fs::rename(checkout.join(".git"), root.path().join("removed-git"))
         .expect("remove Git metadata");
 
+    assert!(matches!(
+        scope.validate_repository_admission(&admission),
+        Err(Error::RepositoryPathUnavailable { path }) if path == checkout
+    ));
     assert!(matches!(
         scope.admit(&checkout),
         Err(Error::RepositoryPathUnavailable { path }) if path == checkout

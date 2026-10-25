@@ -1021,7 +1021,7 @@ fn commit(message: &str) -> CommitRequest {
 #[cfg(unix)]
 #[tokio::test]
 async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
-    use agents::{LeaseService, SystemLeaseClock};
+    use agents::{LeaseService, RepositoryLeasePermit, SystemLeaseClock};
     use workspace_runtime::lease_gate::LeaseMutationAdmission;
 
     let (root, path, scope, scheduler) = fixture();

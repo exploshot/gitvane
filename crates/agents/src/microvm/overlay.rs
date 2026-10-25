@@ -18,6 +18,7 @@ use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
+use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
@@ -27,7 +28,6 @@ const HASH_BUFFER_BYTES: usize = 64 * 1024;
 const STAT_BLOCK_BYTES: u64 = 512;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
-const WRITABLE_MODE_BITS: u32 = 0o222;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
 const MARKER_NAME: &str = ".owner";
@@ -822,7 +822,7 @@ fn verify_base(base: &BaseImage, root: &ScratchRoot, session: &MicroVmSessionId)
     let metadata = file.metadata().map_err(|_| failed(MicroVmStage::Artifact))?;
     if !metadata.is_file()
         || metadata.nlink() != 1
-        || metadata.mode() & WRITABLE_MODE_BITS != 0
+        || !guest_disk_is_read_only(metadata.mode())
         || metadata.len() == 0
         || metadata.len() > MAX_BASE_IMAGE_BYTES
     {
@@ -833,7 +833,7 @@ fn verify_base(base: &BaseImage, root: &ScratchRoot, session: &MicroVmSessionId)
     super::backend::copy_sparse(&file, pending.as_file(), session)?;
     pending
         .as_file()
-        .set_permissions(std::fs::Permissions::from_mode(0o400))
+        .set_permissions(std::fs::Permissions::from_mode(GUEST_DISK_FILE_MODE))
         .map_err(|_| failed(MicroVmStage::Artifact))?;
     let mut pinned = File::open(pending.path()).map_err(|_| failed(MicroVmStage::Artifact))?;
     drop(pending);

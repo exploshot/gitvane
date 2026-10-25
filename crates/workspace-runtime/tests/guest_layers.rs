@@ -5,6 +5,7 @@ use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayer
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
@@ -326,6 +327,7 @@ async fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
         user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active disk");
     assert_eq!(disk.name, "user");
     assert_eq!(disk.bytes, USER_LAYER_BYTES.len() as u64);
+    fs::set_permissions(&disk.path, fs::Permissions::from_mode(0o600)).expect("writable layer");
     fs::write(&disk.path, b"tampered").expect("tamper");
     drop(disk);
     let corrupt = user_layers::status(root.path()).await.expect("corrupt status");
@@ -1006,6 +1008,7 @@ async fn status_reports_corrupt_indexed_layer() {
         nixpkgs_revision: None,
     };
     let object = cache.install(layer, &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
     fs::write(&object, vec![b'x'; bytes.len()]).expect("corrupt object");
     let statuses = status(root.path()).await.expect("status");
     assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
@@ -1056,7 +1059,8 @@ fn status_requires_current_usable_pinned_view() {
 
     fs::write(root.path().join("guest-image/kernel"), KERNEL_BYTES).expect("restore kernel");
     let object = cache.object_path(&digest(LAYER_BYTES)).expect("layer object");
-    fs::write(object, b"corrupt layer bytes").expect("corrupt object");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
+    fs::write(&object, b"corrupt layer bytes").expect("corrupt object");
     let layer_corrupt = status_against_pin(root.path(), architecture, &pin).expect("layer status");
     assert_eq!(layer_corrupt.len(), current.len());
     let codex = layer_corrupt.iter().find(|entry| entry.name == "codex").expect("codex");

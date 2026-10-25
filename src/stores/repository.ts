@@ -3156,6 +3156,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       const sameRepository = tab.state.repoPath === repoPath
       const selectedCommit = sameRepository ? selectedCommitOf(tab.state) : undefined
+      const workingDiffPath = sameRepository ? tab.state.workingDiffPath : null
       const restartCommitDiff = sameRepository && tab.state.commitDiffLoadState === 'loading'
       const pendingCommitPath = restartCommitDiff ? tab.state.selectedPath : null
       tab.state.branchCheckoutError = null
@@ -3173,6 +3174,7 @@ export const useRepositoryStore = defineStore('repository', {
       const startupStatusGeneration = ++tab.handles.statusGeneration
       this.resetWorktrees(scope)
       this.resetDiff(scope)
+      tab.state.workingDiffPath = workingDiffPath
       if (!sameRepository) tab.state.selectedSha = null
       if (!sameRepository || restartCommitDiff) {
         this.resetCommitDiff(scope)
@@ -3393,6 +3395,9 @@ export const useRepositoryStore = defineStore('repository', {
         await Promise.race([statusPromise, new Promise<void>(resolve => setTimeout(resolve, STARTUP_STATUS_SETTLE_DELAY_MS))])
       }
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
+      if (live.state.selectedSha === null && live.state.workingDiffPath !== null) {
+        void this.loadDiff(false, scope, live.state.workingDiffPath)
+      }
       if (publishFailure) void remoteEntries.then(error => {
         const settled = current()
         if (error !== null && settled !== null && settled.state.loadState === 'ready'

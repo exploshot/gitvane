@@ -6,7 +6,7 @@ import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersist
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
-import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'
@@ -42,6 +42,22 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view patches', () => {
+  it('ends a restore that remains unready after its saved state arrives', async () => {
+    let finish!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const { ready, persistence, restore } = setup()
+    await settle()
+    ready.value = false
+    finish({ status: 'ok', data: { state: fixture(), recovery: null } })
+    await settle()
+    expect(persistence.restoring.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_RESTORE_READY_TIMEOUT_MS)
+    expect(persistence.restoring.value).toBe(false)
+    expect(persistence.restoreFailure.value).toBe(VIEW_STATE_COPY.restoreFailed)
+    expect(restore).not.toHaveBeenCalled()
+    expect(useMessagesStore().items.filter(item => item.key === 'workspace-view:restore:/repo')).toHaveLength(1)
+  })
+
   it('keeps recovery details private while retaining a selection notice', async () => {
     getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: { message: 'Corrupt row removed at /repo/.git/worktrees/topic' } } })
     const { restore, persistence } = setup()

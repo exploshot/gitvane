@@ -84,7 +84,7 @@ const commands = vi.hoisted(() => ({
   getMessageInsights: vi.fn(), getRepositoryCoupling: vi.fn(),
   analyzeDependencies: vi.fn(),
   listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(),
-  listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(),
+  listRemotes: vi.fn(), listStashes: vi.fn(), issueJobSequence: vi.fn(), getJobProgress: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
@@ -141,6 +141,9 @@ beforeEach(() => {
   commands.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [] })
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
+  commands.getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+    job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+  } }))
   commands.getMessageInsights.mockResolvedValue({ status: 'ok', data: {
     availability: 'noHistory', unavailableReason: null, historyComplete: true, sampledCommits: 0, conventionalPercent: 0,
     conventional: false, scopes: [], ticketKeys: [], ticketPosition: null, subjectLengths: [],
@@ -2687,6 +2690,61 @@ it('restores the current history scroll anchor after a same-tab repository reloa
   expect(await repository.loadRepository('/restore-repo', tabId)).toEqual({ status: 'ready' })
   await flushPromises()
   expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop).toBe(COMMIT_ROW_HEIGHT_PX * (RELOAD_SCROLL_ROW + 1) + RELOAD_SCROLL_OFFSET_PX)
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+it('keeps the selected working file after a same-tab repository reload', async () => {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  const tabId = workspace.openRepositoryTab('/restore-repo')
+  const repository = useRepositoryStore(pinia)
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
+    workingDiffPath: retainedFile.newPath, diffFileSummaries: summaries([diffFile, retainedFile]),
+    diffFiles: [retainedFile], diffLoadState: 'ready' })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  await flushPromises()
+  readyRepositoryReads()
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile, retainedFile] })
+  commands.getDiffFile.mockResolvedValue({ status: 'ok', data: retainedFile })
+  expect(await repository.loadRepository('/restore-repo', tabId)).toEqual({ status: 'ready' })
+  await flushPromises()
+  expect(repository.workingDiffPath).toBe(retainedFile.newPath)
+  expect(repository.diffFiles).toEqual([retainedFile])
+  expect(wrapper.getComponent(GcRepositoryDiffPanel).props('path')).toBe(retainedFile.newPath)
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+it('keeps the history scroll anchor when a second reload starts while loading', async () => {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  workspace.openRepositoryTab('/restore-repo')
+  const repository = useRepositoryStore(pinia)
+  const commits = Array.from({ length: RELOAD_GRAPH_COMMIT_COUNT }, (_, index) => ({ ...childCommit,
+    sha: index.toString(16).padStart(40, 'a') }))
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
+    commitGraph: commits, commitGraphLayout: graphData(commits).layout })
+  const graphStub = defineComponent({
+    props: ['query', 'revealTarget', 'selectedWorktree'],
+    template: '<div data-ui="history-scroll" />',
+    mounted() { Object.defineProperty(this.$el, 'clientHeight', { configurable: true, value: STUB_DIFF_VIEWPORT_HEIGHT }) },
+  })
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia],
+    stubs: { ...tabViewStubs, GcCommitGraphPanel: graphStub } } })
+  await flushPromises()
+  const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
+  graph.element.scrollTop = COMMIT_ROW_HEIGHT_PX * RELOAD_SCROLL_ROW + RELOAD_SCROLL_OFFSET_PX
+  await graph.trigger('scroll')
+  repository.$patch({ loadGeneration: repository.loadGeneration + 1, loadState: 'loading' })
+  await nextTick()
+  repository.$patch({ loadGeneration: repository.loadGeneration + 1 })
+  const nextCommits = [{ ...childCommit, sha: 'f'.repeat(40) }, ...commits]
+  repository.$patch({ commitGraph: nextCommits, commitGraphLayout: graphData(nextCommits).layout,
+    loadState: 'ready' })
+  await flushPromises()
+  expect(wrapper.get<HTMLElement>('[data-ui="history-scroll"]').element.scrollTop)
+    .toBe(COMMIT_ROW_HEIGHT_PX * (RELOAD_SCROLL_ROW + 1) + RELOAD_SCROLL_OFFSET_PX)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   wrapper.unmount()
 })

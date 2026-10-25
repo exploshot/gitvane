@@ -264,22 +264,24 @@ watch(() => [repository.activeTabId, repoPath.value, repository.loadGeneration, 
   ([tabId, path, generation, loadState], previous) => {
     if (previous === undefined) return
     if (generation !== previous[2]) {
-      if (tabId !== previous[0] || path === null || path !== previous[1] || previous[3] !== 'ready') {
+      if (tabId !== previous[0] || path === null || path !== previous[1]) {
         reloadScroll = null
         return
       }
-      const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph) ?? null
-      const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff) ?? null
-      reloadScroll = {
-        tabId, path, generation,
-        state: {
-          graphScrollAnchor: graph === null ? graphScrollAnchor.value
-            : historyScrollSurface(graph)?.capture(graph.scrollTop)
-              ?? captureHistoryScrollAnchor(repository.commitGraph, graph.scrollTop),
-          diffScrollTop: diff === null ? diffScrollTop.value : scrollPosition(diff.scrollTop),
-          diffScrollLeft: diff === null ? diffScrollLeft.value : scrollPosition(diff.scrollLeft),
-        },
-      }
+      if (previous[3] === 'ready') {
+        const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph) ?? null
+        const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff) ?? null
+        reloadScroll = {
+          tabId, path, generation,
+          state: {
+            graphScrollAnchor: graph === null ? graphScrollAnchor.value
+              : historyScrollSurface(graph)?.capture(graph.scrollTop)
+                ?? captureHistoryScrollAnchor(repository.commitGraph, graph.scrollTop),
+            diffScrollTop: diff === null ? diffScrollTop.value : scrollPosition(diff.scrollTop),
+            diffScrollLeft: diff === null ? diffScrollLeft.value : scrollPosition(diff.scrollLeft),
+          },
+        }
+      } else if (reloadScroll?.tabId === tabId && reloadScroll.path === path) reloadScroll.generation = generation
     }
     const pending = reloadScroll
     if (pending === null) return

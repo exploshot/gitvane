@@ -6,7 +6,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_NOTICE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_NOTICE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -220,17 +220,24 @@ function createSession(adapter: WorktreeViewAdapter) {
     if (activePath === null || isRemoteRepository(activePath) || !queued.value.has(activePath)) return pendingWrites
     return drain([activePath])
   }
-  function waitForReady(current: () => boolean): Promise<boolean> {
+  function waitForReady(current: () => boolean, deadline: number): Promise<boolean> {
     if (!current() || adapter.failed.value) return Promise.resolve(false)
+    if (Date.now() >= deadline) return Promise.resolve(false)
     if (adapter.ready.value) return Promise.resolve(true)
     return new Promise(resolve => {
+      let timeout: ReturnType<typeof setTimeout> | null = null
+      const complete = (ready: boolean) => {
+        stop()
+        if (timeout !== null) clearTimeout(timeout)
+        releaseReadyWait = null
+        resolve(ready)
+      }
       const stop = watch([adapter.key, adapter.path, adapter.ready, adapter.failed], () => {
         if (current() && !adapter.ready.value && !adapter.failed.value) return
-        stop()
-        releaseReadyWait = null
-        resolve(current() && adapter.ready.value && !adapter.failed.value)
+        complete(current() && adapter.ready.value && !adapter.failed.value)
       }, { flush: 'sync' })
-      releaseReadyWait = () => { stop(); releaseReadyWait = null; resolve(false) }
+      releaseReadyWait = () => complete(false)
+      timeout = setTimeout(() => complete(false), deadline - Date.now())
     })
   }
   function capture(): void {
@@ -269,9 +276,11 @@ function createSession(adapter: WorktreeViewAdapter) {
     restoring.value = ready && key !== null && path !== null
     if (!ready || key === null || path === null) return
     const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
+    let readyDeadline: number | null = null
     const awaitReady = async () => {
-      const readyNow = await waitForReady(current)
-      if (!readyNow && current() && adapter.failed.value) failRestore(path, copy.restoreFailed)
+      readyDeadline ??= Date.now() + VIEW_STATE_RESTORE_READY_TIMEOUT_MS
+      const readyNow = await waitForReady(current, readyDeadline)
+      if (!readyNow && current()) failRestore(path, copy.restoreFailed)
       return readyNow
     }
     try {

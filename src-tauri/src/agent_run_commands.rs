@@ -4,7 +4,7 @@ use crate::ipc::dispatch;
 use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::{ModelProviderLoginStatus, ModelProviderSnapshot};
-use shared_errors::{AgentRunError, MicroVmRefusal};
+use shared_errors::AgentRunError;
 use shared_errors::{Error, Result};
 use shared_types::AgentSettingsStatus;
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
@@ -215,14 +215,10 @@ pub async fn get_agent_settings_status(
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
         Err(error) => return Err(IpcError::from(error)),
     };
-    let fallback_reason = if effective_backend != Some(IsolationClass::MicroVm) {
-        Some(match agents::microvm::session::native_virtualization_available() {
-            Err(Error::MicroVmRefused { reason, .. }) => reason,
-            Err(error) => return Err(IpcError::from(error)),
-            Ok(()) => MicroVmRefusal::GuestLayerUnavailable,
-        })
-    } else {
+    let fallback_reason = if effective_backend == Some(IsolationClass::MicroVm) {
         None
+    } else {
+        services.micro_vm_refusal()
     };
     Ok(AgentSettingsStatus {
         codex_installed: cli_installed(CODEX_PROGRAM),

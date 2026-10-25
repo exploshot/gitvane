@@ -7,7 +7,8 @@ use agents::{
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, Error, MicroVmSessionId};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId};
+use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -208,6 +209,40 @@ fn trusted_profile() -> RunLaunchConfig {
         )
         .expect("trusted profile");
     config
+}
+
+#[test]
+fn local_task_profile_derives_from_typed_cli_without_environment() {
+    let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+    let population = cases.len();
+    assert!(population > 0);
+    for (cli, expected_guest) in cases {
+        let mut config = RunLaunchConfig::default();
+        config
+            .ensure_local_task_profile_with_executable(cli, Some(PathBuf::from(HOST_PROGRAM)))
+            .expect("derived profile");
+        assert!(config.resolve(LOCAL_TASK_PROFILE).is_ok());
+        assert_eq!(
+            config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile").program,
+            expected_guest
+        );
+    }
+    let mut unavailable = RunLaunchConfig::default();
+    assert_eq!(
+        unavailable.ensure_local_task_profile_with_executable(AgentCli::Codex, None),
+        Err(MicroVmRefusal::MissingLaunchProfile)
+    );
+    let mut overridden = trusted_profile();
+    overridden
+        .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
+        .expect("developer guest override");
+    overridden
+        .ensure_local_task_profile_with_executable(AgentCli::Codex, None)
+        .expect("override retained");
+    assert_eq!(
+        overridden.resolve_guest(LOCAL_TASK_PROFILE).expect("guest override").program,
+        "claude"
+    );
 }
 
 #[test]

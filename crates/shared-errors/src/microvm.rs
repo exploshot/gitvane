@@ -156,6 +156,8 @@ pub enum MicroVmRefusal {
     InvalidSessionId,
     InvalidGuestDigest,
     GuestLayerUnavailable,
+    RunnerUnavailable,
+    MissingLaunchProfile,
     UserLayerBaseIncompatible,
     GuestLayerInUse,
     GuestBaseViewInUse,
@@ -237,6 +239,8 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSessionId => formatter.write_str("invalid session ID"),
             Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
+            Self::RunnerUnavailable => formatter.write_str("microVM runner unavailable"),
+            Self::MissingLaunchProfile => formatter.write_str("agent launch profile unavailable"),
             Self::UserLayerBaseIncompatible => {
                 formatter.write_str("user layer is incompatible with the current base image")
             }

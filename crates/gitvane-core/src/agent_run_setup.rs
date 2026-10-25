@@ -226,7 +226,9 @@ pub fn initialize_run_services(
     let RunServiceIntegrations { mcp_host, bus } = integrations;
     let (registry, pool, dispatcher) =
         initialize_model_pool(&store, &model_provider_profile_root(app_data_dir))?;
-    let launch = RunLaunchConfig::from_host_environment();
+    let settings = workspace_runtime::operational_settings::app_settings(store.as_ref())?;
+    let mut launch = RunLaunchConfig::from_host_environment();
+    let launch_refusal = launch.ensure_local_task_profile(settings.agents.reviewer_cli).err();
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             scope,
@@ -303,17 +305,22 @@ pub fn initialize_run_services(
                 .transpose()
         });
     let mut local_check_vm = None;
-    match (agents::microvm::session::native_virtualization_available(), isolated) {
+    let refusal = match (agents::microvm::session::native_virtualization_available(), isolated) {
         (Ok(()), Ok(Some(runner))) => {
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
+            None
         }
-        (Err(Error::MicroVmRefused { .. }), _) => {}
-        (Ok(()), Ok(None)) => {}
+        (Err(Error::MicroVmRefused { reason, .. }), _) => Some(reason),
+        (Ok(()), Ok(None)) => Some(MicroVmRefusal::GuestLayerUnavailable),
+        (Ok(()), Err(Error::MicroVmRefused { reason, .. })) => Some(reason),
         (Ok(()), Err(error)) | (Err(error), _) => {
             eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
+            Some(MicroVmRefusal::RunnerUnavailable)
         }
-    }
+    };
+    let refusal = refusal.or(launch_refusal).or_else(|| services.micro_vm_refusal());
+    services.set_micro_vm_refusal(refusal);
     if services.effective_isolation().is_err()
         && agents::os_sandbox::available()
         && services.select_runner(IsolationClass::DirectProcess).is_err()

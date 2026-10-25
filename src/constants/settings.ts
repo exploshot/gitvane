@@ -227,6 +227,8 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
   socketPathTooLong: 'The microVM runtime path is too long for Unix sockets.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
+  runnerUnavailable: 'The microVM runner is unavailable.',
+  missingLaunchProfile: 'The selected agent CLI launch profile is unavailable.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
   scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',
 }

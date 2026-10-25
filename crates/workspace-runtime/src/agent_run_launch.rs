@@ -3,7 +3,8 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, Result};
+use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const PATH_ENVIRONMENT: &str = "PATH";
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
@@ -126,6 +128,57 @@ impl RunLaunchConfig {
             }
         }
         Ok(config)
+    }
+
+    pub fn ensure_local_task_profile(
+        &mut self,
+        cli: AgentCli,
+    ) -> std::result::Result<(), MicroVmRefusal> {
+        let program = match cli {
+            AgentCli::Codex => GUEST_PROGRAM_CODEX,
+            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
+        };
+        let executable = std::env::var_os(PATH_ENVIRONMENT).and_then(|paths| {
+            std::env::split_paths(&paths)
+                .filter(|directory| directory.is_absolute())
+                .map(|directory| directory.join(program))
+                .find(|candidate| {
+                    std::fs::metadata(candidate).is_ok_and(|metadata| {
+                        metadata.is_file()
+                            && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
+                    })
+                })
+        });
+        self.ensure_local_task_profile_with_executable(cli, executable)
+    }
+
+    pub fn ensure_local_task_profile_with_executable(
+        &mut self,
+        cli: AgentCli,
+        executable: Option<PathBuf>,
+    ) -> std::result::Result<(), MicroVmRefusal> {
+        if self.invalid {
+            return Err(MicroVmRefusal::MissingLaunchProfile);
+        }
+        let program = match cli {
+            AgentCli::Codex => GUEST_PROGRAM_CODEX,
+            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
+        };
+        if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
+            let executable = executable.ok_or(MicroVmRefusal::MissingLaunchProfile)?;
+            self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())
+                .map_err(|_| MicroVmRefusal::MissingLaunchProfile)?;
+        }
+        if !self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
+            self.insert_guest(
+                LOCAL_TASK_PROFILE.to_owned(),
+                program.to_owned(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|_| MicroVmRefusal::MissingLaunchProfile)?;
+        }
+        Ok(())
     }
 
     pub fn register_local_task_ref(&mut self, task_ref: String) -> Result<()> {

@@ -408,6 +408,7 @@ pub struct RunServices {
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
+    micro_vm_refusal: Option<MicroVmRefusal>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -593,6 +594,7 @@ impl RunServices {
             lifecycle,
             runner,
             runner_configured: cfg!(feature = "test-support"),
+            micro_vm_refusal: None,
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -1209,6 +1211,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self.micro_vm_refusal = None;
         self
     }
 
@@ -1653,6 +1656,23 @@ impl RunServices {
         Ok(Arc::clone(&self.runner))
     }
 
+    pub fn set_micro_vm_refusal(&mut self, reason: Option<MicroVmRefusal>) {
+        self.micro_vm_refusal = reason;
+    }
+
+    pub fn micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        if let Some(reason) = self.micro_vm_refusal {
+            return Some(reason);
+        }
+        if self.select_runner(IsolationClass::MicroVm).is_err() {
+            return Some(MicroVmRefusal::RunnerUnavailable);
+        }
+        if self.validate_guest_launch(IsolationClass::MicroVm).is_err() {
+            return Some(MicroVmRefusal::MissingLaunchProfile);
+        }
+        None
+    }
+
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
         if self.select_runner(IsolationClass::MicroVm).is_ok()
             && self.validate_guest_launch(IsolationClass::MicroVm).is_ok()
@@ -1672,6 +1692,7 @@ impl RunServices {
 
     fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
         if isolation == IsolationClass::MicroVm {
+            self.launch.resolve(LOCAL_TASK_PROFILE).map_err(|_| launch_unavailable(isolation))?;
             self.launch
                 .resolve_guest(LOCAL_TASK_PROFILE)
                 .map_err(|_| launch_unavailable(isolation))?;

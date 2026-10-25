@@ -11,7 +11,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
-import { READ_LANE } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_REFRESH, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
@@ -197,6 +197,52 @@ describe('repository refresh reconciliation', () => {
     expect(linkedRows.length).toBeGreaterThan(0)
     expect(linkedRows.every(row => row.state === null && row.error?.code === 'worktree'
       && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
+  })
+
+  it('keeps linked state pending when every bulk read meets metadata contention', async () => {
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: busy })
+
+    expect(await store.refreshRepository()).toBe(false)
+    await Promise.resolve()
+
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+    expect(store.refreshRevision).toBe(0)
+    expect(store.refreshState).toBe('idle')
+    expect(store.refreshError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+  })
+
+  it('retries a busy worktree load without publishing a failure', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = ready()
+      const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+      commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
+        .mockResolvedValueOnce({ status: 'error', error: busy })
+        .mockResolvedValueOnce({ status: 'error', error: busy })
+      const load = store.loadWorktrees()
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      await load
+
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(store.worktreeLoadState).toBe('ready')
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+      expect(store.worktreeError).toBeNull()
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it.each(refreshCommands)('marks bindings unavailable when refresh %s rejects', async command => {

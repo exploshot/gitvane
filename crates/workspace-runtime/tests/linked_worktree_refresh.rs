@@ -109,6 +109,34 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     assert!(event.error.is_none());
     assert!(event.unavailable_reason.is_none());
 
+    let admission = scope.admit(&checkout).expect("selected repository admission");
+    let linked_metadata = git_engine::repository_metadata(linked.to_str().expect("linked path"))
+        .expect("linked metadata");
+    let parked = root.path().join("parked-linked");
+    std::fs::rename(&linked, &parked).expect("park linked checkout");
+    std::fs::create_dir(&linked).expect("replace linked checkout during metadata read");
+    let metadata_failure =
+        git_engine::with_repository_binding(&linked, &linked_metadata, || Ok(()));
+    assert!(matches!(metadata_failure, Err(Error::RepositoryMetadataChanged { .. })));
+    let metadata_attempts = Cell::new(0);
+    let recovered = retry_automatic_refresh(
+        || {
+            metadata_attempts.set(metadata_attempts.get() + 1);
+            if metadata_attempts.get() == EXPECTED_REFRESH_ATTEMPTS {
+                std::fs::remove_dir(&linked).expect("remove transient linked checkout");
+                std::fs::rename(&parked, &linked).expect("restore linked checkout");
+            }
+            git_engine::with_repository_binding(&linked, &linked_metadata, || {
+                git_engine::repository_metadata(linked.to_str().expect("linked path"))
+            })
+        },
+        || scope.validate_repository_admission(&admission),
+        || Ok(()),
+    )
+    .expect("refresh after linked metadata changes");
+    assert_eq!(metadata_attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
+    assert_eq!(recovered.gitdir(), linked_metadata.gitdir());
+
     let refreshed_token = execute_read(
         Arc::clone(&scope),
         &scheduler,

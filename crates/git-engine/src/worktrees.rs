@@ -4294,22 +4294,23 @@ pub fn get_worktree_states(
                 }
                 None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
             };
-            Ok(match result {
-                Ok(state) => WorktreeStateRead {
+            match result {
+                Ok(state) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: Some(state),
                     error: None,
                     unavailable_reason: None,
-                },
-                Err(error) => WorktreeStateRead {
+                }),
+                Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
+                Err(error) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
                     unavailable_reason: records
                         .contains_key(&resolved)
                         .then(|| worktree_unavailable_reason(Path::new(&resolved))),
-                },
-            })
+                }),
+            }
         })
         .collect()
 }

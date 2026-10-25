@@ -4,6 +4,7 @@ use crate::common;
 use agents::{DirectProcessRunner, LeaseService, SystemLeaseClock};
 use clap::Parser;
 use daemon_binding::DaemonReadBinding;
+use gitvane_cli::commands::agent::{OwnershipFieldResult, OwnershipPage};
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use shared_types::agent_history::AgentRunDetail;
@@ -109,6 +110,7 @@ async fn fixture_with_options(
         launch(),
     )
     .unwrap()
+    .with_history_root(repository.temp.path().join("data"))
     .with_runner_for_test(Arc::new(DirectProcessRunner::new(
         Arc::clone(&leases),
         Arc::clone(&store),
@@ -166,6 +168,108 @@ async fn call_remote(fixture: &Fixture, arguments: &[String]) -> serde_json::Val
     .unwrap()
     .unwrap();
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_artifact_author_session_and_ownership_reads_are_bounded() {
+    let fixture = fixture().await;
+    let run_id = AgentRunId::from_bytes([DETAIL_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        fixture.repository.path.to_str().unwrap().to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::DirectProcess,
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).unwrap(), Vec::new()).unwrap(),
+    )
+    .unwrap();
+    let started = call_remote(
+        &fixture,
+        &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
+    )
+    .await;
+    assert_eq!(started["status"], "success");
+    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let history = workspace_runtime::agent_history::AgentHistoryService::new(
+        Arc::clone(&fixture.store),
+        fixture.repository.temp.path().join("data"),
+    );
+    let artifact = history
+        .record_artifact(
+            run_id,
+            None,
+            DETAIL_ARTIFACT_KIND.to_owned(),
+            DETAIL_ARTIFACT_BYTES.to_vec(),
+            running.created_at_ms,
+        )
+        .await
+        .unwrap();
+    let chunk = call_remote(
+        &fixture,
+        &[
+            "artifact".to_owned(),
+            run_id.to_hex(),
+            artifact.id.clone(),
+            "--max-bytes".to_owned(),
+            DETAIL_ARTIFACT_BYTES.len().to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(chunk["status"], "success");
+    assert_eq!(chunk["command"], "agent.run.artifact");
+    assert_eq!(chunk["result"]["bytes"], serde_json::json!(DETAIL_ARTIFACT_BYTES));
+    let oversized = call_remote(
+        &fixture,
+        &[
+            "artifact".to_owned(),
+            run_id.to_hex(),
+            artifact.id,
+            "--max-bytes".to_owned(),
+            (workspace_runtime::agent_runs::AGENT_ARTIFACT_CHUNK_BYTES + 1).to_string(),
+        ],
+    )
+    .await;
+    assert_eq!(oversized["code"], "agent_history_invalid_request");
+    let author = call_remote(&fixture, &["author".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(author["code"], "agent_run_invalid_request");
+    let session = call_remote(&fixture, &["session".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(session["code"], "agent_run_isolation_unavailable");
+    let owners = call_remote(&fixture, &["owners".to_owned()]).await;
+    assert_eq!(owners["status"], "success");
+    let page: OwnershipPage = serde_json::from_value(owners["result"].clone()).unwrap();
+    let OwnershipPage::AvailablePage { rows, .. } = page else {
+        panic!("expected available ownership page");
+    };
+    assert!(!rows.is_empty());
+    let cursor = rows[0].path_cursor.clone();
+    let field = call_remote(
+        &fixture,
+        &[
+            "owner-field".to_owned(),
+            "--cursor".to_owned(),
+            cursor,
+            "--field".to_owned(),
+            "path".to_owned(),
+        ],
+    )
+    .await;
+    let result: OwnershipFieldResult = serde_json::from_value(field["result"].clone()).unwrap();
+    assert!(matches!(result, OwnershipFieldResult::Available { chunk, .. } if !chunk.is_empty()));
+    let invalid = call_remote(
+        &fixture,
+        &[
+            "owner-field".to_owned(),
+            "--cursor".to_owned(),
+            "invalid".to_owned(),
+            "--field".to_owned(),
+            "path".to_owned(),
+        ],
+    )
+    .await;
+    assert_eq!(invalid["code"], "validation");
+    let current = fixture.services.get(run_id).await.unwrap();
+    fixture.services.cancel(run_id, current.revision).await.unwrap();
+    fixture.server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

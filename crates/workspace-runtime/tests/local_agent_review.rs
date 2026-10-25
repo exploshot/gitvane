@@ -6,7 +6,7 @@ use git_engine::{
     open_local_pull_request,
 };
 use git2::{Oid, Repository, Signature, Time};
-use shared_errors::Result;
+use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{AgentRunId, AgentRunRequest, IsolationClass, RunKind};
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewListOutcome, LocalAgentReviewOutcome,
@@ -38,6 +38,7 @@ const RUN_CAPACITY: usize = 1;
 const GOOD_OUTPUT: &str = r#"{"dependencyAudit":"Mirror unavailable; dependency status unknown.","apiAudit":"Changed fixture line.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check this API change.","replacement":"newer"}]}"#;
 const TWO_SUGGESTIONS: &str = r#"{"dependencyAudit":"Mirror unavailable.","apiAudit":"Changed fixture line.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check first change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":2,"body":"Check second change.","replacement":null}]}"#;
 const MIXED_ANCHORS: &str = r#"{"dependencyAudit":"Mirror unavailable.","apiAudit":"Changed fixture lines.","suggestions":[{"filePath":"fixture.txt","side":"new","line":2,"body":"Check first change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":3,"body":"Check second change.","replacement":null},{"filePath":"fixture.txt","side":"new","line":2,"body":"Check third change.","replacement":null}]}"#;
+const INCOMPLETE_POOL_STATE: &str = r#"{"accounts":[],"leases":{}}"#;
 
 #[test]
 fn admission_maps_missing_repository_and_worktree_without_silencing_other_errors() {
@@ -586,7 +587,7 @@ async fn missing_repository_returns_typed_unavailable_without_running_reviewer()
 }
 
 #[test]
-fn reviewer_capability_is_false_without_microvm_or_mcp() {
+fn reviewer_capability_propagates_durable_pool_failure() {
     let directory = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(directory.path()).expect("store"));
     let leases = Arc::new(
@@ -595,12 +596,22 @@ fn reviewer_capability_is_false_without_microvm_or_mcp() {
     );
     let services = RunServices::new_isolated_no_accounts(
         Arc::new(RepositoryScope::default()),
-        store,
+        Arc::clone(&store),
         GitScheduler::new(Default::default()).unwrap(),
         leases,
         RUN_CAPACITY,
         RunLaunchConfig::default(),
     )
-    .expect("services");
-    assert!(!services.local_reviewer_available());
+    .expect("services")
+    .with_no_accounts();
+    assert!(!services.local_reviewer_available().expect("capability"));
+    assert!(
+        store
+            .compare_model_account_pool_state(None, INCOMPLETE_POOL_STATE.to_owned())
+            .expect("incomplete pool state")
+    );
+    assert!(matches!(
+        services.local_reviewer_available(),
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
 }

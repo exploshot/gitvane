@@ -425,19 +425,20 @@ async fn first_account_enables_micro_vm_submission_without_restarting_services()
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
     assert_eq!(runner.starts.load(Ordering::SeqCst), STARTS_WITH_FIRST_ACCOUNT);
-    let launches = runner.launches.lock().expect("launches");
-    assert_eq!(launches.len(), STARTS_WITH_FIRST_ACCOUNT);
-    let Some(LaneLaunch::Subscription(command)) = launches[0].as_ref() else {
-        panic!("subscription launch");
-    };
-    assert_eq!(command.program, GUEST_PROGRAM);
-    assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
-    assert!(!command.environment.is_empty());
-    assert!(command.environment.iter().any(|(_, value)| {
-        value.as_str() == profile_directory.to_str().expect("profile directory UTF-8")
-    }));
-    assert!(command.environment.iter().any(|(_, value)| value.as_str() == account_id.as_str()));
-    drop(launches);
+    {
+        let launches = runner.launches.lock().expect("launches");
+        assert_eq!(launches.len(), STARTS_WITH_FIRST_ACCOUNT);
+        let Some(LaneLaunch::Subscription(command)) = launches[0].as_ref() else {
+            panic!("subscription launch");
+        };
+        assert_eq!(command.program, GUEST_PROGRAM);
+        assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
+        assert!(!command.environment.is_empty());
+        assert!(command.environment.iter().any(|(_, value)| {
+            value.as_str() == profile_directory.to_str().expect("profile directory UTF-8")
+        }));
+        assert!(command.environment.iter().any(|(_, value)| value.as_str() == account_id.as_str()));
+    }
     timeout(SERVICE_AWAIT_TIMEOUT, services.cancel(started.run_id, started.revision))
         .await
         .expect("cancel VM timeout")

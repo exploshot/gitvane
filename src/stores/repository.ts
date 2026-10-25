@@ -1610,9 +1610,54 @@ export const useRepositoryStore = defineStore('repository', {
             if (target === null) return { status: 'superseded' as const }
             const readGraph = !skipGraph || target.state.graphLoadError !== null || target.handles.graphStale
               || !sameMetadata(target.state.branches, branches.data)
+            const previous = { branches: target.state.branches, branchesLoaded: target.state.branchesLoaded,
+              branchLoadError: target.state.branchLoadError, status: target.state.status,
+              rows: target.state.worktreeRows, worktreeLoadState: target.state.worktreeLoadState,
+              worktreeError: target.state.worktreeError }
+            const rollbackIdentity = (): void => {
+              const live = current()
+              if (live === null) return
+              live.state.branches = previous.branches
+              live.state.branchesLoaded = previous.branchesLoaded
+              live.state.branchLoadError = previous.branchLoadError
+              live.state.status = previous.status
+              live.state.worktreeRows = previous.rows
+              live.state.worktreeLoadState = previous.worktreeLoadState
+              live.state.worktreeError = previous.worktreeError
+              live.handles.graphStale = true
+              statusGeneration = ++live.handles.statusGeneration
+              worktreeGeneration = ++live.handles.worktreeGeneration
+            }
+            const previousRows = new Map(target.state.worktreeRows.map(row => [row.worktree.path, row]))
+            const interimRows = worktrees.data.map((worktree): WorktreeRow => {
+              if (worktree.path === repoPath) {
+                return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
+              }
+              return previousRows.get(worktree.path) ?? { worktree, state: null, error: null }
+            })
+            if (!sameMetadata(target.state.branches, branches.data)) target.state.branches = branches.data
+            target.state.branchesLoaded = true
+            target.state.branchLoadError = null
+            if (!sameMetadata(target.state.status, status.data)) target.state.status = status.data
+            if (!sameMetadata(target.state.worktreeRows, interimRows)) target.state.worktreeRows = interimRows
+            target.state.worktreeLoadState = 'ready'
+            target.state.worktreeError = null
+            statusGeneration = ++target.handles.statusGeneration
+            worktreeGeneration = ++target.handles.worktreeGeneration
             if (readGraph) target.handles.graphStale = true
-            const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
-            if (graph?.status === 'error') return { status: 'error' as const, error: graph.error }
+            tasks.submitted(task, job)
+            options.onStatusApplied?.()
+            let graph: Result<CommitGraph, IpcError> | null
+            try {
+              graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
+            } catch (reason: unknown) {
+              if (ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
+              throw reason
+            }
+            if (graph?.status === 'error') {
+              if (graph.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
+              return { status: 'error' as const, error: graph.error }
+            }
             if (graph !== null && !isRefreshGraph(graph.data)) {
               return { status: 'error' as const, error: { code: 'validation', message: SHELL_COPY.invalidDto } }
             }
@@ -1620,8 +1665,17 @@ export const useRepositoryStore = defineStore('repository', {
               .filter(row => row.state !== null).map(row => row.worktree.path))
             const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
               && existingPaths.has(worktree.path))
-            const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
-            if (refreshedRows.status === 'error') return { status: 'error' as const, error: refreshedRows.error }
+            let refreshedRows: Result<WorktreeRow[], IpcError>
+            try {
+              refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
+            } catch (reason: unknown) {
+              if (ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
+              throw reason
+            }
+            if (refreshedRows.status === 'error') {
+              if (refreshedRows.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
+              return { status: 'error' as const, error: refreshedRows.error }
+            }
             const refreshed = new Map(refreshedRows.data.map(row => [row.worktree.path, row]))
             const rows = worktrees.data.map((worktree): WorktreeRow => {
               if (worktree.path === repoPath) {
@@ -1645,19 +1699,16 @@ export const useRepositoryStore = defineStore('repository', {
           }
           if (captured.status === 'superseded') { settled.state.refreshState = 'idle'; tasks.abandon(task); return false }
           if (captured.status === 'error') { failRepositoryRefresh(settled.state, captured.error); return false }
-          const { branches, status, graph, rows } = captured.data
-          tasks.submitted(task, job)
+          if (captured.data === undefined) {
+            failRepositoryRefresh(settled.state, { code: 'validation', message: SHELL_COPY.invalidDto })
+            return false
+          }
+          const { graph, rows } = captured.data
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.nodes[index]!.sha)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
-          if (!sameMetadata(settled.state.branches, branches)) settled.state.branches = branches
-          settled.state.branchesLoaded = true
-          settled.state.branchLoadError = null
-          if (!sameMetadata(settled.state.status, status)) settled.state.status = status
-          settled.state.worktreeLoadState = 'ready'
-          settled.state.worktreeError = null
           if (graph !== null) {
             if (!sameGraph) settled.state.commitGraph = graph.nodes
             settled.state.commitGraphLayout = graph.layout
@@ -2951,7 +3002,7 @@ export const useRepositoryStore = defineStore('repository', {
           return
         }
         for (let attempt = 0; ; attempt += 1) {
-          if (attempt > 0 && entries.get(scope)?.result !== result) return
+          if (attempt > 0 && entries.get(scope)?.task !== task) return
           let rejectedIdentity: IpcError | null = null
           try {
             await this.performRepositoryLoad(repoPath, scope, publication, publishFailure)

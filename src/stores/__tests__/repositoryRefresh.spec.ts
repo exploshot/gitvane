@@ -507,16 +507,16 @@ describe('repository refresh reconciliation', () => {
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
   })
 
-  it('applies status, branches and worktrees after the graph read settles', async () => {
+  it('applies status, branches and worktrees before the graph read settles', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
     const oldGraph = store.commitGraph
     const refresh = store.refreshRepository()
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(store.status).toEqual(dirty)
-    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
-    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([linked.path])
+    expect(store.status).toEqual(clean)
+    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
     expect(store.commitGraph).toBe(oldGraph)
     expect(store.refreshState).toBe('loading')
     expect(store.refreshRevision).toBe(0)
@@ -528,14 +528,14 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
   })
 
-  it('reads the graph in the requested lane before reporting status application', async () => {
+  it('reads the graph in the requested lane after reporting status application', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
-    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).toHaveBeenCalledOnce() })
+    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).not.toHaveBeenCalled() })
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(onStatusApplied).not.toHaveBeenCalled()
+    expect(onStatusApplied).toHaveBeenCalledOnce()
     expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.interactive })
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)

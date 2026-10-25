@@ -533,34 +533,37 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         publishDashboardFailure(path, WORKSPACE_COPY.unavailable, WORKSPACE_COPY.invalidStatusResponse)
         return
       }
-      const snapshot: DashboardRepositorySnapshot = { phase: 'ready', status: status.data, branches: null,
+      const snapshot: DashboardRepositorySnapshot = { phase: 'loading', status: status.data, branches: null,
         checkedAt: Date.now(), message: WORKSPACE_COPY.branchUnavailable, detail: null }
       snapshots.value[path] = snapshot
       messages.dismissKey(`repository-status:${path}`)
       try {
         const branches = await retryDashboardIdentity(() => fetchBranches(path), current)
         if (!current()) return
-        if (branches === null) return
+        if (branches === null) {
+          snapshots.value[path] = { ...snapshot, phase: 'ready' }
+          return
+        }
         if (branches.status === 'error') {
-          snapshots.value[path] = { ...snapshot, detail: branches.error.message }
+          snapshots.value[path] = { ...snapshot, phase: 'ready', detail: branches.error.message }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message,
             action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,
               disabled: () => !current(), run: () => refresh() } })
         } else if (!isDashboardBranches(branches.data)) {
-          snapshots.value[path] = { ...snapshot, detail: WORKSPACE_COPY.invalidBranchesResponse }
+          snapshots.value[path] = { ...snapshot, phase: 'ready', detail: WORKSPACE_COPY.invalidBranchesResponse }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: WORKSPACE_COPY.invalidBranchesResponse,
             action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,
               disabled: () => !current(), run: () => refresh() } })
         } else {
-          snapshots.value[path] = { ...snapshot, branches: branches.data, message: null }
+          snapshots.value[path] = { ...snapshot, phase: 'ready', branches: branches.data, message: null }
           messages.dismissKey(`repository-branches:${path}`)
         }
       } catch (reason: unknown) {
         if (current()) {
           const detail = errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse)
-          snapshots.value[path] = { ...snapshot, detail }
+          snapshots.value[path] = { ...snapshot, phase: 'ready', detail }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: detail,
             action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-branches:${path}`,

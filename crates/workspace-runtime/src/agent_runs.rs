@@ -4507,6 +4507,10 @@ impl RunServices {
                     }
                     continue;
                 }
+                Err(Error::RepositoryCheckoutCoordinationBusy { .. }) => {
+                    pending = true;
+                    continue;
+                }
                 Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
                 ) => {

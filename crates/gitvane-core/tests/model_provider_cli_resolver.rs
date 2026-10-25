@@ -39,7 +39,11 @@ fn launch_search_paths_include_login_shell_and_standard_directories() {
     fs::write(&executable, b"#!/bin/sh\n").expect("shell executable");
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).expect("shell permissions");
     let process_path = std::env::join_paths([&process]).expect("process path");
-    let paths = cli_search_paths_in(Some(&process_path), &[shell.clone()], Some(fixture.path()));
+    let paths = cli_search_paths_in(
+        Some(&process_path),
+        std::slice::from_ref(&shell),
+        Some(fixture.path()),
+    );
     assert_eq!(paths.len(), 9);
     assert_eq!(paths[0], process);
     assert_eq!(paths[1], shell);

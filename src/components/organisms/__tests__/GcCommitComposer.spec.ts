@@ -120,7 +120,8 @@ describe('GcCommitComposer', () => {
     const failure = { code, message: 'Insight is pending' }
     if (outcome === 'returned') commands.getMessageInsights.mockResolvedValueOnce({ status: 'error', error: failure })
     else commands.getMessageInsights.mockRejectedValueOnce(failure)
-    const { pinia } = composer()
+    commands.getMessageInsights.mockResolvedValue(suggestedInsights('feat', 'editor'))
+    const { pinia, wrapper } = composer()
     await vi.advanceTimersByTimeAsync(0)
     await flushPromises()
     expect(commands.getMessageInsights).toHaveBeenCalledOnce()
@@ -132,9 +133,11 @@ describe('GcCommitComposer', () => {
     await vi.advanceTimersByTimeAsync(MESSAGE_INSIGHTS_RETRY_MS)
     await flushPromises()
     expect(commands.getMessageInsights).toHaveBeenCalledTimes(2)
+    expect(wrapper.get(field('suggestion')).text()).toContain('feat(editor)')
     const settled = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingMessageInsights)
-    expect(settled).toHaveLength(1)
-    expect(settled[0]?.outcome).toBe('finished')
+    expect(settled).toHaveLength(0)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 
   it('keeps the clean-tree composer compact and restores the description when staging', async () => {

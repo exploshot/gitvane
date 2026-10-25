@@ -942,17 +942,16 @@ impl RunServices {
                 .await?;
             self.store.get_agent_run(current.run.run_id).await?
         };
-        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned() {
-            if let Err(error) = persist_guest_serial_tail(
+        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned()
+            && let Err(error) = persist_guest_serial_tail(
                 Arc::clone(&self.store),
                 &slot,
                 entry.handle.as_ref(),
                 intent.run.run_id,
             )
             .await
-            {
-                eprintln!("agent guest serial artifact failed: {error}");
-            }
+        {
+            eprintln!("agent guest serial artifact failed: {error}");
         }
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.before_inbox_stop

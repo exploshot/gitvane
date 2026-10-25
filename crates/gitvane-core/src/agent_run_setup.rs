@@ -6,7 +6,7 @@ use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, 
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
-use shared_types::agent_runtime::{AgentRun, AgentRunRequest};
+use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::SqlStore;
@@ -339,6 +339,16 @@ pub fn initialize_run_services(
         }
     };
     services.set_micro_vm_refusal(refusal);
+    if local_check_vm.is_none()
+        && agents::os_sandbox::available()
+        && services.select_runner(IsolationClass::DirectProcess).is_err()
+    {
+        match services.local_task_host_profile_available() {
+            Ok(true) => services = services.with_os_sandbox_runner()?,
+            Ok(false) => {}
+            Err(error) => eprintln!("{ISOLATION_UNAVAILABLE}: {error}"),
+        }
+    }
     Ok((Arc::new(services), local_check_vm))
 }
 

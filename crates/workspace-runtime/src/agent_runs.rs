@@ -1222,6 +1222,17 @@ impl RunServices {
         self
     }
 
+    pub fn with_os_sandbox_runner(mut self) -> Result<Self> {
+        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
+            Arc::clone(&self.leases),
+            Arc::clone(&self.store),
+        )?);
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        Ok(self)
+    }
+
     #[cfg(feature = "test-support")]
     pub fn with_environment_plan_for_test(
         mut self,
@@ -1688,6 +1699,17 @@ impl RunServices {
             Err(error) => return Err(error),
         }
         Ok(IsolationClass::OsSandbox)
+    }
+
+    pub fn local_task_host_profile_available(&self) -> Result<bool> {
+        let cli = self.cli_for_run(RunKind::Reviewer, None)?;
+        match self.launch.resolve_local_task(cli) {
+            Ok(_) => Ok(true),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub fn local_reviewer_available(&self) -> Result<bool> {

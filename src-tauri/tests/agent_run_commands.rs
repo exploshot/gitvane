@@ -589,11 +589,14 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        if expected_reason.is_none() {
-            assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+        let expected_backend = if expected_reason.is_none() {
+            Some(IsolationClass::MicroVm)
+        } else if install_cli && agents::os_sandbox::available() {
+            Some(IsolationClass::OsSandbox)
         } else {
-            assert_eq!(status.effective_backend, None);
-        }
+            None
+        };
+        assert_eq!(status.effective_backend, expected_backend);
     }
 }
 

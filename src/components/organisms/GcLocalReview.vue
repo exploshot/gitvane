@@ -15,7 +15,7 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
-import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { menuItem } from '@/constants/contextMenu'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'

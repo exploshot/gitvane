@@ -379,6 +379,8 @@ impl Script {
                 new_path: Some(CHANGED_FILE.to_owned()),
                 status: DiffFileStatus::Modified,
                 binary: false,
+                old_blob: None,
+                new_blob: None,
                 hunks: Vec::new(),
             }]),
             ReadOperation::Stashes {} => {

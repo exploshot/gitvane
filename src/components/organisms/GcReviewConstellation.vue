@@ -13,7 +13,7 @@ import GcReviewConstellationLegend from '@/components/molecules/GcReviewConstell
 import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConstellationFoldNode.vue'
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
-import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { isImagePath } from '@/constants/imageDiff'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'

@@ -612,9 +612,18 @@ pub struct DiffBlob {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum ImageBlobRead {
-    Ready { mime_type: String, bytes: Vec<u8>, size: u64 },
-    TooLarge { size: u64 },
-    Unsupported { size: u64 },
+    Ready {
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+        bytes: Vec<u8>,
+        size: u64,
+    },
+    TooLarge {
+        size: u64,
+    },
+    Unsupported {
+        size: u64,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { IMAGE_PREVIEW_MAX_BYTES } from '@/constants/imageDiff'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'

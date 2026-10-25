@@ -4,7 +4,7 @@ import { computed } from 'vue'
 
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
-import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { isImagePath } from '@/constants/imageDiff'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'

@@ -1318,6 +1318,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     context: null, contextUnavailableReason: null, oldPath: null, newPath: null,
     status: 'modified', binary: false, hunks: [],
   }),
+  read_image_blob: unavailableQaCommand,
   get_diff_file_stats: (): DiffFileStats[] => [],
   get_diff_context: (): DiffLine[] => [],
   read_working_file: (): WorkingFileRead => ({ kind: 'unavailable', path: '', reason: 'missing' }),

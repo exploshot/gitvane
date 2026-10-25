@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import GcImagePreview from '@/components/atoms/GcImagePreview.vue'
-import { commands } from '@/api/ipcCommands'
+import GcImageSwipe from '@/components/atoms/GcImageSwipe.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { IMAGE_BASE64_CHUNK_BYTES, IMAGE_DIFF_COPY, IMAGE_MIME_TYPES, IMAGE_PREVIEW_MAX_BYTES,
   IMAGE_SWIPE_START_PERCENT, imageMimeForPath, isImagePath } from '@/constants/imageDiff'
-import { useSettingsStore } from '@/stores/settings'
-import type { DiffBlob, DiffFile, ImageBlobRead } from '@/types/generated/bindings'
+import type { DiffBlob, DiffFile, ImageBlobRead, IpcError, Result } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; repoPath: string | null; binaryMessage?: string }>()
-const settings = useSettingsStore()
+const props = defineProps<{ file: DiffFile; repoPath: string | null; layout: 'split' | 'unified';
+  readBlob: (repoPath: string, oid: string) => Promise<Result<ImageBlobRead, IpcError>>; binaryMessage?: string }>()
 const copy = IMAGE_DIFF_COPY
 const image = computed(() => isImagePath(props.file.newPath) || isImagePath(props.file.oldPath))
 const swipe = ref(IMAGE_SWIPE_START_PERCENT)
@@ -37,7 +36,7 @@ async function load(side: Side, blob: DiffBlob | null, repoPath: string | null, 
   if (blob === null || repoPath === null || blob.oid === null || blob.bytes > IMAGE_PREVIEW_MAX_BYTES) return
   sides[side].loading = true
   try {
-    const result = await commands.readImageBlob(repoPath, blob.oid)
+    const result = await props.readBlob(repoPath, blob.oid)
     if (current !== generation) return
     if (result.status !== 'ok') {
       sides[side].failed = true
@@ -96,7 +95,7 @@ function dimensionLabel(side: Side): string {
 <template>
   <section v-if="image" data-image-comparison class="min-w-0 p-gc-12 text-gc-12 text-tx">
     <p v-if="activeSides.length === 0">{{ copy.unavailable }}</p>
-    <div v-else-if="settings.diffLayout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
+    <div v-else-if="layout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
       <div class="relative h-80 overflow-hidden rounded-gc-6 bg-elev">
         <GcImagePreview v-if="sides.before.src && !sides.before.failed" :src="sides.before.src" side="before" class="absolute inset-0" @dimensions="(width, height) => dimensions('before', width, height)" @failed="sides.before.failed = true" />
         <div v-else class="absolute inset-0 grid place-items-center">{{ sideMessage('before') }}</div>
@@ -105,7 +104,7 @@ function dimensionLabel(side: Side): string {
           <div v-else class="grid h-full place-items-center bg-elev">{{ sideMessage('after') }}</div>
         </div>
       </div>
-      <input v-model.number="swipe" type="range" min="0" max="100" :aria-label="copy.swipe" class="w-full" />
+      <GcImageSwipe v-model="swipe" :label="copy.swipe" />
     </div>
     <div v-else data-image-split class="grid gap-gc-12" :class="both ? 'grid-cols-2' : 'grid-cols-1'">
       <div v-for="side in activeSides" :key="side" class="min-w-0">
@@ -125,8 +124,7 @@ function dimensionLabel(side: Side): string {
     </div>
     <p class="mt-gc-8 text-tx3">{{ copy.sizeChange(sizeDelta) }}<span v-if="dimensionDelta" class="ml-gc-8">{{ dimensionDelta }}</span></p>
   </section>
-  <p v-else data-diff-binary class="p-gc-12 text-gc-13 text-tx3">
-    {{ binaryMessage ?? DIFF_COPY.binary }} {{ copy.binarySizes(file.oldBlob?.bytes ?? null, file.newBlob?.bytes ?? null) }}
-    {{ copy.sizeChange(sizeDelta) }}
+  <p v-else data-diff-binary class="gc-empty-state--inline p-gc-12 text-gc-13 text-tx3">
+    {{ binaryMessage ?? DIFF_COPY.binary }}<template v-if="file.oldBlob || file.newBlob"> {{ copy.binarySizes(file.oldBlob?.bytes ?? null, file.newBlob?.bytes ?? null) }} {{ copy.sizeChange(sizeDelta) }}</template>
   </p>
 </template>

@@ -17,7 +17,7 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
-import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { IMAGE_DIFF_COPY, isImagePath } from '@/constants/imageDiff'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'

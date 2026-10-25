@@ -6,6 +6,7 @@ use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
 use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
+use crate::agent_history::AgentHistoryService;
 use crate::agent_run_launch::RunLaunchConfig;
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
@@ -34,15 +35,15 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal,
-    MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
-use shared_types::agent_history::AgentRunDetail;
+use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
     AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -74,12 +75,14 @@ use store::{
     AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
     list_server_activations, matching_tool_approvals,
 };
+
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
+pub const AGENT_ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
 const CODEX_MODEL_FAMILY: &str = "codex";
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
@@ -3620,6 +3623,31 @@ impl RunServices {
     ) -> Result<AgentRunDetail> {
         self.get(run_id).await?;
         self.store.get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit).await
+    }
+
+    pub async fn read_artifact_chunk(
+        &self,
+        run_id: AgentRunId,
+        artifact_id: String,
+        offset: u64,
+        max_bytes: u32,
+    ) -> Result<AgentArtifactChunk> {
+        self.get(run_id).await?;
+        if max_bytes == 0 || max_bytes > AGENT_ARTIFACT_CHUNK_BYTES {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
+        }
+        if self.store.agent_artifact_run_id(artifact_id.clone()).await? != run_id {
+            return Err(Error::AgentHistory {
+                reason: AgentHistoryRejection::ArtifactMissing { artifact_id },
+            });
+        }
+        let root = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        AgentHistoryService::new(Arc::clone(&self.store), root)
+            .artifact_chunk(artifact_id, offset, max_bytes)
+            .await
     }
 
     pub async fn remove_completed_author_worktree(&self, run_id: AgentRunId) -> Result<AgentRun> {

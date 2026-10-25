@@ -4120,7 +4120,7 @@ async fn inbox_poll_failure_fails_running_guest() {
     let services = fixture
         .services
         .with_mcp_host(host)
-        .with_bus(bus)
+        .with_bus(bus.clone())
         .with_before_inbox_observe_for_test(Arc::clone(&gate))
         .with_runner_for_test(Arc::new(DoorbellRunner {
             revisions,
@@ -4135,11 +4135,7 @@ async fn inbox_poll_failure_fails_running_guest() {
     tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
         .await
         .expect("inbox observer startup");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query("DROP TABLE bus_deliveries")
-        .execute(&mut connection)
-        .expect("remove inbox delivery table");
+    bus.fail_next_pending_delivery_read_for_test();
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));

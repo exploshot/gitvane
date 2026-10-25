@@ -9,6 +9,8 @@ use shared_types::agent_bus::{
 };
 use specta::Type;
 use std::collections::{BTreeSet, HashMap};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
@@ -72,6 +74,8 @@ pub struct BusService {
     overlap_changes: Arc<watch::Sender<Option<OverlapGenerationChanged>>>,
     gui_human: Arc<Mutex<Option<BusPrincipalId>>>,
     gui_receipt_changes: watch::Sender<u64>,
+    #[cfg(feature = "test-support")]
+    pending_delivery_read_failure: Arc<AtomicBool>,
 }
 
 impl BusService {
@@ -98,7 +102,14 @@ impl BusService {
             overlap_changes: Arc::new(overlap_changes),
             gui_human: Arc::new(Mutex::new(None)),
             gui_receipt_changes,
+            #[cfg(feature = "test-support")]
+            pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_pending_delivery_read_for_test(&self) {
+        self.pending_delivery_read_failure.store(true, Ordering::Release);
     }
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
@@ -617,6 +628,10 @@ impl BusService {
     }
 
     pub async fn pending_delivery_sequences(&self, recipient: &BusPrincipalId) -> Result<Vec<i64>> {
+        #[cfg(feature = "test-support")]
+        if self.pending_delivery_read_failure.swap(false, Ordering::AcqRel) {
+            return Err(storage_error());
+        }
         self.store.pending_bus_delivery_sequences(recipient.0.clone()).await
     }
 

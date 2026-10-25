@@ -422,7 +422,7 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
-    before_inbox_stop: Option<Arc<RunGate>>,
+    before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
@@ -686,7 +686,7 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub fn with_before_inbox_stop_for_test(mut self, gate: Arc<RunGate>) -> Self {
-        self.before_inbox_stop = Some(gate);
+        self.before_inbox_stop = Some(Arc::new(AsyncMutex::new(Some(gate))));
         self
     }
 
@@ -809,7 +809,9 @@ impl RunServices {
             self.store.get_agent_run(current.run.run_id).await?
         };
         #[cfg(feature = "test-support")]
-        if let Some(gate) = &self.before_inbox_stop {
+        if let Some(gate) = &self.before_inbox_stop
+            && let Some(gate) = gate.lock().await.take()
+        {
             gate.reached.notify_one();
             gate.release.notified().await;
         }

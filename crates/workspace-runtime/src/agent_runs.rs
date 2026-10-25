@@ -943,13 +943,16 @@ impl RunServices {
             self.store.get_agent_run(current.run.run_id).await?
         };
         if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned() {
-            persist_guest_serial_tail(
+            if let Err(error) = persist_guest_serial_tail(
                 Arc::clone(&self.store),
                 &slot,
                 entry.handle.as_ref(),
                 intent.run.run_id,
             )
-            .await?;
+            .await
+            {
+                eprintln!("agent guest serial artifact failed: {error}");
+            }
         }
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.before_inbox_stop
@@ -2533,7 +2536,16 @@ impl RunServices {
                                     }
                                 })?;
                             let channel = tokio::select! {
-                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
+                                result = mcp_handle.open_host_mcp_channel(fence) => {
+                                    match result {
+                                        Ok(channel) => channel,
+                                        Err(error) => {
+                                            mcp_relay_exit.exited.store(true, Ordering::Release);
+                                            mcp_relay_exit.notify.notify_waiters();
+                                            return Err(error);
+                                        }
+                                    }
+                                },
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
                             tokio::select! {
@@ -4060,6 +4072,15 @@ impl RunServices {
                     run_id: run_id.to_hex(),
                 }));
             }
+            if record.run.state == RunState::Failed
+                && let Some(Err(error)) = value.as_ref()
+                && !matches!(
+                    error.root_cause(),
+                    Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. }
+                )
+            {
+                return Err(error.clone());
+            }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
             {
@@ -4113,7 +4134,16 @@ impl RunServices {
             }
             self.queue_notify.notify_one();
             return match result {
-                Err(_) if self.store.get_agent_run(run_id).await?.run.state == RunState::Failed => {
+                Err(error)
+                    if record.run.state == RunState::Failed
+                        && matches!(
+                            error.root_cause(),
+                            Error::MicroVmRefused {
+                                reason: MicroVmRefusal::InvalidGuestProtocol,
+                                ..
+                            }
+                        ) =>
+                {
                     Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }))
                 }
                 result => result,

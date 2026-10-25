@@ -244,7 +244,7 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   return notices.size > 0 ? [...notices].join(' ') : null
 }
 const viewPersistence = useWorktreeViewPersistence({
-  key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value, repository.loadGeneration])),
+  key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value])),
   path: repoPath,
   ready: computed(() => repository.loadState === 'ready' && ['ready', 'error'].includes(repository.worktreeLoadState)),
   capture: captureView,
@@ -280,9 +280,8 @@ useStoreStatusTask({
     const task = viewPersistence.restoreTask.value
     if (task === null) return null
     const tabId = repository.activeTabId
-    const generation = repository.loadGeneration
     const available = () => !persistenceDisposed && viewPersistence.restoreTask.value === task
-      && repository.activeTabId === tabId && repository.loadGeneration === generation
+      && repository.activeTabId === tabId && repoPath.value === task.path
     return { available, run: () => { if (available()) void viewPersistence.retry() } }
   },
 })

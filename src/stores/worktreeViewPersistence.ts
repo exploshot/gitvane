@@ -234,7 +234,7 @@ function createSession(adapter: WorktreeViewAdapter) {
     const key = adapter.key.value
     const path = adapter.path.value
     const ready = adapter.ready.value
-    if (key === activeKey && path === activePath && ready === activeReady) return
+    if (key === activeKey && path === activePath && (!ready || activeReady)) return
     if (restoring.value) {
       restoreOutcome.value = 'cancelled'
       restoring.value = false
@@ -250,7 +250,7 @@ function createSession(adapter: WorktreeViewAdapter) {
     restoreOutcome.value = null
     restoring.value = ready && key !== null && path !== null
     if (!ready || key === null || path === null) return
-    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path && adapter.ready.value
+    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
     try {
       await pendingWrites
       if (!current()) return

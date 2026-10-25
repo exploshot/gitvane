@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "dea368734aa385dff7944f6fde30ea880a4a2bb5",
-  "commandCount": 418,
+  "baselineCommit": "7997a10467a476efef3786f5e5b7253d0790d0f4",
+  "commandCount": 419,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -288,6 +288,7 @@
     "list_diff_files",
     "resolve_merge_base",
     "get_diff_file",
+    "read_image_blob",
     "get_file_history",
     "get_file_blame",
     "get_diff_file_stats",
@@ -422,6 +423,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 294736,
-  "sha256": "033e29a67b02a74619694d8e4e1936f74f5aaefcdcec78993101247593d0c9a5"
+  "byteLength": 295333,
+  "sha256": "449b161653a85a6831941e064b2ce052006557e66c98e293d7a9013014cdb57a"
 }

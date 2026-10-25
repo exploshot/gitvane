@@ -277,6 +277,8 @@ fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
             new_path: Some("file.txt".into()),
             status: DiffFileStatus::Modified,
             binary: false,
+            old_blob: None,
+            new_blob: None,
             hunks: vec![],
         }],
     };

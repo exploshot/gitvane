@@ -5,8 +5,10 @@ import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsig
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import { DIFF_COPY } from '@/constants/diff'
+import { isImagePath } from '@/constants/imageDiff'
 import type { DiffFile, DiffTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null; target?: DiffTarget; scrollContainer?: HTMLElement | null }>()
@@ -37,11 +39,7 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
       </span>
       <GcDiffLayoutSetting />
     </header>
-    <GcEmptyState
-      v-if="file.binary"
-      icon="fileDiff"
-      :line="DIFF_COPY.binary"
-    />
+    <GcImageComparison v-if="file.binary || isImagePath(file.newPath) || isImagePath(file.oldPath)" :file="file" :repo-path="repoPath ?? null" />
     <GcEmptyState
       v-else-if="file.hunks.length === 0"
       icon="fileDiff"

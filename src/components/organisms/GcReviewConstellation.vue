@@ -13,6 +13,8 @@ import GcReviewConstellationLegend from '@/components/molecules/GcReviewConstell
 import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConstellationFoldNode.vue'
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import { isImagePath } from '@/constants/imageDiff'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
@@ -29,6 +31,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   hasFailure: false,
   repositoryUnavailable: false,
   fileDiffs: () => ({}),
+  repoPath: null,
   reviewTabId: null,
   baseOid: null,
   headOid: null,
@@ -193,6 +196,7 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
         :density="density"
         :step-number="steps.indexOf(placed.node.id) + 1"
         :diff="diffFor(placed.card.fileId)"
+        :repo-path="repoPath"
         :diff-loading="fileDiffs[placed.card.fileId]?.loading ?? false"
         :diff-error="fileDiffs[placed.card.fileId]?.error ?? null"
         :file-id="placed.card.fileId"
@@ -213,8 +217,11 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     class="review-canvas-node-diff"
     data-review-canvas-diff
           >
+    <GcImageComparison
+      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.binary || isImagePath(diffFor(placed.card.fileId)?.newPath) || isImagePath(diffFor(placed.card.fileId)?.oldPath))"
+      :file="diffFor(placed.card.fileId)!" :repo-path="repoPath ?? null" />
     <div
-      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
+      v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
       class="review-canvas-node-diff-content"
     >
       <GcReviewCommentableDiff

@@ -17,7 +17,9 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { applyTextareaEdit } from '@/composables/sourceEditText'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import { DIFF_COPY } from '@/constants/diff'
+import { isImagePath } from '@/constants/imageDiff'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
@@ -253,12 +255,7 @@ function onInput(event: Event): void {
       v-else
       class="code-scroll"
     >
-      <p
-        v-if="file.binary"
-        class="p-gc-12 text-tx3"
-      >
-        {{ DIFF_COPY.binary }}
-      </p>
+      <GcImageComparison v-if="file.binary || isImagePath(file.newPath) || isImagePath(file.oldPath)" :file="file" :repo-path="repoPath ?? null" />
       <GcEmptyState
         v-else-if="file.hunks.length === 0"
         icon="fileDiff"

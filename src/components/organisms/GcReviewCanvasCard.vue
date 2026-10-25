@@ -4,6 +4,8 @@ import { computed } from 'vue'
 
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import { isImagePath } from '@/constants/imageDiff'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY } from '@/constants/reviewCanvas'
@@ -19,6 +21,7 @@ const props = withDefaults(defineProps<{
   density?: ReviewDensity
   stepNumber?: number
   diff?: DiffFile | null
+  repoPath?: string | null
   diffLoading?: boolean
   diffError?: string | null
   section: ReviewSection
@@ -117,7 +120,8 @@ function openFullDetail(event: MouseEvent): void {
       </div>
     </div>
     <div v-if="density === '10x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan>
-      <GcVirtualDiff v-if="!diffLoading && diff !== null && previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
+      <GcImageComparison v-if="!diffLoading && diff !== null && (diff.binary || isImagePath(diff.newPath) || isImagePath(diff.oldPath))" :file="diff" :repo-path="repoPath ?? null" />
+      <GcVirtualDiff v-else-if="!diffLoading && diff !== null && previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
       <GcEmptyState v-else-if="!diffLoading && diff !== null" icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
     </div>
     <GcButton size="roundStep" variant="raised"

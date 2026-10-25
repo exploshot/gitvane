@@ -18,11 +18,13 @@ import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
+import { isImagePath } from '@/constants/imageDiff'
 import { useRepositoryStore } from '@/stores/repository'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
@@ -155,7 +157,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
           <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
             <GcButton size="row" variant="ghost" v-if="hasExpanded" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
-            <GcEmptyState v-if="selectedFile.binary" data-diff-binary icon="fileDiff" :line="DIFF_COPY.binary" />
+            <GcImageComparison v-if="selectedFile.binary || isImagePath(selectedFile.newPath) || isImagePath(selectedFile.oldPath)" :file="selectedFile" :repo-path="repoPath" />
             <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">

@@ -23,16 +23,17 @@ use shared_types::{
     GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRange, GraphHeatRangeOutcome,
     GraphInsightUnavailableReason, GraphPage, GraphPageRequest, GraphRefsPage,
     GraphRefsPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HistorySearchOutcome,
-    HistorySearchRequest, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
-    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution, RebasePause,
-    RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryEndpoint,
-    RepositorySettings, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
-    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest, WorktreePruneResult,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeStateRead,
+    HistorySearchRequest, HunkSelection, ImageBlobRead, JobCancelRequest, JobId, JobProgress,
+    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
+    PullRequest, PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution,
+    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
+    RepositoryEndpoint, RepositorySettings, RepositoryStatus, ResetRequest, RevertRequest,
+    StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
+    StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing, SubtreeAddRequest,
+    SubtreeEntry, SubtreeListing, SubtreePullRequest, TagCreateOutcome, TagCreateRequest,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest, WorkspaceSession, Worktree,
+    WorktreeLockRequest, WorktreePruneResult, WorktreeRemoveWithBranchRequest, WorktreeState,
+    WorktreeStateRead,
 };
 use shared_types::{MessageInsights, MessageUnavailableReason};
 use tauri::State;
@@ -442,6 +443,27 @@ pub async fn get_diff_file(
     )
     .await?
     .into_diff_file()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_image_blob(
+    repo_path: String,
+    oid: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<ImageBlobRead, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::ImageBlob { oid },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_image_blob()
     .map_err(IpcError::from)
 }
 

@@ -593,7 +593,28 @@ pub struct DiffFile {
     pub new_path: Option<String>,
     pub status: DiffFileStatus,
     pub binary: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub old_blob: Option<DiffBlob>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub new_blob: Option<DiffBlob>,
     pub hunks: Vec<DiffHunk>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffBlob {
+    pub oid: Option<String>,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum ImageBlobRead {
+    Ready { mime_type: String, bytes: Vec<u8>, size: u64 },
+    TooLarge { size: u64 },
+    Unsupported { size: u64 },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

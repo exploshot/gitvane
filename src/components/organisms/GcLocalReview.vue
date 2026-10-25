@@ -15,12 +15,14 @@ import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfi
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import GcContextMenu from '@/components/molecules/GcContextMenu.vue'
 import { menuItem } from '@/constants/contextMenu'
 import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_COPY } from '@/constants/diff'
+import { isImagePath } from '@/constants/imageDiff'
 import { useShellStore } from '@/stores/shell'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import {
@@ -244,7 +246,7 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
           <GcContextMenu :label="selectedPath" :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
             <GcDiffFileHeader :file="selectedFile" />
           </GcContextMenu>
-          <GcEmptyState v-if="selectedFile.binary" icon="fileDiff" :line="DIFF_COPY.binary" />
+          <GcImageComparison v-if="selectedFile.binary || isImagePath(selectedFile.newPath) || isImagePath(selectedFile.oldPath)" :file="selectedFile" :repo-path="review.identity.repoPath" />
           <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
           <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded>
             <template #line-affordance="{ line }">

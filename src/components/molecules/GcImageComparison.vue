@@ -1,0 +1,132 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import GcImagePreview from '@/components/atoms/GcImagePreview.vue'
+import { commands } from '@/api/ipcCommands'
+import { DIFF_COPY } from '@/constants/diff'
+import { IMAGE_BASE64_CHUNK_BYTES, IMAGE_DIFF_COPY, IMAGE_MIME_TYPES, IMAGE_PREVIEW_MAX_BYTES,
+  IMAGE_SWIPE_START_PERCENT, imageMimeForPath, isImagePath } from '@/constants/imageDiff'
+import { useSettingsStore } from '@/stores/settings'
+import type { DiffBlob, DiffFile, ImageBlobRead } from '@/types/generated/bindings'
+
+const props = defineProps<{ file: DiffFile; repoPath: string | null; binaryMessage?: string }>()
+const settings = useSettingsStore()
+const copy = IMAGE_DIFF_COPY
+const image = computed(() => isImagePath(props.file.newPath) || isImagePath(props.file.oldPath))
+const swipe = ref(IMAGE_SWIPE_START_PERCENT)
+type Side = 'before' | 'after'
+type Preview = { blob: DiffBlob | null; read: ImageBlobRead | null; src: string | null;
+  loading: boolean; failed: boolean; width: number | null; height: number | null }
+const sides = reactive<Record<Side, Preview>>({
+  before: { blob: null, read: null, src: null, loading: false, failed: false, width: null, height: null },
+  after: { blob: null, read: null, src: null, loading: false, failed: false, width: null, height: null },
+})
+const activeSides = computed(() => (['before', 'after'] as const).filter(side => sides[side].blob !== null))
+let generation = 0
+
+function dataUrl(read: Extract<ImageBlobRead, { kind: 'ready' }>, path: string | null): string | null {
+  if (!IMAGE_MIME_TYPES.has(read.mimeType) || imageMimeForPath(path) !== read.mimeType || read.size > IMAGE_PREVIEW_MAX_BYTES
+    || read.bytes.length !== read.size || !read.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) return null
+  let base64 = ''
+  for (let offset = 0; offset < read.bytes.length; offset += IMAGE_BASE64_CHUNK_BYTES) {
+    base64 += btoa(String.fromCharCode(...read.bytes.slice(offset, offset + IMAGE_BASE64_CHUNK_BYTES)))
+  }
+  return `data:${read.mimeType};base64,${base64}`
+}
+
+async function load(side: Side, blob: DiffBlob | null, repoPath: string | null, current: number): Promise<void> {
+  if (blob === null || repoPath === null || blob.oid === null || blob.bytes > IMAGE_PREVIEW_MAX_BYTES) return
+  sides[side].loading = true
+  try {
+    const result = await commands.readImageBlob(repoPath, blob.oid)
+    if (current !== generation) return
+    if (result.status !== 'ok') {
+      sides[side].failed = true
+      return
+    }
+    sides[side].read = result.data
+    if (result.data.kind === 'ready') sides[side].src = dataUrl(result.data,
+      side === 'before' ? props.file.oldPath : props.file.newPath)
+  } catch {
+    if (current === generation) sides[side].failed = true
+  } finally {
+    if (current === generation) sides[side].loading = false
+  }
+}
+
+watch([() => props.file, () => props.repoPath], ([file, repoPath]) => {
+  const current = ++generation
+  for (const side of ['before', 'after'] as const) {
+    const preview = sides[side]
+    preview.blob = side === 'before' ? file.oldBlob ?? null : file.newBlob ?? null
+    preview.read = null
+    preview.src = null
+    preview.loading = false
+    preview.failed = false
+    preview.width = null
+    preview.height = null
+    if (image.value) void load(side, preview.blob, repoPath, current)
+  }
+}, { immediate: true })
+
+const both = computed(() => sides.before.blob !== null && sides.after.blob !== null)
+const sizeDelta = computed(() => (sides.after.blob?.bytes ?? 0) - (sides.before.blob?.bytes ?? 0))
+const dimensionDelta = computed(() => sides.before.width !== null && sides.before.height !== null
+  && sides.after.width !== null && sides.after.height !== null
+  ? copy.dimensionChange(sides.after.width - sides.before.width, sides.after.height - sides.before.height) : null)
+
+function sideMessage(side: Side): string {
+  const preview = sides[side]
+  if (preview.loading) return copy.loading
+  if (preview.blob !== null && (preview.blob.bytes > IMAGE_PREVIEW_MAX_BYTES || preview.read?.kind === 'tooLarge')) return copy.tooLarge
+  if (preview.read?.kind === 'unsupported') return copy.unsupported
+  return copy.unavailable
+}
+
+function dimensions(side: Side, width: number, height: number): void {
+  sides[side].width = width
+  sides[side].height = height
+}
+
+function dimensionLabel(side: Side): string {
+  const { width, height } = sides[side]
+  return width === null || height === null ? '—' : copy.dimensions(width, height)
+}
+</script>
+
+<template>
+  <section v-if="image" data-image-comparison class="min-w-0 p-gc-12 text-gc-12 text-tx">
+    <p v-if="activeSides.length === 0">{{ copy.unavailable }}</p>
+    <div v-else-if="settings.diffLayout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
+      <div class="relative h-80 overflow-hidden rounded-gc-6 bg-elev">
+        <GcImagePreview v-if="sides.before.src && !sides.before.failed" :src="sides.before.src" side="before" class="absolute inset-0" @dimensions="(width, height) => dimensions('before', width, height)" @failed="sides.before.failed = true" />
+        <div v-else class="absolute inset-0 grid place-items-center">{{ sideMessage('before') }}</div>
+        <div class="absolute inset-0" :style="{ clipPath: `inset(0 0 0 ${swipe}%)` }">
+          <GcImagePreview v-if="sides.after.src && !sides.after.failed" :src="sides.after.src" side="after" @dimensions="(width, height) => dimensions('after', width, height)" @failed="sides.after.failed = true" />
+          <div v-else class="grid h-full place-items-center bg-elev">{{ sideMessage('after') }}</div>
+        </div>
+      </div>
+      <input v-model.number="swipe" type="range" min="0" max="100" :aria-label="copy.swipe" class="w-full" />
+    </div>
+    <div v-else data-image-split class="grid gap-gc-12" :class="both ? 'grid-cols-2' : 'grid-cols-1'">
+      <div v-for="side in activeSides" :key="side" class="min-w-0">
+        <div class="h-80 rounded-gc-6 bg-elev">
+          <GcImagePreview v-if="sides[side].src && !sides[side].failed" :src="sides[side].src" :side="side"
+            @dimensions="(width, height) => dimensions(side, width, height)" @failed="sides[side].failed = true" />
+          <div v-else class="grid h-full place-items-center">{{ sideMessage(side) }}</div>
+        </div>
+      </div>
+    </div>
+    <div class="mt-gc-8 grid gap-gc-8" :class="both ? 'grid-cols-2' : 'grid-cols-1'">
+      <div v-for="side in activeSides" :key="side" :data-image-details="side">
+        <strong>{{ side === 'before' ? copy.before : copy.after }}</strong>
+        <span class="ml-gc-8">{{ dimensionLabel(side) }}</span>
+        <span class="ml-gc-8">{{ copy.bytes(sides[side].blob?.bytes ?? 0) }}</span>
+      </div>
+    </div>
+    <p class="mt-gc-8 text-tx3">{{ copy.sizeChange(sizeDelta) }}<span v-if="dimensionDelta" class="ml-gc-8">{{ dimensionDelta }}</span></p>
+  </section>
+  <p v-else data-diff-binary class="p-gc-12 text-gc-13 text-tx3">
+    {{ binaryMessage ?? DIFF_COPY.binary }} {{ copy.binarySizes(file.oldBlob?.bytes ?? null, file.newBlob?.bytes ?? null) }}
+    {{ copy.sizeChange(sizeDelta) }}
+  </p>
+</template>

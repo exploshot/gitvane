@@ -137,6 +137,8 @@ impl ReviewDiffFileEvidence {
                 new_path,
                 status: self.status,
                 binary: self.binary,
+                old_blob: None,
+                new_blob: None,
                 hunks,
                 context: None,
                 context_unavailable_reason: None,
@@ -178,7 +180,22 @@ pub fn checked_review_file_diff(
         return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
     checkpoint()?;
-    let projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let mut projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let delta = diff
+        .get_delta(0)
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    if projected.status != shared_types::DiffFileStatus::Added {
+        projected.old_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.old_file().id().to_string()),
+            bytes: delta.old_file().size() as u64,
+        });
+    }
+    if projected.status != shared_types::DiffFileStatus::Deleted {
+        projected.new_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.new_file().id().to_string()),
+            bytes: delta.new_file().size() as u64,
+        });
+    }
     checkpoint()?;
     Ok(Some(projected))
 }

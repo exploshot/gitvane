@@ -18,6 +18,7 @@ export interface ReviewConstellationProps {
   hasFailure?: boolean
   repositoryUnavailable?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
+  repoPath?: string | null
   reviewTabId?: string | null
   baseOid?: string | null
   headOid?: string | null

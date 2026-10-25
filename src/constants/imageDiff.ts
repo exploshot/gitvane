@@ -1,0 +1,46 @@
+export const IMAGE_PREVIEW_MAX_BYTES = 4 * 1024 * 1024
+export const IMAGE_SWIPE_START_PERCENT = 50
+export const IMAGE_BASE64_CHUNK_BYTES = 3 * 8192
+
+export const IMAGE_MIME_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'image/bmp', 'image/x-icon', 'image/svg+xml',
+])
+
+export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'])
+export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+  webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
+}
+
+function imageExtension(path: string | null | undefined): string | null {
+  if (path == null) return null
+  const dot = path.lastIndexOf('.')
+  if (dot <= path.lastIndexOf('/')) return null
+  return path.slice(dot + 1).toLowerCase()
+}
+
+export function isImagePath(path: string | null | undefined): boolean {
+  const extension = imageExtension(path)
+  return extension !== null && IMAGE_EXTENSIONS.has(extension)
+}
+
+export function imageMimeForPath(path: string | null | undefined): string | null {
+  const extension = imageExtension(path)
+  return extension === null ? null : IMAGE_MIME_BY_EXTENSION[extension] ?? null
+}
+
+function formattedBytes(size: number): string {
+  return `${new Intl.NumberFormat().format(size)} B`
+}
+
+export const IMAGE_DIFF_COPY = {
+  before: 'Before', after: 'After', swipe: 'Reveal after image',
+  loading: 'Loading image preview…', tooLarge: 'Too large to preview',
+  unavailable: 'Image preview unavailable', unsupported: 'Unsupported image content',
+  dimensions: (width: number, height: number): string => `${width} × ${height} px`,
+  bytes: formattedBytes,
+  sizeChange: (size: number): string => `Size Δ ${size >= 0 ? '+' : '−'}${new Intl.NumberFormat().format(Math.abs(size))} B`,
+  dimensionChange: (width: number, height: number): string => `Dimensions Δ ${width >= 0 ? '+' : '−'}${Math.abs(width)} × ${height >= 0 ? '+' : '−'}${Math.abs(height)} px`,
+  binarySizes: (before: number | null, after: number | null): string => `${before === null ? '—' : formattedBytes(before)} → ${after === null ? '—' : formattedBytes(after)}`,
+} as const

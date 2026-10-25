@@ -25,8 +25,8 @@ use shared_errors::Error;
 use shared_types::{
     BranchRef, CommitNode, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FileBlame, FileHistoryEntry, GraphPage, GraphPageRequest, GraphRefsPage,
-    GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest, JobId,
-    RepositoryStatus, WorkingFileRead,
+    GraphRefsPageRequest, GraphSeedFilter, HistorySearchOutcome, HistorySearchRequest,
+    ImageBlobRead, JobId, RepositoryStatus, WorkingFileRead,
 };
 
 use crate::graph_cache::GraphCacheService;
@@ -231,6 +231,9 @@ pub enum ReadOperation {
         target: DiffTarget,
         path: String,
     },
+    ImageBlob {
+        oid: String,
+    },
     DiffPath {
         target: DiffTarget,
         path: String,
@@ -342,6 +345,7 @@ pub enum ReadResult {
     DiffFiles(Vec<DiffFileSummary>),
     DiffStats(Vec<DiffFileStats>),
     DiffFile(DiffFile),
+    ImageBlob(ImageBlobRead),
     DiffPath(Vec<DiffFile>),
     DiffContext(Vec<DiffLine>),
     WorkingFile(WorkingFileRead),
@@ -422,6 +426,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
+            Self::ImageBlob { .. } => "read_image_blob",
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
@@ -501,6 +506,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
+            Self::ImageBlob { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
@@ -574,6 +580,7 @@ impl ReadResult {
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
         into_diff_stats => DiffStats: Vec<DiffFileStats>,
         into_diff_file => DiffFile: DiffFile,
+        into_image_blob => ImageBlob: ImageBlobRead,
         into_diff_path => DiffPath: Vec<DiffFile>,
         into_diff_context => DiffContext: Vec<DiffLine>,
         into_working_file => WorkingFile: WorkingFileRead,
@@ -678,6 +685,7 @@ impl ReadResult {
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
+                | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
@@ -1318,6 +1326,9 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
+        ReadOperation::ImageBlob { oid } => {
+            Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
+        }
         ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
             git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,
         )),

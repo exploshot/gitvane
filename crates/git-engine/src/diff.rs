@@ -12,7 +12,8 @@ use git2::{
 use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Status, StatusOptions, Tree};
 use shared_errors::Error;
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
+    DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
+    DiffTarget,
 };
 
 use crate::{
@@ -554,11 +555,13 @@ pub fn get_worktree_wip_diff_with_progress(
         .ok_or_else(|| Error::Diff { detail: "WIP final diff entry has no path".to_string() })?;
         final_paths.insert(path.to_vec());
     }
-    crate::diff_context::attach_context(
+    attach_selected_context(
         &repo,
         &diff,
         &mut files,
         &DiffTarget::TreeToWorkdir { sha: base.to_string() },
+        None,
+        None,
     )?;
     let mut retained = Vec::with_capacity(files.len());
     let first_pass_units = u32::try_from(files.len()).map_err(|_| Error::Diff {
@@ -1212,6 +1215,40 @@ fn attach_selected_context(
     requested: Option<&str>,
     selected: Option<usize>,
 ) -> Result<(), Error> {
+    for (position, file) in files.iter_mut().enumerate() {
+        let index = selected.map_or(position, |index| index);
+        let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
+        if !matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
+            || file.status == DiffFileStatus::Deleted
+        {
+            continue;
+        }
+        let path = delta.new_file().path_bytes().ok_or_else(missing_diff_file)?;
+        let Some(metadata) = existing_repo_file_metadata_raw(repo, path)? else {
+            continue;
+        };
+        let size = metadata.len();
+        let oid = if file.new_path.as_deref().is_some_and(crate::image_blob::is_image_path)
+            && size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64
+        {
+            let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
+            let inspection = crate::working_file::inspect_working_file(
+                repo.workdir()
+                    .ok_or_else(missing_diff_file)?
+                    .to_str()
+                    .ok_or_else(missing_diff_file)?,
+                name,
+            )?;
+            Some(
+                repo.blob(&inspection.bytes)
+                    .map_err(|error| git_err("image_snapshot_blob", error))?
+                    .to_string(),
+            )
+        } else {
+            file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
+        };
+        file.new_blob = Some(DiffBlob { oid, bytes: size });
+    }
     match (requested, selected) {
         (Some(_), None) => Ok(()),
         (_, Some(index)) => {
@@ -1277,6 +1314,14 @@ impl DiffAccumulator {
             new_path,
             status,
             binary: false,
+            old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
+                oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
+                bytes: delta.old_file().size() as u64,
+            }),
+            new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
+                oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
+                bytes: delta.new_file().size() as u64,
+            }),
             hunks: Vec::new(),
             context: None,
             context_unavailable_reason: None,

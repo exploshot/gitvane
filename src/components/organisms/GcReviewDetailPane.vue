@@ -11,9 +11,11 @@ import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcReviewSectionContext from '@/components/molecules/GcReviewSectionContext.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import { useReviewPaneLayout } from '@/composables/useReviewPaneLayout'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { DIFF_COPY } from '@/constants/diff'
+import { isImagePath } from '@/constants/imageDiff'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
@@ -32,6 +34,7 @@ const props = withDefaults(defineProps<{
   analysis?: ReviewAnalysis | null
   contentTitle?: string
   diff: DiffFile | null
+  repoPath?: string | null
   reviewNodeId?: ReviewNodeId | null
   anchor: ReviewAnchor | null
   failed: boolean
@@ -325,12 +328,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             >
               {{ statusNote }}
             </p>
-            <p
-              v-if="diff.binary"
-              class="review-detail-pane-note"
-            >
-              {{ DIFF_COPY.binary }}
-            </p>
+            <GcImageComparison v-if="diff.binary || isImagePath(diff.newPath) || isImagePath(diff.oldPath)" :file="diff" :repo-path="repoPath ?? null" />
             <GcEmptyState v-else-if="!hasHunks" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcReviewCommentableDiff
               v-else

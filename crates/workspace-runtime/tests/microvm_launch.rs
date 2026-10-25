@@ -42,6 +42,7 @@ const HOST_SECRET: &str = "fixture-host-secret";
 const HOST_ENVIRONMENT: &str = "GITVANE_TEST_SECRET";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
+const GUEST_EXECUTABLE: &str = "/bin/codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
 const UNKNOWN_PROFILE: &str = "unknown";
 const WORKERS: usize = 1;
@@ -431,7 +432,7 @@ async fn first_account_enables_micro_vm_submission_without_restarting_services()
         let Some(LaneLaunch::Subscription(command)) = launches[0].as_ref() else {
             panic!("subscription launch");
         };
-        assert_eq!(command.program, GUEST_PROGRAM);
+        assert_eq!(command.program, GUEST_EXECUTABLE);
         assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
         assert!(!command.environment.is_empty());
         assert!(command.environment.iter().any(|(_, value)| {

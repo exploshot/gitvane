@@ -932,6 +932,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   },
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
+  get_review_image_diff: unavailableQaCommand,
+  read_review_image_blob: unavailableQaCommand,
   create_local_pull_request: (): LocalPullRequestCreateOutcome => ({
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },

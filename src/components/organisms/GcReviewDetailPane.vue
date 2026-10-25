@@ -15,7 +15,7 @@ import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vu
 import { useReviewPaneLayout } from '@/composables/useReviewPaneLayout'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { DIFF_COPY } from '@/constants/diff'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
@@ -28,13 +28,14 @@ import {
   REVIEW_DETAIL_PANE_MIN_WIDTH_PX,
 } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
-import type { DiffFile, ProviderReviewComment, ReviewAnalysis, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
+import type { DiffFile, ProviderReviewComment, ReviewAnalysis, ReviewAnchor, ReviewNodeId, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   analysis?: ReviewAnalysis | null
   contentTitle?: string
   diff: DiffFile | null
   repoPath?: string | null
+  review?: WorkspaceReview | null
   reviewNodeId?: ReviewNodeId | null
   anchor: ReviewAnchor | null
   failed: boolean
@@ -105,6 +106,7 @@ const layout = useReviewPaneLayout(() => props.viewerKey)
 
 const filePath = computed(() => props.contentTitle ?? (dependencyContent.value ? DEPENDENCY_DETAIL_COPY.title : undefined) ?? props.diff?.newPath ?? props.diff?.oldPath ?? REVIEW_ANALYSIS_COPY.exactDiffLabel)
 const hasHunks = computed(() => (props.diff?.hunks.length ?? 0) > 0)
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const renamedFrom = computed(() => {
   const diff = props.diff
   if (diff === null || diff.status !== 'renamed') return null
@@ -328,7 +330,9 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
             >
               {{ statusNote }}
             </p>
-            <GcImageComparison v-if="diff.binary || isImagePath(diff.newPath) || isImagePath(diff.oldPath)" :file="diff" :repo-path="repoPath ?? null" />
+            <GcImageComparison v-if="(diff.binary || isPreviewableImageDiff(diff)) && unsupportedImageFile !== diff"
+              :file="diff" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid"
+              @unsupported="unsupportedImageFile = diff" />
             <GcEmptyState v-else-if="!hasHunks" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcReviewCommentableDiff
               v-else

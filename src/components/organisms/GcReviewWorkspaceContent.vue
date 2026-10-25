@@ -169,6 +169,7 @@ defineExpose({
         >
           <GcProviderReview
             ref="providerReview"
+            :review="providerTab.review"
             :id="providerTab.id"
             :key="providerTab.id"
             :detail="record.detail"
@@ -242,6 +243,7 @@ defineExpose({
                     ref="detailPane"
                     :diff="analysis.selectedDiff"
                     :repo-path="record.linkedRepositoryPath"
+                    :review="providerTab.review"
                     :review-node-id="detailReviewNodeId"
                     :analysis="analysis.active.analysis"
                     @select-node="constellation?.selectNode($event)"

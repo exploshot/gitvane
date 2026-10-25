@@ -4,13 +4,15 @@ import GcImagePreview from '@/components/atoms/GcImagePreview.vue'
 import GcImageSwipe from '@/components/atoms/GcImageSwipe.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { IMAGE_BASE64_CHUNK_BYTES, IMAGE_DIFF_COPY, IMAGE_MIME_TYPES, IMAGE_PREVIEW_MAX_BYTES,
-  IMAGE_SWIPE_START_PERCENT, imageMimeForPath, isImagePath } from '@/constants/imageDiff'
+  IMAGE_SWIPE_START_PERCENT, imageMimeForPath, isPreviewableImageDiff } from '@/constants/imageDiff'
+import type { ImageReadSource } from '@/constants/imageDiff'
 import type { DiffBlob, DiffFile, ImageBlobRead, IpcError, Result } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile; repoPath: string | null; layout: 'split' | 'unified';
-  readBlob: (repoPath: string, oid: string) => Promise<Result<ImageBlobRead, IpcError>>; binaryMessage?: string }>()
+const props = defineProps<{ file: DiffFile; source: ImageReadSource | null; layout: 'split' | 'unified';
+  readBlob: (source: ImageReadSource, oid: string) => Promise<Result<ImageBlobRead, IpcError>>; binaryMessage?: string }>()
+const emit = defineEmits<{ unsupported: [] }>()
 const copy = IMAGE_DIFF_COPY
-const image = computed(() => isImagePath(props.file.newPath) || isImagePath(props.file.oldPath))
+const image = computed(() => isPreviewableImageDiff(props.file))
 const swipe = ref(IMAGE_SWIPE_START_PERCENT)
 type Side = 'before' | 'after'
 type Preview = { blob: DiffBlob | null; read: ImageBlobRead | null; src: string | null;
@@ -22,6 +24,20 @@ const sides = reactive<Record<Side, Preview>>({
 const activeSides = computed(() => (['before', 'after'] as const).filter(side => sides[side].blob !== null))
 let generation = 0
 
+function reportUnsupported(): void {
+  if (props.file.hunks.length === 0 || activeSides.value.length === 0) return
+  if (activeSides.value.every(side => {
+    const preview = sides[side]
+    return !preview.loading && (preview.read?.kind === 'unsupported'
+      || preview.read?.kind === 'ready' && (preview.src === null || preview.failed))
+  })) emit('unsupported')
+}
+
+function imageFailed(side: Side): void {
+  sides[side].failed = true
+  reportUnsupported()
+}
+
 function dataUrl(read: Extract<ImageBlobRead, { kind: 'ready' }>, path: string | null): string | null {
   if (!IMAGE_MIME_TYPES.has(read.mimeType) || imageMimeForPath(path) !== read.mimeType || read.size > IMAGE_PREVIEW_MAX_BYTES
     || read.bytes.length !== read.size || !read.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) return null
@@ -32,11 +48,11 @@ function dataUrl(read: Extract<ImageBlobRead, { kind: 'ready' }>, path: string |
   return `data:${read.mimeType};base64,${base64}`
 }
 
-async function load(side: Side, blob: DiffBlob | null, repoPath: string | null, current: number): Promise<void> {
-  if (blob === null || repoPath === null || blob.oid === null || blob.bytes > IMAGE_PREVIEW_MAX_BYTES) return
+async function load(side: Side, blob: DiffBlob | null, source: ImageReadSource | null, current: number): Promise<void> {
+  if (blob === null || source === null || blob.oid === null || blob.bytes > IMAGE_PREVIEW_MAX_BYTES) return
   sides[side].loading = true
   try {
-    const result = await props.readBlob(repoPath, blob.oid)
+    const result = await props.readBlob(source, blob.oid)
     if (current !== generation) return
     if (result.status !== 'ok') {
       sides[side].failed = true
@@ -48,11 +64,14 @@ async function load(side: Side, blob: DiffBlob | null, repoPath: string | null, 
   } catch {
     if (current === generation) sides[side].failed = true
   } finally {
-    if (current === generation) sides[side].loading = false
+    if (current === generation) {
+      sides[side].loading = false
+      reportUnsupported()
+    }
   }
 }
 
-watch([() => props.file, () => props.repoPath], ([file, repoPath]) => {
+watch([() => props.file, () => props.source], ([file, source]) => {
   const current = ++generation
   for (const side of ['before', 'after'] as const) {
     const preview = sides[side]
@@ -63,7 +82,7 @@ watch([() => props.file, () => props.repoPath], ([file, repoPath]) => {
     preview.failed = false
     preview.width = null
     preview.height = null
-    if (image.value) void load(side, preview.blob, repoPath, current)
+    if (image.value) void load(side, preview.blob, source, current)
   }
 }, { immediate: true })
 
@@ -97,10 +116,10 @@ function dimensionLabel(side: Side): string {
     <p v-if="activeSides.length === 0">{{ copy.unavailable }}</p>
     <div v-else-if="layout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
       <div class="relative h-80 overflow-hidden rounded-gc-6 bg-elev">
-        <GcImagePreview v-if="sides.before.src && !sides.before.failed" :src="sides.before.src" side="before" class="absolute inset-0" @dimensions="(width, height) => dimensions('before', width, height)" @failed="sides.before.failed = true" />
+        <GcImagePreview v-if="sides.before.src && !sides.before.failed" :src="sides.before.src" side="before" class="absolute inset-0" @dimensions="(width, height) => dimensions('before', width, height)" @failed="imageFailed('before')" />
         <div v-else class="absolute inset-0 grid place-items-center">{{ sideMessage('before') }}</div>
         <div class="absolute inset-0" :style="{ clipPath: `inset(0 0 0 ${swipe}%)` }">
-          <GcImagePreview v-if="sides.after.src && !sides.after.failed" :src="sides.after.src" side="after" @dimensions="(width, height) => dimensions('after', width, height)" @failed="sides.after.failed = true" />
+          <GcImagePreview v-if="sides.after.src && !sides.after.failed" :src="sides.after.src" side="after" @dimensions="(width, height) => dimensions('after', width, height)" @failed="imageFailed('after')" />
           <div v-else class="grid h-full place-items-center bg-elev">{{ sideMessage('after') }}</div>
         </div>
       </div>
@@ -110,7 +129,7 @@ function dimensionLabel(side: Side): string {
       <div v-for="side in activeSides" :key="side" class="min-w-0">
         <div class="h-80 rounded-gc-6 bg-elev">
           <GcImagePreview v-if="sides[side].src && !sides[side].failed" :src="sides[side].src" :side="side"
-            @dimensions="(width, height) => dimensions(side, width, height)" @failed="sides[side].failed = true" />
+            @dimensions="(width, height) => dimensions(side, width, height)" @failed="imageFailed(side)" />
           <div v-else class="grid h-full place-items-center">{{ sideMessage(side) }}</div>
         </div>
       </div>

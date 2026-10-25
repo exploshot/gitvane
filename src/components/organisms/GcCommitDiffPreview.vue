@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -8,10 +8,11 @@ import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import { DIFF_COPY } from '@/constants/diff'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import type { DiffFile, DiffTarget } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; path: string; repoPath?: string | null; target?: DiffTarget; scrollContainer?: HTMLElement | null }>()
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const dependencyContext = computed<DependencyDiffContext>(() => {
   const target = props.target ?? props.file.context?.target
   return {
@@ -39,7 +40,8 @@ const dependencyContext = computed<DependencyDiffContext>(() => {
       </span>
       <GcDiffLayoutSetting />
     </header>
-    <GcImageComparison v-if="file.binary || isImagePath(file.newPath) || isImagePath(file.oldPath)" :file="file" :repo-path="repoPath ?? null" />
+    <GcImageComparison v-if="(file.binary || isPreviewableImageDiff(file)) && unsupportedImageFile !== file"
+      :file="file" :repo-path="repoPath ?? null" @unsupported="unsupportedImageFile = file" />
     <GcEmptyState
       v-else-if="file.hunks.length === 0"
       icon="fileDiff"

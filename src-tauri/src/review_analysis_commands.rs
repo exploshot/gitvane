@@ -8,6 +8,7 @@ use providers::review_capture::{
     ProviderReviewCapture as CapturedReview, ReviewCaptureOutcome, ReviewCaptureRefusal,
     ReviewInventoryTruncation,
 };
+use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use review_analysis::{
     ProviderReviewCapture, ReviewAnalysisPhaseDurations, ReviewOrderRuleInput,
     reconcile_review_capture,
@@ -16,7 +17,7 @@ use shared_errors::{
     Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
 };
 use shared_types::{
-    DiffFile, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, ReviewAnalysis,
+    DiffFile, ImageBlobRead, InboxRanking, JobId, MAX_REVIEW_NODE_EXPANSION_BATCH, ReviewAnalysis,
     ReviewAnalysisManifest, ReviewAnalysisPage, ReviewAnalysisScope, ReviewAnalysisStage,
     ReviewDensity, ReviewNodeExpansion, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
     ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
@@ -56,6 +57,9 @@ const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
 const REVIEW_ANALYSIS_PHASE_DURATIONS_PREFIX: &str = "review analysis phase durations";
 const DEPENDENCY_REVISION_MISMATCH: &str =
     "Dependency analysis revisions do not match the current review";
+const REVIEW_IMAGE_REVISION_MISMATCH: &str =
+    "Image preview revisions do not match the current review";
+const REVIEW_IMAGE_PATH_UNAVAILABLE: &str = "Image preview repository path is unavailable";
 
 fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations) {
     tracing::info!(
@@ -1410,6 +1414,239 @@ pub async fn get_review_file_diff(
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<DiffFile>, IpcError> {
     get_review_file_diff_impl(scope, file_id, job, &store, &provider, &service).await
+}
+
+struct PreparedImageRepository {
+    access: Arc<ResolvedReviewRepository>,
+    scope: ReviewAnalysisScope,
+    account_scope: identity::AccountScope,
+    account_id: String,
+}
+
+fn image_provider_base_oid(captured: &CapturedReview) -> &str {
+    match captured.identity.provider_kind {
+        identity::ProviderKind::GitHub => &captured.before.target_tip,
+        identity::ProviderKind::GitLab => &captured.comparison_candidate.oid,
+    }
+}
+
+async fn prepare_image_repository(
+    review: &WorkspaceReview,
+    base_oid: &str,
+    head_oid: &str,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<PreparedImageRepository, IpcError> {
+    let connection =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    let account_scope = connection.adapter.scope().clone();
+    let requested_repository = identity::RepositoryIdentity::new(
+        account_scope.clone(),
+        identity::RemoteRepositoryId::new(&review.remote_id).map_err(IpcError::from)?,
+        identity::RepositoryLocator::parse(&review.full_path).map_err(IpcError::from)?,
+    );
+    let resolved = connection
+        .adapter
+        .repository(requested_repository.locator())
+        .await
+        .map_err(IpcError::from)?;
+    if resolved.remote_id != *requested_repository.remote_id()
+        || !resolved.full_path.eq_ignore_ascii_case(&requested_repository.locator().full_path())
+    {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::RepositoryMismatch)));
+    }
+    let repository = identity::RepositoryIdentity::new(
+        account_scope.clone(),
+        resolved.remote_id,
+        identity::RepositoryLocator::parse(&resolved.full_path).map_err(IpcError::from)?,
+    );
+    let captured = accepted_capture(
+        connection
+            .adapter
+            .capture_review_inventory_with_local(&repository, review.number, true)
+            .await
+            .map_err(IpcError::from)?,
+    )
+    .map_err(IpcError::from)?;
+    if captured.identity.provider_kind != account_scope.instance().kind()
+        || captured.identity.account_scope != account_scope
+    {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::AccountScopeMismatch)));
+    }
+    if captured.identity.target_repository_id.as_str() != review.remote_id
+        || captured.before.target_repository_id != captured.identity.target_repository_id
+    {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::RepositoryMismatch)));
+    }
+    if captured.identity.number != review.number {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::NumberMismatch)));
+    }
+    if captured.before != captured.after {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::FenceChangedDuringCapture)));
+    }
+    if captured.before.head_oid != head_oid {
+        return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)));
+    }
+    if image_provider_base_oid(&captured) != base_oid {
+        return Err(IpcError::from(invalid(REVIEW_IMAGE_REVISION_MISMATCH)));
+    }
+    let full_path = repository.locator().full_path();
+    let segments: Vec<_> = full_path.split('/').collect();
+    let web_origin = account_scope.instance().web_origin();
+    let web_url = web_origin.resolve(&segments, &[]).map_err(IpcError::from)?;
+    let cached = CachedReviewRepository {
+        scope: account_scope.clone(),
+        host: web_origin.host().to_owned(),
+        remote_id: review.remote_id.clone(),
+        full_path: full_path.to_owned(),
+    };
+    let identity =
+        ReviewRepositoryIdentity::derive(&cached, &account_scope, &repository, web_url.as_str())
+            .map_err(IpcError::from)?;
+    let scope = ReviewAnalysisScope {
+        provider_kind: match captured.identity.provider_kind {
+            identity::ProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+            identity::ProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+        },
+        provider_account_id: connection.account.account_id.clone(),
+        provider_repository_id: review.remote_id.clone(),
+        pull_request_id: captured.identity.change_request_id,
+        base_oid: captured.comparison_candidate.oid,
+        head_oid: head_oid.to_owned(),
+    };
+    let request = managed_request(&identity, &scope, review.number).map_err(IpcError::from)?;
+    let access = match service.find(request.clone(), scope.clone()).await? {
+        Some(access) => Arc::new(access),
+        None => {
+            let credentials = connection
+                .adapter
+                .review_repository_credentials(&identity, &connection.account.login)
+                .await
+                .map_err(IpcError::from)?;
+            Arc::new(service.prepare(request, scope.clone(), Arc::new(credentials), None).await?)
+        }
+    };
+    Ok(PreparedImageRepository {
+        access,
+        scope,
+        account_scope,
+        account_id: connection.account.account_id.clone(),
+    })
+}
+
+async fn revalidate_image_repository(
+    review: &WorkspaceReview,
+    prepared: &PreparedImageRepository,
+    provider: &ProviderService,
+) -> Result<(), IpcError> {
+    let current =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    if current.adapter.scope() != &prepared.account_scope
+        || current.account.account_id != prepared.account_id
+    {
+        return Err(IpcError::from(repository_refused(
+            ReviewRepositoryRejection::IdentityMismatch,
+        )));
+    }
+    prepared.access.validate(&prepared.scope).await
+}
+
+struct ReviewImageDiffInput {
+    review: WorkspaceReview,
+    base_oid: String,
+    head_oid: String,
+    path: String,
+    previous_path: Option<String>,
+}
+
+async fn get_review_image_diff_impl(
+    input: ReviewImageDiffInput,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<Option<DiffFile>, IpcError> {
+    let ReviewImageDiffInput { review, base_oid, head_oid, path, previous_path } = input;
+    let prepared =
+        prepare_image_repository(&review, &base_oid, &head_oid, provider, service).await?;
+    let access = Arc::clone(&prepared.access);
+    let request = (
+        review.clone(),
+        prepared.scope.base_oid.clone(),
+        head_oid.clone(),
+        path.clone(),
+        previous_path.clone(),
+    );
+    let comparison_base_oid = prepared.scope.base_oid.clone();
+    let diff = access
+        .run(&request, move |repository_path| {
+            let repository_path =
+                repository_path.to_str().ok_or_else(|| invalid(REVIEW_IMAGE_PATH_UNAVAILABLE))?;
+            git_engine::checked_review_file_diff(
+                repository_path,
+                &comparison_base_oid,
+                &head_oid,
+                &path,
+                previous_path.as_deref(),
+                &|| Ok(()),
+            )
+        })
+        .await?;
+    revalidate_image_repository(&review, &prepared, provider).await?;
+    Ok(diff)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_image_diff(
+    review: WorkspaceReview,
+    base_oid: String,
+    head_oid: String,
+    path: String,
+    previous_path: Option<String>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
+) -> Result<Option<DiffFile>, IpcError> {
+    get_review_image_diff_impl(
+        ReviewImageDiffInput { review, base_oid, head_oid, path, previous_path },
+        &provider,
+        &service,
+    )
+    .await
+}
+
+pub(crate) async fn read_review_image_blob_impl(
+    review: WorkspaceReview,
+    base_oid: String,
+    head_oid: String,
+    oid: String,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<ImageBlobRead, IpcError> {
+    let prepared =
+        prepare_image_repository(&review, &base_oid, &head_oid, provider, service).await?;
+    let access = Arc::clone(&prepared.access);
+    let request = (review.clone(), base_oid.clone(), head_oid.clone(), oid.clone());
+    let image = access
+        .run(&request, move |repository_path| {
+            let repository_path =
+                repository_path.to_str().ok_or_else(|| invalid(REVIEW_IMAGE_PATH_UNAVAILABLE))?;
+            git_engine::read_image_blob(repository_path, &oid)
+        })
+        .await?;
+    revalidate_image_repository(&review, &prepared, provider).await?;
+    Ok(image)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn read_review_image_blob(
+    review: WorkspaceReview,
+    base_oid: String,
+    head_oid: String,
+    oid: String,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
+) -> Result<ImageBlobRead, IpcError> {
+    read_review_image_blob_impl(review, base_oid, head_oid, oid, &provider, &service).await
 }
 
 pub(crate) async fn set_review_node_expanded_impl(

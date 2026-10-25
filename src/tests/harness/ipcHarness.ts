@@ -245,6 +245,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   setReviewNodesExpanded: notFixtured('setReviewNodesExpanded'),
   rankPullRequestInbox: notFixtured('rankPullRequestInbox'),
   getReviewFileDiff: notFixtured('getReviewFileDiff'),
+  getReviewImageDiff: notFixtured('getReviewImageDiff'),
+  readReviewImageBlob: notFixtured('readReviewImageBlob'),
 
   getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
   beginProviderSignIn: notFixtured('beginProviderSignIn'),

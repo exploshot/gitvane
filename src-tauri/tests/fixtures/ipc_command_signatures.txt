@@ -164,6 +164,8 @@ async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<R
 async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
 async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
 async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId) : Promise<Result<DiffFile | null, IpcError>> {
+async getReviewImageDiff(review: WorkspaceReview, baseOid: string, headOid: string, path: string, previousPath: string | null) : Promise<Result<DiffFile | null, IpcError>> {
+async readReviewImageBlob(review: WorkspaceReview, baseOid: string, headOid: string, oid: string) : Promise<Result<ImageBlobRead, IpcError>> {
 async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async clearReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Promise<Result<ReviewMarkSet, IpcError>> {

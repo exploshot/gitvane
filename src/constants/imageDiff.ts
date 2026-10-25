@@ -1,3 +1,8 @@
+import type { WorkspaceReview } from '@/types/generated/bindings'
+
+export type ImageReadSource = { kind: 'local'; repoPath: string }
+  | { kind: 'review'; review: WorkspaceReview; baseOid: string; headOid: string }
+
 export const IMAGE_PREVIEW_MAX_BYTES = 4 * 1024 * 1024
 export const IMAGE_SWIPE_START_PERCENT = 50
 export const IMAGE_SWIPE_MIN_PERCENT = 0
@@ -30,6 +35,13 @@ export function isImagePath(path: string | null | undefined): boolean {
 export function imageMimeForPath(path: string | null | undefined): string | null {
   const extension = imageExtension(path)
   return extension === null ? null : IMAGE_MIME_BY_EXTENSION[extension] ?? null
+}
+
+export function isPreviewableImageDiff(file: { binary: boolean; oldPath: string | null; newPath: string | null;
+  hunks: readonly unknown[] }): boolean {
+  const image = isImagePath(file.newPath) || isImagePath(file.oldPath)
+  const svg = imageMimeForPath(file.newPath) === 'image/svg+xml' || imageMimeForPath(file.oldPath) === 'image/svg+xml'
+  return image && (file.binary || file.hunks.length === 0 || svg)
 }
 
 function formattedBytes(size: number): string {

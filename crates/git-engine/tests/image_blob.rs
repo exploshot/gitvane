@@ -59,6 +59,10 @@ fn workdir_image_diff_publishes_a_bounded_blob_id() {
     let sides = [file.old_blob.as_ref(), file.new_blob.as_ref()];
     assert!(sides.iter().flatten().count() >= 2);
     let oid = file.new_blob.expect("new blob").oid.expect("snapshot oid");
+    let parsed = git2::Oid::from_str(&oid).expect("snapshot object id");
+    assert!(
+        matches!(repo.find_blob(parsed), Err(error) if error.code() == git2::ErrorCode::NotFound)
+    );
     assert!(matches!(git_engine::read_image_blob(path, &oid).expect("preview"),
         ImageBlobRead::Ready { bytes, size, .. } if bytes == changed && size == changed.len() as u64));
 }

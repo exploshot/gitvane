@@ -1242,11 +1242,7 @@ fn attach_selected_context(
                     .ok_or_else(missing_diff_file)?,
                 name,
             )?;
-            Some(
-                repo.blob(&inspection.bytes)
-                    .map_err(|error| git_err("image_snapshot_blob", error))?
-                    .to_string(),
-            )
+            Some(crate::image_blob::snapshot_workdir_image(repo, inspection.bytes)?)
         } else {
             file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
         };

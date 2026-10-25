@@ -24,10 +24,11 @@ import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import { useRepositoryStore } from '@/stores/repository'
 import { isRepositoryPathUnavailableCode } from '@/constants/repositoryUnavailable'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
+import type { DiffFile } from '@/types/generated/bindings'
 
 defineProps<{ fixedTarget?: boolean }>()
 
@@ -40,6 +41,7 @@ watch([() => store.activeTabId, repoPath], () => {
   selectedRefs.newSha = ''
 })
 const selectedFile = computed(() => diffFiles.value.find((file) => diffFilePath(file) === selectedPath.value) ?? null)
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const dependencyContext = computed<DependencyDiffContext | null>(() => {
   const file = selectedFile.value
   if (file === null) return null
@@ -103,32 +105,32 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </template>
         <template #center>
         <GcFormField inline class="flex min-w-0 items-center gap-gc-6 text-gc-12" :label="DIFF_COPY.target">
-          
+
           <GcSelect :value="diffTarget.kind" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectTarget">
             <option v-for="kind in DIFF_TARGET_KINDS" :key="kind" :value="kind">{{ DIFF_COPY[kind] }}</option>
           </GcSelect>
         </GcFormField>
         <template v-if="repoPath !== null && diffTarget.kind === 'treeToTree'">
           <GcFormField inline class="flex min-w-0 items-center gap-gc-4 text-gc-12" :label="DIFF_COPY.oldRef">
-            
+
             <GcSelect data-diff-ref-picker="oldSha" :value="selectedRefName('oldSha')" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectRef($event, 'oldSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
               <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </GcSelect>
           </GcFormField>
           <GcFormField inline class="flex min-w-0 items-center gap-gc-4 text-gc-12" :label="DIFF_COPY.oldSha">
-            
+
             <GcTextInput :value="diffTarget.oldSha" required surface="raised" class="min-w-0 p-gc-6 font-mono text-tx" @input="updateSha($event, 'oldSha')" />
           </GcFormField>
           <GcFormField inline class="flex min-w-0 items-center gap-gc-4 text-gc-12" :label="DIFF_COPY.newRef">
-            
+
             <GcSelect data-diff-ref-picker="newSha" :value="selectedRefName('newSha')" surface="raised" class="min-w-0 p-gc-6 text-tx" @change="selectRef($event, 'newSha')">
               <option value="">{{ DIFF_COPY.chooseRef }}</option>
               <option v-for="branch in availableRefs" :key="branch.fullName" :value="branch.fullName">{{ branch.fullName }}</option>
             </GcSelect>
           </GcFormField>
           <GcFormField inline class="flex min-w-0 items-center gap-gc-4 text-gc-12" :label="DIFF_COPY.newSha">
-            
+
             <GcTextInput :value="diffTarget.newSha" required surface="raised" class="min-w-0 p-gc-6 font-mono text-tx" @input="updateSha($event, 'newSha')" />
           </GcFormField>
         </template>
@@ -157,7 +159,8 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
           <article v-if="selectedFile" class="relative min-w-0 overflow-hidden rounded-gc-6 border border-bd">
             <GcDiffFileHeader :file="selectedFile" />
             <GcButton size="row" variant="ghost" v-if="hasExpanded" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
-            <GcImageComparison v-if="selectedFile.binary || isImagePath(selectedFile.newPath) || isImagePath(selectedFile.oldPath)" :file="selectedFile" :repo-path="repoPath" />
+            <GcImageComparison v-if="(selectedFile.binary || isPreviewableImageDiff(selectedFile)) && unsupportedImageFile !== selectedFile"
+              :file="selectedFile" :repo-path="repoPath" @unsupported="unsupportedImageFile = selectedFile" />
             <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">

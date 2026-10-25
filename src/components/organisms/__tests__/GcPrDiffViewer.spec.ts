@@ -29,6 +29,7 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  readReviewImageBlob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -78,6 +79,9 @@ function activeRowIdentifier(wrapper: VueWrapper): string {
 beforeEach(() => {
   vi.resetAllMocks()
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.readReviewImageBlob.mockResolvedValue({ status: 'ok', data: {
+    kind: 'ready', mimeType: 'image/png', bytes: [137, 80, 78, 71, 13, 10, 26, 10], size: 8,
+  } })
   setActivePinia(createPinia())
   storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -528,6 +532,46 @@ describe('GcPrDiffViewer', () => {
     expect(getLinkedRepositoryDiff).toHaveBeenCalledWith('/linked', 'c'.repeat(40), 'b'.repeat(40), 'src/local.ts')
     expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
     expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
+    wrapper.unmount()
+  })
+
+  it('loads a PR image from a managed repository without a linked path', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const oldOid = 'c'.repeat(40)
+    const newOid = 'd'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: oldOid, bytes: 8 }, newBlob: { oid: newOid, bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: {
+      files: imageFiles,
+      selectedPath: 'image.png', review, baseOid, headOid,
+    } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledTimes(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, oldOid)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, newOid)
+    wrapper.unmount()
+  })
+
+  it('renders provider text hunks for a text file named png', async () => {
+    const namedImage: ProviderChangedFile[] = [{ path: 'notes.png', previousPath: null,
+      kind: 'modified', additions: 1, deletions: 1, binary: false,
+      patch: '@@ -1 +1 @@\n-before\n+after\n' }]
+    const wrapper = mount(GcPrDiffViewer, { props: { files: namedImage, selectedPath: 'notes.png' } })
+    await flushPromises()
+    expect(namedImage.length).toBeGreaterThan(0)
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(1)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(0)
     wrapper.unmount()
   })
 

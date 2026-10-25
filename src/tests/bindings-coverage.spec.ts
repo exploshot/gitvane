@@ -17,6 +17,8 @@ const REVIEW_ANALYSIS_COMMANDS = [
   'set_review_nodes_expanded',
   'rank_pull_request_inbox',
   'get_review_file_diff',
+  'get_review_image_diff',
+  'read_review_image_blob',
 ] as const
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
@@ -298,11 +300,11 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(generated.map(({ name }) => name)).toContain('get_changelog')
   })
 
-  it('exports all nine review analysis commands', () => {
+  it('exports all review analysis commands', () => {
     const { registered, rust, generated } = liveSurface()
     const rustNames = rust.map(({ name }) => name)
     const generatedNames = generated.map(({ name }) => name)
-    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(10)
+    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(12)
     for (const name of REVIEW_ANALYSIS_COMMANDS) {
       expect(registered).toContain(name)
       expect(rustNames).toContain(name)

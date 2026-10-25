@@ -6,14 +6,15 @@ import { IMAGE_PREVIEW_MAX_BYTES } from '@/constants/imageDiff'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
-const { readImageBlob } = vi.hoisted(() => ({ readImageBlob: vi.fn() }))
-vi.mock('@/api/ipcCommands', () => ({ commands: { readImageBlob } }))
+const { readImageBlob, readReviewImageBlob } = vi.hoisted(() => ({ readImageBlob: vi.fn(), readReviewImageBlob: vi.fn() }))
+vi.mock('@/api/ipcCommands', () => ({ commands: { readImageBlob, readReviewImageBlob } }))
 enableAutoUnmount(afterEach)
 
 const png = [137, 80, 78, 71, 13, 10, 26, 10]
+const changedPng = [...png, 1, 2, 3, 4]
 const svg = Array.from(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'))
 const before = { oid: 'a'.repeat(40), bytes: png.length }
-const after = { oid: 'b'.repeat(40), bytes: png.length }
+const after = { oid: 'b'.repeat(40), bytes: changedPng.length }
 
 function file(oldBlob: typeof before | null = before, newBlob: typeof after | null = after, path = 'image.png'): DiffFile {
   return { oldPath: oldBlob === null ? null : path, newPath: newBlob === null ? null : path,
@@ -29,16 +30,24 @@ function render(diff: DiffFile, layout: 'split' | 'unified') {
 
 function assertPopulation(wrapper: ReturnType<typeof render>, diff: DiffFile): void {
   const sourceSides = [diff.oldBlob, diff.newBlob].filter(side => side != null)
-  expect(sourceSides.length).toBeGreaterThanOrEqual(1)
+  expect(sourceSides.length).toBeGreaterThan(0)
   const comparisons = wrapper.findAll('[data-image-comparison]')
-  expect(comparisons.length).toBeGreaterThanOrEqual(1)
+  expect(comparisons).toHaveLength(1)
   const details = wrapper.findAll('[data-image-details]')
-  expect(details.length).toBeGreaterThanOrEqual(sourceSides.length)
+  expect(details).toHaveLength(sourceSides.length)
 }
 
 beforeEach(() => {
   readImageBlob.mockReset()
-  readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes: png, size: png.length } })
+  readReviewImageBlob.mockReset()
+  readImageBlob.mockImplementation(async (_repoPath: string, oid: string) => {
+    const bytes = oid === before.oid ? png : changedPng
+    return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
+  })
+  readReviewImageBlob.mockImplementation(async (_review: unknown, _base: string, _head: string, oid: string) => {
+    const bytes = oid === before.oid ? png : changedPng
+    return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
+  })
 })
 
 describe('GcImageComparison', () => {
@@ -49,14 +58,16 @@ describe('GcImageComparison', () => {
     assertPopulation(wrapper, diff)
     expect(wrapper.find('[data-image-split]').exists()).toBe(true)
     expect(wrapper.findAll('img')).toHaveLength(2)
-    expect(wrapper.text()).toContain('Size Δ')
+    expect(wrapper.text()).toContain('Size Δ +4 B')
     for (const image of wrapper.findAll('img')) {
-      Object.defineProperty(image.element, 'naturalWidth', { value: 16 })
-      Object.defineProperty(image.element, 'naturalHeight', { value: 12 })
+      const beforeSide = image.attributes('data-image-side') === 'before'
+      Object.defineProperty(image.element, 'naturalWidth', { value: beforeSide ? 16 : 24 })
+      Object.defineProperty(image.element, 'naturalHeight', { value: beforeSide ? 12 : 18 })
       await image.trigger('load')
     }
     expect(wrapper.text()).toContain('16 × 12 px')
-    expect(wrapper.text()).toContain('Dimensions Δ')
+    expect(wrapper.text()).toContain('24 × 18 px')
+    expect(wrapper.text()).toContain('Dimensions Δ +8 × +6 px')
   })
 
   it('renders unified comparison with a swipe control', async () => {
@@ -67,6 +78,21 @@ describe('GcImageComparison', () => {
     expect(wrapper.find('[data-image-unified]').exists()).toBe(true)
     expect(wrapper.findAll('img')).toHaveLength(2)
     expect(wrapper.get('input[type="range"]').attributes('aria-label')).toBe('Reveal after image')
+  })
+
+  it('reads managed Review images without a linked repository path', async () => {
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const pinia = createPinia()
+    const diff = file()
+    const wrapper = mount(GcImageComparison, { props: { file: diff, repoPath: null,
+      review, baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) }, global: { plugins: [pinia] } })
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(readImageBlob).not.toHaveBeenCalled()
+    expect(readReviewImageBlob).toHaveBeenCalledTimes(2)
+    expect(readReviewImageBlob).toHaveBeenCalledWith(review, 'a'.repeat(40), 'b'.repeat(40), before.oid)
+    expect(readReviewImageBlob).toHaveBeenCalledWith(review, 'a'.repeat(40), 'b'.repeat(40), after.oid)
   })
 
   it.each([
@@ -113,13 +139,34 @@ describe('GcImageComparison', () => {
     expect(wrapper.text()).toContain('Image preview unavailable')
   })
 
+  it('requests text fallback when SVG bytes are unsupported and hunks exist', async () => {
+    readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'unsupported', size: svg.length } })
+    const diff = { ...file(null, { ...after, bytes: svg.length }, 'image.svg'), binary: false,
+      hunks: [{ header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+        selection: null, lines: [] }] } as DiffFile
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    expect(diff.hunks.length).toBeGreaterThan(0)
+    assertPopulation(wrapper, diff)
+    expect(wrapper.emitted('unsupported')).toHaveLength(1)
+  })
+
   it('keeps the binary text message and shows byte sizes', () => {
     const diff = file(before, after, 'archive.bin')
     const wrapper = render(diff, 'split')
     const sourceSides = [diff.oldBlob, diff.newBlob].filter(side => side != null)
-    expect(sourceSides.length).toBeGreaterThanOrEqual(1)
-    expect(wrapper.findAll('[data-diff-binary]').length).toBeGreaterThanOrEqual(1)
-    expect(wrapper.text()).toContain('8 B → 8 B')
+    expect(sourceSides.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('8 B → 12 B')
+    expect(wrapper.findAll('img')).toHaveLength(0)
+  })
+
+  it('leaves textual hunks visible for a text file named png', () => {
+    const diff = { ...file(), binary: false, hunks: [{ header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1,
+      newStart: 1, newLines: 1, selection: null, lines: [] }] } as DiffFile
+    const wrapper = render(diff, 'split')
+    expect(diff.hunks.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(0)
     expect(wrapper.findAll('img')).toHaveLength(0)
   })
 })

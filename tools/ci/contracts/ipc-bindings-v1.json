@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "6f4d184ced4ce2bef51af32a7a5f72cc71637f97",
-  "commandCount": 419,
+  "commandCount": 421,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -169,6 +169,8 @@
     "get_review_node_expansions",
     "rank_pull_request_inbox",
     "get_review_file_diff",
+    "get_review_image_diff",
+    "read_review_image_blob",
     "set_review_mark",
     "clear_review_mark",
     "list_review_marks",

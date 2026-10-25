@@ -2061,6 +2061,63 @@ const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
 const SHARED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 const LARGE_LINKED_START_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
+#[test]
+fn image_preview_uses_provider_specific_base_revision() {
+    let mut captured = capture(scope());
+    assert_eq!(image_provider_base_oid(&captured), captured.before.target_tip);
+    captured.identity.provider_kind = ProviderKind::GitLab;
+    assert_eq!(image_provider_base_oid(&captured), captured.comparison_candidate.oid);
+}
+
+#[tokio::test]
+async fn unlinked_review_image_diff_uses_managed_comparison_without_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    fixture.prepare_image_capture();
+    let diff = get_review_image_diff_impl(
+        ReviewImageDiffInput {
+            review: workspace_review(),
+            base_oid: TARGET_TIP_OID.to_owned(),
+            head_oid: fixture.head.clone(),
+            path: "src.rs".to_owned(),
+            previous_path: None,
+        },
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .expect("managed review diff")
+    .expect("changed file");
+    assert!(!diff.hunks.is_empty());
+    assert_eq!(diff.hunks.len(), 1);
+    assert_eq!(diff.old_path.as_deref(), Some("src.rs"));
+    assert_eq!(diff.new_path.as_deref(), Some("src.rs"));
+    assert_eq!(fixture.transport.paths().len(), EXPECTED_CAPTURE_REQUESTS);
+}
+
+#[tokio::test]
+async fn unlinked_review_blob_read_uses_managed_repository_without_analysis() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    fixture.prepare_image_capture();
+    let source = git2::Repository::open(&fixture.worktree).expect("source repository");
+    let head = source.find_commit(fixture.head.parse().expect("head oid")).expect("head commit");
+    let tree = head.tree().expect("head tree");
+    let blob = tree.get_path(Path::new("src.rs")).expect("changed file blob");
+    let result = read_review_image_blob_impl(
+        workspace_review(),
+        TARGET_TIP_OID.to_owned(),
+        fixture.head.clone(),
+        blob.id().to_string(),
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .expect("managed review blob read");
+    assert!(matches!(result, ImageBlobRead::Unsupported { size } if size > 0));
+    assert_eq!(fixture.transport.paths().len(), EXPECTED_CAPTURE_REQUESTS);
+}
+
 #[tokio::test]
 async fn shared_start_publishes_cached_review_without_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
@@ -2660,6 +2717,17 @@ struct ManagedCommandFixture {
 }
 
 impl ManagedCommandFixture {
+    fn prepare_image_capture(&self) {
+        *self.transport.replies.lock().unwrap() = vec![
+            response(github_repository_for_capture()),
+            response(github_repository_for_capture()),
+            response(github_pull_for_capture(&self.head, EXPECTED_MANAGED_CHANGED_FILES)),
+            response(json!({"merge_base_commit":{"sha":self.base}})),
+            response(github_pull_for_capture(&self.head, EXPECTED_MANAGED_CHANGED_FILES)),
+        ]
+        .into();
+    }
+
     fn break_unrelated_managed_ref(&self) {
         let reference = self.sandbox().join("refs/heads/broken");
         std::fs::create_dir_all(reference.parent().expect("reference parent"))

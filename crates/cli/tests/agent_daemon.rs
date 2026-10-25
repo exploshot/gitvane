@@ -151,6 +151,7 @@ impl AgentRunner for FakeMicroVmRunner {
                 .unwrap();
                 let mut index = repository.index().unwrap();
                 index.add_path(std::path::Path::new(AUTHOR_FILE)).unwrap();
+                index.write().unwrap();
                 let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
                 let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
                 repository

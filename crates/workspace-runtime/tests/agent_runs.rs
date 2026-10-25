@@ -1223,6 +1223,7 @@ impl AgentRunner for WakeRunner {
                 _event_sender: sender.clone(),
                 revisions,
                 send_failure: None,
+                serial_stopped: Arc::new(AtomicBool::new(false)),
             };
             let release = if first { Some(first_release) } else { second_release };
             if let Some(release) = release {
@@ -1350,6 +1351,7 @@ impl AgentRunner for AccountSwitchRunner {
                 _event_sender: sender.clone(),
                 revisions,
                 send_failure: None,
+                serial_stopped: Arc::new(AtomicBool::new(false)),
             };
             tokio::spawn(async move {
                 let terminal = if first { CODEX_LIMIT_RECORD } else { CODEX_COMPLETED_RECORD };

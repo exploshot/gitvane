@@ -54,6 +54,8 @@ const OUTPUT_EVENT_CAPACITY: usize = 1;
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000098";
 const MODEL_ACCOUNT_CAP: usize = 1;
 const MODEL_ACCOUNT_TIMESTAMP: i64 = 1;
+const STARTS_WITHOUT_ACCOUNT: usize = 0;
+const STARTS_WITH_FIRST_ACCOUNT: usize = 1;
 
 fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -328,6 +330,90 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         services.submit(request).await,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
+}
+
+#[tokio::test]
+async fn first_account_enables_micro_vm_submission_without_restarting_services() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let path = scratch.path().join("repository");
+    let repository = git2::Repository::init(&path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let path = path.canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let leases = Arc::new(
+        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
+    );
+    let mut launch = trusted_profile();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            vec![GUEST_ARGUMENT.to_owned()],
+            vec![GUEST_ENVIRONMENT.to_owned()],
+        )
+        .expect("guest profile");
+    let runner = Arc::new(FakeVmRunner::default());
+    let runner_trait: Arc<dyn AgentRunner> = runner.clone();
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        GitScheduler::new(Default::default()).unwrap(),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("run services")
+    .with_runner_for_test(runner_trait)
+    .with_no_accounts();
+    timeout(SERVICE_AWAIT_TIMEOUT, services.reconcile())
+        .await
+        .expect("reconcile timeout")
+        .expect("reconcile");
+    let request = || {
+        AgentRunRequest::new(
+            AgentRunId::generate().expect("run ID"),
+            path.to_str().expect("path UTF-8").to_owned(),
+            RunKind::LocalTask,
+            TASK_REF.to_owned(),
+            IsolationClass::MicroVm,
+            AgentRunInput::new(
+                BoundedText::new("Run task".to_owned()).expect("instructions"),
+                vec![],
+            )
+            .expect("run input"),
+        )
+        .expect("request")
+    };
+    assert!(matches!(
+        services.submit(request()).await,
+        Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts })
+    ));
+    assert_eq!(runner.starts.load(Ordering::SeqCst), STARTS_WITHOUT_ACCOUNT);
+    install_model_account(Arc::clone(&store));
+    assert!(store.load_model_account_pool_state().expect("pool state").is_some());
+    let started = timeout(SERVICE_AWAIT_TIMEOUT, services.submit(request()))
+        .await
+        .expect("start VM timeout")
+        .expect("start VM");
+    assert_eq!(started.state, RunState::Running);
+    assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
+    assert_eq!(runner.starts.load(Ordering::SeqCst), STARTS_WITH_FIRST_ACCOUNT);
+    timeout(SERVICE_AWAIT_TIMEOUT, services.cancel(started.run_id, started.revision))
+        .await
+        .expect("cancel VM timeout")
+        .expect("cancel VM");
 }
 
 #[tokio::test]

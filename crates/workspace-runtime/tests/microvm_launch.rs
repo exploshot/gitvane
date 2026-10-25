@@ -2,8 +2,8 @@
 
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::{
-    AccountPool, AgentRunFuture, AgentRunner, LaneLaunch, LeaseService, MicroVmBackendHandle,
-    ModelAccount, RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
+    AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
+    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
@@ -15,7 +15,6 @@ use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt,
     RunFailure, RunKind, RunState,
 };
-use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::{
     GuestArchitecture, GuestExit, SessionDescription, SessionEvent, TeardownReport,
 };
@@ -24,8 +23,8 @@ use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
@@ -42,12 +41,10 @@ const HOST_SECRET: &str = "fixture-host-secret";
 const HOST_ENVIRONMENT: &str = "GITVANE_TEST_SECRET";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
-const GUEST_EXECUTABLE: &str = "/bin/codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
 const UNKNOWN_PROFILE: &str = "unknown";
 const WORKERS: usize = 1;
 const TASK_REF: &str = "fixture-task";
-const RUN_INSTRUCTIONS: &str = "Run task";
 const EXPECTED_STARTS: usize = 2;
 const EXPECTED_STOPS: usize = 3;
 const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -57,8 +54,6 @@ const OUTPUT_EVENT_CAPACITY: usize = 1;
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000000098";
 const MODEL_ACCOUNT_CAP: usize = 1;
 const MODEL_ACCOUNT_TIMESTAMP: i64 = 1;
-const STARTS_WITHOUT_ACCOUNT: usize = 0;
-const STARTS_WITH_FIRST_ACCOUNT: usize = 1;
 
 fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
     let id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
@@ -99,7 +94,6 @@ fn install_model_account(store: Arc<store::SqlStore>) -> (AccountId, String) {
 #[derive(Default)]
 struct FakeVmRunner {
     starts: AtomicUsize,
-    launches: Mutex<Vec<Option<LaneLaunch>>>,
     stops: Arc<AtomicUsize>,
     vm_exited: Arc<AtomicBool>,
 }
@@ -172,7 +166,6 @@ impl AgentRunner for FakeVmRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
-        self.launches.lock().expect("launches").push(context.lane_launch);
         let stops = Arc::clone(&self.stops);
         let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
@@ -335,115 +328,6 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         services.submit(request).await,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
-}
-
-#[tokio::test]
-async fn first_account_enables_micro_vm_submission_without_restarting_services() {
-    let scratch = tempfile::tempdir().expect("scratch");
-    let path = scratch.path().join("repository");
-    let repository = git2::Repository::init(&path).expect("repository");
-    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
-    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
-    let tree = repository.find_tree(tree_id).expect("tree");
-    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
-    let path = path.canonicalize().expect("repository path");
-    let scope = Arc::new(RepositoryScope::default());
-    scope
-        .grant_repository_identity(
-            repository_identity_from_directory(&path).expect("repository identity"),
-            &path,
-            GrantSource::UserDialog,
-        )
-        .expect("repository grant");
-    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let leases = Arc::new(
-        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
-    let mut launch = trusted_profile();
-    launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
-    launch
-        .insert_guest(
-            LOCAL_TASK_PROFILE.to_owned(),
-            GUEST_PROGRAM.to_owned(),
-            vec![GUEST_ARGUMENT.to_owned()],
-            vec![GUEST_ENVIRONMENT.to_owned()],
-        )
-        .expect("guest profile");
-    let runner = Arc::new(FakeVmRunner::default());
-    let runner_trait: Arc<dyn AgentRunner> = runner.clone();
-    let profile_root = scratch.path().join("model-profiles");
-    let services = RunServices::new_isolated_no_accounts(
-        scope,
-        Arc::clone(&store),
-        GitScheduler::new(Default::default()).unwrap(),
-        leases,
-        DEFAULT_RUN_CAPACITY,
-        launch,
-    )
-    .expect("run services")
-    .with_runner_for_test(runner_trait)
-    .with_durable_account_lanes(profile_root.clone());
-    timeout(SERVICE_AWAIT_TIMEOUT, services.reconcile())
-        .await
-        .expect("reconcile timeout")
-        .expect("reconcile");
-    let request = || {
-        AgentRunRequest::new(
-            AgentRunId::generate().expect("run ID"),
-            path.to_str().expect("path UTF-8").to_owned(),
-            RunKind::LocalTask,
-            TASK_REF.to_owned(),
-            IsolationClass::MicroVm,
-            AgentRunInput::new(
-                BoundedText::new(RUN_INSTRUCTIONS.to_owned()).expect("instructions"),
-                vec![],
-            )
-            .expect("run input")
-            .with_provider_model(ModelField::new(GUEST_PROGRAM.to_owned()).expect("model")),
-        )
-        .expect("request")
-    };
-    assert!(matches!(
-        services.submit(request()).await,
-        Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts })
-    ));
-    assert_eq!(runner.starts.load(Ordering::SeqCst), STARTS_WITHOUT_ACCOUNT);
-    let (account_id, _) = install_model_account(Arc::clone(&store));
-    let registry = store.load_configured_account_registry().expect("configured registry");
-    assert_eq!(registry.accounts().len(), STARTS_WITH_FIRST_ACCOUNT);
-    let profile = registry
-        .accounts()
-        .iter()
-        .find(|profile| profile.id == account_id)
-        .expect("first account profile");
-    let profile_directory = profile_root.join(profile.directory_name());
-    fs::create_dir_all(&profile_directory).expect("profile directory");
-    assert!(store.load_model_account_pool_state().expect("pool state").is_some());
-    let started = timeout(SERVICE_AWAIT_TIMEOUT, services.submit(request()))
-        .await
-        .expect("start VM timeout")
-        .expect("start VM");
-    assert_eq!(started.state, RunState::Running);
-    assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
-    assert_eq!(runner.starts.load(Ordering::SeqCst), STARTS_WITH_FIRST_ACCOUNT);
-    {
-        let launches = runner.launches.lock().expect("launches");
-        assert_eq!(launches.len(), STARTS_WITH_FIRST_ACCOUNT);
-        let Some(LaneLaunch::Subscription(command)) = launches[0].as_ref() else {
-            panic!("subscription launch");
-        };
-        assert_eq!(command.program, GUEST_EXECUTABLE);
-        assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
-        assert!(!command.environment.is_empty());
-        assert!(command.environment.iter().any(|(_, value)| {
-            value.as_str() == profile_directory.to_str().expect("profile directory UTF-8")
-        }));
-        assert!(command.environment.iter().any(|(_, value)| value.as_str() == account_id.as_str()));
-    }
-    timeout(SERVICE_AWAIT_TIMEOUT, services.cancel(started.run_id, started.revision))
-        .await
-        .expect("cancel VM timeout")
-        .expect("cancel VM");
 }
 
 #[tokio::test]

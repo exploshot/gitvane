@@ -659,9 +659,15 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        if self.account_pool.is_none() {
+        if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_launch_for_test(mut self, launch: RunLaunchConfig) -> Self {
+        self.launch = launch;
         self
     }
 
@@ -1523,6 +1529,16 @@ impl RunServices {
         self.lane_dispatcher.is_some() || self.lane_profile_root.is_some()
     }
 
+    fn account_lanes_active(&self) -> Result<bool> {
+        if self.lane_dispatcher.is_some() {
+            return Ok(true);
+        }
+        if self.lane_profile_root.is_none() {
+            return Ok(false);
+        }
+        Ok(self.current_account_pool()?.is_some())
+    }
+
     fn current_lane_dispatcher(
         &self,
         pool: Arc<agents::AccountPool>,
@@ -1734,22 +1750,28 @@ impl RunServices {
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
             }
-        } else if self.account_lanes_configured()
-            || request.required_isolation == IsolationClass::MicroVm
-        {
-            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-            let cli = match request.kind {
-                RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
-                    crate::operational_settings::cli_for_role(&settings, request.kind)?
+        } else {
+            let account_lanes_active = self.account_lanes_active()?;
+            if account_lanes_active || request.required_isolation == IsolationClass::MicroVm {
+                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                let cli = match request.kind {
+                    RunKind::Author
+                    | RunKind::Reviewer
+                    | RunKind::Conflict
+                    | RunKind::LocalTask => {
+                        crate::operational_settings::cli_for_role(&settings, request.kind)?
+                    }
+                    RunKind::UserLayerBuild => {
+                        return Err(run_error(AgentRunError::InvalidRequest));
+                    }
+                };
+                if account_lanes_active && request.input.provider_model().is_none() {
+                    let model = crate::operational_settings::model_for_cli(&settings, cli)
+                        .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+                    request.input = request.input.with_provider_model(model);
                 }
-                RunKind::UserLayerBuild => return Err(run_error(AgentRunError::InvalidRequest)),
-            };
-            if self.account_lanes_configured() && request.input.provider_model().is_none() {
-                let model = crate::operational_settings::model_for_cli(&settings, cli)
-                    .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-                request.input = request.input.with_provider_model(model);
+                request.input = request.input.with_selected_cli(cli);
             }
-            request.input = request.input.with_selected_cli(cli);
         }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;

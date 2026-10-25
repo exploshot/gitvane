@@ -507,35 +507,68 @@ describe('repository refresh reconciliation', () => {
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
   })
 
-  it('applies status, branches and worktrees before the graph read settles', async () => {
+  it('applies status, branches and worktrees after the graph read settles', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
     const oldGraph = store.commitGraph
     const refresh = store.refreshRepository()
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(store.status).toEqual(clean)
-    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
-    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
+    expect(store.status).toEqual(dirty)
+    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
+    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([linked.path])
     expect(store.commitGraph).toBe(oldGraph)
     expect(store.refreshState).toBe('loading')
     expect(store.refreshRevision).toBe(0)
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
     expect(store.refreshState).toBe('ready')
+    expect(store.status).toEqual(clean)
+    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
   })
 
-  it('reads the graph in the requested lane and reports status application first', async () => {
+  it('reads the graph in the requested lane before reporting status application', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
-    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).not.toHaveBeenCalled() })
+    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).toHaveBeenCalledOnce() })
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(onStatusApplied).toHaveBeenCalledOnce()
+    expect(onStatusApplied).not.toHaveBeenCalled()
     expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.interactive })
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
+    expect(onStatusApplied).toHaveBeenCalledOnce()
+  })
+
+  it('recaptures the entire refresh after a graph identity race', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const identity: IpcError = { code: 'repository_identity_changed', message: 'Repository changed.' }
+    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+      .mockResolvedValueOnce({ status: 'ok', data: [makeBranch('main', rootCommit.sha)] })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: clean })
+      .mockResolvedValueOnce({ status: 'ok', data: dirty })
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: identity })
+      .mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(store.status).toEqual(dirty)
+    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
+    expect(store.commitGraph).toEqual([rootCommit])
+    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([linked.path])
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+
+    expect(await refresh).toBe(true)
+    expect(commands.listBranches).toHaveBeenCalledTimes(2)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
+    expect(store.status).toEqual(dirty)
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('refreshes while the owning command holds the repository lock and refuses a foreign holder', async () => {

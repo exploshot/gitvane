@@ -15,8 +15,9 @@ import { useMessagesStore } from '@/stores/messages'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { commands as observedCommands } from '@/api/ipcCommands'
+import { IpcApiError } from '@/api/ipcResult'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn(), loadRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(), replaceRecentRepositories: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -48,6 +49,73 @@ const startupCommands = [
 
 it('has startup IPC coverage', () => {
   expect(new Set(startupCommands).size).toBeGreaterThan(0)
+})
+
+it('keeps the repository load queued through more than three busy graph reads', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+    detached: false, entries: [] } })
+  const busy = { code: 'history_index_retry', message: 'history index workers are busy; retry shortly' }
+  const busyResponses = TRANSIENT_READ_RETRY.attempts ** 2 + 1
+  let graphReads = 0
+  commands.getCommitGraph.mockImplementation(async () => {
+    graphReads += 1
+    return graphReads <= busyResponses ? { status: 'error', error: busy }
+      : { status: 'ok', data: graphData([childCommit]) }
+  })
+
+  const load = store.loadRepository('/repo')
+  const innerDelay = Array.from({ length: TRANSIENT_READ_RETRY.attempts - 1 }, (_, attempt) =>
+    TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt)
+    .reduce((total, delay) => total + delay, 0)
+  const outerDelay = Array.from({ length: TRANSIENT_READ_RETRY.attempts }, (_, attempt) =>
+    REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** attempt)
+    .reduce((total, delay) => total + delay, 0)
+  await vi.advanceTimersByTimeAsync(outerDelay + innerDelay * TRANSIENT_READ_RETRY.attempts)
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(busyResponses)
+  expect(store.commitGraph).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+
+  expect(await load).toEqual({ status: 'ready' })
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(busyResponses + 1)
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it.each(['returned', 'rejected', 'wrapped'] as const)('recaptures a %s startup graph identity race', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+    detached: false, entries: [] } })
+  const identity = { code: 'repository_identity_changed' as const, message: 'Repository changed.' }
+  if (kind === 'returned') commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: identity })
+  else commands.getCommitGraph.mockRejectedValueOnce(kind === 'wrapped' ? new IpcApiError(identity) : identity)
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+
+  const load = store.loadRepository('/repo')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+  expect(store.unavailableScope).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+
+  expect(await load).toEqual({ status: 'ready' })
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
+  expect(store.loadState).toBe('ready')
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(useMessagesStore().items).toHaveLength(0)
 })
 
 it('reports scheduler capacity once through the status task', async () => {

@@ -4,8 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
-import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
-import { INDEX_CACHE_LIMIT, INDEX_POLL_MS, INDEX_RANGE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_COPY, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_CACHE_LIMIT, INDEX_POLL_MS, INDEX_RANGE_LIMIT, INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -22,9 +22,16 @@ const VIEWPORT_HEIGHT = 560
 const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING
 
 it('keeps a busy history index out of the commit list and message centre', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
-    code: 'history_index_retry', message: 'history index workers are busy; retry shortly',
-  } })
+  let attempts = 0
+  commands.getCommitIndexStatus.mockImplementation(async () => {
+    attempts += 1
+    return attempts <= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS
+      ? { status: 'error', error: { code: 'history_index_retry', message: 'history index workers are busy; retry shortly' } }
+      : { status: 'ok', data: { refs: [], snapshot: 'recovered', indexedCount: 1, totalCount: 1, isComplete: true } }
+  })
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'recovered', start: 0,
+    layoutPending: false, indexedCount: 1, isComplete: true, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
   const pinia = createPinia()
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
@@ -33,10 +40,13 @@ it('keeps a busy history index out of the commit list and message centre', async
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },
-    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div :data-commit-sha="commit.sha" />' } } },
   })
-  await vi.advanceTimersByTimeAsync(0)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 2))
 
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
+  expect(wrapper.find(`[data-commit-sha="${childCommit.sha}"]`).exists()).toBe(true)
   expect(wrapper.text()).not.toContain(INDEX_COPY.indexUnavailable)
   expect(wrapper.text()).not.toContain(INDEX_COPY.retry)
   expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)

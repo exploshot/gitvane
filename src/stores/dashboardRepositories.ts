@@ -20,7 +20,8 @@ import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES,
-  REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+  REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY,
+  TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
 import { hasFailedBundleVerification, useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { RemoteConnectDraft } from '@/stores/remoteConnections'
@@ -63,6 +64,21 @@ async function retryRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<R
     await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
   }
   return null
+}
+
+async function retryDashboardIdentity<T>(read: () => Promise<Result<T, IpcError>>,
+  current: () => boolean): Promise<Result<T, IpcError> | null> {
+  for (;;) {
+    if (!current()) return null
+    try {
+      const result = await retryRead(read)
+      if (result === null || result.status !== 'error'
+        || result.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) return result
+    } catch (reason: unknown) {
+      if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) throw reason
+    }
+    await new Promise(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
+  }
 }
 
 function activeGrantPaths(value: RepositoryGrantList): Set<string> | null {
@@ -500,7 +516,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = { phase: 'loading', status: previous?.status ?? null, branches: previous?.branches ?? null,
       checkedAt: previous?.checkedAt ?? null, message: WORKSPACE_COPY.checking, detail: null }
     try {
-      const status = await retryRead(() => fetchRepositoryStatus(path, null, readOwner))
+      const status = await retryDashboardIdentity(() => fetchRepositoryStatus(path, null, readOwner), current)
       if (!current()) return
       if (status === null) {
         publishDashboardFailure(path, WORKSPACE_COPY.notChecked, null)
@@ -522,7 +538,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       snapshots.value[path] = snapshot
       messages.dismissKey(`repository-status:${path}`)
       try {
-        const branches = await retryRead(() => fetchBranches(path))
+        const branches = await retryDashboardIdentity(() => fetchBranches(path), current)
         if (!current()) return
         if (branches === null) return
         if (branches.status === 'error') {

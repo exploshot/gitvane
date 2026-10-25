@@ -249,6 +249,18 @@ it('renders identical summary and detail text once', async () => {
   expect(entry?.textContent?.match(/Index read failed/g)).toHaveLength(1)
 })
 
+it('renders identical source and summary text once', async () => {
+  const pinia = createPinia()
+  useMessagesStore(pinia).add({ key: 'same-source', severity: 'error', source: 'Index read failed',
+    text: 'Index read failed' })
+  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
+  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
+  await nextTick()
+  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
+  expect(entry?.querySelectorAll('p')).toHaveLength(0)
+  expect(entry?.textContent?.match(/Index read failed/g)).toHaveLength(1)
+})
+
 it('copies the detail and clears history', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

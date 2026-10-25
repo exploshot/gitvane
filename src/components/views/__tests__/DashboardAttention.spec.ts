@@ -7,7 +7,7 @@ import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
-import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.spyOn(commands, 'replaceRecentRepositories').mockResolvedValue({ status: 'ok', data: null })
   vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 const DASHBOARD_ATTENTION_JOB = { queryKey: 'dashboard-attention', sequence: 1 }
 
@@ -67,6 +67,39 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
+  it.each(['status', 'branches'] as const)('keeps a %s identity race out of Messages until the dashboard row recovers', async kind => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository('/repo', 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: '/repo', grantedAtUnixSeconds: 1,
+        active: true, identityChanged: false },
+    ], unreadableCount: 0 } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const status = { status: 'ok' as const, data: { head: 'main', headSha: null, detached: false, entries: [] } }
+    const branches = { status: 'ok' as const, data: [makeBranch('main', commitSha)] }
+    const identity = { status: 'error' as const, error: { code: 'repository_identity_changed' as const, message: 'Repository changed.' } }
+    const statusRead = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(status)
+    const branchRead = vi.spyOn(commands, 'listBranches').mockResolvedValue(branches)
+    if (kind === 'status') statusRead.mockResolvedValueOnce(identity).mockResolvedValueOnce(identity)
+    else branchRead.mockResolvedValueOnce(identity).mockResolvedValueOnce(identity)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.active = true
+
+    const refresh = dashboard.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('loading')
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs * 2)
+    await refresh
+
+    expect(statusRead).toHaveBeenCalledTimes(kind === 'status' ? 3 : 1)
+    expect(branchRead).toHaveBeenCalledTimes(kind === 'branches' ? 3 : 1)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('ready')
+    expect(dashboard.snapshots['/repo']?.branches).toEqual(branches.data)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('caps each group and shows the total count before expanding it', async () => {
     const pinia = createActivePinia()
     const dashboard = useDashboardRepositoriesStore(pinia)

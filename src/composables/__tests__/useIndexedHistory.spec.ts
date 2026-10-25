@@ -39,7 +39,7 @@ it.each(['repository_not_in_session', 'index'])('publishes indexing failures by 
   scope.stop()
 })
 
-it('updates one indexing failure when a later status poll changes its code and message', async () => {
+it('keeps both indexing messages when a later status poll changes its code and message', async () => {
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First failure' } })
     .mockResolvedValue({ status: 'error', error: { code: 'index', message: 'Second failure' } })
   const scope = effectScope()
@@ -54,16 +54,19 @@ it('updates one indexing failure when a later status poll changes its code and m
 
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + 32)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(2)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, text: 'Second failure', failure: { code: 'index' } }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, text: 'First failure', failure: { code: 'git' } },
+    { count: 1, text: 'Second failure', failure: { code: 'index' } },
+  ])
   expect(tasks.failures).toMatchObject([{ id: failureId, message: 'Second failure' }])
   scope.stop()
 })
 
-it('updates an existing status failure with busy code and text at exhaustion', async () => {
+it('keeps the earlier genuine status failure while busy workers remain in Background', async () => {
   commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: 'First failure' } })
     .mockResolvedValue({ status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'workers busy' } })
   const scope = effectScope()
-  scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(0)
   const messages = useMessagesStore()
   const tasks = useBackgroundTasksStore()
@@ -73,10 +76,43 @@ it('updates an existing status failure with busy code and text at exhaustion', a
   const failureId = tasks.failures[0]!.id
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
-  expect(messages.items).toMatchObject([{ id: messageId, count: 2, text: 'workers busy', failure: { code: INDEX_BUSY_ERROR_CODE } }])
-  expect(tasks.failures).toMatchObject([{ id: failureId, message: 'workers busy' }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, count: 1, text: 'First failure', failure: { code: 'git' } },
+  ])
+  expect(tasks.failures).toMatchObject([{ id: failureId, message: 'First failure' }])
+  expect(tasks.queued).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
+  expect(history.error.value).toBe('First failure')
   scope.stop()
 })
+
+it('keeps a thrown status retry pending in Background after the fast retry limit', async () => {
+  commands.getCommitIndexStatus.mockRejectedValue({ code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
+    * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 1) - 1) + INDEX_RECOVERY_MS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
+  expect(history.error.value).toBeNull()
+  expect(history.ipcError.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
+  scope.stop()
+})
+
+it.each([INDEX_BUSY_ERROR_CODE, 'job_cancelled', 'job_superseded'])(
+  'keeps a %s startup response in Background without publishing an error', code => {
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+    history.reportStartupFailure({ code, message: 'Index is pending' })
+    expect(history.error.value).toBeNull()
+    expect(history.ipcError.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', repoPath: '/repo', phase: 'queued' }])
+    scope.stop()
+  },
+)
 
 it('retains an indexing failure through repository navigation and unmount until its message is dismissed', async () => {
   commands.getCommitIndexStatus.mockImplementation(async (repo: string) => repo === '/first'
@@ -433,13 +469,42 @@ it('keeps retrying busy ranges until history rows become available', async () =>
   scope.stop()
 })
 
+it.each(['status', 'range'] as const)('keeps a thrown %s retry pending in Background', async read => {
+  const retry = { code: NON_LITERAL_BUSY_CODE, message: 'Index retry pending' }
+  if (read === 'status') commands.getCommitIndexStatus.mockRejectedValue(retry)
+  else {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+      refs: [], snapshot: 'ready', indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    commands.getCommitRange.mockRejectedValue(retry)
+  }
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  const attempts = read === 'status' ? INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS : INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
+    * (INDEX_RETRY_MULTIPLIER ** (attempts - 1) - 1) + INDEX_RECOVERY_MS + INDEX_POLL_MS)
+  expect(read === 'status' ? commands.getCommitIndexStatus : commands.getCommitRange)
+    .toHaveBeenCalledTimes(attempts + 1)
+  expect(history.error.value).toBeNull()
+  expect(history.ipcError.value).toBeNull()
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
+  scope.stop()
+})
+
 it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until recovery', async delivery => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })
+  const cancelledAt: number[] = []
   for (let attempt = 0; attempt < INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS; attempt += 1) {
     const reason = { code: 'job_cancelled', message: 'index worker stopped' }
-    if (delivery === 'returned') commands.getCommitRange.mockResolvedValueOnce({ status: 'error', error: reason })
-    else commands.getCommitRange.mockRejectedValueOnce(reason)
+    commands.getCommitRange.mockImplementationOnce(() => {
+      cancelledAt.push(Date.now())
+      return delivery === 'returned'
+        ? Promise.resolve({ status: 'error', error: reason })
+        : Promise.reject(reason)
+    })
   }
   commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
     indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
@@ -449,12 +514,18 @@ it.each(['returned', 'thrown'])('keeps a %s cancelled range in Background until 
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1) - 1) + INDEX_POLL_MS)
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  expect(cancelledAt).toHaveLength(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
   expect(history.error.value).toBeNull()
   expect(useBackgroundTasksStore().failures).toHaveLength(0)
   expect(useBackgroundTasksStore().tasks).toMatchObject([{ kind: 'indexing', phase: 'queued' }])
   const messages = useMessagesStore()
   expect(messages.items).toHaveLength(0)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  const recoveryWait = cancelledAt[INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 1]! + INDEX_RECOVERY_MS - Date.now()
+  expect(recoveryWait).toBeGreaterThan(1)
+  await vi.advanceTimersByTimeAsync(recoveryWait - 1)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
+  await vi.advanceTimersByTimeAsync(1)
+  await vi.advanceTimersToNextTimerAsync()
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1)
   expect(history.error.value).toBeNull()
   expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
@@ -857,7 +928,7 @@ it('retains a failed range through a larger successful request until that exact 
   scope.stop()
 })
 
-it('re-surfaces a repeated range failure with the same message and Background jobs IDs', async () => {
+it('re-surfaces a repeated range failure with a new message and the same Background jobs ID', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'retry-failure',
     indexedCount: 1, totalCount: 1, isComplete: true } })
   commands.getCommitRange.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Range unavailable' } })
@@ -875,10 +946,11 @@ it('re-surfaces a repeated range failure with the same message and Background jo
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_FAILURE_MAX_ATTEMPTS * 2)
   expect(tasks.failures).toHaveLength(1)
   expect(tasks.failures[0]?.id).toBe(firstId)
-  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useMessagesStore().items).toHaveLength(2)
   expect(useMessagesStore().items[0]?.id).toBe(messageId)
-  expect(useMessagesStore().items[0]?.count).toBe(2)
-  expect(useMessagesStore().items[0]?.text).toBe('Range unavailable')
+  expect(useMessagesStore().items[1]?.id).not.toBe(messageId)
+  expect(useMessagesStore().items.map(item => item.count)).toEqual([1, 1])
+  expect(useMessagesStore().items.map(item => item.text)).toEqual(['Range unavailable', 'Range unavailable'])
   scope.stop()
 })
 

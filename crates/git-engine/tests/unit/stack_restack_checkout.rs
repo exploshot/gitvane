@@ -198,7 +198,10 @@ fn worktree_swap_during_checkout_never_writes_replacement() {
     })
     .expect_err("replaced worktree must fail");
 
-    assert!(matches!(&error, Error::Validation { .. }), "{error:?}");
+    assert!(matches!(
+        &error,
+        Error::RepositoryMetadataChanged { role: "worktree", path } if path == &workdir
+    ));
     assert_eq!(
         std::fs::read_to_string(workdir.join(TRACKED_FILE)).expect("replacement marker"),
         REPLACEMENT_CONTENT

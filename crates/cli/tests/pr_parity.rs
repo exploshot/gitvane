@@ -167,6 +167,14 @@ impl ProviderCommandConnection for BrowseConnection {
         })
     }
 
+    fn review_decision<'a>(
+        &'a self,
+        _: &'a RepositoryIdentity,
+        _: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
+        unused()
+    }
+
     fn files<'a>(
         &'a self,
         _: &'a RepositoryIdentity,
@@ -749,6 +757,9 @@ fn pr_list_forwards_all_four_state_filters_to_cached_listing() {
         .block_on(sql.list_pull_requests(scope.provider_repository_id))
         .expect("cached records");
     assert_eq!(cached.len(), EXPECTED_STATES);
+    runtime.block_on(sql.close()).expect("close GUI owner");
+    #[cfg(unix)]
+    assert!(common::gui_owner_lock_is_free(&data_dir));
     drop(sql);
     drop(runtime);
     let repo = fixture.path.to_str().expect("repository path");
@@ -804,7 +815,9 @@ fn pr_state_arguments_map_to_every_core_query_state() {
 fn pr_browse_refuses_invalid_number_and_missing_connection_without_opening_browser() {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).expect("SQL store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let (invalid_exit, invalid) =
         json_command(&data_dir, &["pr", "browse", CONNECTION_ID, "42", "0"]);
     assert_eq!(invalid_exit, 2, "{invalid}");
@@ -824,7 +837,9 @@ fn pr_start_refuses_stale_remote_and_disconnected_account() {
     fixture.repo.remote("origin", REMOTE_URL).expect("origin remote");
     fixture.repo.reference(REMOTE_REF, fixture.head, true, "fixture").expect("remote tracking ref");
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).expect("SQL store"));
+    let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
+    common::close_gui_owner(&sql, &data_dir);
+    drop(sql);
     let repo = fixture.path.to_str().expect("repository path");
     let (stale_exit, stale) = json_command(
         &data_dir,
@@ -877,6 +892,7 @@ fn gv_pr_browse_success_dispatches_to_provider_and_browser() {
     let data_dir = directory.path().join("app-data");
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     let connection_id = register_provider_fixture(&sql, &provider);
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let capture = executable_browser_launcher(directory.path());
     let (exit, reply) = controlled_json_command(
@@ -912,6 +928,7 @@ fn gv_pr_start_success_dispatches_to_provider_and_browser() {
     let data_dir = repository.temp.path().join("app-data");
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     register_provider_fixture(&sql, &provider);
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let capture = executable_browser_launcher(repository.temp.path());
     let oid = repository.head.to_string();
@@ -947,6 +964,7 @@ fn gv_pr_browse_rejects_token_flags_for_oauth_profiles() {
     let data_dir = directory.path().join("app-data");
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     register_oauth_profile(&sql);
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let capture = executable_browser_launcher(directory.path());
     let token_path = directory.path().join("token");
@@ -976,6 +994,7 @@ fn gv_pr_start_rejects_token_flags_for_oauth_profiles() {
     let data_dir = repository.temp.path().join("app-data");
     let sql = store::open_app_sql_store(&data_dir).expect("SQL store");
     register_oauth_profile(&sql);
+    common::close_gui_owner(&sql, &data_dir);
     drop(sql);
     let capture = executable_browser_launcher(repository.temp.path());
     let token_path = repository.temp.path().join("token");

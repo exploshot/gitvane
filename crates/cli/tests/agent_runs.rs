@@ -60,6 +60,7 @@ const OWNERS_CURSOR: &str = "v2:0123456789abcdef0123456789abcdef0123456789abcdef
 const OWNERS_FIELD_REVISION: &str =
     "v1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const REQUEST: &str = "{}";
+const RUN_MODEL: &str = "gpt-4.1-mini";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
@@ -958,7 +959,7 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "env", "status"],
         &["agent", "env", "rebuild"],
         &["agent", "env", "prune"],
-        &["agent", "run", "start", "--request", REQUEST],
+        &["agent", "run", "start", "--request", REQUEST, "--model", RUN_MODEL],
         &["agent", "run", "show", RUN_ID],
         &["agent", "run", "detail", RUN_ID],
         &["agent", "run", "list"],
@@ -1038,6 +1039,44 @@ fn headless_show_reports_host_unavailable() {
 }
 
 #[tokio::test]
+async fn headless_detail_reads_local_history_without_a_daemon() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]);
+    let run = fixture.services.admit_queued_for_test(request_for(&fixture, run_id)).await.unwrap();
+    let history = AgentHistoryService::new(Arc::clone(&fixture.store), fixture.root.clone());
+    let artifact = history
+        .record_artifact(
+            run_id,
+            None,
+            PAGED_ARTIFACT_KIND.to_owned(),
+            PAGED_ARTIFACT_BYTES.to_vec(),
+            run.created_at_ms,
+        )
+        .await
+        .unwrap();
+    let runtime_base = fixture.repository.temp.path().join("empty-runtime-base");
+    std::fs::create_dir(&runtime_base).unwrap();
+    std::fs::set_permissions(&runtime_base, std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .arg("--repo")
+        .arg(&fixture.repository.path)
+        .arg("--json")
+        .args(["agent", "run", "detail", &run_id.to_hex()])
+        .env("GITVANE_DATA_DIR", &fixture.root)
+        .env("GITVANE_DAEMON_RUNTIME_BASE", &runtime_base)
+        .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
+        .output()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    let detail: AgentRunDetail = serde_json::from_value(reply["result"].clone()).unwrap();
+    assert_eq!(detail.run.run_id, run_id);
+    assert_eq!(detail.artifacts.len(), 1);
+    assert_eq!(detail.artifacts[0].id, artifact.id);
+}
+
+#[tokio::test]
 async fn headless_show_list_and_replay_refuse_recorded_runs() {
     let fixture = run_fixture().await;
     let run_id = AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]);
@@ -1045,6 +1084,7 @@ async fn headless_show_list_and_replay_refuse_recorded_runs() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;
@@ -1157,7 +1197,7 @@ async fn agent_stats_text_keeps_omitted_token_fields_unreported() {
     let request = request_for(&fixture, AgentRunId::from_bytes([RECORDED_RUN_SEED; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -1204,7 +1244,10 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
         .unwrap();
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start {
+            request: serde_json::to_string(&request).unwrap(),
+            model: Some(RUN_MODEL.to_owned()),
+        },
     )
     .await;
     assert_eq!(started.command, "agent.run.start");
@@ -1214,6 +1257,8 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_eq!(run.display_name.as_deref(), Some(ORIGIN_DISPLAY_NAME));
     assert_eq!(run.provider.as_deref(), Some(ORIGIN_PROVIDER));
     assert_eq!(run.ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
+    let input = fixture.store.get_agent_run(run.run_id).await.unwrap().input.unwrap();
+    assert_eq!(input.provider_model().unwrap().as_str(), RUN_MODEL);
     assert_eq!(run.state, RunState::Running);
     assert_eq!(fixture.runner.starts.load(Ordering::SeqCst), 1);
 
@@ -1470,7 +1515,7 @@ async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
     let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
     let started = run_command(
         &fixture,
-        RunCommand::Start { request: serde_json::to_string(&request).unwrap() },
+        RunCommand::Start { request: serde_json::to_string(&request).unwrap(), model: None },
     )
     .await;
     let run: AgentRun = serde_json::from_value(started.result).unwrap();
@@ -1834,6 +1879,7 @@ fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("app-data");
     let store = open_app_sql_store(&root).unwrap();
+    crate::common::close_gui_owner(&store, &root);
     drop(store);
     let database = store::sql_database_path(&root);
     let mut connection =
@@ -1889,6 +1935,7 @@ fn model_retention_show_reads_failed_sweep_from_a_fresh_store() {
             },
         )
         .unwrap();
+    crate::common::close_gui_owner(&store, &root);
     drop(store);
 
     let show = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -2005,6 +2052,7 @@ async fn headless_start_reports_unavailable_without_persisting_a_run() {
     .await
     .unwrap();
     assert_eq!(added.result["accounts"].as_array().unwrap().len(), 1);
+    crate::common::close_gui_owner_async(&store, &root).await;
     drop(store);
     let request = AgentRunRequest::new(
         AgentRunId::from_bytes([3; 16]),
@@ -2074,6 +2122,7 @@ async fn headless_controls_refuse_live_owner_and_resume_without_mutating() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;
@@ -2158,6 +2207,7 @@ async fn headless_controls_return_idempotent_states_and_transition_errors() {
         &fixture,
         RunCommand::Start {
             request: serde_json::to_string(&request_for(&fixture, run_id)).unwrap(),
+            model: None,
         },
     )
     .await;

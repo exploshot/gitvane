@@ -331,16 +331,11 @@ impl MetadataCause {
     }
 }
 
-fn metadata_change_detail(cause: MetadataCause, path: &Path) -> String {
-    format!(
-        "repository metadata changed: {cause:?} for {} at {}",
-        cause.path_role().description(),
-        path.display()
-    )
-}
-
 fn metadata_changed(cause: MetadataCause, path: &Path) -> Error {
-    Error::Validation { reason: metadata_change_detail(cause, path) }
+    Error::RepositoryMetadataChanged {
+        role: cause.path_role().description(),
+        path: path.to_path_buf(),
+    }
 }
 
 fn metadata_mismatch_changed(
@@ -415,8 +410,8 @@ fn repository_metadata_mismatch(
     Ok(())
 }
 
-fn cache_metadata_changed(cause: MetadataCause, cache: &Path, checked: &Path) -> Error {
-    local_check_cache_error(cache, metadata_change_detail(cause, checked))
+fn cache_metadata_changed(cause: MetadataCause, _cache: &Path, checked: &Path) -> Error {
+    metadata_changed(cause, checked)
 }
 const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
 const OPEN_OPERATION: &str = "open";

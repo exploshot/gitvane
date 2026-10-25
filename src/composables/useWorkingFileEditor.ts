@@ -49,6 +49,7 @@ export function useWorkingFileEditor(
   const drafts = useWorkingFileDraftsStore()
   let activeKey: string | null = null
   let generation = 0
+  let disposed = false
 
   const busy = computed(() => phase.value === 'loading' || phase.value === 'saving')
   const dirty = computed(() => version.value !== null && content.value !== original.value)
@@ -103,7 +104,10 @@ export function useWorkingFileEditor(
     clear('loading')
     activeKey = key
     const request = ++generation
-    const result = await drafts.read(repo, file, () => request === generation, () => openEditor())
+    const result = await drafts.read(repo, file, () => request === generation,
+      { available: () => !disposed && !busy.value && repoPath.value === repo
+          && path.value === file && editable.value,
+        run: () => openEditor() })
     if (result.kind === 'superseded') return
     if (result.kind === 'unavailable') {
       setFailure(result.message)
@@ -183,6 +187,7 @@ export function useWorkingFileEditor(
   const identity = computed(() => JSON.stringify([repoPath.value, path.value, editable.value]))
   watch(identity, () => { detach() }, { flush: 'sync' })
   onScopeDispose(() => {
+    disposed = true
     retain('disposal')
   })
 

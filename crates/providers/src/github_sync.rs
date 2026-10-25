@@ -20,7 +20,7 @@ use crate::contract::{
     time::{MIN_EPOCH_SECONDS, Timestamp},
 };
 use crate::github::GithubAdapter;
-use crate::transport::GitHubSyncRequest;
+use crate::transport::{GitHubGraphQlRequest, GitHubHoverReviewRequest, GitHubSyncRequest};
 use crate::wire;
 
 const REPOSITORY_IDENTITY_CHANGED: &str = "pull request sync repository identity changed";
@@ -31,6 +31,44 @@ const MAX_SYNC_DESCRIPTION_BYTES: usize = 65_536;
 const CI_COUNT_FIELD: &str = "count";
 
 impl GithubAdapter {
+    pub async fn hover_review_decision(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<shared_types::PrReviewDecision>> {
+        if !self.cloud_change_request_sync_available(UNSUPPORTED_CLOUD_ORIGIN)? {
+            return Err(wire::rejected("reviewDecision unavailable for this GitHub origin"));
+        }
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let request = GitHubHoverReviewRequest::new(owner, name, number)?;
+        let response = self
+            .client()
+            .execute_github_graphql(&GitHubGraphQlRequest::HoverReview(request))
+            .await?;
+        let data = required(&response.value, "data")?;
+        let value =
+            required_nullable(data, "repository")?.ok_or_else(|| wire::rejected("repository"))?;
+        if RemoteRepositoryId::from_number(wire::count(value, "databaseId")?)
+            != *repository.remote_id()
+        {
+            return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+        }
+        let pull_request = required_nullable(value, "pullRequest")?
+            .ok_or_else(|| wire::rejected("pullRequest"))?;
+        if u64::from(checked_pr_number(wire::count(pull_request, "number")?)?) != number {
+            return Err(wire::rejected("pullRequest.number"));
+        }
+        required_nullable(pull_request, "reviewDecision")?
+            .map(|decision| match decision.as_str() {
+                Some("APPROVED") => Ok(shared_types::PrReviewDecision::Approved),
+                Some("CHANGES_REQUESTED") => Ok(shared_types::PrReviewDecision::ChangesRequested),
+                Some("REVIEW_REQUIRED") => Ok(shared_types::PrReviewDecision::ReviewRequired),
+                _ => Err(wire::rejected("reviewDecision")),
+            })
+            .transpose()
+    }
+
     // see NGG-226: cloud-only pull request sync page via fixed GraphQL query.
     pub async fn sync_pull_requests(
         &self,

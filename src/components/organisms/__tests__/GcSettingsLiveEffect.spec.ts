@@ -41,7 +41,7 @@ describe('GcSettingsLiveEffect', () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
     settings.loaded = true
-    settings.settings.agents = { reviewerCli: 'codex', featureCli: 'claudeCode', conflictCli: 'codex', maxConcurrentAgents: 3 }
+    settings.settings.agents = { reviewerCli: 'codex', featureCli: 'claudeCode', conflictCli: 'codex', codexModel: null, claudeCodeModel: null, maxConcurrentAgents: 3 }
     settings.agentStatus = { codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: 'osSandbox',
       fallbackReason: 'missingKvm', mcpEndpointEnabled: false, mcpEndpointAddress: null }
     const agents = mount(GcSettingsLiveEffect, { props: { section: { id: 'agents', label: 'Agents & MCP', group: 'orchestration' } }, global: { plugins: [pinia] } })

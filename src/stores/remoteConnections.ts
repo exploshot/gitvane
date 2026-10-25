@@ -75,7 +75,8 @@ function publishConnectFailure(messages: ReturnType<typeof useMessagesStore>, dr
     failure: { kind: 'remote-connect', code, repository: draft.path },
     source: REMOTE_CONNECT_COPY.connectFailed, text: message,
     action: reviewApproval === null ? undefined
-      : { label: REMOTE_CONNECT_COPY.reviewApproval, run: async () => { reviewApproval() } } })
+      : { label: REMOTE_CONNECT_COPY.reviewApproval, identity: remoteConnectMessageKey(draft),
+        run: async () => { reviewApproval() } } })
 }
 
 function connectSubject(draft: RemoteConnectDraft): string {
@@ -106,8 +107,8 @@ function publishDisconnect(record: RemoteConnectionRecord): void {
     failure: { kind: 'remote-disconnect', code: REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, repository: subject },
     source: record.host, text: REMOTE_DISCONNECT_COPY[health.reason](record.host),
     detail: health.cause === null ? undefined : remoteLossDetails(health.cause),
-    action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
-      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } })
+    action: { label: REMOTE_DISCONNECT_COPY.connectAgain, identity: remoteDisconnectMessageKey(subject),
+      run: async () => { await useRemoteConnectionsStore().reconnectAndOpen(subject) } } }, { replace: true })
 }
 
 // see NGG-244: host specs are keyed by connection identity (host/user/port),
@@ -381,7 +382,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           const message = this.connectFailure === null
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
-          if (!captureDraftFailure(this, draft, message, result.error.code)) {
+          if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code)) {
             const code = this.connectFailure?.code
             const reviewApproval = options.reviewApproval
             const review = reviewApproval !== undefined
@@ -490,8 +491,8 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           identity: { kind: 'remote-disconnect', subject: endpoint },
           failure: { kind: 'remote-disconnect', code, repository: endpoint }, severity: 'error',
           source: record.host, text: message,
-          action: { label: REMOTE_DISCONNECT_COPY.connectAgain,
-            run: async () => { await this.reconnectAndOpen(endpoint) } } })
+          action: { label: REMOTE_DISCONNECT_COPY.connectAgain, identity: remoteDisconnectMessageKey(endpoint),
+            run: async () => { await this.reconnectAndOpen(endpoint) } } }, { replace: true })
       }
       try {
         const catalog = await this.connectAgain(endpoint)

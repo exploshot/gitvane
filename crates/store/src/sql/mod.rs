@@ -1,3 +1,4 @@
+pub mod agent_egress_host_approvals;
 pub mod agent_history;
 mod agent_run_usage;
 pub mod agent_runs;
@@ -6,7 +7,7 @@ mod backup;
 mod bus;
 pub mod conditional_validators;
 pub mod conflict_agent_drafts;
-mod connection;
+pub(crate) mod connection;
 mod db_models;
 mod dropped_entity_change;
 pub(crate) mod durable_records;
@@ -110,6 +111,7 @@ pub use open::{
     SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
     sql_database_path,
 };
+pub(crate) use open::{restrict_sidecars, with_migration_lock};
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate as validate_pool_history_retention,
@@ -209,7 +211,8 @@ pub use stack_records::{
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_full_refresh,
     begin_pull_request_refresh, begin_review_analysis_publication, begin_review_draft_submission,
-    complete_review_analysis_publication, confirm_review_draft_submission, count_draft_comments,
+    cache_provider_repository, complete_review_analysis_publication,
+    confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_local_pull_request_projection,
     delete_local_pull_request_projection_if_unchanged, delete_saved_pr_view, discard_review_draft,
@@ -277,7 +280,7 @@ pub use types::{
     WorktreePresence,
 };
 pub use worker::{
-    CONNECTION_CLOSED, FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard,
-    SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic, open_app_sql_store,
-    open_cli_bus_sql_store, open_peer_sql_store,
+    CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
+    ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
+    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
 };

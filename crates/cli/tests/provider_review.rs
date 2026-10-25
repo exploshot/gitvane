@@ -253,6 +253,8 @@ fn gv_review_peer_reopens_immediately_while_gui_owner_holds_lock() {
     ));
     tokio::runtime::Runtime::new().unwrap().block_on(owner.close()).unwrap();
     drop(owner);
+    #[cfg(unix)]
+    assert!(common::gui_owner_lock_is_free(&data_dir));
     drop(store::open_app_sql_store(&data_dir).unwrap());
 }
 
@@ -322,7 +324,9 @@ fn provider_review_read_resolves_a_provider_account_without_a_linked_checkout() 
 fn provider_review_read_without_a_checkout_reaches_the_account_resolver() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let owner = store::open_app_sql_store(&data_dir).unwrap();
+    crate::common::close_gui_owner(&owner, &data_dir);
+    drop(owner);
     let repository = json!({
         "connectionId": "missing",
         "remoteId": "42",
@@ -555,7 +559,9 @@ fn review_file_diff_refuses_an_unregistered_account_without_a_result() {
 fn review_file_diff_without_a_checkout_reaches_the_shared_review_resolver() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("app-data");
-    drop(store::open_app_sql_store(&data_dir).unwrap());
+    let owner = store::open_app_sql_store(&data_dir).unwrap();
+    crate::common::close_gui_owner(&owner, &data_dir);
+    drop(owner);
     let missing_account_id = store::RecordId::generate().unwrap().as_str().to_owned();
     let missing_repository_id = store::RecordId::generate().unwrap().as_str().to_owned();
     let missing_pull_request_id = store::RecordId::generate().unwrap().as_str().to_owned();
@@ -672,6 +678,14 @@ impl ProviderCommandConnection for FakeSubmissionConnection {
         _repository: &'a RepositoryIdentity,
         _number: u64,
     ) -> ProviderFuture<'a, ChangeRequest> {
+        unavailable()
+    }
+
+    fn review_decision<'a>(
+        &'a self,
+        _repository: &'a RepositoryIdentity,
+        _number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>> {
         unavailable()
     }
 

@@ -7,6 +7,8 @@ import GcStackLaneGraph from '@/components/molecules/GcStackLaneGraph.vue'
 import { GRAPHITE_CAPTURED_BRANCHES, graphiteForkImportPreviewFixture, graphiteLongNameImportPreviewFixture } from '@/components/molecules/__tests__/graphiteImportFixtures'
 import type { ForeignStackProbeResult } from '@/composables/useStackPlan'
 import { STACK_COPY } from '@/constants/stacks'
+import { STACK_IMPORT_VIEW_COPY } from '@/constants/stackImportView'
+import { STACK_GRAPH_COPY } from '@/constants/stackGraph'
 import { ipcForeignStackSource, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -388,6 +390,40 @@ describe('foreign stack import offer priority', () => {
     expect(mini.text()).toContain(firstRoot)
     expect(mini.text()).toContain(firstTip)
     expect(mini.text()).toContain(secondRoot)
+  })
+
+  it('NGG-2008 presents one aligned import header, named frozen branches and sticky actions', async () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.stacks.length).toBeGreaterThan(0)
+    expect(preview.bindingHints.length).toBeGreaterThan(0)
+    expect(preview.frozenBranches.length).toBeGreaterThan(0)
+    useStacksStore().repoState(REPO_PATH).importDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
+    const wrapper = mount(GcStackImportOffer, { props: { repoPath: REPO_PATH } })
+
+    expect(wrapper.get('[data-stack-import-mini]').findAll('.stack-lane-graph__step')).toHaveLength(0)
+    await wrapper.get('[data-stack-open-import-preview]').trigger('click')
+
+    const review = wrapper.get('[data-ui="stacks.import-preview"]')
+    expect(review.classes()).toContain('p-gc-16')
+    const trees = review.findAll('[data-stack-import-tree]')
+    expect(trees).toHaveLength(preview.stacks.length)
+    for (const tree of trees) {
+      expect(tree.findAll('.stack-lane-graph__header')).toHaveLength(1)
+      expect(tree.findAll('[role="columnheader"]')).toHaveLength(3)
+      expect(tree.findAll('.stack-lane-graph__step')).toHaveLength(0)
+      expect(tree.findAll('[role="columnheader"]').map(header => header.text()))
+        .toEqual([STACK_GRAPH_COPY.branch, STACK_IMPORT_VIEW_COPY.membership, STACK_IMPORT_VIEW_COPY.providerBinding])
+    }
+    expect(review.find('[data-stack-import-binding-hint-count]').exists()).toBe(false)
+    expect(review.findAll('[data-stack-import-binding-hint]')).toHaveLength(0)
+    const frozen = review.findAll('[data-stack-import-frozen]')
+    expect(frozen).toHaveLength(preview.frozenBranches.length)
+    expect(frozen.map(branch => branch.text())).toEqual(preview.frozenBranches)
+    expect(review.get('[data-stack-import-frozen-count]').text()).toContain(STACK_IMPORT_VIEW_COPY.frozenExplanation)
+    const actions = review.get('.stack-import-actions')
+    expect(actions.classes()).toEqual(expect.arrayContaining(['sticky', 'bottom-0']))
+    expect(actions.find('[data-stack-confirm-import]').exists()).toBe(true)
+    expect(actions.find('[data-stack-cancel-import-preview]').exists()).toBe(true)
   })
 
   it('NGG-1985 truncates the captured long branch on one line with its full name accessible', async () => {

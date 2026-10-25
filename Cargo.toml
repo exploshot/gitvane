@@ -67,6 +67,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 tokio-tungstenite = "=0.28.0"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+plist = "=1.10.1"
 serde_path_to_error = "=0.1.20"
 reqwest = { version = "=0.13.4", default-features = false, features = ["native-tls-no-alpn", "multipart", "query"] }
 bincode = "1"
@@ -78,10 +79,10 @@ rusqlite = { version = "0.37.0", features = ["bundled", "backup"] }
 sha2 = "0.10"
 flate2 = "1.1"
 objc2 = "=0.6.4"
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSError", "NSFileHandle", "NSString", "NSURL"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSFileHandle", "NSString", "NSURL"] }
 block2 = "=0.6.2"
 dispatch2 = "=0.3.1"
-objc2-virtualization = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "VZBootLoader", "VZLinuxBootLoader", "VZGenericPlatformConfiguration", "VZPlatformConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZStorageDeviceConfiguration", "VZStorageDeviceAttachment", "VZDiskImageStorageDeviceAttachment", "VZVirtioBlockDeviceConfiguration", "VZDirectorySharingDeviceConfiguration", "VZDirectoryShare", "VZSharedDirectory", "VZSingleDirectoryShare", "VZVirtioFileSystemDeviceConfiguration", "VZSocketDeviceConfiguration", "VZVirtioSocketDeviceConfiguration", "VZSocketDevice", "VZVirtioSocketDevice", "VZVirtioSocketConnection", "VZSerialPortConfiguration", "VZSerialPortAttachment", "VZFileHandleSerialPortAttachment", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZNetworkDeviceConfiguration", "VZEntropyDeviceConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZError"] }
+objc2-virtualization = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "VZBootLoader", "VZLinuxBootLoader", "VZGenericMachineIdentifier", "VZGenericPlatformConfiguration", "VZPlatformConfiguration", "VZVirtualMachine", "VZVirtualMachineConfiguration", "VZStorageDeviceConfiguration", "VZStorageDeviceAttachment", "VZDiskImageStorageDeviceAttachment", "VZVirtioBlockDeviceConfiguration", "VZDirectorySharingDevice", "VZDirectorySharingDeviceConfiguration", "VZDirectoryShare", "VZSharedDirectory", "VZSingleDirectoryShare", "VZVirtioFileSystemDevice", "VZVirtioFileSystemDeviceConfiguration", "VZSocketDeviceConfiguration", "VZVirtioSocketDeviceConfiguration", "VZSocketDevice", "VZVirtioSocketDevice", "VZVirtioSocketConnection", "VZSerialPortConfiguration", "VZSerialPortAttachment", "VZFileHandleSerialPortAttachment", "VZVirtioConsoleDeviceSerialPortConfiguration", "VZNetworkDeviceConfiguration", "VZEntropyDeviceConfiguration", "VZVirtioEntropyDeviceConfiguration", "VZError"] }
 sha1 = "0.10"
 getrandom = "0.3"
 regex = "1"

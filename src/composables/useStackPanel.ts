@@ -218,6 +218,7 @@ export function useStackPanel(props: Readonly<{ repoPath: string | null }>, emit
     return b.writtenAtUnixMs - a.writtenAtUnixMs
   }))
   const timeline = computed(() => Object.values(state.value.operationsByStack).flat()
+    .filter((entry) => entry.kind !== 'restack' || entry.state.kind !== 'completed' || operationBranchNames(entry).length > 0)
     .sort((a, b) => b.updatedAtUnixMs - a.updatedAtUnixMs)
     .slice(0, STACK_OPERATION_HISTORY_LIMIT))
   const canonicalStepOrder = computed(() => stack.value === null ? []

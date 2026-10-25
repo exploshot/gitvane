@@ -2,6 +2,7 @@ import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 import { PR_AUTO_SYNC_COPY } from '@/constants/pullRequestAutoSync'
 import { UI_LOCALE } from '@/constants/locale'
+import type { AgentSettingsStatus } from '@/types/generated/bindings'
 
 export type SettingsSectionId =
   | 'general'
@@ -159,6 +160,7 @@ export const NUMERIC_SETTING_GROUPING_LOCALE = 'en-US'
 export const AGENT_SETTINGS_MIN_CONCURRENCY = 1
 export const AGENT_SETTINGS_MAX_CONCURRENCY = 16
 export const AGENT_SETTINGS_DEFAULT_CONCURRENCY = 4
+export const AGENT_MODEL_MAX_BYTES = 256
 export const AGENT_CONCURRENCY_CONTROL_ID = 'agent-concurrency'
 export const SANDBOX_MIN_CPU = 1
 export const SANDBOX_MAX_CPU = 8
@@ -184,6 +186,11 @@ export const AGENT_NETWORK_OPTIONS = [
 export const AGENT_NETWORK_LABELS = { off: 'Off', allowlist: 'Allowlist' } as const
 export const AGENT_SETTINGS_COPY = {
   cliGroup: 'Default agent CLI by role',
+  modelGroup: 'Default model by CLI',
+  codexModel: 'Codex model', claudeCodeModel: 'Claude Code model',
+  modelHint: 'Set a model ID before starting an agent run.',
+  modelPlaceholder: 'Model ID',
+  invalidModel: `Enter a model ID of at most ${AGENT_MODEL_MAX_BYTES} bytes without control characters.`,
   reviewer: 'Reviewer', feature: 'Feature', conflict: 'Conflict',
   concurrencyGroup: 'Agent scheduler',
   concurrency: 'Maximum concurrent agents',
@@ -218,8 +225,10 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   missingEntitlement: 'Virtualization entitlement is unavailable on this host.',
   userNamespaceDenied: 'User namespaces are denied on this host.',
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
+  socketPathTooLong: 'The microVM runtime path is too long for Unix sockets.',
   guestLayerUnavailable: 'The packaged guest image is unavailable.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
+  scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',
 }
 
 export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
@@ -231,6 +240,17 @@ export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
   unsupported: 'Reading the packaged guest image is unsupported on this host.',
   outOfMemory: 'The host ran out of memory while reading the packaged guest image.',
   other: 'Reading the packaged guest image failed.',
+}
+
+const SANDBOX_SCRATCH_CACHE_LIMIT_REASON = 'The guest image cache cannot fit the requested scratch space.'
+const SANDBOX_UNKNOWN_FALLBACK_REASON = 'MicroVM isolation is unavailable on this host.'
+
+export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReason']): string | null {
+  if (reason === null) return null
+  if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? SANDBOX_UNKNOWN_FALLBACK_REASON
+  if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+  if ('scratchCacheLimit' in reason) return SANDBOX_SCRATCH_CACHE_LIMIT_REASON
+  return SANDBOX_UNKNOWN_FALLBACK_REASON
 }
 
 export const GUEST_LAYER_ROWS = [

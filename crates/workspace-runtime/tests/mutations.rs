@@ -1018,6 +1018,67 @@ fn commit(message: &str) -> CommitRequest {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn active_run_lease_allows_other_worktree_creation_stage_and_commit() {
+    use agents::{LeaseService, RepositoryLeasePermit, SystemLeaseClock};
+    use workspace_runtime::lease_gate::LeaseMutationAdmission;
+
+    let (root, path, scope, scheduler) = fixture();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_id = shared_types::agent_runtime::AgentRunId::generate().unwrap();
+    let run_path = git_engine::agent_worktree_path(path.to_str().unwrap(), run_id).unwrap();
+    let mut run =
+        gate.acquire_run_lease(admission, "agent-run", "fixture-task", &run_path).unwrap();
+    run.release_checkout_coordination().unwrap();
+
+    let created = execute_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        path,
+        MutationOperation::AddWorktree {
+            name: "parallel".into(),
+            worktree_path: "parallel".into(),
+            branch_name: "parallel".into(),
+            placement: git_engine::WorktreePlacement::OutsideRepository,
+        },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_add_worktree()
+    .unwrap();
+    let other = root.path().join("parallel");
+    assert_eq!(created.worktree.path, other.to_str().unwrap());
+    std::fs::write(other.join("file.txt"), "parallel change\n").unwrap();
+    let staged = execute_mutation(
+        Arc::clone(&scope),
+        &scheduler,
+        other.clone(),
+        MutationOperation::StageFile { path: "file.txt".into() },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(staged, MutationResult::StageFile(())));
+    let committed = execute_mutation(
+        scope,
+        &scheduler,
+        other.clone(),
+        MutationOperation::CreateCommit { request: commit("parallel commit") },
+        None,
+    )
+    .await
+    .unwrap()
+    .into_create_commit()
+    .unwrap();
+    let repository = git2::Repository::open(&other).unwrap();
+    assert_eq!(repository.head().unwrap().target().unwrap().to_string(), committed.commit_oid);
+    run.release().unwrap();
+}
+
 #[tokio::test]
 async fn all_ten_mutations_preserve_real_git_effects() {
     let (_root, path, scope, scheduler) = fixture();

@@ -70,6 +70,10 @@ pub enum IpcErrorCode {
     MicroVmGuestLayerInUse,
     #[serde(rename = "microvm_guest_base_view_in_use")]
     MicroVmGuestBaseViewInUse,
+    #[serde(rename = "microvm_egress_socket_stalled")]
+    MicroVmEgressSocketStalled,
+    #[serde(rename = "microvm_egress_dns_timed_out")]
+    MicroVmEgressDnsTimedOut,
     #[serde(rename = "microvm_failed")]
     MicroVmFailed,
     #[serde(rename = "microvm_teardown")]
@@ -81,10 +85,12 @@ pub enum IpcErrorCode {
     AgentEnvironmentSetupFailed,
     AgentEnvironmentSetupTimedOut,
     AgentEnvironmentNetworkUnavailable,
+    AgentEnvironmentNetworkApprovalMismatch,
     AgentEnvironmentLayerUnavailable,
     AgentEnvironmentRestoreUnavailable,
     AgentEnvironmentOverlayUnavailable,
     AgentRunInvalidRequest,
+    AgentRunModelRequired,
     AgentRunNotFound,
     AgentRunInvalidTransition,
     AgentRunRevisionConflict,
@@ -161,6 +167,7 @@ pub enum IpcErrorCode {
     Worktree,
     WorktreeRollbackFailed,
     WorktreeOccupiedByAgent,
+    RepositoryCheckoutCoordinationBusy,
     RepositoryScopeBusy,
     AdvisoryCorpusSyncBusy,
     RepositoryLeaseStateUnavailable,
@@ -199,6 +206,7 @@ pub enum IpcErrorCode {
     RepositoryPathUnavailable,
     RepositoryNotInSession,
     RepositoryIdentityChanged,
+    RepositoryMetadataChanged,
     FileInspectionRefused,
     GitDirectoryAccessRefused,
     NonRegularFileAccessRefused,
@@ -359,6 +367,14 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::GuestBaseViewInUse,
         ..
     } => MicroVmGuestBaseViewInUse,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::EgressSocketStalled,
+        ..
+    } => MicroVmEgressSocketStalled,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::EgressDnsTimedOut,
+        ..
+    } => MicroVmEgressDnsTimedOut,
     shared_errors::Error::MicroVmRefused { .. } => MicroVmRefused,
     shared_errors::Error::MicroVmFailed { .. } => MicroVmFailed,
     shared_errors::Error::MicroVmTeardown { .. } => MicroVmTeardown,
@@ -389,10 +405,12 @@ define_ipc_error_codes! {
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupFailed } => AgentEnvironmentSetupFailed,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentSetupTimedOut } => AgentEnvironmentSetupTimedOut,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable } => AgentEnvironmentNetworkUnavailable,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkApprovalMismatch } => AgentEnvironmentNetworkApprovalMismatch,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentLayerUnavailable } => AgentEnvironmentLayerUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentRestoreUnavailable } => AgentEnvironmentRestoreUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentOverlayUnavailable } => AgentEnvironmentOverlayUnavailable,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest } => AgentRunInvalidRequest,
+    shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ModelRequired } => AgentRunModelRequired,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::NotFound { .. } } => AgentRunNotFound,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidTransition { .. } } => AgentRunInvalidTransition,
     shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::RevisionConflict { .. } } => AgentRunRevisionConflict,
@@ -475,11 +493,14 @@ define_ipc_error_codes! {
     shared_errors::Error::ProviderResponseField { .. } => Provider,
     shared_errors::Error::ProviderRepositoryIdentityChanged { .. } => Provider,
     shared_errors::Error::Provider { .. } => Provider,
+    shared_errors::Error::ProviderIssueIsPullRequest { .. } => Provider,
     shared_errors::Error::ProviderJobLogUnavailable => ProviderJobLogUnavailable,
     shared_errors::Error::ProviderAccountMismatch { .. } => Credential,
     shared_errors::Error::ProviderRepositoryNotAdmitted { .. } => RepositoryNotInSession,
     shared_errors::Error::ProviderAccountInUse { .. } => AccountRegistry,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,
+    shared_errors::Error::RepositoryCheckoutCoordinationBusy { .. } => RepositoryCheckoutCoordinationBusy,
+    shared_errors::Error::RepositoryLeaseBusy => Busy,
     shared_errors::Error::AgentLeaseNotFound { .. } => AgentLeaseNotFound,
     shared_errors::Error::AgentLeaseAdvisoryBusy => AgentLeaseAdvisoryBusy,
     shared_errors::Error::AgentLeaseAdvisoryInvalidFile => AgentLeaseAdvisoryInvalidFile,
@@ -550,6 +571,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RepositoryEndpointUnsupported { .. } => RepositoryEndpointUnsupported,
     shared_errors::Error::RepositoryNotInSession { .. } => RepositoryNotInSession,
     shared_errors::Error::RepositoryIdentityChanged { .. } => RepositoryIdentityChanged,
+    shared_errors::Error::RepositoryMetadataChanged { .. } => RepositoryMetadataChanged,
     shared_errors::Error::RepositoryLeaseStateUnavailable => RepositoryLeaseStateUnavailable,
     shared_errors::Error::RepositoryLeaseClosed { .. } => RepositoryLeaseClosed,
     shared_errors::Error::RepositoryLeasePending { .. } => RepositoryLeasePending,

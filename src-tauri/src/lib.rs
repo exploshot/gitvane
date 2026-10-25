@@ -31,6 +31,7 @@ pub mod pull_request_inbox_commands;
 pub mod recent_repository_commands;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod remote_resource_dir;
 pub mod repository_insights_commands;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;
@@ -192,6 +193,8 @@ pub fn specta_builder() -> StableSpectaBuilder {
             user_layer_commands::activate_user_layer,
             user_layer_commands::remove_user_layer,
             agent_run_commands::get_agent_environment_status,
+            agent_run_commands::get_agent_egress_host_approval,
+            agent_run_commands::approve_agent_egress_hosts,
             agent_run_commands::rebuild_agent_environment,
             agent_run_commands::prune_agent_environments,
             agent_run_commands::begin_model_provider_login,
@@ -248,6 +251,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             provider_commands::map_linked_provider_repository,
             provider_commands::list_provider_issues,
             provider_commands::get_provider_issue,
+            provider_commands::get_provider_reference,
             provider_commands::open_provider_issue_in_browser,
             provider_commands::get_provider_review,
             provider_commands::get_ci_insights,

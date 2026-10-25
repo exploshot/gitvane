@@ -3,7 +3,7 @@ import { GUEST_ARCHITECTURES, selectGuestArchitecture } from './guest_arch.js'
 
 const NIX_IMAGE = 'nixos/nix:2.31.2@sha256:29fc5fe207f159ceb0143c25c19c774062fee02ce5eda118f3067547b3054894'
 const SIDECAR_SOURCE = ['flake.nix', 'flake.lock', 'rust-toolchain.toml', 'nix/**']
-const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\naccept-flake-config = true'
+const NIX_CONFIG = 'experimental-features = nix-command flakes\nsandbox = false\nfilter-syscalls = false\naccept-flake-config = true'
 
 export async function sidecarBundle(source: Directory, requestedArch: string): Promise<Directory> {
   const arch = selectGuestArchitecture(requestedArch, await dag.defaultPlatform())
@@ -15,8 +15,8 @@ export async function sidecarBundle(source: Directory, requestedArch: string): P
     .withExec(['sh', '-ec', `set -eu
       mkdir -p /sidecars
       for name in cloud-hypervisor virtiofsd; do
-        output=$(nix build --no-link --print-out-paths ".#packages.${arch}.$name-sidecar")
-        nix build --rebuild --no-link ".#packages.${arch}.$name-sidecar"
+        output=$(nix build --print-build-logs --no-link --print-out-paths ".#packages.${arch}.$name-sidecar")
+        nix build --print-build-logs --rebuild --no-link ".#packages.${arch}.$name-sidecar"
         cp "$output/bin/$name" "/sidecars/$name"
         chmod 0755 "/sidecars/$name"
       done

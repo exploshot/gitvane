@@ -99,6 +99,34 @@ pub struct PreviewVmOwnership {
     pub launched: bool,
 }
 
+#[cfg(target_os = "macos")]
+fn stop_failed_preview_actor(session_id: &MicroVmSessionId) -> Result<()> {
+    super::backend::stop_failed_macos_boot(session_id).map_err(|_| Error::MicroVmTeardown {
+        session_id: session_id.clone(),
+        residue: vec![
+            TeardownResidue { kind: ResidueKind::VmProcess, identifier: session_id.to_string() },
+            TeardownResidue { kind: ResidueKind::Overlay, identifier: session_id.to_string() },
+        ],
+    })?;
+    Ok(())
+}
+
+fn discard_failed_preview_launch(scratch: ScratchLayer) -> Result<()> {
+    let session_id = scratch.session_id().clone();
+    #[cfg(target_os = "macos")]
+    stop_failed_preview_actor(&session_id)?;
+    let residue = scratch.discard()?;
+    if !residue.is_empty() {
+        return Err(Error::MicroVmTeardown { session_id, residue });
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "test-support", target_os = "macos"))]
+pub fn discard_failed_preview_launch_for_test(scratch: ScratchLayer) -> Result<()> {
+    discard_failed_preview_launch(scratch)
+}
+
 pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
     let root_path = ownership
         .scratch_path
@@ -137,6 +165,8 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
             });
         }
     }
+    #[cfg(target_os = "macos")]
+    stop_failed_preview_actor(&ownership.session_id)?;
     let scratch = ScratchLayer::reclaim_recorded(&ownership.session_id, &ownership.scratch_path)?;
     if !scratch.is_empty() {
         return Err(Error::MicroVmTeardown {
@@ -287,6 +317,8 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ScratchQuota::new(resources.scratch_bytes)?,
         )?;
         let prepared = (|| {
+            #[cfg(target_os = "macos")]
+            let launch_started = Instant::now();
             let plan = config.artifacts.device_plan(DevicePlanRequest {
                 session_id: id.clone(),
                 architecture: config.architecture,
@@ -295,6 +327,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                 resources,
                 held_share: Some(&copied),
                 restored_source: None,
+                fresh_scratch: Some(&scratch),
                 read_only_share: true,
             })?;
             #[cfg(target_os = "linux")]
@@ -307,7 +340,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             }
             #[cfg(target_os = "macos")]
             {
-                super::backend::start_macos(&plan)
+                super::backend::start_macos(&plan, launch_started)
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             {
@@ -317,10 +350,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let backend = match prepared {
             Ok(backend) => backend,
             Err(error) => {
-                let residue = scratch.discard()?;
-                if !residue.is_empty() {
-                    return Err(Error::MicroVmTeardown { session_id: id, residue });
-                }
+                discard_failed_preview_launch(scratch)?;
                 return Err(error);
             }
         };
@@ -517,6 +547,7 @@ impl PreviewGuest for MicroVmPreviewGuest {
             Some(false) => Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.id.clone(),
+                cause: None,
             }),
         }
     }
@@ -575,6 +606,7 @@ fn launch_tasks(
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Stream,
                     session_id: id.clone(),
+                    cause: None,
                 });
             }
             _ => {}
@@ -627,6 +659,7 @@ fn launch_tasks(
         .map_err(|_| Error::MicroVmFailed {
             stage: MicroVmStage::Stream,
             session_id: id.clone(),
+            cause: None,
         })?;
     Ok(reader)
 }

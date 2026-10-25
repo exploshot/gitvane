@@ -25,7 +25,7 @@ export const useRemoteDiscoveryOperationsStore = defineStore('remoteDiscoveryOpe
         identity: { kind: 'remote-connect', subject: REMOTE_CONNECT_COPY.hostsIdentity },
         failure: { kind: 'remote-connect', code: result.error.code }, severity: 'error',
         source: REMOTE_CONNECT_COPY.hostsTask, text: result.error.message,
-        action: { label: REMOTE_CONNECT_COPY.retry, disabled: () => !retryAvailable(),
+        action: { label: REMOTE_CONNECT_COPY.retry, identity: key, disabled: () => !retryAvailable(),
           run: async () => { if (retryAvailable()) await retry() } } })
     } else messages.dismissKey(key)
     return result

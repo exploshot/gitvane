@@ -61,6 +61,8 @@ async buildUserLayer(request: UserLayerBuildRequest) : Promise<Result<UserLayerS
 async activateUserLayer(name: string) : Promise<Result<UserLayerStatus, IpcError>> {
 async removeUserLayer(name: string) : Promise<Result<null, IpcError>> {
 async getAgentEnvironmentStatus(repoPath: string) : Promise<Result<AgentEnvironmentStatus, IpcError>> {
+async getAgentEgressHostApproval(repoPath: string) : Promise<Result<AgentHostApprovalStatus, IpcError>> {
+async approveAgentEgressHosts(repoPath: string, expectedDigest: string) : Promise<Result<AgentHostApprovalStatus, IpcError>> {
 async rebuildAgentEnvironment(repoPath: string) : Promise<Result<string, IpcError>> {
 async pruneAgentEnvironments() : Promise<Result<number, IpcError>> {
 async beginModelProviderLogin(tool: AccountToolKind, accountId: string | null) : Promise<Result<ModelProviderLoginStatus, IpcError>> {
@@ -113,10 +115,11 @@ async connectProvider(request: ProviderConnectRequest) : Promise<Result<Provider
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async retryCredentialStore() : Promise<Result<null, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
-async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
+async mapProviderRepository(connectionId: string, fullPath: string, expectedRemoteId: string | null) : Promise<Result<ProviderRepository, IpcError>> {
 async mapLinkedProviderRepository(connectionId: string, providerAccountId: string, fullPath: string, linkedRemoteId: string | null) : Promise<Result<MappedProviderRepository, IpcError>> {
 async listProviderIssues(repository: ProviderRepository, cursor: string | null, issueState: ProviderIssueState) : Promise<Result<ProviderIssuePage, IpcError>> {
 async getProviderIssue(repository: ProviderRepository, number: number) : Promise<Result<ProviderIssue, IpcError>> {
+async getProviderReference(repository: ProviderRepository, number: number, mergeRequest: boolean) : Promise<Result<ProviderReferenceOutcome, IpcError>> {
 async openProviderIssueInBrowser(repository: ProviderRepository, number: number) : Promise<Result<null, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
 async getCiInsights(repository: ProviderRepository, number: number) : Promise<Result<CiInsights, IpcError>> {

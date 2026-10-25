@@ -207,6 +207,7 @@ const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
 const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
+const GRAPHQL_HOVER_REVIEW_OPERATION: &str = "PullRequestHoverReview";
 const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GITLAB_BASE_REFS_OPERATION: &str = "GitLabMergeRequestBaseRefs";
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
@@ -239,6 +240,21 @@ pub struct GitHubSyncRequest {
     owner: String,
     name: String,
     cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubHoverReviewRequest {
+    repository: GitHubSyncRequest,
+    number: u32,
+}
+
+impl GitHubHoverReviewRequest {
+    pub(crate) fn new(owner: &str, name: &str, number: u64) -> Result<Self> {
+        Ok(Self {
+            repository: GitHubSyncRequest::new(owner, name, None)?,
+            number: crate::contract::sync::checked_pr_number(number)?,
+        })
+    }
 }
 
 impl GitHubSyncRequest {
@@ -315,6 +331,7 @@ impl GitHubInboxRequest {
 pub enum GitHubGraphQlRequest {
     Sync(GitHubSyncRequest),
     Inbox(GitHubInboxRequest),
+    HoverReview(GitHubHoverReviewRequest),
 }
 
 impl GitHubGraphQlRequest {
@@ -322,6 +339,7 @@ impl GitHubGraphQlRequest {
         match self {
             Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
             Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
+            Self::HoverReview(_) => GRAPHQL_HOVER_REVIEW_OPERATION,
         }
     }
 
@@ -351,9 +369,24 @@ impl GitHubGraphQlRequest {
                     "reviewerSize": reviewer_size,
                 }
             }),
+            Self::HoverReview(request) => serde_json::json!({
+                "query": HOVER_REVIEW_QUERY,
+                "variables": {
+                    "owner": request.repository.owner(),
+                    "name": request.repository.name(),
+                    "number": request.number,
+                }
+            }),
         }
     }
 }
+
+const HOVER_REVIEW_QUERY: &str = r#"query PullRequestHoverReview($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    databaseId
+    pullRequest(number: $number) { number reviewDecision }
+  }
+}"#;
 
 const INBOX_GRAPHQL_PAGE_SIZE: usize = 40;
 

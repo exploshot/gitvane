@@ -116,6 +116,11 @@ impl RunnerOutputStream {
                     Err(mpsc::error::TryRecvError::Disconnected) => {}
                 }
                 match liveness {
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Refused {
+                        reason,
+                    })) => {
+                        return Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, reason });
+                    }
                     RunnerLiveness::Exited(exit) => {
                         break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                     }
@@ -181,6 +186,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { host })
         }
         SessionEvent::Exited { outcome, .. } => {
+            if let GuestExit::Refused { reason } = outcome {
+                return Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, reason });
+            }
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
                     stage: MicroVmStage::Stream,
@@ -573,7 +581,11 @@ impl RunHandle {
                         Err(error) => return Err(error),
                     };
                     if teardown.session_id != session_id {
-                        return Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id });
+                        return Err(Error::MicroVmFailed {
+                            stage: MicroVmStage::Stop,
+                            session_id,
+                            cause: None,
+                        });
                     }
                     let verdict = if teardown.guest_stopped
                         && teardown.sidecars_reaped
@@ -1113,9 +1125,9 @@ impl AgentRunner for DirectProcessRunner {
             .map_err(|_| runner_lost(run_id))?
             .map_err(|error| match error {
                 WorkerError::Lease(LeaseError::OccupiedByAgent { owner, task_id, .. })
-                | WorkerError::Lease(LeaseError::RepositoryLeaseOccupied { owner, task_id }) => {
-                    run_error(AgentRunError::LeaseOccupied { owner, task_id })
-                }
+                | WorkerError::Lease(LeaseError::RepositoryLeaseOccupied {
+                    owner, task_id, ..
+                }) => run_error(AgentRunError::LeaseOccupied { owner, task_id }),
                 WorkerError::Lease(LeaseError::Capacity) => run_error(AgentRunError::Capacity),
                 WorkerError::Lease(
                     LeaseError::Fenced | LeaseError::RepositoryLeaseFenced { .. },
@@ -2672,6 +2684,31 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 self.transition(run_id, revision, RunTransition::Completed, now_ms).await
+            }
+            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Refused {
+                reason: MicroVmRefusal::EgressSocketStalled,
+            }))) => {
+                self.wait_publication(&current, handle).await?;
+                self.validate_permit(&current, permit)?;
+                let failed = self
+                    .transition(
+                        run_id,
+                        revision,
+                        RunTransition::Failed(RunFailure::EgressSocketStalled),
+                        now_ms,
+                    )
+                    .await?;
+                if failed.run.worktree_id.is_some() {
+                    self.transition(
+                        run_id,
+                        failed.run.revision,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        now_ms,
+                    )
+                    .await
+                } else {
+                    Ok(failed)
+                }
             }
             Ok(RunnerLiveness::Exited(_)) | Ok(RunnerLiveness::Fenced) => {
                 self.wait_publication(&current, handle).await?;

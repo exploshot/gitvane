@@ -57,6 +57,83 @@ pub enum MicroVmStage {
     Reconcile,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VzOperation {
+    Configure,
+    Connect,
+    Start,
+    Pause,
+    Resume,
+    Save,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum VzErrorDomain {
+    Virtualization,
+    Cocoa,
+    Posix,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestBootStage {
+    Devtmpfs,
+    Proc,
+    RootReadOnly,
+    Sysfs,
+    Cgroup,
+    Loopback,
+    RunTmpfs,
+    TmpTmpfs,
+    RuntimeDirectory,
+    WorktreeVirtiofs,
+    Services,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum GuestBootEvent {
+    Init(GuestBootStage),
+    InitFailed(GuestBootStage),
+    TaskStarted,
+    TaskListening,
+    TaskFailed,
+    KernelPanic,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum MicroVmFailureCause {
+    HostSocket,
+    VzError {
+        operation: VzOperation,
+        domain: VzErrorDomain,
+        code: i64,
+        detail: Option<String>,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VzCallbackTimeout {
+        operation: VzOperation,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VzCallbackDisconnected {
+        operation: VzOperation,
+        console_tail: Vec<GuestBootEvent>,
+    },
+    GuestReadyTimeout {
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VmStopped {
+        console_tail: Vec<GuestBootEvent>,
+    },
+    VmStateError {
+        console_tail: Vec<GuestBootEvent>,
+    },
+}
+
 impl fmt::Display for MicroVmStage {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
@@ -91,14 +168,19 @@ pub enum MicroVmRefusal {
     UnsafeWorktree,
     ShareMountMismatch,
     InsufficientIsolation,
+    SocketPathTooLong,
     UnsupportedGuestCommand,
+    InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    InboxDoorbellDeliveryFailed { exit_code: i32 },
     GuestStreamClosed,
     GuestTaskLaunchFailed,
     GuestTaskBusy,
     PreviewNotReady,
     GuestTaskTimedOut,
     EgressDenied,
+    EgressSocketStalled,
+    EgressDnsTimedOut,
     DiskLimit,
     ScratchCacheLimit { requested_bytes: u64, cache_bytes: u64 },
     StaleFence,
@@ -173,14 +255,23 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("share mount does not match held worktree")
             }
             Self::InsufficientIsolation => formatter.write_str("insufficient isolation"),
+            Self::SocketPathTooLong => formatter.write_str("Unix socket path too long"),
             Self::UnsupportedGuestCommand => formatter.write_str("unsupported guest command"),
+            Self::InvalidGuestLaunchEnvironment => {
+                formatter.write_str("invalid guest launch environment")
+            }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::InboxDoorbellDeliveryFailed { exit_code } => {
+                write!(formatter, "inbox doorbell delivery failed with exit code {exit_code}")
+            }
             Self::GuestStreamClosed => formatter.write_str("guest stream closed"),
             Self::GuestTaskLaunchFailed => formatter.write_str("guest task launch failed"),
             Self::GuestTaskBusy => formatter.write_str("guest task already running"),
             Self::PreviewNotReady => formatter.write_str("preview endpoint not ready"),
             Self::GuestTaskTimedOut => formatter.write_str("guest task timed out"),
             Self::EgressDenied => formatter.write_str("egress denied"),
+            Self::EgressSocketStalled => formatter.write_str("egress socket stalled"),
+            Self::EgressDnsTimedOut => formatter.write_str("egress DNS timed out"),
             Self::DiskLimit => formatter.write_str("disk limit exceeded"),
             Self::ScratchCacheLimit { requested_bytes, cache_bytes } => write!(
                 formatter,

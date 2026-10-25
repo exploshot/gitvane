@@ -65,7 +65,9 @@ const build = async target => {
   queries.length = 0
   const bundle = await new exports.Ci().cliBuildLinux(new Directory(context().select('directory')), target)
   assert.ok(bundle instanceof Directory)
-  assert.ok(queries.length > 0)
+  const probeQueries = queries.length
+  await bundle.id()
+  assert.ok(queries.length > probeQueries)
   return queries.slice()
 }
 

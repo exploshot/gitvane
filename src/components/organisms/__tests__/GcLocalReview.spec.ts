@@ -178,13 +178,14 @@ describe('GcLocalReview', () => {
   it('publishes one revision failure while the review is mounted', async () => {
     const activeReview = review('comments')
     activeReview.threads = [thread]
-    agentRuns.startAgentRun.mockRejectedValue(new Error('run failed'))
+    const rejection = 'run failed'
+    agentRuns.startAgentRun.mockRejectedValue(new Error(rejection))
     const wrapper = mountReview(activeReview)
 
     await wrapper.get('[data-ui="local-review.revise.thread-1"]').trigger('click')
     await flushPromises()
 
-    const published = useMessagesStore().items.filter(item => item.text === LOCAL_PULL_REQUEST_COPY.revisionFailed)
+    const published = useMessagesStore().items.filter(item => item.text === rejection)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     wrapper.unmount()

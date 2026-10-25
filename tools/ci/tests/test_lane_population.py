@@ -19,6 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
+AARCH64_LINUX_AGENT_TEST_COUNT = 415
+AARCH64_LINUX_AGENT_NAME_DIGEST = '24e102c7bda87b3accf18deff958099ef5075052f51877b0c4b6cf6efb92184e'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -234,7 +236,7 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertIsNotNone(spec.loader)
         repin = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(repin)
-        consolidated, _, _, feature, macos_feature, digests, _, _, _, _, _ = repin.populate(module)
+        consolidated, _, _, feature, macos_feature, digests, macos_digests, _, _, _, _ = repin.populate(module)
         self.assertGreater(consolidated['workspace-runtime'][1], 0)
         self.assertGreater(feature[3], 0)
         self.assertGreater(macos_feature[('workspace-runtime', 'lease-test-support')], 0)
@@ -245,6 +247,11 @@ mod mac { #[test] fn disabled() { let start = Instant::now(); assert!(start.elap
         self.assertEqual(
             module.EXPECTED_NAME_DIGESTS['workspace-runtime+lease-test-support'],
             digests['workspace-runtime+lease-test-support'],
+        )
+        self.assertEqual(module.MACOS_NAME_DIGESTS['workspace-runtime'], macos_digests['workspace-runtime'])
+        self.assertEqual(
+            module.MACOS_NAME_DIGESTS['workspace-runtime+lease-test-support'],
+            macos_digests['workspace-runtime+lease-test-support'],
         )
 
     def test_gated_declaration_names_share_repin_parser(self):
@@ -292,52 +299,50 @@ pub(crate) fn conditional() {}
     def test_agent_inventory_matches_linux_source(self):
         root = Path(__file__).resolve().parents[3]
         tests = root / 'crates/agents/tests/agents'
-        main = (tests / 'main.rs').read_text()
+        main_path = tests / 'main.rs'
+        main = main_path.read_text()
         modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main)
         files = [(tests / module).resolve() for module in modules]
         self.assertIn('mod linux_backend;', main)
         files.append(tests / 'linux_backend.rs')
         self.assertGreater(len(files), 0)
         self.assertEqual(len(files), 17)
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:pub\s+)?(?:async\s+)?fn\s+(\w+)')
-        names = []
-        for file in files:
-            for attributes, name in declarations.findall(file.read_text()):
-                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
-                    continue
-                if 'target_os = "macos"' in attributes:
-                    continue
-                names.append(name)
+        self.assertTrue(all(file.is_file() for file in files))
+        names = module.declared_target_test_names(main_path, 'x86_64-unknown-linux-gnu')
+        basenames = [name.rsplit('::', 1)[-1] for name in names]
         self.assertGreater(len(names), 0)
-        self.assertIn('accounts_times_cap_run_and_next_queues', names)
-        self.assertIn('crash_reconciliation_releases_only_stale_leases', names)
-        self.assertIn('protocol_backend_requires_ack_before_execution', names)
-        self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', names)
-        self.assertIn('timeout_terminal_decodes_as_typed_timeout', names)
-        self.assertIn('terminal_eof_after_deadline_maps_to_timeout', names)
-        self.assertIn('completed_read_after_deadline_is_runtime_timeout', names)
-        self.assertIn('contained_completion_accepts_timeout_frame_during_guest_frame_drain', names)
-        self.assertIn('contained_completion_accepts_exit_during_guest_frame_drain', names)
-        self.assertIn('contained_completion_returns_timeout_after_guest_frame_drain_expires', names)
-        self.assertNotIn('native_guest_task_requires_ack_before_execution', names)
-        self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', names)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('accounts_times_cap_run_and_next_queues', basenames)
+        self.assertIn('crash_reconciliation_releases_only_stale_leases', basenames)
+        self.assertIn('protocol_backend_requires_ack_before_execution', basenames)
+        self.assertIn('protocol_backend_setsid_descendant_blocks_release_until_vm_stop', basenames)
+        self.assertIn('timeout_terminal_decodes_as_typed_timeout', basenames)
+        self.assertIn('terminal_eof_after_deadline_maps_to_timeout', basenames)
+        self.assertIn('completed_read_after_deadline_is_runtime_timeout', basenames)
+        self.assertIn('contained_completion_accepts_timeout_frame_during_guest_frame_drain', basenames)
+        self.assertIn('contained_completion_accepts_exit_during_guest_frame_drain', basenames)
+        self.assertIn('contained_completion_returns_timeout_after_guest_frame_drain_expires', basenames)
+        self.assertNotIn('native_guest_task_requires_ack_before_execution', basenames)
+        self.assertNotIn('native_guest_setsid_descendant_blocks_release_until_vm_stop', basenames)
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.source_parser().digest(names, 'agents'),
             module.EXPECTED_NAME_DIGESTS['agents'],
         )
-        mac_names = module.source_parser().target_tests(tests / 'main.rs', 'aarch64-apple-darwin')
+        mac_names = module.source_parser().target_tests(main_path, 'aarch64-apple-darwin')
         self.assertGreater(len(mac_names), 0)
         self.assertEqual(len(mac_names), module.MACOS_CONSOLIDATED_TESTS['agents'])
         self.assertEqual(module.source_parser().digest(mac_names, 'agents'),
                          module.MACOS_NAME_DIGESTS['agents'])
-        arm_names = module.source_parser().target_tests(
-            tests / 'main.rs', 'aarch64-unknown-linux-gnu')
-        x86_names = module.source_parser().target_tests(
-            tests / 'main.rs', 'x86_64-unknown-linux-gnu')
+        arm_names = module.source_parser().target_tests(main_path, 'aarch64-unknown-linux-gnu')
         self.assertGreater(len(arm_names), 0)
-        self.assertEqual(len(arm_names), module.CONSOLIDATED_TESTS['agents'][1])
-        self.assertEqual(sorted(arm_names), sorted(x86_names))
+        self.assertEqual(len(arm_names), len(set(arm_names)))
+        self.assertEqual(len(arm_names), AARCH64_LINUX_AGENT_TEST_COUNT)
+        self.assertEqual(module.source_parser().digest(arm_names, 'agents'),
+                         AARCH64_LINUX_AGENT_NAME_DIGEST)
+        self.assertIn('linux_backend::aarch64_cold_boots_with_share_instead_of_hotplugging_after_restore', arm_names)
+        self.assertNotIn('linux_backend::template_launch_error_survives_pid_lock_cleanup_failure', arm_names)
+        self.assertIn('linux_backend::template_launch_error_survives_pid_lock_cleanup_failure', names)
 
     def test_ngg_inventory_matches_default_feature_source(self):
         root = Path(__file__).resolve().parents[3]
@@ -535,20 +540,18 @@ pub(crate) fn conditional() {}
         sources = [(main.parent / relative).resolve() for relative in paths]
         self.assertIn('mod linux_backend;', main.read_text())
         sources.append(main.parent / 'linux_backend.rs')
-        declarations = re.compile(r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)')
-        names = []
-        for source in sources:
-            for attributes, name in declarations.findall(source.read_text()):
-                if re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes) and 'target_os = "macos"' not in attributes:
-                    names.append(name)
+        self.assertEqual(len(sources), 17)
+        self.assertTrue(all(source.is_file() for source in sources))
+        names = module.declared_target_test_names(main, 'x86_64-unknown-linux-gnu')
+        basenames = [name.rsplit('::', 1)[-1] for name in names]
         self.assertGreater(len(names), 0)
-        self.assertIn('dropping_a_held_account_lease_releases_capacity', names)
-        self.assertIn('vendor_stated_reset_is_preserved_beyond_estimated_backoff', names)
-        self.assertIn('all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit', names)
+        self.assertIn('dropping_a_held_account_lease_releases_capacity', basenames)
+        self.assertIn('vendor_stated_reset_is_preserved_beyond_estimated_backoff', basenames)
+        self.assertIn('all_cooling_after_a_limit_releases_the_guard_and_reports_the_limit', basenames)
         self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(names), module.CONSOLIDATED_TESTS['agents'][1])
         self.assertEqual(
-            hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
+            module.source_parser().digest(names, 'agents'),
             module.EXPECTED_NAME_DIGESTS['agents'],
         )
 

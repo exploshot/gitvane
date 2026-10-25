@@ -357,6 +357,22 @@ fn accounts_times_cap_run_and_next_queues() {
 }
 
 #[test]
+fn queued_dispatch_waits_for_its_own_account_lease_handoff() {
+    let (pool, _) = fixture();
+    let request = package(FIRST_RUN_ID, None, true);
+    let first = lease(pool.acquire(&request).expect("initial lease"));
+    assert!(matches!(
+        pool.acquire(&request),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    assert_eq!(pool.acquire_for_dispatch(&request).expect("queued handoff"), PoolAdmission::Queued);
+    pool.release(&first).expect("release handoff lease");
+    let resumed = lease(pool.acquire_for_dispatch(&request).expect("dispatch after handoff"));
+    assert_eq!(resumed.run_id, first.run_id);
+    pool.release(&resumed).expect("release resumed lease");
+}
+
+#[test]
 fn vendor_429_requeues_to_another_account_and_completes_once() {
     let (pool, _) = fixture();
     let package = package(FIRST_RUN_ID, None, true).enable_fallback_on_limit();

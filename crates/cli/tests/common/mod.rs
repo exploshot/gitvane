@@ -11,6 +11,42 @@ pub const AUTHOR: &str = "CLI fixture";
 pub const EMAIL: &str = "cli@example.invalid";
 pub const TRACKED: &str = "tracked.txt";
 
+#[cfg(unix)]
+const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
+
+#[cfg(unix)]
+pub fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
+    let lock_path = store::sidecar_path(&store::sql_database_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(lock_path)
+        .expect("GUI owner lock file");
+    match rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock)
+                .expect("release GUI owner probe");
+            true
+        }
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("GUI owner probe failed: {error}"),
+    }
+}
+
+pub fn close_gui_owner(sql: &store::SqlStore, data_dir: &Path) {
+    tokio::runtime::Runtime::new().expect("runtime").block_on(close_gui_owner_async(sql, data_dir));
+}
+
+pub async fn close_gui_owner_async(sql: &store::SqlStore, data_dir: &Path) {
+    #[cfg(unix)]
+    assert!(!gui_owner_lock_is_free(data_dir));
+    sql.close().await.expect("close GUI owner");
+    #[cfg(unix)]
+    assert!(gui_owner_lock_is_free(data_dir));
+    #[cfg(not(unix))]
+    let _ = data_dir;
+}
+
 pub struct Fixture {
     pub temp: tempfile::TempDir,
     pub path: PathBuf,

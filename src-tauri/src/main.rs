@@ -100,6 +100,8 @@ const DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED: &str = "the dev daemon artifact root 
 #[cfg(debug_assertions)]
 const DAEMON_ARTIFACT_DEV_SUBDIR: &str = "dist/daemon-bundles";
 const DAEMON_ARTIFACT_CATALOG_PREFIX: &str = "daemon artifact catalog";
+const DAEMON_ARTIFACT_BASE_UNAVAILABLE: &str = "unavailable";
+const REMOTE_RESOURCE_DIR_UNAVAILABLE: &str = "remote resource directory unavailable";
 #[cfg(all(not(debug_assertions), target_os = "linux"))]
 const DAEMON_ARTIFACT_PACKAGED_TARGETS: &[DaemonArtifactTarget] =
     &[DaemonArtifactTarget::X86_64UnknownLinuxMusl, DaemonArtifactTarget::Aarch64UnknownLinuxMusl];
@@ -266,41 +268,47 @@ fn register_remote_transport(
     app: &tauri::App,
     sql_store: Arc<store::SqlStore>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let resource_dir = ngg::remote_resource_dir::resolve_remote_resource_dir(
+        || app.path().resource_dir(),
+        |error| eprintln!("{REMOTE_RESOURCE_DIR_UNAVAILABLE}: {error}"),
+    );
     #[cfg(debug_assertions)]
-    let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .ok_or(shared_errors::Error::Validation {
-            reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
-        })?
-        .join(DAEMON_ARTIFACT_DEV_SUBDIR);
+    let daemon_artifact_base = Some(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or(shared_errors::Error::Validation {
+                reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
+            })?
+            .join(DAEMON_ARTIFACT_DEV_SUBDIR),
+    );
     #[cfg(not(debug_assertions))]
-    let daemon_artifact_base = app
-        .path()
-        .resource_dir()
-        .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
-        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+    let daemon_artifact_base =
+        resource_dir.as_ref().map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR));
     #[cfg(debug_assertions)]
     let daemon_artifact_targets = &providers_remote::DAEMON_ARTIFACT_TARGETS;
     #[cfg(not(debug_assertions))]
     let daemon_artifact_targets = DAEMON_ARTIFACT_PACKAGED_TARGETS;
-    let daemon_artifacts = providers_remote::load_daemon_artifact_catalog_for_targets(
-        &daemon_artifact_base,
-        env!("CARGO_PKG_VERSION"),
-        daemon_artifact_targets,
-    );
+    let daemon_artifacts = match daemon_artifact_base.as_deref() {
+        Some(base) => providers_remote::load_daemon_artifact_catalog_for_targets(
+            base,
+            env!("CARGO_PKG_VERSION"),
+            daemon_artifact_targets,
+        ),
+        None => Vec::new(),
+    };
+    let daemon_artifact_base_label = match daemon_artifact_base.as_deref() {
+        Some(base) => base.display().to_string(),
+        None => DAEMON_ARTIFACT_BASE_UNAVAILABLE.to_owned(),
+    };
     eprintln!(
         "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
         daemon_artifacts.len(),
-        daemon_artifact_base.display()
+        daemon_artifact_base_label
     );
-    let resource_dir = app
-        .path()
-        .resource_dir()
-        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
         sql_store,
         daemon_artifacts.clone(),
-        Some(resource_dir.clone()),
+        resource_dir.clone(),
         store::DurableGrantee::Gui,
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
@@ -308,7 +316,7 @@ fn register_remote_transport(
     let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
         known_hosts: providers_remote::user_known_hosts()?,
         artifacts: daemon_artifacts,
-        resource_dir: Some(resource_dir),
+        resource_dir,
         client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
         limits: TransportLimits::default(),
         consent: deployment_consent,
@@ -332,6 +340,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let desktop_workers = ngg::desktop_workers::initialize()?;
     app.manage(Arc::clone(&desktop_workers));
     let app_data_dir = workspace_runtime::app_data::app_data_dir()?;
+    ngg::ipc::dispatch::initialize_scheduler(&app_data_dir)?;
     app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
         app_data_dir.clone(),
     )));
@@ -478,7 +487,10 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
     #[cfg(not(target_os = "linux"))]
-    let agent_resource_dir = match app.path().resource_dir() {
+    let agent_resource_dir = match gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+        app.path().resource_dir(),
+        gitvane_core::agent_run_setup::discover_daemon_resource_directory,
+    ) {
         Ok(path) => Some(path),
         Err(error) => {
             eprintln!("agent run isolation unavailable: {error}");

@@ -30,7 +30,21 @@ const REVIEW_SUBMISSION_LOCK_OPERATION: &str = "sql_review_submission_lock";
 const MIGRATION_LOCK_UNSUPPORTED: &str = "cross-process migration locking requires unix";
 
 #[cfg(unix)]
-pub(crate) type GuiOwnerLock = std::os::fd::OwnedFd;
+pub(crate) struct GuiOwnerLock {
+    descriptor: std::os::fd::OwnedFd,
+    process_id: u32,
+}
+
+#[cfg(unix)]
+impl Drop for GuiOwnerLock {
+    fn drop(&mut self) {
+        if self.process_id == std::process::id()
+            && rustix::fs::flock(&self.descriptor, rustix::fs::FlockOperation::Unlock).is_err()
+        {
+            std::process::abort();
+        }
+    }
+}
 #[cfg(not(unix))]
 pub(crate) type GuiOwnerLock = ();
 #[cfg(unix)]
@@ -47,7 +61,7 @@ pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(lock),
+        Ok(()) => Ok(GuiOwnerLock { descriptor: lock, process_id: std::process::id() }),
         Err(rustix::io::Errno::WOULDBLOCK) => {
             Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
         }

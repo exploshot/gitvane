@@ -3,6 +3,7 @@ import argparse
 import copy
 import contextvars
 from contextlib import contextmanager
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -29,12 +30,15 @@ PROBE_DEFAULT_SECONDS = 120
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
+SILENCE_POLL_DIVISOR = 4
 BUSY_STATUS = 17
 STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
 POST_VERDICT_TERM_SECONDS = 0.2
 OUTPUT_CHUNK_BYTES = 65536
 FILE_PERMISSION_MASK = 0o777
+AT_FDCWD = -100
+RENAME_EXCHANGE = 2
 RED = 'GATE RED'
 GREEN = 'GATE GREEN'
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +79,10 @@ class GateSilenceTimeout(Exception):
 class GateInterrupted(Exception):
     def __init__(self, signum):
         self.signum = signum
+
+
+class GitRepositoryUnavailable(RuntimeError):
+    pass
 
 
 def bounded_seconds():
@@ -356,8 +364,15 @@ def preflight(args):
 
 
 def lock_path(args):
-    result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
+    try:
+        result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise GitRepositoryUnavailable('Cannot resolve gate lock without a Git repository') from error
+    if not result.stdout.strip():
+        raise GitRepositoryUnavailable('Git repository returned an empty common directory')
     common_dir = Path(result.stdout.strip()).resolve()
+    if not common_dir.is_dir():
+        raise GitRepositoryUnavailable(f'Git common directory is unavailable: {common_dir}')
     docker_host = args.docker_host if urlparse(args.engine).scheme in {
         'docker-container', 'docker-image',
     } else ''
@@ -483,6 +498,8 @@ def locked_shell(args):
 
 
 def lock_held(args):
+    if 'GATE_LOCK_OWNER' not in os.environ:
+        return 1
     try:
         identity = os.environ['GATE_LOCK_OWNER']
         pid_text, token = identity.split(':', 1)
@@ -700,6 +717,25 @@ def silence_seconds(value):
     return seconds
 
 
+def export_sizes(path):
+    sizes = {}
+    pending = [path]
+    while pending:
+        current = pending.pop()
+        try:
+            metadata = current.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(metadata.st_mode):
+            sizes[current] = metadata.st_size
+        elif stat.S_ISDIR(metadata.st_mode):
+            try:
+                pending.extend(current.iterdir())
+            except FileNotFoundError:
+                continue
+    return sizes
+
+
 def run(args):
     args.timed_out = False
     if not math.isfinite(args.silence_seconds) or args.silence_seconds <= 0:
@@ -716,7 +752,7 @@ def run(args):
         received = []
         previous = {}
         process = None
-        termination_attempted = False
+        termination_complete = False
         def forward(signum, _frame):
             received.append(signum)
             if process is not None:
@@ -785,28 +821,41 @@ def run(args):
                 copier.start()
             last_size = 0
             last_growth = deadline - args.silence_seconds
+            last_export_sizes = {}
+            activity_path = getattr(args, 'activity_path', None)
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
                 if process.returncode:
-                    termination_attempted = True
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
                         stop_registered_sessions(sessions, close=True)
                     stop(process, deadline=time.monotonic(), red_written=True)
+                    termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=KILL_WAIT_SECONDS)
                     run_failure(args, f'Gate command exited {process.returncode}; inspect {raw}')
                     return process.returncode
                 size = raw.stat().st_size
-                if size > last_size:
+                current_export_sizes = (export_sizes(activity_path)
+                                        if activity_path is not None else {})
+                output_grew = size > last_size
+                export_grew = any(file_size > last_export_sizes.get(path, 0)
+                                  for path, file_size in current_export_sizes.items())
+                if output_grew or export_grew:
                     last_size = size
                     last_growth = time.monotonic()
                     deadline = last_growth + args.silence_seconds
                     SILENCE_DEADLINE.set(deadline)
+                    if export_grew:
+                        with output_lock:
+                            print(f'gate-export: {sum(current_export_sizes.values())} '
+                                  'bytes transferred', flush=True)
+                last_export_sizes = current_export_sizes
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
-                    termination_attempted = True
                     args.timed_out = True
-                    message = (f'No command output for {args.silence_seconds:g}s; '
+                    activity = ('command output or export growth' if activity_path is not None
+                                else 'command output')
+                    message = (f'No {activity} for {args.silence_seconds:g}s; '
                                'recover: check the Nix daemon and Dagger engine')
                     with output_lock:
                         forward_terminal = False
@@ -819,16 +868,18 @@ def run(args):
                     except GateSilenceTimeout as error:
                         print(f'gate-silence: {RED}: {error}', file=sys.stderr)
                         return 1
+                    termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
-                time.sleep(min(POLL_SECONDS, remaining))
+                time.sleep(min(POLL_SECONDS,
+                               args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
             for copier in copiers:
                 copier.join(timeout=STOP_SECONDS)
             if received:
-                termination_attempted = True
                 stop(process)
+                termination_complete = True
                 run_failure(args, f'Gate command interrupted by signal {received[0]}')
                 return 128 + received[0]
             if process.returncode:
@@ -837,7 +888,7 @@ def run(args):
         except GateSilenceTimeout as error:
             args.timed_out = True
             verdict(args.log, RED, str(error))
-            if process is not None and not termination_attempted:
+            if process is not None and not termination_complete:
                 try:
                     stop(process, deadline=deadline)
                 except GateSilenceTimeout as stop_error:
@@ -900,12 +951,69 @@ def precommand(args):
     return 0
 
 
+def exchange_paths(source, target):
+    library = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        operation = getattr(library, 'renamex_np', None)
+        operation_args = (os.fsencode(source), os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+    elif sys.platform == 'linux':
+        operation = getattr(library, 'renameat2', None)
+        operation_args = (AT_FDCWD, os.fsencode(source), AT_FDCWD,
+                          os.fsencode(target), RENAME_EXCHANGE)
+        operation_types = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                           ctypes.c_char_p, ctypes.c_uint)
+    else:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unsupported on {sys.platform}')
+    if operation is None:
+        raise OSError(errno.ENOTSUP, f'Atomic artifact exchange is unavailable on {sys.platform}')
+    operation.argtypes = operation_types
+    operation.restype = ctypes.c_int
+    if operation(*operation_args) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), os.fspath(target))
+
+
 def lane(args):
     with tempfile.TemporaryDirectory(prefix='gitvane-lane-') as temporary:
         args.raw = Path(temporary) / 'raw.log'
         args.log = Path(temporary) / 'verdict.log'
         args.stream = True
-        return run(args)
+        if len(args.command) < 2 or args.command[-2] != 'export':
+            return run(args)
+        option = args.command[-1]
+        if not option.startswith('--path='):
+            return run(args)
+        destination = Path(os.path.abspath(option.partition('=')[2]))
+        dist_path = Path.cwd() / 'dist'
+        dist_root = dist_path.resolve()
+        destination_parent = destination.parent.resolve()
+        destination = destination_parent / destination.name
+        if destination != dist_path and not destination_parent.is_relative_to(dist_root):
+            return run(args)
+        staging = None
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix='.export.', dir=destination.parent))
+            artifact = staging / 'artifact'
+            args.command = [*args.command[:-1], f'--path={artifact}']
+            args.activity_path = artifact
+            result = run(args)
+            if result:
+                return result
+            if not artifact.exists() and not artifact.is_symlink():
+                raise FileNotFoundError(f'Export produced no artifact at {artifact}')
+            if destination.exists() or destination.is_symlink():
+                exchange_paths(artifact, destination)
+            else:
+                os.replace(artifact, destination)
+            return 0
+        except (OSError, ValueError) as error:
+            print(f'gate-export: {RED}: {error}', file=sys.stderr)
+            return 1
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging)
 
 
 def export_revision(revision, source):

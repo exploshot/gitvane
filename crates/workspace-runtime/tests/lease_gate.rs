@@ -139,10 +139,10 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
     let agent_root = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
     let first_path = agent_root.join(INCUMBENT_LEASE_ID);
     let second_path = agent_root.join(SECOND_RUN_ID);
-    let first = gate
+    let mut first = gate
         .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
         .expect("first run lease");
-    let second = gate
+    let mut second = gate
         .acquire_run_lease(Arc::clone(&admission), REQUESTER_OWNER, INCUMBENT_TASK, &second_path)
         .expect("second run lease");
     assert_ne!(first.grant().record().worktree_path(), second.grant().record().worktree_path());
@@ -155,12 +155,24 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
         ),
         Err(Error::WorktreeOccupiedByAgent { .. })
     ));
+    first.release_checkout_coordination().expect("first worktree created");
+    second.release_checkout_coordination().expect("second worktree created");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout during active runs");
+    checkout.release().expect("release checkout");
+    let guard = gate.acquire(Arc::clone(&admission)).expect("mutation during active runs");
+    guard.execute_with_publication(&mut |_| Ok(())).expect("publish during active runs");
     assert!(matches!(
-        hold_repository_lease(
-            Arc::clone(&scope),
+        gate.acquire_run_lease(
             Arc::clone(&admission),
             REQUESTER_OWNER,
             INCUMBENT_TASK,
+            &first_path
         ),
         Err(Error::WorktreeOccupiedByAgent { .. })
     ));
@@ -180,7 +192,13 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
             INCUMBENT_TASK,
             &first_path
         ),
-        Err(Error::WorktreeOccupiedByAgent { .. })
+        Err(Error::WorktreeOccupiedByAgent {
+            worktree_path,
+            owner,
+            task_id,
+        }) if worktree_path == path.display().to_string()
+            && owner == REQUESTER_OWNER
+            && task_id == INCUMBENT_TASK
     ));
     checkout.release().expect("release checkout");
 
@@ -202,27 +220,92 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
         workspace_runtime::repository_lease_admin::RepositoryLeaseState::Broken
     );
     assert!(incumbent.release().is_err());
-    let run = gate
+    let mut run = gate
         .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &first_path)
         .expect("run lease after broken root");
-    assert!(matches!(
-        hold_repository_lease(
-            Arc::clone(&scope),
-            Arc::clone(&admission),
-            REQUESTER_OWNER,
-            INCUMBENT_TASK,
-        ),
-        Err(Error::WorktreeOccupiedByAgent { .. })
-    ));
+    run.release_checkout_coordination().expect("worktree created after broken root");
+    let checkout = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+    )
+    .expect("checkout during active recovered run");
+    checkout.release().expect("release checkout");
     run.release().expect("release run");
     let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
         .expect("checkout after run");
     checkout.release().expect("release checkout");
 }
 
+#[test]
+fn occupied_repository_lease_reports_linked_holder_worktree() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let repository = git2::Repository::init(root.path()).expect("repository initialized");
+    std::fs::write(root.path().join("fixture"), "fixture\n").expect("fixture written");
+    let mut index = repository.index().expect("repository index");
+    index.add_path(Path::new("fixture")).expect("fixture staged");
+    index.write().expect("index written");
+    let tree = repository.find_tree(index.write_tree().expect("tree written")).expect("tree found");
+    let signature = git2::Signature::now("fixture", "fixture@example.test").expect("signature");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let requester_path = root.path().canonicalize().expect("requester path");
+    let holder_name = "linked-holder";
+    git_engine::add_worktree(
+        requester_path.to_str().expect("requester UTF-8"),
+        holder_name,
+        holder_name,
+        holder_name,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("holder worktree created");
+    let holder_path = requester_path.join(holder_name).canonicalize().expect("holder path");
+    assert_ne!(requester_path, holder_path);
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&requester_path, &holder_path] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).expect("repository identity"),
+                path,
+                GrantSource::UserDialog,
+            )
+            .expect("repository grant");
+    }
+    let requester = Arc::new(scope.admit(&requester_path).expect("requester admission"));
+    let holder = Arc::new(scope.admit(&holder_path).expect("holder admission"));
+    let held = hold_repository_lease(Arc::clone(&scope), holder, INCUMBENT_OWNER, INCUMBENT_TASK)
+        .expect("holder lease");
+    let leases = Arc::new(
+        LeaseService::new(2, Arc::new(SystemLeaseClock::default())).expect("lease service"),
+    );
+    let gate = LeaseMutationAdmission::new(scope, leases);
+    let run_path =
+        requester.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    assert!(matches!(
+        gate.acquire_run_lease(
+            Arc::clone(&requester),
+            REQUESTER_OWNER,
+            INCUMBENT_TASK,
+            &run_path,
+        ),
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id })
+            if worktree_path == holder_path.display().to_string()
+                && owner == INCUMBENT_OWNER
+                && task_id == INCUMBENT_TASK
+    ));
+    assert!(matches!(
+        gate.acquire(requester),
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, owner, task_id })
+            if worktree_path == holder_path.display().to_string()
+                && owner == INCUMBENT_OWNER
+                && task_id == INCUMBENT_TASK
+    ));
+    held.release().expect("holder lease released");
+}
+
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn released_run_lease_unlocks_retained_checkout_coordination() {
+fn created_run_worktree_unlocks_retained_checkout_coordination() {
     let root = tempfile::tempdir().expect("repository fixture");
     let _repository = git2::Repository::init(root.path()).expect("repository initialized");
     let path = root.path().canonicalize().expect("repository path");
@@ -242,36 +325,38 @@ fn released_run_lease_unlocks_retained_checkout_coordination() {
     let run_path =
         admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
 
-    let run = gate
+    let mut run = gate
         .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
         .expect("run lease");
     let inherited = run
         .clone_coordination_guard_for_test()
         .expect("duplicate coordination descriptor")
         .expect("run coordination descriptor");
-    run.release().expect("release run lease");
+    run.release_checkout_coordination().expect("worktree created");
     let checkout = hold_repository_lease(
         Arc::clone(&scope),
         Arc::clone(&admission),
         REQUESTER_OWNER,
         INCUMBENT_TASK,
     )
-    .expect("checkout after release with retained descriptor");
+    .expect("checkout during run with retained descriptor");
     assert!(inherited.metadata().is_ok());
     checkout.release().expect("release checkout");
+    run.release().expect("release run lease");
 
-    let run = gate
+    let mut run = gate
         .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
         .expect("run lease");
     let inherited = run
         .clone_coordination_guard_for_test()
         .expect("duplicate coordination descriptor")
         .expect("run coordination descriptor");
-    drop(run);
+    run.release_checkout_coordination().expect("worktree created");
     let checkout = hold_repository_lease(scope, admission, REQUESTER_OWNER, INCUMBENT_TASK)
-        .expect("checkout after drop with retained descriptor");
+        .expect("checkout during run with retained descriptor");
     assert!(inherited.metadata().is_ok());
     checkout.release().expect("release checkout");
+    drop(run);
 }
 
 fn assert_handoff_parse_child_refuses(executable: &Path, descriptor: &str, fence: &str) {
@@ -473,7 +558,7 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcqu
 
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
+fn first_acquisition_contention_reports_repository_lease_busy() {
     use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
 
     let root = tempfile::tempdir().unwrap();
@@ -515,11 +600,11 @@ fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
         Err(error) => error,
     };
     drop(first.unwrap());
-    assert!(matches!(
-        error,
-        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
-            if owner == "unknown" && task_id == "establishing"
-    ));
+    assert!(matches!(&error, Error::RepositoryLeaseBusy));
+    assert_eq!(error.code(), "repository_lease_busy");
+    assert!(error.to_string().contains("holder: unknown"));
+    assert!(!error.to_string().contains("checkout coordination"));
+    assert!(!error.to_string().contains("establishing"));
 }
 
 #[tokio::test]

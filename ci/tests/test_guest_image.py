@@ -121,7 +121,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(guest_port, host_port)
         self.assertIn('CONFIG_VSOCKETS=y', image)
         self.assertIn('CONFIG_VIRTIO_VSOCKETS=y', image)
-        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', image)
+        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', image)
         self.assertIn('::once:/etc/gitvane/start-service task /bin/gitvane-task-service', image)
         self.assertIn('console=hvc0 root=/dev/vda rootfstype=squashfs ro', backend)
         self.assertIn('clear_idle_read_timeout(output.as_ref(), &description.session_id, MicroVmStage::Handshake)?;', compact_session)
@@ -138,10 +138,16 @@ class GuestImageDefinitionTests(unittest.TestCase):
         init = image.split('init = pkgs.writeScript "gitvane-guest-init"', 1)[1].split("  '';", 1)[0]
         steps = re.findall(r'^    step ([a-z-]+)$', init, re.MULTILINE)
         self.assertEqual(steps, [
-            'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback', 'scratch-format',
-            'scratch-mount', 'scratch-permissions', 'run-tmpfs', 'tmp-tmpfs',
-            'runtime-directory', 'store-overlay', 'optional-layers', 'user-layer',
-            'worktree-virtiofs', 'services',
+            'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback',
+            'run-tmpfs', 'tmp-tmpfs', 'runtime-directory', 'worktree-virtiofs', 'services',
+        ])
+        runtime = image.split('runtimeMount = pkgs.writeScript "gitvane-runtime-mount"', 1)[1].split("  '';", 1)[0]
+        runtime_steps = re.findall(r'^\s+step ([a-z-]+)$', runtime, re.MULTILINE)
+        self.assertEqual(runtime_steps, [
+            'scratch-restore', 'scratch-format', 'scratch-sync', 'scratch-mount',
+            'scratch-permissions', 'store-directories', 'store-var-bind',
+            'store-base-bind', 'store-overlay', 'optional-layers', 'user-layer',
+            'store-registration', 'ready',
         ])
         self.assertIn('set -eu', init)
         self.assertIn('trap \'status=$?;', init)
@@ -315,7 +321,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('cp ${kernelImage} "$out/base/kernel"', source)
         for option in ('SQUASHFS', 'SQUASHFS_XZ', 'OVERLAY_FS'):
             self.assertIn(f'CONFIG_{option}=y', source)
-        self.assertIn('grep -qx "CONFIG_$option=y" ${kernel.configfile}', source)
+        self.assertIn('grep -Fqx "$option" ${kernel.configfile}', source)
         self.assertIn('mksquashfs root rootfs.squashfs', source)
         self.assertIn('mksquashfs layers/${runtime.name}/root', source)
         self.assertIn('mount -t squashfs -o ro ${runtime.device}', source)
@@ -335,15 +341,54 @@ class GuestImageDefinitionTests(unittest.TestCase):
             r'kernelCommonConfig = pkgs\.writeText .*?\'\'(.*?)\'\';',
             source, re.DOTALL)
         self.assertEqual(len(configurations), 1)
-        self.assertIn('CONFIG_MEMCG=y', configurations[0])
-        checks = re.findall(
-            r'for option in ([A-Z0-9_ ]+); do\n\s*grep -qx "CONFIG_\$option=y" '
-            r'\$\{kernel\.configfile\}', source)
-        self.assertEqual(len(checks), 1)
-        options = checks[0].split()
-        self.assertGreater(len(options), 0)
-        self.assertIn('MEMCG', options)
+        required_options = re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', configurations[0], re.MULTILINE)
+        self.assertGreater(len(required_options), 0)
+        self.assertIn('CONFIG_MEMCG=y', required_options)
+        resolved_config = source.split('  kernelConfig = pkgs.stdenvNoCC.mkDerivation {', 1)[1]
+        resolved_config = resolved_config.split('  kernelBase =', 1)[0].split('olddefconfig', 1)[1]
+        image_build = source.split('in\npkgs.stdenvNoCC.mkDerivation {', 1)[1]
+        image_build = image_build.split("  buildPhase = ''", 1)[1].split("  '';", 1)[0]
+        for phase, check in (
+            (resolved_config, 'if ! grep -Fqx "$option" .config; then'),
+            (image_build, 'grep -Fqx "$option" ${kernel.configfile}'),
+        ):
+            loops = re.findall(
+                r'for fragment in \$\{kernelCommonConfig\} \$\{kernelArchConfig\}; do\n'
+                r'(.*?)\n\s+done(?=\n)', phase, re.DOTALL)
+            self.assertEqual(len(loops), 1)
+            self.assertIn('while IFS= read -r option; do', loops[0])
+            self.assertIn('CONFIG_*=y', loops[0])
+            self.assertIn(check, loops[0])
+            self.assertIn('done < "$fragment"', loops[0])
+        self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', source)
         self.assertIn("printf '+pids +memory' > /sys/fs/cgroup/cgroup.subtree_control", source)
+
+    def test_x86_guest_requires_kvm_clock_and_virtio_pci_interrupts(self):
+        source = DEFINITION.read_text()
+        branches = re.findall(
+            r'if system == "x86_64-linux" then \'\'(.*?)\'\' else \'\'',
+            source, re.DOTALL)
+        self.assertEqual(len(branches), 1)
+        options = set(re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', branches[0], re.MULTILINE))
+        self.assertGreater(len(options), 0)
+        self.assertIn('CONFIG_HYPERVISOR_GUEST=y', options)
+        self.assertIn('CONFIG_PARAVIRT=y', options)
+        self.assertIn('CONFIG_KVM_GUEST=y', options)
+        self.assertIn('CONFIG_PCI_MSI=y', options)
+        self.assertIn('CONFIG_SMP=y', options)
+
+    def test_arm_guest_requires_virtio_pci_interrupts(self):
+        source = DEFINITION.read_text()
+        branches = re.findall(
+            r'if system == "x86_64-linux" then \'\'.*?\'\' else \'\'(.*?)\'\'',
+            source, re.DOTALL)
+        self.assertEqual(len(branches), 1)
+        options = set(re.findall(r'^\s*(CONFIG_[A-Z0-9_]+=y)$', branches[0], re.MULTILINE))
+        self.assertGreater(len(options), 0)
+        self.assertIn('CONFIG_PCI_MSI=y', options)
+        self.assertIn('CONFIG_SMP=y', options)
+        self.assertIn('CONFIG_ARM_GIC_V3_ITS=y', options)
+        self.assertNotIn('CONFIG_ARM_GIC_V3_ITS_PCI=y', options)
 
     def test_lint_commands_execute_from_the_assembled_layers(self):
         source = DEFINITION.read_text()
@@ -386,8 +431,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
     def test_dagger_build_uses_native_engine_architecture(self):
         source = DAGGER.read_text()
         self.assertNotIn("withExec(['uname', '-m'])", source)
-        self.assertIn('selectGuestArchitecture(requestedArch, enginePlatform)', source)
-        self.assertIn('guestImagePackage(arch, enginePlatform)', source)
+        self.assertIn('selectNativeGuestArchitecture(requestedArch, enginePlatform)', source)
+        self.assertIn('const imagePackage = NATIVE_GUEST_IMAGE_PACKAGE', source)
         self.assertIn('.#packages.${arch}.${imagePackage}', source)
 
         self.assertIn('dag.container({ platform: GUEST_ARCHITECTURES[arch] as Platform })', source)
@@ -405,6 +450,32 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
+        self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
+        runner_pairs = re.findall(
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
+            workflow,
+        )
+        self.assertEqual(len(runner_pairs), 2)
+        self.assertEqual(set(runner_pairs), {
+            ('x86_64-linux', 'ubuntu-24.04', 'X64'),
+            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
+        })
+        self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
+
+    def test_hosted_runner_disk_cleanup_precedes_native_build(self):
+        guest_job = WORKFLOW.read_text().split('\n  publish:', 1)[0]
+        cleanup_name = '      - name: Free hosted runner disk\n'
+        build_name = '      - name: Build native guest image\n'
+        self.assertEqual(guest_job.count(cleanup_name), 1)
+        self.assertEqual(guest_job.count(build_name), 1)
+        self.assertLess(guest_job.index(cleanup_name), guest_job.index(build_name))
+        cleanup = guest_job.split(cleanup_name, 1)[1].split(build_name, 1)[0]
+        self.assertIn("if: runner.environment == 'github-hosted'", cleanup)
+        self.assertEqual(cleanup.count('df -h'), 2)
+        removal = 'sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"'
+        self.assertIn(removal, cleanup)
+        self.assertLess(cleanup.index('df -h'), cleanup.index(removal))
+        self.assertLess(cleanup.index(removal), cleanup.rindex('df -h'))
 
     def test_dagger_image_and_report_closures_use_locked_binary_cache(self):
         source = DAGGER.read_text()
@@ -440,21 +511,92 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertEqual(source.count('nix build -L --rebuild --no-link'), 1)
         self.assertIn('GUEST_IMAGE_REBUILD ?= false', makefile)
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
-        publish_conditions = re.findall(r'^    if: (.+)$', workflow, re.MULTILINE)
-        build_steps = re.findall(r'^        run: make guest-image (.+)$', workflow, re.MULTILINE)
+        publish = workflow.split('\n  publish:', 1)[1]
+        publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
+        build_steps = re.findall(r'^          PATH="\$GITHUB_WORKSPACE/\.guest-ci-tools:\$PATH" make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
+        self.assertIn("DAGGER_RUN='dagger --mod ci call --progress plain'", build_steps[0])
+        override_lines = [line for line in workflow.splitlines()
+                          if line.lstrip().startswith("printf '%s\\n'") and 'guest-image.override.mk' in line]
+        self.assertEqual(len(override_lines), 1)
+        self.assertIn("'override DAGGER_RUN := dagger --mod ci call --progress plain'", override_lines[0])
+        self.assertIn("'override MAKE := make -f Makefile -f \"$(RUNNER_TEMP)/guest-image.override.mk\"'", override_lines[0])
+        self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
+        self.assertIn('override MAKE := make', makefile)
+        self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
+        make_lines = [line for line in workflow.splitlines() if line.startswith('          PATH=') and ' make -f Makefile ' in line]
+        self.assertEqual(len(make_lines), 1)
+        self.assertTrue(all("DAGGER_RUN='dagger --mod ci call --progress plain'" in line for line in make_lines))
 
-    def test_ptrace_smoke_runs_only_on_native_builds(self):
+    def test_ptrace_smoke_runs_on_both_native_builds(self):
         flake = FLAKE.read_text()
         definition = DEFINITION.read_text()
-        arch = (DAGGER.parent / 'guest_arch.ts').read_text()
-        self.assertIn('ptraceSmoke = true;', flake)
-        self.assertIn('ptraceSmoke = false;', flake)
-        self.assertIn('lib.optional ptraceSmoke pkgs.proot', definition)
-        self.assertIn('${lib.optionalString ptraceSmoke', definition)
-        self.assertIn("GUEST_ARCHITECTURES[arch] === enginePlatform ? NATIVE_GUEST_IMAGE_PACKAGE : EMULATED_GUEST_IMAGE_PACKAGE", arch)
+        self.assertNotIn('agent-guest-image-emulated', flake)
+        self.assertIn('nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 pkgs.proot ];', definition)
+        self.assertNotIn('ptraceSmoke', definition)
+        self.assertIn('${busybox}/bin/sh ${./guest-lint-smoke.sh}', definition)
+        self.assertIn('throw new GuestArchitectureRefusal(`guest architecture ${arch} does not match engine platform ${enginePlatform}`)',
+                      (DAGGER.parent / 'guest_arch.ts').read_text())
+
+    def test_both_image_jobs_and_publish_use_both_architectures(self):
+        workflow = WORKFLOW.read_text()
+        definition = DEFINITION.read_text()
+        guest_job = workflow.split('\n  publish:', 1)[0]
+        self.assertEqual(len(re.findall(r'^          - arch: ', guest_job, re.MULTILINE)), 2)
+        self.assertIn(
+            "    if: github.event_name != 'pull_request' || "
+            'github.event.pull_request.head.repo.full_name == github.repository',
+            guest_job,
+        )
+        self.assertEqual(len(re.findall(r'^    if: ', guest_job, re.MULTILINE)), 1)
+        self.assertIn('name: Verify guest image', guest_job)
+        self.assertIn('python3 tools/ci/validate_guest_image.py', guest_job)
+        self.assertLess(guest_job.index('name: Verify guest image'),
+                        guest_job.index('name: gitvane-agent-guest-${{ matrix.arch }}-base'))
+        self.assertNotIn('accept_guest_image.py', guest_job)
+        self.assertNotIn('guest-acceptance', guest_job)
+        self.assertNotIn('manifestProbe', definition)
+        publish = workflow.split('\n  publish:', 1)[1]
+        self.assertIn('needs: guest-image', publish)
+        self.assertEqual(publish.count('name: gitvane-agent-guest-x86_64-linux-'), 5)
+        self.assertEqual(publish.count('name: gitvane-agent-guest-aarch64-linux-'), 5)
+        self.assertIn('name: Verify x86_64 guest image', publish)
+        self.assertIn('name: Verify aarch64 guest image', publish)
+        self.assertNotIn('guest-acceptance', publish)
+        self.assertIn('for arch in x86_64-linux aarch64-linux; do', publish)
+        pin_commands = [line.strip() for line in publish.splitlines()
+                        if 'tools/ci/guest_image_pins.py ' in line and ' emit ' not in line]
+        release_index_commands = [line.strip() for line in publish.splitlines()
+                                  if 'tools/ci/verify_guest_release_index.py ' in line]
+        self.assertEqual(len(pin_commands), 1)
+        self.assertEqual(len(release_index_commands), 1)
+        self.assertEqual(pin_commands, [
+            'python3 tools/ci/guest_image_pins.py "$pins" "$RUNNER_TEMP/guest_image_pins.txt"',
+        ])
+        self.assertEqual(release_index_commands, [
+            'python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"',
+        ])
+
+    def test_release_tag_is_written_after_all_artifacts_and_signatures(self):
+        publish = WORKFLOW.read_text().split('\n  publish:', 1)[1]
+        self.assertIn('"$RUNNER_TEMP/oras" push --oci-layout', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" manifest index create --oci-layout', publish)
+        self.assertIn('python3 tools/ci/verify_guest_release_index.py "$pins"', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" cp --from-oci-layout', publish)
+        self.assertIn('"$RUNNER_TEMP/cosign" sign --yes "$reference"', publish)
+        self.assertIn('"$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"', publish)
+        self.assertIn('"$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"', publish)
+        self.assertEqual(publish.count('"$RUNNER_TEMP/oras" tag '), 1)
+        self.assertLess(publish.index('"$RUNNER_TEMP/oras" cp --from-oci-layout'),
+                        publish.index('"$RUNNER_TEMP/cosign" sign --yes "$reference"'))
+        self.assertLess(publish.index('verify_guest_release_index.py'),
+                        publish.index('"$RUNNER_TEMP/oras" cp --from-oci-layout'))
+        self.assertLess(publish.index('"$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"'),
+                        publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
+        self.assertLess(publish.index('name: guest-image-digest-pins'),
+                        publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
 
 
 if __name__ == '__main__':

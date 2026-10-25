@@ -13,7 +13,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
-import type { ProviderAccountView } from '@/types/generated/bindings'
+import type { IpcError, ProviderAccountView } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(), getProviderIssue: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
@@ -39,7 +39,7 @@ describe('provider accounts', () => {
     vi.useFakeTimers()
     const store = useProvidersStore()
     const messages = useMessagesStore()
-    const error = { code: 'scheduler_saturated', message: 'Account loading is busy' }
+    const error: IpcError = { code: 'scheduler_saturated', message: 'Account loading is busy' }
     if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValue({ status: 'error', error })
     else commands.listProviderAccounts.mockRejectedValue(new IpcApiError(error))
 

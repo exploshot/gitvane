@@ -524,6 +524,17 @@ impl AccountPool {
         })
     }
 
+    pub fn acquire_for_dispatch(&self, package: &PoolPackage) -> Result<PoolAdmission> {
+        let now = self.clock.now_ms()?;
+        self.change_observed(Some(package.model_family.clone()), None, |state| {
+            state.refresh(now);
+            if state.leases.contains_key(&package.run_id) {
+                return Ok(PoolAdmission::Queued);
+            }
+            state.acquire(package)
+        })
+    }
+
     pub fn leased_account(&self, lease: &AccountLease) -> Result<ModelAccount> {
         let state = self.state.lock().map_err(|_| unavailable())?;
         state.check_lease(lease)?;

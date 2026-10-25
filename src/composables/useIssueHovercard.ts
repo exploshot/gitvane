@@ -1,7 +1,7 @@
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
-import type { ProviderIssue, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
+import type { ProviderIssue, ProviderReferenceOutcome, TrackerIssueOutcome, TrackerIssuePreview } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { useHovercardTiming } from '@/composables/useHovercardTiming'
@@ -11,8 +11,26 @@ import { isAnchorAvailable } from '@/composables/anchorVisibility'
 export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId' | 'connectionIds'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
 export type IssueHoverOutcome = TrackerIssueOutcome | { kind: 'provider'; connectionId: string; issueId: string; issue: ProviderIssue }
+  | ({ kind: 'pullRequest'; connectionId: string; issueId: string } & Extract<ProviderReferenceOutcome, { kind: 'pullRequest' }>)
+  | { kind: 'pending'; connectionId: string; issueId: string }
   | { kind: 'providerLink'; connectionId: string; issueId: string }
   | { kind: 'sourcePicker'; connectionId: string; issueId: string; sources: { issue: TrackerIssuePreview; label: string }[] }
+
+interface PrefetchWaiter {
+  signal: AbortSignal
+  resume: (acquired: boolean) => void
+  onAbort: () => void
+}
+
+function canShow(result: IssueHoverOutcome): boolean {
+  return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
+    || result.kind === 'providerLink' || result.kind === 'sourcePicker'
+}
+
+function canCache(result: IssueHoverOutcome): boolean {
+  return result.kind === 'found' || result.kind === 'provider' || result.kind === 'pullRequest'
+    || result.kind === 'sourcePicker'
+}
 
 export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>, onFailure?: (reference: IssueHoverReference, reason: unknown) => void) {
   const id = `issue-hover-${useId()}`
@@ -28,6 +46,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
   const pending = new Map<string, { request: Promise<IssueHoverOutcome>; controller: AbortController }>()
   const settled = new Map<AbortController, () => void>()
   let cacheRevision = 0
+  let activePrefetchLoads = 0
+  const prefetchWaiters: PrefetchWaiter[] = []
   function key(reference: IssueHoverReference): string {
     return JSON.stringify([context.value, reference.connectionId, reference.issueId, reference.connectionIds])
   }
@@ -50,7 +70,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const request = fetchIssue(reference, controller.signal).then(result => {
       const issue = result.kind === 'found' ? result.issue : result
       if (!controller.signal.aborted && revision === cacheRevision && (issue.connectionId === reference.connectionId || reference.connectionIds?.includes(issue.connectionId))
-        && issue.issueId === reference.issueId && (result.kind === 'found' || result.kind === 'provider' || result.kind === 'sourcePicker')) {
+        && issue.issueId === reference.issueId && canCache(result)) {
         if (cache.size >= ISSUE_HOVER.cacheCapacity) {
           const oldest = cache.keys().next().value
           if (oldest !== undefined) cache.delete(oldest)
@@ -81,15 +101,69 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (signal?.aborted) onAbort()
     return request
   }
+  function acquirePrefetchSlot(signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return Promise.resolve(false)
+    if (activePrefetchLoads < ISSUE_HOVER.prefetchConcurrency) {
+      activePrefetchLoads += 1
+      return Promise.resolve(true)
+    }
+    return new Promise(resolve => {
+      const waiter: PrefetchWaiter = { signal, resume: resolve, onAbort: () => {
+        const index = prefetchWaiters.indexOf(waiter)
+        if (index >= 0) prefetchWaiters.splice(index, 1)
+        signal.removeEventListener('abort', waiter.onAbort)
+        resolve(false)
+      } }
+      prefetchWaiters.push(waiter)
+      signal.addEventListener('abort', waiter.onAbort, { once: true })
+      if (signal.aborted) waiter.onAbort()
+    })
+  }
+  function releasePrefetchSlot(): void {
+    while (prefetchWaiters.length > 0) {
+      const waiter = prefetchWaiters.shift()
+      if (waiter === undefined) break
+      waiter.signal.removeEventListener('abort', waiter.onAbort)
+      if (waiter.signal.aborted) {
+        waiter.resume(false)
+        continue
+      }
+      waiter.resume(true)
+      return
+    }
+    activePrefetchLoads -= 1
+  }
+  async function prefetchOne(reference: IssueHoverReference, signal: AbortSignal): Promise<void> {
+    const acquired = await acquirePrefetchSlot(signal)
+    if (!acquired) return
+    try {
+      if (!signal.aborted) await load(reference, signal)
+    } catch (reason) {
+      if (!signal.aborted) onFailure?.(reference, reason)
+    } finally {
+      releasePrefetchSlot()
+    }
+  }
   function prefetch(references: readonly IssueHoverReference[], signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.resolve()
+    const selected = references.slice(0, ISSUE_HOVER.prefetchCapacity)
+    if (selected.length === 0) return Promise.resolve()
+    const remaining = [...selected]
+    const run = async () => {
+      while (!signal.aborted) {
+        const reference = remaining.shift()
+        if (reference === undefined) return
+        await prefetchOne(reference, signal)
+      }
+    }
+    const work = Promise.all(Array.from({ length: Math.min(ISSUE_HOVER.prefetchConcurrency, selected.length) }, run))
     return new Promise(resolve => {
       const finish = () => { signal.removeEventListener('abort', finish); resolve() }
       signal.addEventListener('abort', finish, { once: true })
-      void Promise.all(references.slice(0, ISSUE_HOVER.prefetchCapacity).map(reference => load(reference, signal))).then(finish)
+      void work.then(finish, finish)
     })
   }
-  async function retry(reference: IssueHoverReference): Promise<void> {
+  async function retry(reference: IssueHoverReference): Promise<IssueHoverOutcome | null> {
     cache.delete(key(reference))
     const owner = context.value
     const active = target.value?.reference
@@ -97,10 +171,15 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     if (selected) loading.value = true
     try {
       const result = await load(reference)
-      if (!selected || owner !== context.value || target.value?.reference !== active) return
+      if (owner !== context.value) return null
       const identity = result.kind === 'found' ? result.issue : result
-      outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
+      const accepted: IssueHoverOutcome = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId))
         && identity.issueId === reference.issueId ? result : { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
+      if (selected && target.value?.reference === active) {
+        outcome.value = accepted
+        visible.value = canShow(accepted)
+      }
+      return accepted
     } finally {
       if (selected && owner === context.value && target.value?.reference === active) loading.value = false
     }
@@ -156,10 +235,12 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
       attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] })
     timing.scheduleOpen(async () => {
       if (!current()) { if (token === generation) dismiss(); return }
-      if (!nested) timing.opened(stableAnchor, pointer)
-      visible.value = true
       const ready = cached(request.reference)
-      if (ready !== null) outcome.value = ready
+      if (ready !== null) {
+        outcome.value = ready
+        visible.value = canShow(ready)
+        if (visible.value && !nested) timing.opened(stableAnchor, pointer)
+      }
       if (!nested && ready === null) loading.value = true
       try {
         const result = await preview
@@ -168,6 +249,8 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
         const identity = result.kind === 'found' ? result.issue : result
         outcome.value = (identity.connectionId === reference.connectionId || reference.connectionIds?.includes(identity.connectionId)) && identity.issueId === reference.issueId
           ? result : { kind: 'unavailable', ...request.reference, reason: 'invalidResponse' }
+        visible.value = canShow(outcome.value)
+        if (visible.value && ready === null && !nested) timing.opened(stableAnchor, pointer)
       } finally { if (current()) loading.value = false }
     })
   }

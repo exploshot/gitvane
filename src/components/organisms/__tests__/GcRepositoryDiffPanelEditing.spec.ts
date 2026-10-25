@@ -140,6 +140,7 @@ describe('working file editing in the diff panel', () => {
     const { wrapper } = panel()
     await openEditor(wrapper)
     await wrapper.get(CANCEL).trigger('click')
+    expect(useMessagesStore().items.find(item => item.text === 'File unavailable')?.action?.disabled?.()).toBe(false)
     await openEditor(wrapper)
 
     expect(readWorkingFile).toHaveBeenCalledTimes(2)

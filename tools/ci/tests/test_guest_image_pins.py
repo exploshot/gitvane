@@ -1,6 +1,9 @@
 import importlib.util
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / 'guest_image_pins.py'
@@ -18,10 +21,37 @@ VALID = ''.join(f'{arch} {artifact} {REFERENCE} {DIGEST} {MANIFEST_BYTES}\n'
 
 class GuestImagePinsTests(unittest.TestCase):
     def test_converts_every_architecture_and_artifact(self):
+        self.assertGreater(len(pins.ARCHITECTURES), 0)
         self.assertGreater(len(pins.ARTIFACTS), 0)
         expected = ''.join(f'{arch}/{artifact}={REFERENCE} {DIGEST} {MANIFEST_BYTES}\n'
                            for arch in pins.ARCHITECTURES for artifact in pins.ARTIFACTS)
         self.assertEqual(pins.convert(VALID), expected)
+
+    def test_explicit_x86_selection_requires_every_x86_artifact(self):
+        architecture = 'x86_64-linux'
+        source = ''.join(line for line in VALID.splitlines(keepends=True)
+                         if line.startswith(architecture + ' '))
+        expected = ''.join(f'{architecture}/{artifact}={REFERENCE} {DIGEST} {MANIFEST_BYTES}\n'
+                           for artifact in pins.ARTIFACTS)
+        self.assertGreater(len(pins.ARTIFACTS), 0)
+        self.assertEqual(pins.convert(source, (architecture,)), expected)
+        with self.assertRaisesRegex(ValueError, 'missing architecture or artifact'):
+            pins.convert(source.splitlines(keepends=True)[0], (architecture,))
+        with self.assertRaisesRegex(ValueError, 'missing architecture or artifact'):
+            pins.convert(VALID, (architecture,))
+
+    def test_cli_writes_explicit_x86_selection(self):
+        architecture = 'x86_64-linux'
+        source = ''.join(line for line in VALID.splitlines(keepends=True)
+                         if line.startswith(architecture + ' '))
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / 'pins.txt'
+            output_path = Path(directory) / 'output.txt'
+            input_path.write_text(source)
+            with patch.object(sys, 'argv', [str(MODULE_PATH), str(input_path), str(output_path),
+                                            '--architecture', architecture]):
+                pins.main()
+            self.assertEqual(output_path.read_text(), pins.convert(source, (architecture,)))
 
     def test_refuses_missing_artifact(self):
         with self.assertRaisesRegex(ValueError, 'missing architecture or artifact'):

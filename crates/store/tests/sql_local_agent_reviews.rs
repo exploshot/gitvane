@@ -118,7 +118,7 @@ async fn settlement_carries_valid_suggestions_and_marks_changed_anchors_stale_at
         .await
         .expect("stale carry")
     );
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopened");
     let reports = list_local_agent_reviews(
         &reopened,
@@ -141,19 +141,18 @@ async fn pending_local_agent_suggestions_survive_reopen_and_expire_after_thirty_
     let directory = tempfile::tempdir().expect("directory");
     let original = report();
     let id = original.suggestions[0].id.clone();
-    {
-        let store = open_app_sql_store(directory.path()).expect("store");
-        save_local_agent_review(
-            &store,
-            REPOSITORY.to_owned(),
-            PULL_REQUEST.to_owned(),
-            original,
-            CREATED_AT,
-            EXPIRES_AT,
-        )
-        .await
-        .expect("save");
-    }
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_local_agent_review(
+        &store,
+        REPOSITORY.to_owned(),
+        PULL_REQUEST.to_owned(),
+        original,
+        CREATED_AT,
+        EXPIRES_AT,
+    )
+    .await
+    .expect("save");
+    store.close().await.expect("close owner");
     let reopened = open_app_sql_store(directory.path()).expect("reopened");
     let listed = list_local_agent_reviews(
         &reopened,

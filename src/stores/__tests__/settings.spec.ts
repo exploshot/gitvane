@@ -16,7 +16,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const compactSettings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'compact' as const, theme: 'system' as const, accent: 'violet' as const, fontSizePx: 13, contentWidth: 'fluid' as const }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} } }
 const resolvedSettings = { ...compactSettings, diffLayout: 'unified',
-  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', codexModel: null, claudeCodeModel: null, maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
   sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
     memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
   worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false } }
@@ -124,6 +124,16 @@ describe('settings store', () => {
     expect(settings.settings.agents.reviewerCli).toBe('claudeCode')
     expect(settings.settings.agents.maxConcurrentAgents).toBe(3)
     expect(await settings.setMaxConcurrentAgents(AGENT_SETTINGS_MAX_CONCURRENCY + 1)).toBe(false)
+    expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('persists one default model per CLI and rejects invalid IDs', async () => {
+    const settings = useSettingsStore()
+    expect(await settings.setAgentModel('codexModel', 'gpt-4.1-mini')).toBe(true)
+    expect(await settings.setAgentModel('claudeCodeModel', 'claude-sonnet-4')).toBe(true)
+    expect(settings.settings.agents.codexModel).toBe('gpt-4.1-mini')
+    expect(settings.settings.agents.claudeCodeModel).toBe('claude-sonnet-4')
+    expect(await settings.setAgentModel('codexModel', '\u0000')).toBe(false)
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
   })
 

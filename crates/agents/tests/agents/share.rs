@@ -412,9 +412,10 @@ fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_remo
     let guest = live_guest::LiveGuest::start(
         &fixture.identity.canonical_path,
         &root,
-        "11111111111111111111111111111111",
-    );
-    guest.command("write-share");
+        &live_guest::fresh_session_id(),
+    )
+    .expect("native guest");
+    guest.command("write-share").expect("guest writes shared files");
     let cases: [(&str, &[u8]); 3] = [
         ("binary.dat", b"\x00\xff\x80\x01"),
         ("crlf.txt", b"first\r\nsecond\r\n"),
@@ -436,7 +437,7 @@ fn live_guest_share_preserves_bytes_mode_and_mtime_and_refuses_escape_after_remo
     let anchored = share.reader().read(Path::new("executable.sh")).expect("anchored executable");
     assert_eq!(anchored.mode & 0o777, EXECUTABLE_MODE);
     assert_eq!(anchored.modified, modified);
-    guest.command("escape");
+    guest.command("escape").expect("guest escape probe");
     assert_unsafe(share.reader().read(Path::new("escape")), MicroVmStage::Mount);
     assert_unsafe(share.reader().read(Path::new("../checkout/README.md")), MicroVmStage::Mount);
     let moved = fixture.identity.canonical_path.with_extension("removed");
@@ -472,9 +473,10 @@ fn live_guest_share_transfer_times_real_repository_fixture() {
     let guest = live_guest::LiveGuest::start(
         &fixture.identity.canonical_path,
         &root,
-        "22222222222222222222222222222222",
-    );
-    let output = guest.command("transfer");
+        &live_guest::fresh_session_id(),
+    )
+    .expect("native guest");
+    let output = guest.command("transfer").expect("guest transfer probe");
     let report = String::from_utf8(output).expect("throughput report");
     let expected = format!("files={files} bytes={bytes} elapsed_ns=");
     let elapsed_ns = report

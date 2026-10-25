@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
+use store::guest_layer_cache::{
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, GuestLayerStaging,
+    guest_disk_is_read_only,
+};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
 #[cfg(target_os = "linux")]
@@ -78,7 +81,7 @@ const ACK_DEADLINE: Duration = Duration::from_millis(30);
 #[test]
 fn uninstalled_published_guest_image_is_typed_unavailable() {
     let root = tempfile::tempdir().expect("root");
-    const EXPECTED_PUBLISHED_PINS: usize = 8;
+    const EXPECTED_PUBLISHED_PINS: usize = 10;
     assert_eq!(
         include_str!("../src/guest_image_pins.txt").lines().count(),
         EXPECTED_PUBLISHED_PINS
@@ -129,6 +132,7 @@ impl BackendDriver for ProbeDriver {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: self.session.clone(),
+                cause: None,
             });
         }
         Ok(Box::new(ProbeStream {
@@ -377,6 +381,19 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     app_data.join("guest-image")
 }
 
+fn substitute_base_disk(guest: &Path, bytes: &[u8]) {
+    let disk = guest.join("rootfs.squashfs");
+    assert!(guest_disk_is_read_only(fs::metadata(&disk).expect("base disk").permissions().mode()));
+    let replacement = guest.join("replacement-rootfs.squashfs");
+    fs::write(&replacement, bytes).expect("replacement disk");
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(GUEST_DISK_FILE_MODE))
+        .expect("replacement mode");
+    fs::rename(&replacement, &disk).expect("substitute disk");
+    assert!(guest_disk_is_read_only(
+        fs::metadata(&disk).expect("substituted disk").permissions().mode()
+    ));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn bundle_locates_verified_fixture() {
@@ -437,7 +454,7 @@ fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let guest = fixture(&resource, &app_data);
     let trusted_digest = trusted_fixture_digest();
     fs::write(guest.join("kernel"), SUBSTITUTED_KERNEL_BYTES).expect("substitute kernel");
-    fs::write(guest.join("rootfs.squashfs"), SUBSTITUTED_DISK_BYTES).expect("substitute disk");
+    substitute_base_disk(&guest, SUBSTITUTED_DISK_BYTES);
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fixture_manifest_bytes()).expect("fixture manifest");
     manifest["kernelSha256"] = serde_json::json!(digest(SUBSTITUTED_KERNEL_BYTES));
@@ -919,27 +936,25 @@ fn configured_resource_limits_allow_scratch_without_a_setup_image() {
 
 #[test]
 fn bundle_refuses_missing_or_invalid_artifacts() {
-    #[cfg(target_os = "macos")]
-    {
-        const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
-        const CHILD: &str = "GITVANE_MAC_ARTIFACT_CHILD";
-        const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().expect("test executable"))
-                .arg(TEST_NAME)
-                .arg("--exact")
-                .arg("--nocapture")
-                .env_remove(SETTING)
-                .env(CHILD, "1")
-                .output()
-                .expect("child result");
-            assert!(output.status.success());
-            let stdout = String::from_utf8(output.stdout).expect("child output");
-            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
-            return;
-        }
-        assert!(std::env::var_os(SETTING).is_none());
+    const SETTING: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
+    const CHILD: &str = "GITVANE_ARTIFACT_CHILD";
+    const TEST_NAME: &str = "agent_run_microvm::bundle_refuses_missing_or_invalid_artifacts";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .arg(TEST_NAME)
+            .arg("--exact")
+            .arg("--nocapture")
+            .env_remove(SETTING)
+            .env(CHILD, "1")
+            .output()
+            .expect("child result");
+        let stdout = String::from_utf8(output.stdout).expect("child output");
+        assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
     }
+    #[cfg(target_os = "macos")]
+    assert!(std::env::var_os(SETTING).is_none());
     let mut cases = vec![
         ("directory", MicroVmRefusal::GuestLayerUnavailable),
         ("manifest", MicroVmRefusal::GuestLayerUnavailable),
@@ -965,6 +980,11 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         let resource = root.path().canonicalize().expect("resource path");
         let app_data = resource.join("app-data");
         let guest = fixture(&resource, &app_data);
+        let cache = GuestLayerCache::new(&app_data).expect("cache");
+        let _base_view = match cache.lease_base_view() {
+            Ok(lease) => lease,
+            Err(error) => panic!("{case}: base view lease: {error:?}"),
+        };
         match case {
             "directory" => fs::remove_dir_all(&guest).expect("remove guest"),
             "manifest" => fs::remove_file(guest.join("manifest.json")).expect("remove manifest"),
@@ -990,9 +1010,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 .expect("write");
             }
             "base_disk" => fs::remove_file(guest.join("rootfs.squashfs")).expect("remove disk"),
-            "base_digest" => {
-                fs::write(guest.join("rootfs.squashfs"), b"tampered").expect("tamper disk")
-            }
+            "base_digest" => substitute_base_disk(&guest, b"tampered"),
             "invalid_layer_set" | "oversized_base" | "size_mismatch" => {
                 let mut manifest: serde_json::Value = serde_json::from_slice(
                     &fs::read(guest.join("manifest.json")).expect("manifest"),

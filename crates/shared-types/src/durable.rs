@@ -341,6 +341,8 @@ pub struct AgentsSettings {
     pub reviewer_cli: AgentCli,
     pub feature_cli: AgentCli,
     pub conflict_cli: AgentCli,
+    pub codex_model: Option<crate::agent_tooling::ModelField>,
+    pub claude_code_model: Option<crate::agent_tooling::ModelField>,
     pub max_concurrent_agents: u32,
 }
 
@@ -350,6 +352,8 @@ impl Default for AgentsSettings {
             reviewer_cli: AgentCli::Codex,
             feature_cli: AgentCli::Codex,
             conflict_cli: AgentCli::Codex,
+            codex_model: None,
+            claude_code_model: None,
             max_concurrent_agents: DEFAULT_CONCURRENT_AGENTS,
         }
     }

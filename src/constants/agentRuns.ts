@@ -26,6 +26,10 @@ export const AGENT_EGRESS_DENIAL_COPY = {
   overflow: (count: number) => `${count} further denials used the overflow counter.`,
   reasons: {
     hostNotAllowed: 'Host not allowed',
+    hostApprovalRequired: 'Host approval required',
+    flowLimit: 'Egress flow limit reached',
+    socketStalled: 'Egress socket stalled',
+    resolutionTimedOut: 'DNS resolution timed out',
     addressForbidden: 'Address forbidden',
     invalidRequest: 'Invalid request',
     redirectNotAllowed: 'Redirect not allowed',
@@ -241,8 +245,26 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   runFailed: 'Agent run failed',
+  modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
+  modelUnavailable: 'The selected model is unavailable for this agent CLI.',
+  modelRejected: 'The selected model was rejected by the agent CLI.',
+  toolDenied: 'The agent tool call was denied.',
+  toolStaleGrant: 'The agent tool grant expired.',
+  toolTimedOut: 'The agent tool call timed out.',
+  toolCancelled: 'The agent tool call was cancelled.',
+  toolResultRejected: 'The agent tool result was rejected.',
+  toolPathRejected: 'The agent tool path was rejected.',
+  toolLimitExceeded: 'The agent tool limit was exceeded.',
+  toolProtocolRejected: 'The agent tool protocol was rejected.',
+  toolStreamRejected: 'The agent tool stream was rejected.',
+  toolServerActivationRejected: 'The agent tool server activation was rejected.',
+  toolServerLaunchRejected: 'The agent tool server launch was rejected.',
+  invalidRequest: 'The agent run request is invalid.',
+  outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
+  inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
+  inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
   environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
   environmentRepositoryUnavailable: 'Agent environment repository is unavailable.',
@@ -340,6 +362,22 @@ export const AGENT_RUN_COPY = {
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   switch (String(failure)) {
+    case 'modelRequired': return AGENT_RUN_COPY.modelRequired
+    case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable
+    case 'modelRejected': return AGENT_RUN_COPY.modelRejected
+    case 'toolDenied': return AGENT_RUN_COPY.toolDenied
+    case 'toolStaleGrant': return AGENT_RUN_COPY.toolStaleGrant
+    case 'toolTimedOut': return AGENT_RUN_COPY.toolTimedOut
+    case 'toolCancelled': return AGENT_RUN_COPY.toolCancelled
+    case 'toolResultRejected': return AGENT_RUN_COPY.toolResultRejected
+    case 'toolPathRejected': return AGENT_RUN_COPY.toolPathRejected
+    case 'toolLimitExceeded': return AGENT_RUN_COPY.toolLimitExceeded
+    case 'toolProtocolRejected': return AGENT_RUN_COPY.toolProtocolRejected
+    case 'toolStreamRejected': return AGENT_RUN_COPY.toolStreamRejected
+    case 'toolServerActivationRejected': return AGENT_RUN_COPY.toolServerActivationRejected
+    case 'toolServerLaunchRejected': return AGENT_RUN_COPY.toolServerLaunchRejected
+    case 'invalidRequest': return AGENT_RUN_COPY.invalidRequest
+    case 'outputUnread': return AGENT_RUN_COPY.outputUnread
     case 'environmentConfigurationInvalid': return AGENT_RUN_COPY.environmentConfigurationInvalid
     case 'environmentConfigurationVersion': return AGENT_RUN_COPY.environmentConfigurationVersion
     case 'environmentRepositoryUnavailable': return AGENT_RUN_COPY.environmentRepositoryUnavailable
@@ -353,6 +391,8 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
+    case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed
+    case 'inboxProtocolRejected': return AGENT_RUN_COPY.inboxProtocolRejected
     default: return AGENT_RUN_COPY.runFailed
   }
 }

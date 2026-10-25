@@ -25,6 +25,8 @@ export const STACK_VIEW_MESSAGE_IDENTITY = {
   importUnavailable: (repoPath: string) => `stack-import-unavailable:${repoPath}`,
   projection: (repoPath: string) => `stack-projection:${repoPath}`,
   projectionKind: 'stack-projection',
+  createKind: 'stack-create',
+  renameKind: 'stack-rename',
   name: (repoPath: string, stackId: string) => `stack-name:${repoPath}:${stackId}`,
 } as const
 
@@ -112,13 +114,11 @@ export const STACK_VIEW_COPY = {
   completeOperation: (label: string, count: number) => `${label} ✓ · ${pluralize(count, 'branch', 'branches')}`,
   restorePointLabel: 'Restore point',
   restorePointNote: 'Restore points are saved before restack operations.',
+  undoRestack: 'Undo restack',
   showAllRestorePoints: (count: number) => `Show all (${count})`,
   showFewerRestorePoints: 'Show fewer',
-  buildFromTrunk: 'Build from your trunk',
   trunkOnlyHeading: 'Give related branches a path forward.',
   trunkOnlyDetail: (trunk: string) => `A stack connects branches in order from ${trunk}. Review each branch, restack when a parent moves, and submit pull requests from one place.`,
-  healthyTrunk: 'Healthy trunk',
-  readyForBranch: 'Ready for the first branch in a stack',
   trunkOnly: 'Trunk only',
   createStack: 'Create stack',
   createStackName: 'Stack name',

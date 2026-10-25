@@ -4,7 +4,7 @@ use std::net::ToSocketAddrs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{
-    Arc,
+    Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,7 +21,7 @@ use shared_types::account_registry::{
 };
 use shared_types::microvm::MAX_EGRESS_HOST_BYTES;
 use shared_types::provider::{ProviderProfile, ProviderTokenKind};
-use tokio::sync::mpsc;
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::contract::auth::{
     ApiCredentialStore, AuthScheme, BoundCredential, GITLAB_PRIVATE_TOKEN_HEADER,
@@ -68,6 +68,10 @@ const EVENT_STREAM_CONTENT_TYPE: &str = "text/event-stream";
 const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
+const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(2);
+pub const MAX_CONCURRENT_DNS_RESOLUTIONS: usize = 16;
+static DNS_RESOLUTION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
+const DNS_POLICY_PROBE_ADDRESS: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 const IPV6_GLOBAL_UNICAST_MASK: u16 = 0xe000;
 const IPV6_GLOBAL_UNICAST_PREFIX: u16 = 0x2000;
 const IPV6_TRANSITION_PREFIX: u16 = 0x2002;
@@ -127,6 +131,7 @@ pub enum EgressRefusal {
     HostNotAllowed,
     AddressForbidden,
     ResolutionChanged,
+    ResolutionTimedOut,
     RedirectNotAllowed,
     Revoked,
     WrongCapability,
@@ -603,6 +608,7 @@ impl CredentialAttachment for ProfileCredentials {
     }
 }
 
+#[derive(Clone)]
 pub struct SystemResolver;
 
 impl Resolver for SystemResolver {
@@ -614,10 +620,52 @@ impl Resolver for SystemResolver {
         }
         Ok(answers)
     }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
 }
 
-pub trait Resolver {
+pub trait Resolver: Send + Sync {
     fn resolve(&self, host: &str) -> Result<Vec<IpAddr>>;
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync>;
+}
+
+struct ResolvedAnswers(Vec<IpAddr>);
+
+impl Resolver for ResolvedAnswers {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        Ok(self.0.clone())
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(Self(self.0.clone()))
+    }
+}
+
+async fn resolve_with_deadline<R: Resolver + ?Sized>(
+    resolver: &R,
+    host: &str,
+    unavailable: EgressRefusal,
+) -> std::result::Result<Vec<IpAddr>, EgressRefusal> {
+    let deadline = tokio::time::Instant::now() + DNS_RESOLUTION_TIMEOUT;
+    let permits = DNS_RESOLUTION_PERMITS
+        .get_or_init(|| Arc::new(Semaphore::new(MAX_CONCURRENT_DNS_RESOLUTIONS)));
+    let permit = tokio::time::timeout_at(deadline, Arc::clone(permits).acquire_owned())
+        .await
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?
+        .map_err(|_| EgressRefusal::ResolutionTimedOut)?;
+    let worker = resolver.duplicate();
+    let host = host.to_owned();
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        worker.resolve(&host)
+    });
+    match tokio::time::timeout_at(deadline, task).await {
+        Ok(Ok(Ok(answers))) => Ok(answers),
+        Ok(Ok(Err(_))) | Ok(Err(_)) => Err(unavailable),
+        Err(_) => Err(EgressRefusal::ResolutionTimedOut),
+    }
 }
 
 pub trait Connector {
@@ -724,10 +772,31 @@ impl EgressService {
             return Err(refused());
         }
         for hop in 0..=MAX_REDIRECTS {
-            let pinned = if hop == 0 {
-                proxy.authorize(session, nonce, &request, resolver)?
+            let probe = ResolvedAnswers(vec![IpAddr::V4(DNS_POLICY_PROBE_ADDRESS)]);
+            let checked = if hop == 0 {
+                proxy.authorize(session, nonce, &request, &probe)?
             } else {
-                proxy.authorize_redirect(session, nonce, &request, resolver)?
+                proxy.authorize_redirect(session, nonce, &request, &probe)?
+            };
+            let host = checked.tls_host();
+            let answers = match resolve_with_deadline(
+                resolver,
+                host,
+                EgressRefusal::AddressForbidden,
+            )
+            .await
+            {
+                Ok(answers) => answers,
+                Err(reason) => {
+                    proxy.record(host, EgressDecision::Refused(reason.clone()));
+                    return Err(resolution_error(reason));
+                }
+            };
+            let resolved = ResolvedAnswers(answers);
+            let pinned = if hop == 0 {
+                proxy.authorize(session, nonce, &request, &resolved)?
+            } else {
+                proxy.authorize_redirect(session, nonce, &request, &resolved)?
             };
             let url = Url::parse(&request.url).map_err(|_| refused())?;
             let authorization =
@@ -741,7 +810,20 @@ impl EgressService {
                         return Err(refused());
                     }
                 };
-            proxy.connect(&pinned, resolver, &ApprovedConnector)?;
+            let answers = match resolve_with_deadline(
+                resolver,
+                pinned.tls_host(),
+                EgressRefusal::ResolutionChanged,
+            )
+            .await
+            {
+                Ok(answers) => answers,
+                Err(reason) => {
+                    proxy.record(pinned.tls_host(), EgressDecision::Refused(reason.clone()));
+                    return Err(resolution_error(reason));
+                }
+            };
+            proxy.connect(&pinned, &ResolvedAnswers(answers), &ApprovedConnector)?;
             let reply = match transport.exchange(&pinned, &request, body, authorization).await {
                 Ok(reply) => reply,
                 Err(_) => {
@@ -778,6 +860,17 @@ impl EgressService {
             return Ok(EgressResponse { status: reply.status, body: reply.body });
         }
         Err(refused())
+    }
+}
+
+fn resolution_error(reason: EgressRefusal) -> Error {
+    if reason == EgressRefusal::ResolutionTimedOut {
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressDnsTimedOut,
+        }
+    } else {
+        refused()
     }
 }
 

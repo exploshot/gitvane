@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { effectScope, h, nextTick, ref, vShow, withDirectives } from 'vue'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import type { IssueHoverOutcome, IssueHoverReference } from '@/composables/useIssueHovercard'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
@@ -13,7 +13,7 @@ const cardEnterAfterMs = COMMIT_HOVER.pinAfterMs / 3
 const cleanups: Array<() => void> = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); vi.useRealTimers(); document.body.innerHTML = '' })
 function fixture(fetchIssue: (reference: IssueHoverReference, signal: AbortSignal) => Promise<IssueHoverOutcome>
-  = vi.fn(async (): Promise<TrackerIssueOutcome> => missing)) {
+  = vi.fn(async (): Promise<IssueHoverOutcome> => ({ kind: 'providerLink', ...reference }))) {
   vi.useFakeTimers()
   const context = ref('repo|connection-generation-1')
   const scope = effectScope()
@@ -49,6 +49,117 @@ it('opens a prefetched card without a loading state', async () => {
   expect(hover.loading.value).toBe(false)
   expect(hover.outcome.value).toEqual(result)
   expect(fetchIssue).toHaveBeenCalledTimes(1)
+})
+it('limits simultaneous prefetch lookups and drains the visible references', async () => {
+  const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency * 2 + 1 }, (_, index) => ({
+    connectionId: 'github', issueId: `#${index + 1}`,
+  }))
+  expect(references).toHaveLength(5)
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
+  const { hover } = fixture(fetchIssue)
+  const task = hover.prefetch(references, new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  while (releases.length > 0) {
+    for (const release of releases.splice(0)) release()
+    await flushPromises()
+  }
+  await task
+  expect(fetchIssue).toHaveBeenCalledTimes(references.length)
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+})
+it('holds prefetch slots until cancelled provider reads settle', async () => {
+  const references = Array.from({ length: ISSUE_HOVER.prefetchConcurrency + 1 }, (_, index) => ({
+    connectionId: 'github', issueId: `#${index + 1}`,
+  }))
+  expect(references).toHaveLength(3)
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
+  const { hover } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const cancelled = hover.prefetch(references, controller.signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  controller.abort()
+  await cancelled
+  const replacement = hover.prefetch([{ connectionId: 'github', issueId: `#${references.length + 1}` }], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const releaseFirst = releases.shift()
+  if (releaseFirst === undefined) throw new Error('Missing provider release')
+  releaseFirst()
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
+  for (const release of releases.splice(0)) release()
+  await replacement
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+  expect(active).toBe(0)
+})
+it('keeps repeated scroll cancellations within the live provider request cap', async () => {
+  const releases: Array<() => void> = []
+  let active = 0
+  let peak = 0
+  const fetchIssue = vi.fn((target: IssueHoverReference) => new Promise<IssueHoverOutcome>(resolve => {
+    active += 1
+    peak = Math.max(peak, active)
+    releases.push(() => { active -= 1; resolve({ kind: 'providerLink', ...target }) })
+  }))
+  const { hover } = fixture(fetchIssue)
+  const cancelledBatches = ISSUE_HOVER.prefetchConcurrency + 1
+  for (let index = 0; index < cancelledBatches; index += 1) {
+    const controller = new AbortController()
+    const request = hover.prefetch([{ connectionId: 'github', issueId: `#${index + 1}` }], controller.signal)
+    await flushPromises()
+    controller.abort()
+    await request
+  }
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const replacement = hover.prefetch([{ connectionId: 'github', issueId: `#${cancelledBatches + 1}` }], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency)
+  const releaseFirst = releases.shift()
+  if (releaseFirst === undefined) throw new Error('Missing provider release')
+  releaseFirst()
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(ISSUE_HOVER.prefetchConcurrency + 1)
+  for (const release of releases.splice(0)) release()
+  await replacement
+  expect(peak).toBeLessThanOrEqual(ISSUE_HOVER.prefetchConcurrency)
+  expect(active).toBe(0)
+})
+it('uses a free prefetch slot while a canceled lookup is still settling', async () => {
+  let finishFirst!: (outcome: IssueHoverOutcome) => void
+  const fetchIssue = vi.fn(async (target: IssueHoverReference): Promise<IssueHoverOutcome> => ({ kind: 'sourcePicker', ...target, sources: [] }))
+  fetchIssue.mockReturnValueOnce(new Promise<IssueHoverOutcome>(resolve => { finishFirst = resolve }))
+  const { hover } = fixture(fetchIssue)
+  const controller = new AbortController()
+  const cancelled = hover.prefetch([reference], controller.signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(1)
+  controller.abort()
+  await cancelled
+  const replacement = hover.prefetch([reference], new AbortController().signal)
+  await flushPromises()
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  await replacement
+  finishFirst({ kind: 'notFound', ...reference })
+  await flushPromises()
+  await hover.prefetch([reference], new AbortController().signal)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
 })
 it('keeps an expired card visible while its refresh is pending', async () => {
   const result: IssueHoverOutcome = { kind: 'sourcePicker', ...reference, sources: [] }
@@ -145,7 +256,8 @@ it('does not pin an issue opened by keyboard focus', async () => {
   expect(hover.pinned.value).toBe(false)
 })
 it('opens linked issues from inside the card without removing their anchor', async () => {
-  const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<TrackerIssueOutcome> => ({ kind: 'notFound', ...target }))
+  const fetchIssue = vi.fn(async (target: { connectionId: string; issueId: string }): Promise<IssueHoverOutcome> =>
+    target.issueId === reference.issueId ? { kind: 'providerLink', ...target } : { kind: 'notFound', ...target })
   const { hover, anchor } = fixture(fetchIssue)
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
@@ -162,8 +274,46 @@ it('opens linked issues from inside the card without removing their anchor', asy
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
   expect(fetchIssue).toHaveBeenLastCalledWith({ connectionId: 'tracker', issueId: 'NGG-22', connectionIds: undefined }, expect.any(AbortSignal))
   expect(hover.outcome.value).toEqual({ kind: 'notFound', connectionId: 'tracker', issueId: 'NGG-22' })
+  expect(hover.visible.value).toBe(false)
   expect(hover.target.value?.anchor).toBe(anchor)
   expect(document.activeElement).toBe(card)
+})
+it.each([
+  { kind: 'notFound', ...reference },
+  { kind: 'signInRequired', ...reference },
+  { kind: 'unavailable', ...reference, reason: 'network' as const },
+] as const)('does not open a header-only card for %s', async outcome => {
+  const { hover, anchor } = fixture(vi.fn(async () => outcome))
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(outcome)
+  expect(hover.visible.value).toBe(false)
+})
+it('returns a recovered retry after the failed hover is dismissed', async () => {
+  const recovered: IssueHoverOutcome = { kind: 'providerLink', ...reference }
+  const fetchIssue = vi.fn().mockResolvedValueOnce(missing).mockResolvedValueOnce(recovered)
+  const { hover, anchor } = fixture(fetchIssue)
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.outcome.value).toEqual(missing)
+  hover.dismiss()
+  expect(hover.target.value).toBeNull()
+  expect(await hover.retry(reference)).toEqual(recovered)
+  expect(fetchIssue).toHaveBeenCalledTimes(2)
+  expect(hover.outcome.value).toBeNull()
+  expect(hover.visible.value).toBe(false)
+})
+it('keeps a pending lookup out of the card until a body is ready', async () => {
+  let finish!: (value: IssueHoverOutcome) => void
+  const { hover, anchor } = fixture(vi.fn(() => new Promise<IssueHoverOutcome>(resolve => { finish = resolve })))
+  hover.enter(reference, anchor)
+  await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+  expect(hover.visible.value).toBe(false)
+  await vi.advanceTimersByTimeAsync(COMMIT_HOVER.pinAfterMs)
+  expect(hover.pinned.value).toBe(false)
+  finish({ kind: 'providerLink', ...reference })
+  await flushPromises()
+  expect(hover.visible.value).toBe(true)
 })
 it('never publishes late results after repository or credential generation changes', async () => {
   let complete!: (value: TrackerIssueOutcome) => void
@@ -239,7 +389,8 @@ it('dismisses a connected Vue v-show anchor and refuses its late result', async 
   anchor.focus()
   hover.enter(reference, anchor)
   await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
-  expect(hover.visible.value).toBe(true)
+  expect(hover.visible.value).toBe(false)
+  expect(hover.loading.value).toBe(true)
   shown.value = false
   await nextTick(); await Promise.resolve()
   expect(anchor.isConnected).toBe(true)
@@ -284,5 +435,5 @@ it('keeps an active hover during unrelated card positioning and visible ancestor
   anchor.className = 'selected'
   await Promise.resolve()
   expect(hover.visible.value).toBe(true)
-  expect(hover.outcome.value).toEqual(missing)
+  expect(hover.outcome.value).toEqual({ kind: 'providerLink', ...reference })
 })

@@ -20,7 +20,8 @@ pub use agent_tooling::AgentToolingRejection;
 pub mod microvm;
 pub mod sidecar_manifest;
 pub use microvm::{
-    GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId, MicroVmStage, TeardownResidue,
+    GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, TeardownResidue, VzErrorDomain, VzOperation,
 };
 pub use sidecar_manifest::SidecarManifestError;
 pub mod branch_hygiene;
@@ -114,7 +115,15 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
     }
 }
 
+fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
+    match run_id {
+        Some(run_id) => run_id,
+        None => UNKNOWN_CHECKOUT_HOLDER,
+    }
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
+const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportCause {
@@ -196,8 +205,12 @@ pub enum Error {
     HistoryIndexRetry { reason: HistoryIndexRetry },
     #[error("microVM refused at {stage}: {reason}")]
     MicroVmRefused { stage: MicroVmStage, reason: MicroVmRefusal },
-    #[error("microVM failed at {stage} for session {session_id}")]
-    MicroVmFailed { stage: MicroVmStage, session_id: MicroVmSessionId },
+    #[error("microVM failed at {stage} for session {session_id}: {cause:?}")]
+    MicroVmFailed {
+        stage: MicroVmStage,
+        session_id: MicroVmSessionId,
+        cause: Option<MicroVmFailureCause>,
+    },
     #[error("microVM teardown failed for session {session_id}")]
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
@@ -241,6 +254,13 @@ pub enum Error {
     },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
+    #[error(
+        "repository checkout coordination is busy; holder: {}",
+        checkout_coordination_holder(run_id)
+    )]
+    RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
+    #[error("repository lease is busy; holder: unknown")]
+    RepositoryLeaseBusy,
     #[error("repository lease handoff refused")]
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]
@@ -431,6 +451,9 @@ pub enum Error {
     #[error("provider '{provider}' request failed: {detail}")]
     Provider { provider: String, detail: String },
 
+    #[error("issue #{number} is a pull request")]
+    ProviderIssueIsPullRequest { number: u64 },
+
     #[error("the provider cannot serve this job log")]
     ProviderJobLogUnavailable,
 
@@ -577,6 +600,9 @@ pub enum Error {
 
     #[error("repository identity changed at '{}'; run `gv repo grant regrant {}` to grant access", path.display(), path.display())]
     RepositoryIdentityChanged { path: PathBuf },
+
+    #[error("The repository changed on disk; reopen it.")]
+    RepositoryMetadataChanged { role: &'static str, path: PathBuf },
 
     #[error("provider repository {repository} is not admitted by the selected grant")]
     ProviderRepositoryNotAdmitted { repository: String },

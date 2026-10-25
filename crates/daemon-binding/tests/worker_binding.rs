@@ -102,7 +102,7 @@ fn fake_vm_id() -> MicroVmSessionId {
 fn clean_vm_report() -> TeardownReport {
     TeardownReport {
         session_id: fake_vm_id(),
-        scratch_used_bytes: None,
+        scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -2534,7 +2534,7 @@ fn session_id() -> shared_errors::Result<MicroVmSessionId> {
 fn report(clean: bool) -> shared_errors::Result<TeardownReport> {
     Ok(TeardownReport {
         session_id: session_id()?,
-        scratch_used_bytes: None,
+        scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
         guest_stopped: clean,
         sidecars_reaped: clean,
         mounts_released: clean,
@@ -3079,7 +3079,7 @@ async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_dr
             .await
     });
     timeout(WAIT, started).await??;
-    let registered = fixture.scheduler.retained_sequence_count()?;
+    let registered = fixture.scheduler.submitted_job_count();
     let params = RepositoryOperation::Mutation(MutationOperation::IgnoreFile {
         file: BLOCKED_MUTATION_FILE.to_owned(),
     });
@@ -3099,7 +3099,7 @@ async fn revocation_reports_teardown_failure_after_worker_leaves_during_grant_dr
             async move { binding.execute(pending_request, Cancellation::default()).await },
         );
     timeout(WAIT, async {
-        while fixture.scheduler.retained_sequence_count()? <= registered {
+        while fixture.scheduler.submitted_job_count() <= registered {
             tokio::time::sleep(POLL).await;
         }
         TestResult::Ok(())

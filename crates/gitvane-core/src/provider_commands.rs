@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -58,11 +59,31 @@ pub trait ProviderCommandConnection: Send + Sync {
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, ProviderIssue>;
+    fn reference_issue<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<ProviderIssue>> {
+        Box::pin(async move {
+            match self.issue(repository, number).await {
+                Ok(issue) => Ok(Some(issue)),
+                Err(Error::ProviderIssueIsPullRequest { number: found }) if found == number => {
+                    Ok(None)
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
         number: u64,
     ) -> ProviderFuture<'a, domain::ChangeRequest>;
+    fn review_decision<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, Option<shared_types::PrReviewDecision>>;
     fn files<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -184,6 +205,22 @@ const GITHUB_PULL_REQUEST_PATH: &str = "pull";
 const GITLAB_MERGE_REQUEST_PATH: &str = "merge_requests";
 const GITLAB_BROWSER_SEPARATOR: &str = "-";
 const GITLAB_PROJECT_ID_INVALID: &str = "GitLab project id must be numeric";
+const PROVIDER_REFERENCE_NUMBER_INVALID: &str = "Provider reference number must be positive";
+const PROVIDER_REFERENCE_KIND_CHANGED: &str = "Provider reference kind changed";
+const PROVIDER_ISSUE_NUMBER_CHANGED: &str = "Provider issue number changed";
+const PROVIDER_REQUEST_NUMBER_CHANGED: &str = "Provider pull request number changed";
+const MERGE_REQUEST_REQUIRES_GITLAB: &str = "Merge request reference requires GitLab";
+const REFERENCE_FACT_PAGE_LIMIT: &str = "Provider reference facts exceed the page limit";
+const REFERENCE_FACT_CURSOR_REPEATED: &str = "Provider reference facts repeated a page";
+const PROVIDER_PIPELINE_ID_INVALID: &str = "Provider pipeline id must be numeric";
+const MAX_REFERENCE_FACT_PAGES: usize = 20;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceCheckSelection {
+    All,
+    LatestByContext,
+    CurrentPipeline,
+}
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
@@ -334,6 +371,28 @@ pub async fn map_provider_repository_impl(
     let locator = identity::RepositoryLocator::parse(&full_path)?;
     let summary = connection.repository(&locator).await?;
     mapped_repository(&connection_id, &locator, summary)
+}
+
+pub async fn map_provider_repository_and_cache_impl(
+    source: &impl ProviderCommandSource,
+    sql: &store::SqlStore,
+    connection_id: String,
+    full_path: String,
+    expected_remote_id: Option<String>,
+) -> Result<ProviderRepository, Error> {
+    let repository = map_provider_repository_impl(source, connection_id.clone(), full_path).await?;
+    if expected_remote_id.is_some_and(|expected| expected != repository.remote_id) {
+        return Err(Error::ProviderRepositoryIdentityChanged { full_path: repository.full_path });
+    }
+    let account_id = source.registered_account_id(&connection_id).await?;
+    source.require_registered_account(&connection_id, &account_id).await?;
+    sql.cache_provider_repository(
+        account_id,
+        repository.remote_id.clone(),
+        repository.full_path.clone(),
+    )
+    .await?;
+    Ok(repository)
 }
 
 pub const RENAMED_REPOSITORY_STATUS_CODES: [u16; 6] = [301, 302, 303, 307, 308, 404];
@@ -593,6 +652,147 @@ pub async fn get_provider_issue_impl(
     let connection = source.connection(&repository.connection_id).await?;
     let identity = repository_identity(connection.scope(), &repository)?;
     connection.issue(&identity, number).await
+}
+
+pub async fn get_provider_reference_impl(
+    source: &impl ProviderCommandSource,
+    repository: ProviderRepository,
+    number: u64,
+    merge_request: bool,
+) -> Result<ProviderReferenceOutcome, Error> {
+    if number == 0 {
+        return Err(invalid(PROVIDER_REFERENCE_NUMBER_INVALID));
+    }
+    let connection = source.connection(&repository.connection_id).await?;
+    let identity = repository_identity(connection.scope(), &repository)?;
+    if merge_request && connection.scope().instance().kind() != identity::ProviderKind::GitLab {
+        return Err(invalid(MERGE_REQUEST_REQUIRES_GITLAB));
+    }
+    if !merge_request {
+        match connection.reference_issue(&identity, number).await? {
+            Some(issue) => {
+                if issue.number != number {
+                    return Err(invalid(PROVIDER_ISSUE_NUMBER_CHANGED));
+                }
+                return Ok(ProviderReferenceOutcome::Issue { issue });
+            }
+            None if connection.scope().instance().kind() == identity::ProviderKind::GitHub => {}
+            None => return Err(invalid(PROVIDER_REFERENCE_KIND_CHANGED)),
+        }
+    }
+    let request = connection.request(&identity, number).await?;
+    if request.number != number {
+        return Err(invalid(PROVIDER_REQUEST_NUMBER_CHANGED));
+    }
+    let (checks, statuses, review_decision) = tokio::join!(
+        reference_checks(&*connection, &identity, &request, false),
+        reference_checks(&*connection, &identity, &request, true),
+        connection.review_decision(&identity, number),
+    );
+    let mut diagnostics = Vec::new();
+    let checks = match checks {
+        Ok(page) => Some(page),
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Checks,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    let statuses = match statuses {
+        Ok(page) => Some(page),
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Statuses,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    let review_decision = match review_decision {
+        Ok(decision) => decision,
+        Err(error) => {
+            diagnostics.push(ProviderReviewDiagnostic {
+                kind: ProviderReviewDiagnosticKind::Approvals,
+                message: error.to_string(),
+            });
+            None
+        }
+    };
+    Ok(ProviderReferenceOutcome::PullRequest {
+        request: request_dto(request),
+        checks,
+        statuses,
+        review_decision,
+        diagnostics,
+    })
+}
+
+async fn reference_checks(
+    connection: &dyn ProviderCommandConnection,
+    identity: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+    statuses: bool,
+) -> Result<ProviderCheckPage, Error> {
+    let selection = match (connection.scope().instance().kind(), statuses) {
+        (identity::ProviderKind::GitHub, true) => ReferenceCheckSelection::LatestByContext,
+        (identity::ProviderKind::GitLab, false) => ReferenceCheckSelection::CurrentPipeline,
+        _ => ReferenceCheckSelection::All,
+    };
+    collect_reference_check_pages(
+        |cursor| connection.checks(identity, request, cursor, statuses),
+        selection,
+    )
+    .await
+}
+
+pub async fn collect_reference_check_pages<F, Fut>(
+    mut read: F,
+    selection: ReferenceCheckSelection,
+) -> Result<ProviderCheckPage, Error>
+where
+    F: FnMut(PageCursor) -> Fut,
+    Fut: Future<Output = Result<ProviderCheckPage, Error>>,
+{
+    let mut cursor = PageCursor::First;
+    let mut visited = HashSet::new();
+    let mut contexts = HashSet::new();
+    let mut items = Vec::new();
+    let mut diagnostics = Vec::new();
+    for _ in 0..MAX_REFERENCE_FACT_PAGES {
+        let page = read(cursor).await?;
+        items.extend(page.items.into_iter().filter(|item| {
+            selection != ReferenceCheckSelection::LatestByContext
+                || contexts.insert(item.name.clone())
+        }));
+        diagnostics.extend(page.diagnostics);
+        let Some(next) = page.next_cursor else {
+            let items = if selection == ReferenceCheckSelection::CurrentPipeline {
+                current_pipeline(items)?
+            } else {
+                items
+            };
+            return Ok(ProviderCheckPage { items, next_cursor: None, diagnostics });
+        };
+        if !visited.insert(next.clone()) {
+            return Err(invalid(REFERENCE_FACT_CURSOR_REPEATED));
+        }
+        cursor = PageCursor::from_next(&next)?;
+    }
+    Err(invalid(REFERENCE_FACT_PAGE_LIMIT))
+}
+
+fn current_pipeline(items: Vec<ProviderCheck>) -> Result<Vec<ProviderCheck>, Error> {
+    let mut current: Option<(u64, ProviderCheck)> = None;
+    for item in items {
+        let id = item.id.parse::<u64>().map_err(|_| invalid(PROVIDER_PIPELINE_ID_INVALID))?;
+        match &current {
+            Some((current_id, _)) if *current_id >= id => {}
+            _ => current = Some((id, item)),
+        }
+    }
+    Ok(current.into_iter().map(|(_, item)| item).collect())
 }
 
 pub async fn provider_issue_browser_url_impl(

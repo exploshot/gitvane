@@ -11,6 +11,9 @@ export const PR_SEARCH_DEBOUNCE_MS = 200
 export const PR_SEARCH_MAX_PAGES = 8
 export const PR_UNKNOWN_AUTHOR_INITIALS = '?'
 export const PR_UNKNOWN_AUTHOR_LABEL = 'Unknown author'
+export const PR_CHECK_SUCCESS_STATES = new Set(['success', 'successful'])
+export const PR_CHECK_FAILURE_STATES = new Set(['failure', 'failed', 'error', 'cancelled', 'timed_out', 'action_required', 'timedout', 'actionrequired', 'stale'])
+export const PR_CHECK_NEUTRAL_STATES = new Set(['neutral', 'skipped'])
 
 export type PrFilterPillId = 'open' | 'closed' | 'merged' | 'all'
 
@@ -122,7 +125,9 @@ export const PR_DASHBOARD_COPY = {
   operationFailed: 'Pull request operation failed.',
   checksUnavailable: 'Checks unavailable',
   checksSummary: (success: number, failure: number, pending: number) => `${success} passed, ${failure} failed, ${pending} pending`,
+  checksSummaryWithNeutral: (success: number, failure: number, neutral: number, pending: number) => `${success} passed, ${failure} failed, ${neutral} neutral or skipped, ${pending} pending`,
   reviewUnavailable: 'Review decision unavailable',
+  noReviewDecision: 'No review decision',
   reviewerUnavailable: 'Reviewers unavailable',
   noReviewers: 'No reviewers',
   descriptionUnavailable: 'Description unavailable',

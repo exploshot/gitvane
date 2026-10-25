@@ -4,9 +4,9 @@ use shared_types::{
     WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
 use store::{
-    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, WORKSPACE_SESSION_CURRENT_SLOT,
-    get_app_settings, get_workspace_session, open_app_sql_store, put_app_settings,
-    put_workspace_session, sql_database_path,
+    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SqlStore,
+    WORKSPACE_SESSION_CURRENT_SLOT, get_app_settings, get_workspace_session, open_app_sql_store,
+    put_app_settings, put_workspace_session, sql_database_path,
 };
 
 fn session() -> WorkspaceSession {
@@ -27,6 +27,10 @@ fn payload<T: serde::Serialize>(value: &T) -> Vec<u8> {
     bytes
 }
 
+fn close_owner(store: &SqlStore) {
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
+}
+
 #[test]
 fn old_app_settings_document_decodes_with_new_defaults() {
     let mut document = serde_json::to_value(AppSettings::default()).unwrap();
@@ -41,10 +45,9 @@ fn old_app_settings_document_decodes_with_new_defaults() {
 #[test]
 fn legacy_app_settings_without_agent_sections_decode_with_defaults() {
     let root = tempfile::tempdir().expect("temporary root");
-    {
-        let store = open_app_sql_store(root.path()).expect("store");
-        put_app_settings(&store, &AppSettings::default()).expect("settings row");
-    }
+    let owner = open_app_sql_store(root.path()).expect("store");
+    put_app_settings(&owner, &AppSettings::default()).expect("settings row");
+    close_owner(&owner);
     let mut document = serde_json::to_value(AppSettings::default()).unwrap();
     let fields = document.as_object_mut().expect("settings object");
     assert!(fields.remove("agents").is_some());
@@ -96,12 +99,11 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         }),
     });
     saved.active_tab_id = Some("review".into());
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        assert!(get_app_settings(&store).unwrap().is_none());
-        put_app_settings(&store, &settings).unwrap();
-        put_workspace_session(&store, &saved).unwrap();
-    }
+    let owner = open_app_sql_store(root.path()).unwrap();
+    assert!(get_app_settings(&owner).unwrap().is_none());
+    put_app_settings(&owner, &settings).unwrap();
+    put_workspace_session(&owner, &saved).unwrap();
+    close_owner(&owner);
     let store = open_app_sql_store(root.path()).unwrap();
     assert_eq!(get_app_settings(&store).unwrap(), Some(settings));
     assert_eq!(get_workspace_session(&store).unwrap(), Some(saved));
@@ -141,11 +143,10 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         branch_integration: shared_types::BranchIntegrationSettings::default(),
         ..AppSettings::default()
     };
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        assert!(get_app_settings(&store).unwrap().is_none());
-        put_app_settings(&store, &settings).unwrap();
-    }
+    let owner = open_app_sql_store(root.path()).unwrap();
+    assert!(get_app_settings(&owner).unwrap().is_none());
+    put_app_settings(&owner, &settings).unwrap();
+    close_owner(&owner);
     let store = open_app_sql_store(root.path()).unwrap();
     let loaded = get_app_settings(&store).unwrap().unwrap();
     assert_eq!(loaded, settings);
@@ -161,11 +162,10 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
 #[test]
 fn unreadable_records_are_typed_errors_and_never_rewritten_or_deleted() {
     let root = tempfile::tempdir().unwrap();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        put_app_settings(&store, &AppSettings::default()).unwrap();
-        put_workspace_session(&store, &session()).unwrap();
-    }
+    let owner = open_app_sql_store(root.path()).unwrap();
+    put_app_settings(&owner, &AppSettings::default()).unwrap();
+    put_workspace_session(&owner, &session()).unwrap();
+    close_owner(&owner);
     let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
     connection
         .execute(
@@ -211,10 +211,9 @@ fn unreadable_records_are_typed_errors_and_never_rewritten_or_deleted() {
 fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen() {
     let root = tempfile::tempdir().unwrap();
     let original = [vec![DURABLE_RECORD_ENCODING_VERSION], br#"{"tabs":[{"id":"old","title":"repo","repositoryPath":"/original/repo","surface":"history"}],"activeTabId":"old"}"#.to_vec()].concat();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        put_workspace_session(&store, &session()).unwrap();
-    }
+    let initial_owner = open_app_sql_store(root.path()).unwrap();
+    put_workspace_session(&initial_owner, &session()).unwrap();
+    close_owner(&initial_owner);
     let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
     connection
         .execute(
@@ -251,7 +250,7 @@ fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen()
     });
     restored.active_tab_id = Some("review".into());
     put_workspace_session(&store, &restored).unwrap();
-    drop(store);
+    close_owner(&store);
     assert_eq!(
         get_workspace_session(&open_app_sql_store(root.path()).unwrap()).unwrap(),
         Some(restored)
@@ -262,10 +261,9 @@ fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen()
 fn persisted_both_or_neither_contexts_are_typed_errors_and_are_not_rewritten() {
     let root = tempfile::tempdir().unwrap();
     let valid = session();
-    {
-        let store = open_app_sql_store(root.path()).unwrap();
-        put_workspace_session(&store, &valid).unwrap();
-    }
+    let initial_owner = open_app_sql_store(root.path()).unwrap();
+    put_workspace_session(&initial_owner, &valid).unwrap();
+    close_owner(&initial_owner);
     for both in [false, true] {
         let mut invalid = valid.clone();
         if both {
@@ -291,7 +289,7 @@ fn persisted_both_or_neither_contexts_are_typed_errors_and_are_not_rewritten() {
         assert!(
             matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "workspace_session_validate", table, .. }) if table == "durable_workspace_session")
         );
-        drop(store);
+        close_owner(&store);
         let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
         let stored: Vec<u8> = connection
             .query_row(

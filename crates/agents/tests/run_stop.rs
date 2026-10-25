@@ -7,7 +7,7 @@ use agents::{
     apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunFailure, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
@@ -25,6 +25,7 @@ const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
 const FIRST_FENCE: u64 = 1;
 const NEXT_FENCE: u64 = 2;
+const FAILURE_EXIT_CODE: i32 = 1;
 const OTHER_RUN_ID_BYTES: [u8; 16] = [3; 16];
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
 const REPOSITORY: &str = "/repository/common";
@@ -418,7 +419,7 @@ fn fake_micro_vm(
 fn teardown(residue: Vec<TeardownResidue>) -> TeardownReport {
     TeardownReport {
         session_id: MicroVmSessionId::try_from(run_id().to_hex()).expect("session ID"),
-        scratch_used_bytes: None,
+        scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -477,6 +478,44 @@ async fn one_vm_exit_wakes_two_waiters_and_late_waiter() {
         .await
         .expect("late waiter ready")
         .expect("late waiter succeeded");
+}
+
+async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let mut current = queued();
+    current.run.state = RunState::Running;
+    current.run.required_isolation = IsolationClass::MicroVm;
+    current.run.actual_isolation = Some(IsolationClass::MicroVm);
+    current.run.attempt = RunAttempt::new(FIRST_FENCE);
+    current.lease_id = Some(LEASE_ID.to_owned());
+    current.lease_fence = Some(FIRST_FENCE);
+    current.owner_instance_id = Some(OWNER.to_owned());
+    store.insert_agent_run(current.clone()).await.expect("insert running run");
+    let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
+    let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
+    status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(outcome)));
+    let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
+    let grant = permit_with_fence(FIRST_FENCE);
+    let settled = lifecycle
+        .settle(run_id(), current.run.revision, grant.as_ref(), &handle, NEXT_TIME)
+        .await
+        .expect("settled run");
+    assert_eq!(settled.run.state, RunState::Failed);
+    settled.run.failure.expect("typed run failure")
+}
+
+#[tokio::test]
+async fn socket_stalled_vm_exit_persists_typed_run_failure() {
+    assert_eq!(
+        settle_vm_exit_failure(GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled })
+            .await,
+        RunFailure::EgressSocketStalled
+    );
+    assert_eq!(
+        settle_vm_exit_failure(GuestExit::Code { code: FAILURE_EXIT_CODE }).await,
+        RunFailure::RunnerLost
+    );
 }
 
 #[tokio::test]

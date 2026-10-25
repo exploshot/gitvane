@@ -129,7 +129,9 @@ function reportCachedLoadFailure(tabId: string, review: LocalReviewState, messag
     kind: 'error',
     message: LOCAL_PULL_REQUEST_COPY.refreshFailed,
     details: message,
-    action: { label: LOCAL_PULL_REQUEST_COPY.retryReview, run: async () => { await retry() } },
+    action: { label: LOCAL_PULL_REQUEST_COPY.retryReview,
+      identity: `local-review-refresh:${reviewTaskKey(tabId, review.identity)}`,
+      run: async () => { await retry() } },
   })
 }
 
@@ -320,9 +322,9 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           subject: JSON.stringify([repoPath, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY]) },
           failure: { kind: 'localPullRequests', code, repository: repoPath },
           severity: 'error', source: LOCAL_PULL_REQUEST_COPY.title, text: message, detail: details, action: {
-          label: LOCAL_PULL_REQUEST_COPY.refresh,
+          label: LOCAL_PULL_REQUEST_COPY.refresh, identity: messageKey,
           run: async () => { await this.load(repoPath) },
-        } }, { toast: false })
+        } }, { toast: false, replace: true })
       }
       this.repoPath = repoPath
       this.loading = true
@@ -667,8 +669,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         })
         dismissReviewFailure(review, 'revision', threadId)
         return true
-      } catch {
-        publishReviewFailure(review, tabId, 'revision', LOCAL_PULL_REQUEST_COPY.revisionFailed, threadId)
+      } catch (reason: unknown) {
+        publishReviewFailure(review, tabId, 'revision', errorMessage(reason, LOCAL_PULL_REQUEST_COPY.revisionFailed), threadId)
         return false
       }
     },

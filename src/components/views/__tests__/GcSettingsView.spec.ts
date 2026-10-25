@@ -35,7 +35,7 @@ const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable', theme: 'system', accent: 'violet', fontSizePx: 13, scalePercent: 100, contentWidth: 'fluid' }
 const defaults = { general: { restoreSessionOnLaunch: false }, appearance, diffLayout: 'unified', dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true }, performance: { graphPageSize: 5000, graphNodeLimit: 200000, refreshIntervalMs: 15000, reconciliationIntervalMs: 60000 }, keyboard: { bindings: {} },
-  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+  agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', codexModel: null, claudeCodeModel: null, maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
   sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU,
     memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
   worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false } }

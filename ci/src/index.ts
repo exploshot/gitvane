@@ -131,7 +131,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/shared-errors/src/code.rs', 'crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -178,6 +178,7 @@ const ENGINE_PLATFORM_ARM64 = 'linux/arm64' as Platform
 const ENGINE_PLATFORM_AMD64 = 'linux/amd64' as Platform
 const MUSL_PLATFORMS: Record<string, Platform | undefined> = { [MUSL_TARGET_AARCH64]: ENGINE_PLATFORM_ARM64, [MUSL_TARGET_X86_64]: ENGINE_PLATFORM_AMD64 }
 const MUSL_NATIVE_TARGETS: Record<string, string | undefined> = { [ENGINE_PLATFORM_ARM64]: MUSL_TARGET_AARCH64, [ENGINE_PLATFORM_AMD64]: MUSL_TARGET_X86_64 }
+const MUSL_TEST_TARGETS: Record<string, string | undefined> = { aarch64: MUSL_TARGET_AARCH64, x86_64: MUSL_TARGET_X86_64 }
 const MUSL_ZIG_TARGETS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: 'aarch64-linux-musl', [MUSL_TARGET_X86_64]: 'x86_64-linux-musl' }
 const MUSL_TARGET_CFLAGS: Record<string, string | undefined> = { [MUSL_TARGET_AARCH64]: '-mno-outline-atomics' }
 const MUSL_TARGET_UNSUPPORTED = 'musl lanes require aarch64-unknown-linux-musl or x86_64-unknown-linux-musl'
@@ -555,11 +556,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   private async microvmMeasurementTestBinBody(source: Directory, arch: string = 'native'): Promise<File> {
-    const builder = (await this.testBinaryRustContainer(source, arch))
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--no-run', '--message-format=json'])
+    const target = arch === 'native' ? await this.nativeMuslTarget() : MUSL_TEST_TARGETS[arch]
+    if (target === undefined) throw new Error(TEST_BINARY_ARCH_UNSUPPORTED)
+    const builder = this.muslContainer(source, target, `${CARGO_CACHE_PREFIX}-microvm-measurement-${target}`, await this.probedCargoJobs(source))
+      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', MICROVM_MEASUREMENT_PACKAGE, '--test', MICROVM_MEASUREMENT_TEST, '--target', target, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), MICROVM_MEASUREMENT_TEST)
     const bundlePath = `/bundle/${MICROVM_MEASUREMENT_TEST}`
-    const bundle = builder.withExec(['install', '-D', executablePath, bundlePath])
+    const bundle = builder
+      .withFile('/verify_static_elf.py', source.file('tools/ci/verify_static_elf.py'))
+      .withExec(['python3', '/verify_static_elf.py', executablePath, target])
+      .withExec(['install', '-D', executablePath, bundlePath])
     await bundle.sync()
     return bundle.file(bundlePath)
   }
@@ -1390,7 +1396,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       dag.container()
         .from(NODE_IMAGE)
         .withExec(['apt-get', 'update'])
-        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'make', 'python3'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git', 'make', 'python3'])
         .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: CI_TEST_SOURCE }))
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/original`, probe)
         .withMountedDirectory(`${SOURCE_FILTER_PROBE}/source`, dag.directory().withDirectory('/', probe, { exclude: SOURCE_IGNORE }))
@@ -1751,11 +1757,11 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
-      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['cargo', 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
-      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/release/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
-      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', 'target/release/verify_daemon_bundle', `target/release/${DAEMON_BINARY}`])
+      .withExec(['cargo', 'zigbuild', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
+      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
+      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, `target/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`])
     return builder.directory(DAEMON_MACOS_OUTPUT)
   }
 

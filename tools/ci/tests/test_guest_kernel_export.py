@@ -12,14 +12,15 @@ VERIFIER = ROOT / "nix/verify-guest-kernel.py"
 SPEC = importlib.util.spec_from_file_location("verify_guest_kernel", VERIFIER)
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
-GOOD_CONFIG = (b"CONFIG_IKCONFIG=y\nCONFIG_NAMESPACES=y\nCONFIG_OVERLAY_FS=y\n"
+GOOD_CONFIG = (b"CONFIG_IKCONFIG=y\nCONFIG_NAMESPACES=y\nCONFIG_PCI_MSI=y\n"
+               b"CONFIG_SMP=y\nCONFIG_OVERLAY_FS=y\n"
                b"# CONFIG_MODULES is not set\n")
 
 
 class GuestKernelTests(unittest.TestCase):
     def artifacts(self, root, embedded=GOOD_CONFIG, declared=GOOD_CONFIG,
                   required=GOOD_CONFIG):
-        kernel = b"arm64-image" + MODULE.START + gzip.compress(embedded) + MODULE.END
+        kernel = b"kernel-image" + MODULE.START + gzip.compress(embedded) + MODULE.END
         kernel_path = root / "kernel"
         config_path = root / "kernel.config"
         required_path = root / "kernel.required.config"
@@ -42,6 +43,20 @@ class GuestKernelTests(unittest.TestCase):
             paths = self.artifacts(Path(directory), embedded=GOOD_CONFIG.replace(
                 b"CONFIG_NAMESPACES=y", b"# CONFIG_NAMESPACES is not set"))
             with self.assertRaisesRegex(ValueError, "CONFIG_NAMESPACES"):
+                MODULE.verify(*paths)
+
+    def test_export_rejects_required_config_without_pci_msi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.artifacts(Path(directory), required=GOOD_CONFIG.replace(
+                b"CONFIG_PCI_MSI=y\n", b""))
+            with self.assertRaisesRegex(ValueError, "CONFIG_PCI_MSI"):
+                MODULE.verify(*paths)
+
+    def test_export_rejects_x86_kernel_without_pci_msi(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.artifacts(Path(directory), embedded=GOOD_CONFIG.replace(
+                b"CONFIG_PCI_MSI=y", b"# CONFIG_PCI_MSI is not set"))
+            with self.assertRaisesRegex(ValueError, "CONFIG_PCI_MSI"):
                 MODULE.verify(*paths)
 
     def test_export_rejects_stale_kernel_config(self):

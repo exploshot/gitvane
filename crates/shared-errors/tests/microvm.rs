@@ -1,5 +1,8 @@
 use shared_errors::microvm::{MicroVmSessionId, ResidueKind, TeardownResidue};
-use shared_errors::{Error, ErrorClass, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
+use shared_errors::{
+    Error, ErrorClass, GuestBootEvent, GuestBootStage, GuestImageProbeFailure, MicroVmFailureCause,
+    MicroVmRefusal, MicroVmStage, VzErrorDomain, VzOperation,
+};
 
 const SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
 
@@ -19,7 +22,11 @@ fn microvm_errors_have_stable_codes_and_classes() {
             ErrorClass::Refused,
         ),
         (
-            Error::MicroVmFailed { stage: MicroVmStage::Boot, session_id: session_id() },
+            Error::MicroVmFailed {
+                stage: MicroVmStage::Boot,
+                session_id: session_id(),
+                cause: None,
+            },
             "microvm_failed",
             ErrorClass::Internal,
         ),
@@ -103,4 +110,37 @@ fn guest_image_probe_failure_carries_the_io_error_kind() {
         MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::PermissionDenied),
         MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory)
     );
+}
+
+#[test]
+fn microvm_boot_failure_keeps_typed_cause_without_guest_text() {
+    let expected_tail =
+        [GuestBootEvent::Init(GuestBootStage::WorktreeVirtiofs), GuestBootEvent::TaskFailed];
+    let error = Error::MicroVmFailed {
+        stage: MicroVmStage::Boot,
+        session_id: session_id(),
+        cause: Some(MicroVmFailureCause::VzError {
+            operation: VzOperation::Start,
+            domain: VzErrorDomain::Virtualization,
+            code: 42,
+            detail: Some("invalid device configuration".to_owned()),
+            console_tail: expected_tail.to_vec(),
+        }),
+    };
+    assert_eq!(error.code(), "microvm_failed");
+    assert!(matches!(
+        &error,
+        Error::MicroVmFailed {
+            cause: Some(MicroVmFailureCause::VzError {
+                operation: VzOperation::Start,
+                domain: VzErrorDomain::Virtualization,
+                code: 42,
+                detail: Some(detail),
+                console_tail,
+            }),
+            ..
+        } if console_tail.as_slice() == expected_tail && detail == "invalid device configuration"
+    ));
+    assert!(error.to_string().contains("code: 42"));
+    assert!(error.to_string().contains("TaskFailed"));
 }

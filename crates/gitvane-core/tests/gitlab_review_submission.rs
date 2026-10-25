@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::provider_adapter::{Adapter, ReviewSubmission, submit_review};
+use gitvane_core::provider_commands::repository_identity;
 use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+use providers::contract::capability::{Capability, UNSUPPORTED_CAPABILITY};
 use providers::contract::dto::{DiffSide, DraftComment, ReviewVerdict};
 use providers::contract::identity::{
     AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind,
@@ -13,6 +15,7 @@ use providers::transport::{
 };
 use reqwest::{Request, StatusCode, header::HeaderMap};
 use serde_json::{Value, json};
+use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -139,22 +142,38 @@ fn assert_nothing_written(requests: &[Request]) {
 }
 
 #[tokio::test]
-async fn gitlab_submission_publishes_the_saved_inline_comment_as_a_draft_note() {
+async fn gitlab_submission_publishes_the_saved_inline_comment_as_a_draft_note() -> Result<(), Error>
+{
     let (adapter, repository, transport) = fixture(accepted_sequence("src/main.rs", "src/main.rs"));
     let result =
         submit_review(&adapter, true, &repository, submission("src/main.rs")).await.unwrap();
     assert!(result.confirmed);
     assert!(result.receipt_id.is_none());
-    let requests = transport.requests.lock().unwrap();
-    assert_eq!(requests.len(), 8);
-    let submitted: Value =
-        serde_json::from_slice(requests[4].body().unwrap().as_bytes().unwrap()).unwrap();
-    assert_eq!(submitted["position"]["head_sha"], HEAD);
-    assert_eq!(submitted["position"]["base_sha"], BASE);
-    assert_eq!(submitted["position"]["new_line"], 7);
-    assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes"));
-    assert!(requests[7].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
-    assert!(requests.iter().all(|request| !request.url().path().ends_with("/discussions")));
+    {
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 8);
+        let submitted: Value =
+            serde_json::from_slice(requests[4].body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(submitted["position"]["head_sha"], HEAD);
+        assert_eq!(submitted["position"]["base_sha"], BASE);
+        assert_eq!(submitted["position"]["new_line"], 7);
+        assert!(requests[4].url().path().ends_with("/merge_requests/7/draft_notes"));
+        assert!(requests[7].url().path().ends_with("/merge_requests/7/draft_notes/bulk_publish"));
+        assert!(requests.iter().all(|request| !request.url().path().ends_with("/discussions")));
+    }
+    let (adapter, repository, transport) = fixture(vec![Ok(HttpResponse {
+        status: StatusCode::NOT_FOUND,
+        headers: HeaderMap::new(),
+        body: Vec::new(),
+    })]);
+    let identity = repository_identity(adapter.scope(), &repository)?;
+    assert!(
+        matches!(adapter.review_decision(&identity, 7).await, Err(Error::Provider { provider, detail })
+        if provider == Capability::Approvals.label() && detail == UNSUPPORTED_CAPABILITY)
+    );
+    assert!(matches!(transport.requests.lock(), Ok(requests)
+        if requests.len() == 1 && requests[0].url().path().ends_with("/merge_requests/7/approvals")));
+    Ok(())
 }
 
 #[tokio::test]

@@ -11,6 +11,9 @@ GUI_LAUNCH = ROOT / 'crates/gitvane-core/src/agent_run_setup.rs'
 CLI_LAUNCH = ROOT / 'crates/cli/src/commands/preview.rs'
 SIDECAR_LAUNCH = ROOT / 'crates/workspace-runtime/src/agent_run_microvm.rs'
 BUNDLE = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
+AGENT_WORKTREES = ROOT / 'crates/git-engine/src/agent_worktrees.rs'
+PREVIEW = ROOT / 'crates/agents/src/microvm/preview.rs'
+LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
 
 
 def string_constant(source: str, name: str) -> str:
@@ -92,17 +95,63 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             self.assertRegex(block, re.compile(r'^\s*/ r,\s*$', re.MULTILINE))
         self.assertEqual(profile.count('flags=(attach_disconnected)'), 3)
         parent_ptrace = re.findall(r'^\s*ptrace[^\n]*$', rules['gitvane'], re.MULTILINE)
-        self.assertEqual(parent_ptrace, ['  ptrace (read, readby) peer=gitvane,'])
+        self.assertEqual(parent_ptrace, [
+            '  ptrace (read, readby) peer=gitvane,',
+            '  ptrace (read) peer=gitvane-cloud-hypervisor,',
+            '  ptrace (read) peer=gitvane-virtiofsd,',
+        ])
         self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
             for name, block in rules.items()
         }
-        self.assertEqual(capabilities['gitvane'], [])
+        self.assertEqual(capabilities['gitvane'], ['sys_ptrace'])
         self.assertEqual(capabilities['gitvane-cloud-hypervisor'], [])
-        self.assertEqual(len(capabilities['gitvane-virtiofsd']), 3)
+        self.assertEqual(len(capabilities['gitvane-virtiofsd']), 11)
         self.assertEqual(set(capabilities['gitvane-virtiofsd']),
-                         {'sys_admin', 'setuid', 'setgid'})
+                         {'sys_admin', 'setuid', 'setgid', 'setpcap', 'chown',
+                          'dac_override', 'dac_read_search', 'fowner', 'fsetid',
+                          'mknod', 'setfcap'})
+
+        mount_rules = {
+            name: re.findall(r'^  (?:mount|umount|pivot_root)[^\n]*$', block,
+                             re.MULTILINE)
+            for name, block in rules.items()
+        }
+        self.assertEqual(mount_rules['gitvane'], [])
+        self.assertEqual(mount_rules['gitvane-cloud-hypervisor'], [])
+        self.assertEqual(mount_rules['gitvane-virtiofsd'], [
+            '  mount options=(rw, make-rslave) -> /,',
+            '  mount fstype=proc options=(rw, nosuid, nodev, noexec, relatime) proc -> /proc/,',
+            '  mount options=(rw, bind) /proc/[0-9]*/fd/ -> /proc/,',
+            '  mount options=(rw, rbind) /**/gitvane-agent-worktrees/*/checkout/ -> /**/gitvane-agent-worktrees/*/checkout/,',
+            '  mount options=(rw, rbind) /**/gitvane-preview-*/ -> /**/gitvane-preview-*/,',
+            '  mount options=(rw, rbind) /**/template-*/empty-share/ -> /**/template-*/empty-share/,',
+            '  pivot_root /**/,',
+            '  umount /,',
+        ])
+
+    def test_recursive_bind_mounts_follow_share_directory_layouts(self):
+        profile = PROFILE.read_text()
+        bindings = re.findall(
+            r'^\s*mount options=\(rw, rbind\) (\S+) -> (\S+),$',
+            profile, re.MULTILINE)
+        self.assertEqual(len(bindings), 3)
+        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
+                                         'AGENT_WORKTREE_DIRECTORY'), 'gitvane-agent-worktrees')
+        self.assertEqual(string_constant(AGENT_WORKTREES.read_text(),
+                                         'AGENT_CHECKOUT_DIRECTORY'), 'checkout')
+        self.assertEqual(string_constant(PREVIEW.read_text(),
+                                         'PREVIEW_SHARE_PREFIX'), 'gitvane-preview-')
+        self.assertEqual(string_constant(LINUX_BACKEND.read_text(),
+                                         'SNAPSHOT_SHARE'), 'empty-share')
+        for source, destination in bindings:
+            self.assertEqual(source, destination)
+        self.assertEqual({source for source, _ in bindings}, {
+            '/**/gitvane-agent-worktrees/*/checkout/',
+            '/**/gitvane-preview-*/',
+            '/**/template-*/empty-share/',
+        })
 
     def test_signal_and_ptrace_peers_are_only_bundled_profiles(self):
         profile = PROFILE.read_text()
@@ -110,7 +159,7 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 12)
+        self.assertEqual(len(rules), 14)
         for rule in rules:
             peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
             self.assertEqual(len(peer), 1)

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
 HEADER = ROOT / 'nix/guest-profile-control.h'
 SHA_HEADER = ROOT / 'nix/guest-sha256.h'
+MCP_HEADER = ROOT / 'nix/guest-mcp-channel.h'
 HOST = ROOT / 'crates/agents/src/microvm/session.rs'
 FRAME_METADATA_BYTES = 74
 FRAME_MAX_PAYLOAD_BYTES = 65536
@@ -128,14 +129,24 @@ def harness_source(directory):
     ])
 
 
-def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False):
+def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False,
+                            relay_program=None):
     source = SERVICE.read_text()
     header = HEADER.read_text()
+    mcp_header = MCP_HEADER.read_text()
+    mcp_header = mcp_header.replace('gitvane-mcp-channel',
+                                    f'gitvane-mcp-{directory.name}')
+    if relay_program is not None:
+        expected_program = '"/bin/gitvane-mcp-relay"'
+        if mcp_header.count(expected_program) != 1:
+            raise AssertionError('guest relay program must occur exactly once')
+        mcp_header = mcp_header.replace(expected_program, json.dumps(str(relay_program)))
     (directory / 'mountinfo').write_text(MOUNTINFO_LINE)
     parser = [
         'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
         '    if (length != HEADER_BYTES || bytes[0] != \'T\') { return -1; }',
-        '    task->program = "/bin/fake";',
+        '    task->program = CLI_CODEX_PROGRAM;' if relay_program is not None
+        else '    task->program = "/bin/fake";',
         f'    task->runtime_ms = {SHORT_TASK_RUNTIME_MS}; return 0;',
         '}',
     ]
@@ -162,6 +173,46 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '    close(output); return 0;',
         '}',
     ]
+    if relay_program is not None:
+        task_service = [
+            'static int mcp_listener_descriptor = -1;',
+            'static int serve_task(int listener, int channel, int input_channel,',
+            '    uint8_t *bytes, struct task *task) {',
+            '    (void)bytes; (void)task;',
+            '    if (fcntl(mcp_listener_descriptor, F_GETFD) >= 0',
+            '        || errno != EBADF) { return 1; }',
+            '    close(listener);',
+            '    if (write(channel, "R", 1) != 1) { return 1; }',
+            '    close(channel);',
+            '    uint8_t packet[2];',
+            '    if (recv(input_channel, packet, sizeof(packet), 0) != 2',
+            '        || packet[0] != INPUT_PACKET_DATA || packet[1] != 1) { return 1; }',
+            '    close(input_channel);',
+            '    int rogue = socket(AF_UNIX, SOCK_STREAM, 0);',
+            '    struct sockaddr_un address = { .sun_family = AF_UNIX };',
+            '    address.sun_path[0] = 0;',
+            '    memcpy(address.sun_path + 1, MCP_SOCKET_NAME,',
+            '        sizeof(MCP_SOCKET_NAME) - 1);',
+            '    socklen_t address_length = (socklen_t)(offsetof(',
+            '        struct sockaddr_un, sun_path) + sizeof(MCP_SOCKET_NAME));',
+            '    if (rogue < 0 || connect(rogue, (struct sockaddr *)&address,',
+            '            address_length) != 0) { return 1; }',
+            '    struct pollfd rogue_stream = { .fd = rogue, .events = POLLIN };',
+            '    if (poll(&rogue_stream, 1, REQUEST_READ_DEADLINE_MS) <= 0',
+            '        || recv(rogue, packet, 1, 0) != 0) { return 1; }',
+            '    close(rogue);',
+            '    pid_t relay = fork();',
+            '    if (relay < 0) { return 1; }',
+            '    if (relay > 0) {',
+            '        int status;',
+            '        return waitpid(relay, &status, 0) == relay',
+            '            && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;',
+            '    }',
+            '    char *const arguments[] = { MCP_RELAY_PROGRAM, NULL };',
+            '    execv(MCP_RELAY_PROGRAM, arguments);',
+            '    return 1;',
+            '}',
+        ]
     if concurrent:
         parser = [
             'static int parse_task(uint8_t *bytes, uint32_t length, struct task *task) {',
@@ -220,9 +271,14 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#include <sys/socket.h>',
         '#include <sys/stat.h>',
         '#include <sys/types.h>',
+        '#include <sys/un.h>',
         '#include <sys/wait.h>',
         '#include <time.h>',
         '#include <unistd.h>',
+        '#ifndef __linux__',
+        'struct ucred { pid_t pid; uid_t uid; gid_t gid; };',
+        '#define SO_PEERCRED SO_TYPE',
+        '#endif',
         '#define GUEST_DEVICE_DELTA 1',
         'static int guest_fstat(int fd, struct stat *metadata) {',
         '    int result = fstat(fd, metadata);',
@@ -237,6 +293,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#define INBOX_DOORBELL_COMMAND "notify:"',
         f'#define CONCURRENT_TASK_RUNTIME_MS {CONCURRENT_TASK_RUNTIME_MS}' if concurrent else '',
         SHA_HEADER.read_text(),
+        mcp_header,
         header,
         section(source, '#define MAX_REQUEST_BYTES', 'struct profile_state {'),
         section(source, 'struct profile_state {', 'static uint16_t number16('),
@@ -251,7 +308,13 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         *doorbell,
         *task_service,
         section(source, 'static int send_dispatch_failure(', 'static int serve_task('),
-        section(source, 'static int send_input_packet(', 'static int serve_listener(int listener)'),
+        section(source, 'static int send_input_packet(',
+                'static int create_mcp_listener('),
+        section(source, 'static int create_mcp_listener(',
+                'static int serve_listener(int listener, int mcp_listener)')
+        if relay_program is not None else
+        'static int create_mcp_listener(void) { '
+        'return socket(AF_UNIX, SOCK_STREAM, 0); }',
         'static int recover_agent_overlays(void) { return 0; }',
         'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
         if launch_failure == 'fork' else '',
@@ -260,10 +323,14 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         if launch_failure == 'socketpair' else '',
         '#define socketpair(domain, type, protocol, pair) failed_task_socketpair()'
         if launch_failure == 'socketpair' else '',
-        section(source, 'static int serve_listener(int listener)', '\n}\n\nint main(') + '\n}',
+        section(source, 'static int serve_listener(int listener, int mcp_listener)',
+                '\n}\n\nint main(') + '\n}',
         'int main(int argc, char **argv) {',
         '    if (argc != 2) { return 2; }',
-        '    return serve_listener(atoi(argv[1]));',
+        '    int mcp_listener = create_mcp_listener();',
+        '    if (mcp_listener < 0) { return 2; }',
+        '    mcp_listener_descriptor = mcp_listener;' if relay_program is not None else '',
+        '    return serve_listener(atoi(argv[1]), mcp_listener);',
         '}',
     ])
 
@@ -340,7 +407,8 @@ class GuestProfileControlTests(unittest.TestCase):
 
     def test_listener_keeps_the_control_channel_for_revoke(self):
         service = SERVICE.read_text()
-        listener = section(service, 'static int serve_listener(int listener)', '\n}\n\nint main(')
+        listener = section(service, 'static int serve_listener(int listener, int mcp_listener)',
+                           '\n}\n\nint main(')
         self.assertIn('int control_channel = -1;', listener)
         self.assertIn('{ .fd = control_channel, .events = POLLIN }', listener)
         self.assertIn('session_control(channel, bytes, length, &profile, read_deadline_ms)', listener)

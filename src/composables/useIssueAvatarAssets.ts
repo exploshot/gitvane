@@ -32,7 +32,7 @@ export function useIssueAvatarAssets(issue: Readonly<Ref<AvatarIssue | null>>,
     retryAsset = loadAsset?.retryFor(reference, assetId)): void {
     if (retryAsset === undefined) return
     messages.add({ key: failureKey, severity: 'error', source: ISSUE_ASSET_COPY.failed,
-      text: ISSUE_ASSET_COPY.failed, action: { label: ISSUE_ASSET_COPY.retry,
+      text: ISSUE_ASSET_COPY.failed, action: { label: ISSUE_ASSET_COPY.retry, identity: failureKey,
         run: async () => {
           try {
             const result = await retryAsset()

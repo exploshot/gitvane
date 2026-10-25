@@ -44,6 +44,11 @@ const isRelation = (value: unknown): boolean => isRecord(value)
   && isText(value.id) && isText(value.title) && isText(value.relationship)
   && isNullableText(value.webUrl)
 const isNullableList = (value: unknown, valid: (item: unknown) => boolean): boolean => value === null || isList(value, valid)
+const REPOSITORY_PROVIDER_FAILURE_OPERATIONS: ReadonlySet<string> = new Set(['hover', 'hover-facts', 'open', 'mapping'])
+function sourceMessageKey(source: 'provider' | 'tracker', path: string | null,
+  connectionId: string, operation: string, subject: string): string {
+  return `issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`
+}
 const isDetails = (value: unknown): boolean => value === undefined || value === null || isRecord(value)
   && isNullableText(value.description) && isNullableList(value.comments, isComment)
   && isNullableList(value.linkedIssues, isRelation) && isNullableList(value.linkedPullRequests, isRelation)
@@ -80,9 +85,27 @@ function isTrackerIssueOutcome(value: unknown): value is TrackerIssueOutcome {
     && (value.kind !== 'unavailable' || isUnavailableReason(value.reason))
 }
 
+function isProviderCheckPage(value: unknown): boolean {
+  return isRecord(value) && Array.isArray(value.items)
+    && value.items.every((check: unknown) => isRecord(check) && isText(check.status)
+      && (check.conclusion === null || isText(check.conclusion)))
+    && (value.nextCursor === null || isText(value.nextCursor))
+    && isList(value.diagnostics, diagnostic => isRecord(diagnostic)
+      && isText(diagnostic.runId) && isText(diagnostic.message))
+}
+
+const PROVIDER_REQUEST_STATES = new Set(['open', 'closed', 'merged', 'locked'])
+const PROVIDER_REVIEW_DECISIONS = new Set(['approved', 'changesRequested', 'reviewRequired'])
+const PROVIDER_REVIEW_DIAGNOSTICS = new Set(['files', 'comments', 'checks', 'statuses', 'approvals', 'tokenScope'])
+const isProviderReviewDiagnostic = (value: unknown): boolean => isRecord(value)
+  && isText(value.kind) && PROVIDER_REVIEW_DIAGNOSTICS.has(value.kind) && isText(value.message)
+
 export const useIssueHoverStore = defineStore('issueHover', () => {
   const messages = useMessagesStore()
   const backgroundTasks = useBackgroundTasksStore()
+  const mappingFailures = new Map<string, string>()
+  const mappingFailureScope = (view: string, path: string | null, connectionId: string): string =>
+    JSON.stringify([view, path, connectionId])
   async function retryBusyRead<T>(read: () => Promise<T>, failure: (value: T) => unknown): Promise<T> {
     for (let attempt = 1; ; attempt += 1) {
       let value: T
@@ -102,8 +125,11 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     connectionId: string, detail: string, reason?: unknown, operation = 'read', subject = connectionId,
     retry?: () => Promise<void>, isCurrent?: () => boolean): void {
     if (isNonFailureOperation(reason)) return
-    if (source === 'provider' && view === 'repository') return
-    const key = `issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`
+    if (source === 'provider' && view === 'repository'
+      && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
+    const key = sourceMessageKey(source, path, connectionId, operation, subject)
+    if (operation === 'mapping') mappingFailures.set(mappingFailureScope(view, path, connectionId), key)
+    if (messages.items.some(item => item.key === key)) return
     messages.add({ key, failure: { kind: source === 'provider' ? 'issues' : 'tracker-issues',
       code: ipcErrorCode(reason), provider: source === 'tracker' ? connectionId : null, repository: path },
     severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
@@ -114,8 +140,10 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   function dismissSource(view: string, path: string | null, source: 'provider' | 'tracker',
     connectionId: string, operation = 'read', subject = connectionId): void {
-    if (source === 'provider' && view === 'repository') return
-    messages.dismissKey(`issue-source:${JSON.stringify([source, path, connectionId, operation, subject])}`)
+    if (source === 'provider' && view === 'repository'
+      && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
+    if (operation === 'mapping') mappingFailures.delete(mappingFailureScope(view, path, connectionId))
+    messages.dismissKey(sourceMessageKey(source, path, connectionId, operation, subject))
   }
 
   async function resolveLink(path: string, view: string, isCurrent: () => boolean,
@@ -151,41 +179,64 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
 
   async function mapRepository(connectionId: string, fullPath: string, expectedRemoteId: ProviderRepository['remoteId'] | null,
     path: string | null, view: string, isCurrent: () => boolean,
-    retry?: () => Promise<void>): Promise<ProviderRepository | null> {
+    retry?: () => Promise<void>, retryAvailable?: () => boolean): Promise<ProviderRepository | null> {
     try {
-      const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath),
+      const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath, expectedRemoteId),
         value => value.status === 'error' ? value.error : null)
       if (!isCurrent()) return null
       if (result.status === 'error') {
-        if (classifyProviderRepositoryError(result.error) === 'error') {
-          sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-            result.error, 'mapping', fullPath, retry, isCurrent)
-        }
+        sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
+          result.error, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
         return null
       }
-      if (expectedRemoteId !== null && result.data.remoteId !== expectedRemoteId) return null
+      if (expectedRemoteId !== null && result.data.remoteId !== expectedRemoteId) {
+        sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.unverifiedCandidate,
+          undefined, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
+        return null
+      }
       if (result.data.connectionId !== connectionId || result.data.fullPath !== fullPath) {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-          undefined, 'mapping', fullPath)
+          undefined, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
         return null
       }
       dismissSource(view, path, 'provider', connectionId, 'mapping', fullPath)
       return result.data
     } catch (error) {
-      if (isCurrent() && classifyProviderRepositoryError(error) === 'error') {
+      if (isCurrent()) {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
-          error, 'mapping', fullPath, retry, isCurrent)
+          error, 'mapping', fullPath, retry, retryAvailable ?? isCurrent)
       }
       return null
     }
   }
 
-  function outcome(path: string | null, context: string, value: IssueHoverOutcome | null): void {
+  function outcome(path: string | null, context: string, value: IssueHoverOutcome | null,
+    retry?: () => Promise<void>, view = 'repository'): void {
+    if (value?.kind === 'unavailable') {
+      const source = /^[#!]/.test(value.issueId) ? 'provider' : 'tracker'
+      const mappingKey = mappingFailures.get(mappingFailureScope(view, path, value.connectionId))
+      if (source === 'provider' && mappingKey !== undefined
+        && messages.items.some(item => item.key === mappingKey)) return
+      sourceFailure(view, path, source,
+        value.connectionId, source === 'provider' ? REPOSITORY_ISSUES_COPY.providerUnavailable
+          : REPOSITORY_ISSUES_COPY.connectionUnavailable, undefined, 'hover', value.issueId, retry)
+      return
+    }
+    if (value !== null && value.kind !== 'notFound' && value.kind !== 'signInRequired'
+      && value.kind !== 'pending') {
+      const identity = value.kind === 'found' ? value.issue : value
+      for (const kind of ['notFound', 'signInRequired']) {
+        messages.dismissKey(`issue-outcome:${JSON.stringify([context, identity.connectionId, identity.issueId, kind])}`)
+      }
+    }
     if (value?.kind !== 'notFound' && value?.kind !== 'signInRequired') return
-    backgroundTasks.warn({ kind: 'component-progress', repoPath: path,
-      subject: ISSUE_HOVER_COPY.loading,
-      identityKey: JSON.stringify([context, value.connectionId, value.issueId]) },
-    value.kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired)
+    const text = value.kind === 'notFound' ? ISSUE_HOVER_COPY.notFound : ISSUE_HOVER_COPY.signInRequired
+    const key = `issue-outcome:${JSON.stringify([context, value.connectionId, value.issueId, value.kind])}`
+    if (messages.items.some(item => item.key === key)) return
+    messages.add({ key,
+      severity: value.kind === 'notFound' ? 'warning' : 'error', source: REPOSITORY_ISSUES_COPY.title,
+      text, detail: text, action: retry === undefined ? undefined : { label: REPOSITORY_ISSUES_COPY.retryDetail,
+        run: retry } }, { toast: false })
   }
 
   async function lookup(reference: IssueHoverReference, target: ProviderRepository | null,
@@ -195,31 +246,64 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       if (!signal.aborted && isCurrent()) sourceFailure(view, path, source, connectionId, detail,
         reason, 'hover', reference.issueId, retry, retryAvailable ?? isCurrent)
     }
-    if (reference.issueId.startsWith('#')) {
-      if (target === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    if (reference.issueId.startsWith('#') || reference.issueId.startsWith('!')) {
+      if (target === null) {
+        const mappingKey = mappingFailures.get(mappingFailureScope(view, path, reference.connectionId))
+        if (mappingKey === undefined || !messages.items.some(item => item.key === mappingKey)) {
+          fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable)
+        }
+        return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+      }
       const number = Number(reference.issueId.slice(1))
       if (!Number.isSafeInteger(number) || number < 1) {
         fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
         return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
       }
       try {
-        const result = await useProvidersStore().getIssue(target, number)
-        if (result.status === 'error') {
-          fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, result.error)
+        const response = await useProvidersStore().getReference(target, number, reference.issueId.startsWith('!'))
+        if (response.status === 'error') {
+          if (isNonFailureOperation(response.error)) return { kind: 'pending', ...reference }
+          fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, response.error)
           return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
         }
-        if (result.data.number !== number) {
+        const result = response.data
+        if (!isRecord(result) || (result.kind !== 'issue' && result.kind !== 'pullRequest')) {
           fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
           return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
         }
+        const valid = result.kind === 'issue'
+          ? isRecord(result.issue) && result.issue.number === number && isText(result.issue.title)
+          : isRecord(result.request) && result.request.number === number && isText(result.request.title)
+            && isText(result.request.author) && isText(result.request.sourceBranch)
+            && isText(result.request.targetBranch) && typeof result.request.draft === 'boolean'
+            && isText(result.request.state) && PROVIDER_REQUEST_STATES.has(result.request.state)
+            && (result.reviewDecision === null || isText(result.reviewDecision)
+              && PROVIDER_REVIEW_DECISIONS.has(result.reviewDecision))
+            && (result.checks === null || isProviderCheckPage(result.checks))
+            && (result.statuses === null || isProviderCheckPage(result.statuses))
+            && isList(result.diagnostics, isProviderReviewDiagnostic)
+        if (!valid || reference.issueId.startsWith('!') && result.kind !== 'pullRequest') {
+          fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.invalidResponse)
+          return { kind: 'unavailable', ...reference, reason: 'invalidResponse' }
+        }
         dismissSource(view, path, 'provider', reference.connectionId, 'hover', reference.issueId)
-        return { kind: 'provider', ...reference, issue: result.data }
+        if (result.kind === 'pullRequest' && (result.diagnostics.length > 0
+          || (result.checks?.diagnostics.length ?? 0) > 0 || (result.statuses?.diagnostics.length ?? 0) > 0)) {
+          sourceFailure(view, path, 'provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
+            undefined, 'hover-facts', reference.issueId, retry, retryAvailable ?? isCurrent)
+        } else dismissSource(view, path, 'provider', reference.connectionId, 'hover-facts', reference.issueId)
+        return result.kind === 'issue' ? { kind: 'provider', ...reference, issue: result.issue }
+          : { ...result, ...reference }
       } catch (reason: unknown) {
+        if (isNonFailureOperation(reason)) return { kind: 'pending', ...reference }
         fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, reason)
         return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
       }
     }
-    if (path === null) return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    if (path === null) {
+      fail('tracker', reference.connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
+      return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
+    }
     const connectionIds = reference.connectionIds ?? [reference.connectionId]
     const results: PromiseSettledResult<Awaited<ReturnType<typeof getIssueTrackerPreview>>>[] = []
     for (let offset = 0; offset < connectionIds.length; offset += TRACKER_HOVER_LOOKUP_CONCURRENCY) {
@@ -230,17 +314,21 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     }
     const hits: TrackerIssuePreview[] = []
     let failed = false
+    let pending = false
     let invalidResponse = false
+    let signInConnectionId: string | null = null
     for (const [index, result] of results.entries()) {
       const connectionId = connectionIds[index]
       if (connectionId === undefined) continue
       if (result.status === 'rejected') {
+        if (isNonFailureOperation(result.reason)) { pending = true; continue }
         failed = true
         fail('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, result.reason)
         continue
       }
       const response: unknown = result.value
       if (isRecord(response) && response.status === 'error') {
+        if (isNonFailureOperation(response.error)) { pending = true; continue }
         failed = true
         fail('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, response.error)
         continue
@@ -260,16 +348,21 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       } else if (outcome.kind === 'found') {
         hits.push(outcome.issue)
         dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
-      }
-      else if (outcome.kind === 'unavailable' || outcome.kind === 'signInRequired') {
+      } else if (outcome.kind === 'unavailable') {
         failed = true
         fail('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable)
+      } else if (outcome.kind === 'signInRequired') {
+        if (signInConnectionId === null) signInConnectionId = connectionId
+        dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
       } else dismissSource(view, path, 'tracker', connectionId, 'hover', reference.issueId)
     }
     const [hit] = hits
     if (hits.length === 1 && hit !== undefined) return { kind: 'found', issue: hit }
     if (hits.length > 1) return { kind: 'sourcePicker', ...reference, sources: hits.map(issue => ({ issue,
       label: `${useIssueTrackerStore().connections.find(connection => connection.connectionId === issue.connectionId)?.label ?? issue.connectionId} · ${issue.connectionId}` })) }
+    if (signInConnectionId !== null) return { kind: 'signInRequired', connectionId: signInConnectionId,
+      issueId: reference.issueId }
+    if (pending && !failed) return { kind: 'pending', ...reference }
     return failed ? { kind: 'unavailable', ...reference, reason: invalidResponse ? 'invalidResponse' : 'connectionUnavailable' }
       : { kind: 'notFound', ...reference }
   }
@@ -294,17 +387,19 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     }
   }
 
-  async function open(reference: IssueHoverReference, providerIssue: boolean, target: ProviderRepository | null, path: string | null,
+  async function open(reference: IssueHoverReference, providerIssue: boolean, pullRequest: boolean, target: ProviderRepository | null, path: string | null,
     view: string, isCurrent: () => boolean): Promise<void> {
     try {
       if (providerIssue) {
         if (target === null) return
         const number = Number(reference.issueId.slice(1))
         if (!Number.isSafeInteger(number) || number < 1) return
-        const result = await commands.openProviderIssueInBrowser(target, number)
+        const result = pullRequest
+          ? await commands.openChangeRequestInBrowser(target.connectionId, target.remoteId, number)
+          : await commands.openProviderIssueInBrowser(target, number)
         if (isCurrent() && result.status === 'error') sourceFailure(view, path, 'provider', reference.connectionId,
           REPOSITORY_ISSUES_COPY.providerUnavailable, result.error, 'open', reference.issueId,
-          () => open(reference, providerIssue, target, path, view, isCurrent), isCurrent)
+          () => open(reference, providerIssue, pullRequest, target, path, view, isCurrent), isCurrent)
         else if (isCurrent()) dismissSource(view, path, 'provider', reference.connectionId, 'open', reference.issueId)
         return
       }
@@ -312,13 +407,13 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       const result = await commands.openIssueTrackerIssue(path, reference.connectionId, reference.issueId)
       if (isCurrent() && result.status === 'error') sourceFailure(view, path, 'tracker', reference.connectionId,
         REPOSITORY_ISSUES_COPY.connectionUnavailable, result.error, 'open', reference.issueId,
-        () => open(reference, providerIssue, target, path, view, isCurrent), isCurrent)
+        () => open(reference, providerIssue, pullRequest, target, path, view, isCurrent), isCurrent)
       else if (isCurrent()) dismissSource(view, path, 'tracker', reference.connectionId, 'open', reference.issueId)
     } catch (reason: unknown) {
       if (isCurrent()) sourceFailure(view, path, providerIssue ? 'provider' : 'tracker', reference.connectionId,
         providerIssue ? REPOSITORY_ISSUES_COPY.providerUnavailable : REPOSITORY_ISSUES_COPY.connectionUnavailable,
         reason, 'open', reference.issueId,
-        () => open(reference, providerIssue, target, path, view, isCurrent), isCurrent)
+        () => open(reference, providerIssue, pullRequest, target, path, view, isCurrent), isCurrent)
     }
   }
 

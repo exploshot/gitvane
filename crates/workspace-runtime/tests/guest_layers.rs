@@ -5,6 +5,7 @@ use shared_types::guest_artifact::{GuestArtifactPin, GuestLayerFetch, GuestLayer
 use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
@@ -30,7 +31,7 @@ const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
 const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
-const COMMITTED_PIN_COUNT: usize = 8;
+const COMMITTED_PIN_COUNT: usize = 10;
 
 #[tokio::test]
 async fn replacing_an_active_name_keeps_its_attached_digest_until_activation() {
@@ -326,6 +327,7 @@ async fn user_layer_activation_and_removal_are_global_and_digest_pinned() {
         user_layers::verified_disk(root.path(), TEST_REVISION).expect("disk").expect("active disk");
     assert_eq!(disk.name, "user");
     assert_eq!(disk.bytes, USER_LAYER_BYTES.len() as u64);
+    fs::set_permissions(&disk.path, fs::Permissions::from_mode(0o600)).expect("writable layer");
     fs::write(&disk.path, b"tampered").expect("tamper");
     drop(disk);
     let corrupt = user_layers::status(root.path()).await.expect("corrupt status");
@@ -798,12 +800,11 @@ async fn failed_fetch_removes_its_staged_bytes() {
 async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
-    const PINNED_ARTIFACTS: [&str; 4] = ["base", "codex", "claude-code", "rust-toolchain"];
     let pin_count = include_str!("../src/guest_image_pins.txt").lines().count();
     assert_eq!(pin_count, COMMITTED_PIN_COUNT);
-    assert_eq!(pin_count, ARCHITECTURES.len() * PINNED_ARTIFACTS.len());
+    assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
     for architecture in ARCHITECTURES {
-        for artifact in PINNED_ARTIFACTS {
+        for artifact in STATUS_ARTIFACTS {
             let pin = pinned_artifact(architecture, artifact).expect("published pin");
             assert!(pin.manifest_bytes() > 0);
         }
@@ -817,20 +818,7 @@ async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
         STATUS_ARTIFACTS.to_vec()
     );
     assert!(statuses.iter().all(|entry| !entry.installed && !entry.corrupt));
-    assert!(
-        statuses
-            .iter()
-            .filter(|entry| entry.name != "nix-builder")
-            .all(|entry| entry.pinned_digest.len() == 64)
-    );
-    assert!(
-        statuses
-            .iter()
-            .find(|entry| entry.name == "nix-builder")
-            .expect("builder")
-            .pinned_digest
-            .is_empty()
-    );
+    assert!(statuses.iter().all(|entry| entry.pinned_digest.len() == 64));
 }
 
 #[tokio::test]
@@ -897,18 +885,14 @@ fn removing_base_does_not_trust_cached_optional_layer_as_pinned() {
 }
 
 #[test]
-fn absent_builder_pins_are_typed_unavailable_on_both_architectures() {
+fn published_builder_pins_are_available_on_both_architectures() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), COMMITTED_PIN_COUNT);
     for architecture in ARCHITECTURES {
-        assert!(matches!(
-            pinned_artifact(architecture, "nix-builder"),
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::GuestLayerUnavailable,
-            })
-        ));
+        let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
+        assert_eq!(pin.oci_digest().len(), 64);
+        assert!(pin.manifest_bytes() > 0);
     }
 }
 
@@ -1024,6 +1008,7 @@ async fn status_reports_corrupt_indexed_layer() {
         nixpkgs_revision: None,
     };
     let object = cache.install(layer, &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
     fs::write(&object, vec![b'x'; bytes.len()]).expect("corrupt object");
     let statuses = status(root.path()).await.expect("status");
     assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
@@ -1074,7 +1059,8 @@ fn status_requires_current_usable_pinned_view() {
 
     fs::write(root.path().join("guest-image/kernel"), KERNEL_BYTES).expect("restore kernel");
     let object = cache.object_path(&digest(LAYER_BYTES)).expect("layer object");
-    fs::write(object, b"corrupt layer bytes").expect("corrupt object");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
+    fs::write(&object, b"corrupt layer bytes").expect("corrupt object");
     let layer_corrupt = status_against_pin(root.path(), architecture, &pin).expect("layer status");
     assert_eq!(layer_corrupt.len(), current.len());
     let codex = layer_corrupt.iter().find(|entry| entry.name == "codex").expect("codex");

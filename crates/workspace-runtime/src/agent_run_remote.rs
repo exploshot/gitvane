@@ -1,37 +1,104 @@
+use crate::agent_author::AuthorArtifact;
+use crate::agent_run_ownership::{
+    MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
+    ownership_field, ownership_page,
+};
 use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
+use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
 };
+use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
+const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunOperation {
     Start(Box<AgentRunRequest>),
-    Show { run_id: AgentRunId },
-    ReadOutput { run_id: AgentRunId },
-    List { cursor: Option<String>, limit: u32 },
+    Show {
+        run_id: AgentRunId,
+    },
+    Detail {
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    },
+    ReadOutput {
+        run_id: AgentRunId,
+    },
+    List {
+        cursor: Option<String>,
+        limit: u32,
+    },
     Stats,
-    Replay { since_sequence: u64 },
-    Pause { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
-    Resume { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
-    Cancel { run_id: AgentRunId, revision: u64, expected_fence: Option<u64> },
+    Replay {
+        since_sequence: u64,
+    },
+    Artifact {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+        #[serde(rename = "artifactId")]
+        artifact_id: String,
+        offset: u64,
+        #[serde(rename = "maxBytes")]
+        max_bytes: u32,
+    },
+    Author {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Session {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Owners {
+        cursor: Option<String>,
+    },
+    OwnerField {
+        cursor: String,
+        field: OwnershipField,
+        offset: usize,
+        revision: Option<String>,
+    },
+    Pause {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Resume {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
+    Cancel {
+        run_id: AgentRunId,
+        revision: u64,
+        expected_fence: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunResult {
     Run(AgentRun),
+    Detail(AgentRunDetail),
     Output(AgentRunOutput),
     List(AgentRunPage),
     Stats(RepositoryAgentRunStatsOutcome),
     Replay(AgentRunReplay),
+    Artifact(AgentArtifactChunk),
+    Author(AuthorArtifact),
+    Session(SessionDescription),
+    Owners(OwnershipPage),
+    OwnerField(OwnershipFieldResult),
 }
 
 impl AgentRunResult {
@@ -43,16 +110,31 @@ impl AgentRunResult {
                 | (Self::Run(_), AgentRunOperation::Pause { .. })
                 | (Self::Run(_), AgentRunOperation::Resume { .. })
                 | (Self::Run(_), AgentRunOperation::Cancel { .. })
+                | (Self::Detail(_), AgentRunOperation::Detail { .. })
                 | (Self::Output(_), AgentRunOperation::ReadOutput { .. })
                 | (Self::List(_), AgentRunOperation::List { .. })
                 | (Self::Stats(_), AgentRunOperation::Stats)
                 | (Self::Replay(_), AgentRunOperation::Replay { .. })
+                | (Self::Artifact(_), AgentRunOperation::Artifact { .. })
+                | (Self::Author(_), AgentRunOperation::Author { .. })
+                | (Self::Session(_), AgentRunOperation::Session { .. })
+                | (Self::Owners(_), AgentRunOperation::Owners { .. })
+                | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
         )
     }
 }
 
 fn refused() -> Error {
     Error::RepositoryNotInSession { path: None }
+}
+
+fn bounded_read(result: AgentRunResult) -> Result<AgentRunResult> {
+    let bytes = serde_json::to_vec(&result)
+        .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    if bytes.len() > MAX_AGENT_RUN_RESULT_BYTES {
+        return Err(Error::Validation { reason: RESULT_TOO_LARGE.to_owned() });
+    }
+    Ok(result)
 }
 
 fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
@@ -90,6 +172,14 @@ pub async fn execute(
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)
         }
+        AgentRunOperation::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
+            let detail =
+                services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+            if Path::new(&detail.run.repository_id) != admission.common() {
+                return Err(refused());
+            }
+            Ok(AgentRunResult::Detail(detail))
+        }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;
             services.read_validated_output(run_id).await.map(AgentRunResult::Output)
@@ -107,6 +197,32 @@ pub async fn execute(
             .replay_events_since(repository_path(admission)?, since_sequence)
             .await
             .map(AgentRunResult::Replay),
+        AgentRunOperation::Artifact { run_id, artifact_id, offset, max_bytes } => {
+            admitted_run(services, admission, run_id).await?;
+            let chunk =
+                services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
+            bounded_read(AgentRunResult::Artifact(chunk))
+        }
+        AgentRunOperation::Author { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let artifact = services.get_author_artifact(run_id).await?;
+            bounded_read(AgentRunResult::Author(artifact))
+        }
+        AgentRunOperation::Session { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let session = services.get_session_description(run_id).await?;
+            bounded_read(AgentRunResult::Session(session))
+        }
+        AgentRunOperation::Owners { cursor } => {
+            let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;
+            Ok(AgentRunResult::Owners(ownership_page(snapshot, cursor)?))
+        }
+        AgentRunOperation::OwnerField { cursor, field, offset, revision } => {
+            let snapshot = services.list_worktree_ownership(repository_path(admission)?).await?;
+            bounded_read(AgentRunResult::OwnerField(ownership_field(
+                snapshot, cursor, field, offset, revision,
+            )?))
+        }
         AgentRunOperation::Pause { run_id, revision, expected_fence } => {
             admitted_run(services, admission, run_id).await?;
             if let Some(fence) = expected_fence {

@@ -61,6 +61,7 @@ fn microvm_errors_have_distinct_ipc_codes_and_redacted_messages() {
     let failed = IpcError::from(Error::MicroVmFailed {
         stage: MicroVmStage::Boot,
         session_id: session_id.clone(),
+        cause: None,
     });
     assert_eq!(failed.code, IpcErrorCode::MicroVmFailed);
     assert_eq!(serde_json::to_value(&failed).unwrap()["code"], "microvm_failed");
@@ -169,6 +170,11 @@ fn environment_refusals_have_distinct_ipc_codes() {
             AgentRunError::EnvironmentNetworkUnavailable,
             IpcErrorCode::AgentEnvironmentNetworkUnavailable,
             "environmentNetworkUnavailable",
+        ),
+        (
+            AgentRunError::EnvironmentNetworkApprovalMismatch,
+            IpcErrorCode::AgentEnvironmentNetworkApprovalMismatch,
+            "environmentNetworkApprovalMismatch",
         ),
         (
             AgentRunError::EnvironmentLayerUnavailable,

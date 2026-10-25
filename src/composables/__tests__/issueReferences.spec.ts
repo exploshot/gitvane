@@ -34,6 +34,10 @@ it('resolves numeric references only against the repository provider and recogni
   expect(issueReferences('issue-973-fix', [], provider)).toEqual([])
   expect(parseIssueReferences('Fix !123').map(reference => reference.kind)).toEqual(['mergeRequest'])
   expect(issueReferences('Fix !123', [], provider)).toEqual([])
+  const gitlab = { connectionId: 'gitlab', fullPath: 'owner/repo', kind: 'gitLab' as const }
+  expect(issueReferences('Fix !123 and #124', [], gitlab).map(reference => [reference.kind, reference.issueId]))
+    .toEqual([['mergeRequest', '!123'], ['provider', '#124']])
+  expect(issueReferences('Fix !123', [], { ...gitlab, kind: 'gitHub' })).toEqual([])
 })
 
 it.each(['origin', 'team/fork'])('parses a Start work branch after the exact %s remote name', remoteName => {

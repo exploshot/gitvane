@@ -52,6 +52,66 @@ pub struct AgentEnvironmentStatus {
     budget_bytes: u64,
 }
 
+fn current_agent_host_approval(
+    repository: &Path,
+    approval_store: &store::SqlStore,
+    expected_digest: Option<&str>,
+) -> Result<workspace_runtime::agent_environment::AgentHostApprovalStatus> {
+    let repository_path = repository
+        .to_str()
+        .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
+    let revision = git_engine::get_repository_status(repository_path)?
+        .head_sha
+        .ok_or(Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable })?;
+    let repository_id =
+        workspace_runtime::repository_scope::repository_identity_from_directory(repository)?;
+    let data_dir = workspace_runtime::app_data::app_data_dir()?;
+    match expected_digest {
+        Some(digest) => workspace_runtime::agent_environment::approve_agent_host_set(
+            repository_path,
+            &revision,
+            repository_id.as_str(),
+            &data_dir,
+            approval_store,
+            digest,
+        ),
+        None => workspace_runtime::agent_environment::agent_host_approval_status(
+            repository_path,
+            &revision,
+            repository_id.as_str(),
+            &data_dir,
+            approval_store,
+        ),
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_agent_egress_host_approval(
+    repo_path: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<workspace_runtime::agent_environment::AgentHostApprovalStatus, IpcError> {
+    let store = Arc::clone(store.inner());
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |repository| {
+        current_agent_host_approval(&repository, store.as_ref(), None)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn approve_agent_egress_hosts(
+    repo_path: String,
+    expected_digest: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<workspace_runtime::agent_environment::AgentHostApprovalStatus, IpcError> {
+    let store = Arc::clone(store.inner());
+    run_repository_workdir_operation(repo_path, GitOperationKind::Read, move |repository| {
+        current_agent_host_approval(&repository, store.as_ref(), Some(&expected_digest))
+    })
+    .await
+}
+
 fn environment_plan(
     repository: &Path,
     revision: &str,

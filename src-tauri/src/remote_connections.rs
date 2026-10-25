@@ -1590,6 +1590,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         }
         "microvm_guest_layer_in_use" => Ok(IpcErrorCode::MicroVmGuestLayerInUse),
         "microvm_guest_base_view_in_use" => Ok(IpcErrorCode::MicroVmGuestBaseViewInUse),
+        "microvm_egress_socket_stalled" => Ok(IpcErrorCode::MicroVmEgressSocketStalled),
+        "microvm_egress_dns_timed_out" => Ok(IpcErrorCode::MicroVmEgressDnsTimedOut),
         "agent_environment_configuration_invalid" => {
             Ok(IpcErrorCode::AgentEnvironmentConfigurationInvalid)
         }
@@ -1604,6 +1606,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_environment_setup_timed_out" => Ok(IpcErrorCode::AgentEnvironmentSetupTimedOut),
         "agent_environment_network_unavailable" => {
             Ok(IpcErrorCode::AgentEnvironmentNetworkUnavailable)
+        }
+        "agent_environment_network_approval_mismatch" => {
+            Ok(IpcErrorCode::AgentEnvironmentNetworkApprovalMismatch)
         }
         "agent_environment_layer_unavailable" => Ok(IpcErrorCode::AgentEnvironmentLayerUnavailable),
         "agent_environment_restore_unavailable" => {
@@ -1635,6 +1640,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_bus_network_mount_refused" => Ok(IpcErrorCode::AgentBusNetworkMountRefused),
         "agent_bus_gui_owner_busy" => Ok(IpcErrorCode::AgentBusGuiOwnerBusy),
         "agent_run_invalid_request" => Ok(IpcErrorCode::AgentRunInvalidRequest),
+        "agent_run_model_required" => Ok(IpcErrorCode::AgentRunModelRequired),
         "agent_run_not_found" => Ok(IpcErrorCode::AgentRunNotFound),
         "agent_run_invalid_transition" => Ok(IpcErrorCode::AgentRunInvalidTransition),
         "agent_run_revision_conflict" => Ok(IpcErrorCode::AgentRunRevisionConflict),
@@ -1733,6 +1739,10 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),
         "provider" => Ok(IpcErrorCode::Provider),
         "worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
+        "repository_checkout_coordination_busy" => {
+            Ok(IpcErrorCode::RepositoryCheckoutCoordinationBusy)
+        }
+        "repository_lease_busy" => Ok(IpcErrorCode::Busy),
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "agent_lease_advisory_busy" => Ok(IpcErrorCode::AgentLeaseAdvisoryBusy),
@@ -1828,6 +1838,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "repository_endpoint_unsupported" => Ok(IpcErrorCode::RepositoryEndpointUnsupported),
         "repository_not_in_session" => Ok(IpcErrorCode::RepositoryNotInSession),
         "repository_identity_changed" => Ok(IpcErrorCode::RepositoryIdentityChanged),
+        "repository_metadata_changed" => Ok(IpcErrorCode::RepositoryMetadataChanged),
         "repository_path_unavailable" => Ok(IpcErrorCode::RepositoryPathUnavailable),
         "git_directory_access_refused" => Ok(IpcErrorCode::GitDirectoryAccessRefused),
         "non_regular_file_access_refused" => Ok(IpcErrorCode::NonRegularFileAccessRefused),

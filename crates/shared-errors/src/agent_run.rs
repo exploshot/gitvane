@@ -14,6 +14,8 @@ pub enum AgentRunError {
     EnvironmentSetupTimedOut,
     #[error("agent environment network policy cannot be enforced")]
     EnvironmentNetworkUnavailable,
+    #[error("agent environment network approval changed before it was recorded")]
+    EnvironmentNetworkApprovalMismatch,
     #[error("agent environment toolchain layer is unavailable")]
     EnvironmentLayerUnavailable,
     #[error("agent environment snapshot restore is unavailable")]
@@ -22,6 +24,8 @@ pub enum AgentRunError {
     EnvironmentOverlayUnavailable,
     #[error("agent run request is invalid")]
     InvalidRequest,
+    #[error("agent run requires a model")]
+    ModelRequired,
     #[error("agent run {run_id} was not found")]
     NotFound { run_id: String },
     #[error("agent run cannot transition from {from} to {to}")]

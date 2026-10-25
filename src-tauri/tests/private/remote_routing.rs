@@ -109,7 +109,6 @@ const OUT_OF_SCOPE_HOST: &str = "other.example.test";
 const FIXTURE_GRANT: &str = "fixture-grant-one";
 const OUT_OF_SCOPE_GRANT: &str = "fixture-grant-other";
 const FOREIGN_JOB: &str = "remote job belongs to another window";
-const STALE_SEQUENCE: &str = "job sequence must increase";
 const DUPLICATE_JOB: &str = "job identity has already been submitted";
 const LOCAL_COLLISION: &str = "job identity is held by a local repository job";
 const REMOTE_COLLISION: &str = "job identity is held by a remote repository job";
@@ -140,6 +139,7 @@ const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 const REMOTE_REF: &str = "refs/remotes/origin/main";
 const ADVANCED_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const TRANSPORT_RUNNING: &str = "job query key is held by an unfinished remote transport job";
+const STALE_TRANSPORT_SEQUENCE: &str = "remote transport job sequence is stale";
 const INCONSISTENT: &str = "remote job registry is inconsistent";
 const CONNECTION_CLOSED: &str = "remote connection closed";
 const HOST_SECRET: &str = "ghp_fixture-secret denied for fixture.example.test";
@@ -1296,7 +1296,10 @@ async fn window_owned_job_ids_require_explicit_cancellation_and_fence_foreign_wi
     assert_eq!(poll_job(route, &newer).unwrap().phase, JobPhase::Succeeded);
     let stale = Some(job_id(SUPERSEDE_KEY, 1));
     let error = read_job(route, endpoint, ReadOperation::Branches {}, stale).await.unwrap_err();
-    assert_eq!(error, validation_error(STALE_SEQUENCE));
+    assert_eq!(
+        error,
+        cancelled_error(&job_id(SUPERSEDE_KEY, 1), JobCancellationReason::SupersededByNewerRequest)
+    );
     let repeated = Some(newer.clone());
     let error = read_job(route, endpoint, ReadOperation::Branches {}, repeated).await.unwrap_err();
     assert_eq!(error, validation_error(DUPLICATE_JOB));
@@ -1397,7 +1400,29 @@ fn evicted_remote_job_keeps_its_sequence_watermark() {
 
     let stale = job_id(EVICTED_SEQUENCE_KEY, 1);
     let result = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason == STALE_SEQUENCE));
+    assert!(matches!(
+        result,
+        Err(Error::JobCancelled {
+            cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn stale_remote_transport_watermark_is_a_visible_refusal() {
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let previous = job_id(PULL_KEY, 2);
+    jobs.sequences.insert(previous.query_key.clone(), previous.sequence);
+    let stale = job_id(PULL_KEY, 1);
+    let transport = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Transport);
+    assert_eq!(refusal(transport), validation_error(STALE_TRANSPORT_SEQUENCE));
+    let read = jobs.register(&stale, &owner, Weak::new(), false, JobKind::Read);
+    assert_eq!(
+        refusal(read),
+        cancelled_error(&stale, JobCancellationReason::SupersededByNewerRequest)
+    );
 }
 
 #[test]
@@ -1803,7 +1828,7 @@ async fn remote_pull_jobs_are_owned_exclusive_and_cancel_as_unknown_outcomes() {
     let stale = Some(job_id(PULL_KEY, 1));
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, stale).await;
-    assert_eq!(error.unwrap_err(), validation_error(STALE_SEQUENCE));
+    assert_eq!(error.unwrap_err(), validation_error(STALE_TRANSPORT_SEQUENCE));
     let operation = pull(PullPolicy::FastForwardOnly);
     let error = transported(route, endpoint, operation, &credentials, Some(job.clone())).await;
     assert_eq!(error.unwrap_err(), validation_error(DUPLICATE_JOB));
@@ -1988,6 +2013,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("microvm_user_layer_base_incompatible", IpcErrorCode::MicroVmUserLayerBaseIncompatible),
         ("microvm_guest_layer_in_use", IpcErrorCode::MicroVmGuestLayerInUse),
         ("microvm_guest_base_view_in_use", IpcErrorCode::MicroVmGuestBaseViewInUse),
+        ("microvm_egress_socket_stalled", IpcErrorCode::MicroVmEgressSocketStalled),
+        ("microvm_egress_dns_timed_out", IpcErrorCode::MicroVmEgressDnsTimedOut),
         (
             "agent_environment_configuration_invalid",
             IpcErrorCode::AgentEnvironmentConfigurationInvalid,
@@ -2004,6 +2031,10 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_environment_setup_failed", IpcErrorCode::AgentEnvironmentSetupFailed),
         ("agent_environment_setup_timed_out", IpcErrorCode::AgentEnvironmentSetupTimedOut),
         ("agent_environment_network_unavailable", IpcErrorCode::AgentEnvironmentNetworkUnavailable),
+        (
+            "agent_environment_network_approval_mismatch",
+            IpcErrorCode::AgentEnvironmentNetworkApprovalMismatch,
+        ),
         ("agent_environment_layer_unavailable", IpcErrorCode::AgentEnvironmentLayerUnavailable),
         ("agent_environment_restore_unavailable", IpcErrorCode::AgentEnvironmentRestoreUnavailable),
         ("agent_environment_overlay_unavailable", IpcErrorCode::AgentEnvironmentOverlayUnavailable),
@@ -2030,6 +2061,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_bus_network_mount_refused", IpcErrorCode::AgentBusNetworkMountRefused),
         ("agent_bus_gui_owner_busy", IpcErrorCode::AgentBusGuiOwnerBusy),
         ("agent_run_invalid_request", IpcErrorCode::AgentRunInvalidRequest),
+        ("agent_run_model_required", IpcErrorCode::AgentRunModelRequired),
         ("agent_run_not_found", IpcErrorCode::AgentRunNotFound),
         ("agent_run_invalid_transition", IpcErrorCode::AgentRunInvalidTransition),
         ("agent_run_revision_conflict", IpcErrorCode::AgentRunRevisionConflict),
@@ -2124,6 +2156,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("provider_account_in_use", IpcErrorCode::AccountRegistry),
         ("provider", IpcErrorCode::Provider),
         ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
+        ("repository_checkout_coordination_busy", IpcErrorCode::RepositoryCheckoutCoordinationBusy),
+        ("repository_lease_busy", IpcErrorCode::Busy),
         ("repository_lease_handoff_refused", IpcErrorCode::RepositoryLeaseHandoffRefused),
         ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
         ("agent_lease_advisory_busy", IpcErrorCode::AgentLeaseAdvisoryBusy),
@@ -2220,6 +2254,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("repository_endpoint_unsupported", IpcErrorCode::RepositoryEndpointUnsupported),
         ("repository_not_in_session", IpcErrorCode::RepositoryNotInSession),
         ("repository_identity_changed", IpcErrorCode::RepositoryIdentityChanged),
+        ("repository_metadata_changed", IpcErrorCode::RepositoryMetadataChanged),
         ("repository_path_unavailable", IpcErrorCode::RepositoryPathUnavailable),
         ("git_directory_access_refused", IpcErrorCode::GitDirectoryAccessRefused),
         ("non_regular_file_access_refused", IpcErrorCode::NonRegularFileAccessRefused),

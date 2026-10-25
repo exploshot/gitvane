@@ -411,7 +411,7 @@ export const useHistoryPurgeStore = defineStore('historyPurge', () => {
       progressFailures.add(identity)
       useMessagesStore().add({ key: `history-purge:progress:${job.queryKey}`, severity: 'error',
         failure: { kind: 'history-purge', code: failure.code, repository: path },
-        source: HISTORY_PURGE_COPY.title, text: failure.message })
+        source: HISTORY_PURGE_COPY.title, text: failure.message }, { replace: true })
     }
     const interval = setInterval(() => {
       if (pollPending) return

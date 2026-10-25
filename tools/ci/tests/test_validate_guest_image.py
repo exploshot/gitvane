@@ -94,6 +94,17 @@ class GuestImageValidationTests(unittest.TestCase):
                 self.architecture = architecture
                 self.validate()
 
+    def test_rejects_kernel_without_virtio_pci_interrupts_on_both_architectures(self):
+        self.assertGreater(len(validator.ARCHITECTURES), 0)
+        for architecture in validator.ARCHITECTURES:
+            with self.subTest(architecture=architecture):
+                self.architecture = architecture
+                self.write_reports()
+                path = self.image / 'base/kernel.config'
+                path.write_text(path.read_text().replace('CONFIG_PCI_MSI=y\n', ''))
+                with self.assertRaisesRegex(ValueError, 'PCI_MSI'):
+                    validator.validate(self.image, self.architecture)
+
     def test_rejects_missing_layer(self):
         self.layers.pop()
         with self.assertRaisesRegex(ValueError, 'layer set mismatch'):

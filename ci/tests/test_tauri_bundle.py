@@ -1,21 +1,22 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = '38cdc59638cdc59638cdc59638cdc59638cdc596'
 
 
 class TauriBundleMakeTests(unittest.TestCase):
-    def invoke(self, target, status=0, complete_sdk=True):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+    def prepare_fixture(self, root, target, complete_sdk):
+        git_binary = initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
@@ -38,9 +39,23 @@ class TauriBundleMakeTests(unittest.TestCase):
             'if [ "$1" = status ]; then exit 0; fi\n'
             'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then echo "$PWD/$3"; exit 0; fi\n'
             f'if [ "$1" = rev-parse ] && [ "$2" = HEAD ]; then echo {REVISION}; exit 0; fi\n'
-            'exit 1\n'
+            'if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && '
+            '[ "$2" = --git-common-dir ]; then '
+            f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+            'if [ "$#" -eq 3 ] && [ "$1" = rev-parse ] && '
+            '[ "$2" = --path-format=absolute ] && '
+            '[ "$3" = --git-common-dir ]; then '
+            f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+            'if [ "$#" -eq 6 ] && [ "$1" = -C ] && '
+            '[ "$3" = worktree ] && [ "$4" = list ] && '
+            '[ "$5" = --porcelain ] && [ "$6" = -z ]; then '
+            f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+            'exit 99\n'
         )
         git.chmod(0o700)
+        unexpected = subprocess.run([str(git), 'branch', '--list'], cwd=root,
+                                    capture_output=True, text=True)
+        self.assertEqual(unexpected.returncode, 99, unexpected.stderr)
         capture = root / 'arguments.json'
         exporter = root / 'dagger-fixture'
         exporter.write_text(
@@ -68,13 +83,22 @@ class TauriBundleMakeTests(unittest.TestCase):
             'sys.exit(int(os.environ["RESULT"]))\n'
         )
         exporter.chmod(0o700)
-        lock = root / 'gate.lock'
+        install_dagger_fixture(binary, exporter)
+        lock = fixture_gate_lock(root, 'tcp://fixture.invalid:1234')
         destination = root / 'dist/tauri-bundles' / target
         destination.mkdir(parents=True)
         (destination / 'source-revision.txt').write_text('previous revision\n')
+        return binary, capture, exporter, lock, destination, sdk
+
+    def invoke(self, target, status=0, complete_sdk=True):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        binary, capture, exporter, lock, destination, sdk = self.prepare_fixture(
+            root, target, complete_sdk)
         result = subprocess.run(
-            ['make', 'tauri-bundle', f'DAGGER_CALL={exporter}',
-             'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'GATE_LOCK={lock}',
+            ['make', 'tauri-bundle',
+             'DAGGER_ENGINE=tcp://fixture.invalid:1234',
              f'MACOS_SDK={sdk}', f'TAURI_BUNDLE_TARGET={target}'],
             cwd=root,
             env={**os.environ, 'CAPTURE': str(capture), 'RESULT': str(status),

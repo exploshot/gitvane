@@ -25,7 +25,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000120";
+const LATEST_VERSION: &str = "00000000000122";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
@@ -996,7 +996,7 @@ fn run_history_and_artifacts_survive_restart_and_removed_worktree() {
             11,
         ))
         .expect("write artifact");
-    drop(store);
+    runtime.block_on(store.close()).expect("close owner");
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
     let detail = runtime
         .block_on(reopened.get_agent_run_detail(run_id, None, None, HISTORY_PAGE_LIMIT))
@@ -1238,7 +1238,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         detail.steps.iter().filter(|entry| entry.kind == RunStepKind::EgressDenied).count(),
         denial_capacity + 3
     );
-    drop(store);
+    store.close().await.expect("close owner");
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
     let persisted = reopened
         .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
@@ -1723,7 +1723,7 @@ fn orphan_scan_cursor_survives_restart_and_limits_entries_per_sweep() {
     assert!(orphan.exists());
     let cursor = directory.path().join(".agent-artifact-orphan-scan-cursor");
     assert!(cursor.is_file());
-    drop(store);
+    runtime.block_on(store.close()).expect("close owner");
     let reopened = store::open_app_sql_store(directory.path()).expect("reopened store");
     let mut sweeps = 0;
     while orphan.exists() && sweeps < 32 {

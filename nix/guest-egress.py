@@ -56,6 +56,7 @@ CLIENT_POLL_SECONDS = 0.1
 EGRESS_REQUEST = 0
 EGRESS_CREDIT = 1
 EGRESS_CANCEL = 2
+INVALID_EGRESS_REQUEST = b"{}"
 EGRESS_OPCODE_BYTES = 1
 EGRESS_REQUEST_HEADER_BYTES = EGRESS_OPCODE_BYTES + LENGTH_BYTES
 MAX_REQUEST_PAYLOAD = MAX_PAYLOAD - EGRESS_REQUEST_HEADER_BYTES
@@ -180,6 +181,22 @@ class EgressBridge:
             raise
         return sequence, mailbox
 
+    def report_refusal(self):
+        try:
+            with self.lock:
+                if self.failed:
+                    raise ValueError("egress host unavailable")
+                sequence = self.sequence + 1
+                frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
+                frame += struct.pack(">Q", sequence)
+                frame += bytes((EGRESS_REQUEST,))
+                frame += struct.pack(">I", CREDIT_PER_FRAME) + INVALID_EGRESS_REQUEST
+                write_message(self.host, frame)
+                self.sequence = sequence
+        except (OSError, ValueError, struct.error):
+            self.fail()
+            raise
+
     def finish(self, sequence, cancelled):
         host_failed = False
         with self.lock:
@@ -253,6 +270,7 @@ def serve_client(client, bridge):
         if len(encoded) > MAX_REQUEST_PAYLOAD:
             raise ValueError("egress request too large")
     except (OSError, ValueError, json.JSONDecodeError):
+        bridge.report_refusal()
         return
     sequence, mailbox = bridge.submit(encoded)
     client.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)

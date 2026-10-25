@@ -33,8 +33,9 @@ use url::Url;
 
 use super::backend::{
     BackendDriver, BackendHandle, ConsoleTail, Device, DevicePlan, GuestExitFuture,
-    KERNEL_COMMAND_LINE, ShareBinding, SnapshotFallbackReason, VmStartKind, VmStartTiming,
-    VmStream, copy_sparse, disk_digest, restore_scratch_source,
+    KERNEL_COMMAND_LINE, LinuxApiStatusFailure, LinuxApiTransportCause, LinuxApiTransportStage,
+    LinuxRestoreOperation, RestoreFailureReason, ShareBinding, SnapshotFallbackReason, VmStartKind,
+    VmStartTiming, VmStream, copy_sparse, disk_digest, restore_scratch_source,
 };
 
 const MANIFEST: &str = "manifest.json";
@@ -42,6 +43,7 @@ const CLOUD_HYPERVISOR: &str = "cloud-hypervisor";
 const VIRTIOFSD: &str = "virtiofsd";
 const VIRTIO_DIRECT_IO_FLAG: &str = "--allow-direct-io";
 const VIRTIO_SOCKET: &str = "virtiofs.sock";
+const VIRTIO_PID_LOCK_SUFFIX: &str = ".pid";
 const VSOCK_SOCKET: &str = "vsock.sock";
 const API_SOCKET: &str = "api.sock";
 const SNAPSHOT_ROOT: &str = "snapshots";
@@ -55,14 +57,20 @@ const RESTORE_DIRECTORY: &str = "restore";
 const SNAPSHOT_PAUSE_REQUEST: &[u8] =
     b"PUT /api/v1/vm.pause HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
 const SNAPSHOT_RESUME_REQUEST: &[u8] =
-    b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+    b"PUT /api/v1/vm.resume HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
 const SNAPSHOT_SUCCESS: &[u8] = b"HTTP/1.1 204 ";
+const FS_HOTPLUG_SUCCESS: &[u8] = b"HTTP/1.1 200 ";
 const SNAPSHOT_REQUEST_PATH: &str = "/api/v1/vm.snapshot";
+const FS_HOTPLUG_REQUEST_PATH: &str = "/api/v1/vm.add-fs";
 const SNAPSHOT_CONTENT_TYPE: &str = "application/json";
-const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v2\0";
+const SNAPSHOT_LINUX_CONFIG_DOMAIN: &[u8] = b"gitvane-cloud-hypervisor-layout-v5\0";
+const RAW_DISK_OPTIONS: &str = "image_type=raw,sparse=off";
+const RAW_DISK_CONFIG_TYPE: &str = "Raw";
+const SCRATCH_DISK_IO_OPTIONS: &str = "readonly=off,_disable_io_uring=on,_disable_aio=on";
+const SCRATCH_DISK_INDEX: usize = 1;
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
 const SNAPSHOT_FILE_MODE: u32 = 0o600;
-const GUEST_READY_MARKER: &[u8] = b"gitvane-service: task listening";
+const TEMPLATE_READY_MARKER: &[u8] = b"gitvane-init: awaiting worktree virtiofs";
 const KVM_DEVICE: &str = "/dev/kvm";
 const RUNTIME_MODE: u32 = 0o700;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
@@ -78,7 +86,10 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
 const VSOCK_REPLY_BYTES: usize = 64;
 const MAX_API_STATUS_BYTES: usize = 128;
-const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+const MAX_API_FAILURE_BYTES: u64 = 4096;
+const API_FAILURE_READ_TIMEOUT: Duration = Duration::from_millis(500);
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
+pub const SESSION_DIRECTORY_ID_BYTES: usize = 24;
 const PROC_START_FIELD_INDEX: usize = 19;
 const MIN_SIGNALABLE_PID: i32 = 2;
 const PIDFD_FLAGS: libc::c_uint = 0;
@@ -559,9 +570,15 @@ impl LinuxBackend {
         let virtio_profile_required = host.require_apparmor_profile(APPARMOR_VIRTIO)?;
         let vm_profile_required = host.require_apparmor_profile(APPARMOR_CLOUD)?;
         let session_id = plan.session_id().clone();
+        let directory_name = session_id
+            .as_str()
+            .get(..SESSION_DIRECTORY_ID_BYTES)
+            .ok_or_else(|| refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidSessionId))?;
         let snapshot = if plan.restored_setup() {
             restore_scratch_source(plan)?;
             SnapshotDecision::Fallback(SnapshotFallbackReason::RestoredSetup)
+        } else if cfg!(target_arch = "aarch64") {
+            SnapshotDecision::Fallback(SnapshotFallbackReason::Unsupported)
         } else {
             prepare_snapshot(
                 plan,
@@ -578,29 +595,40 @@ impl LinuxBackend {
             }
             decision => decision,
         };
-        let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
+        let directory = private_runtime_dir(runtime_dir, directory_name, &session_id)?;
         let mut driver = LinuxDriver {
             session_id: session_id.clone(),
             console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
+            restore_failure: None,
+            output_readers: Mutex::new(Vec::new()),
             paths: SocketPaths::new(&directory),
             directory,
             state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
         };
         let environment =
             LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-        let result = driver.launch(plan, plan.share_file(), snapshot.path(), None, &environment);
+        let result =
+            driver.launch(plan, plan.share_file(), snapshot.path(), None, false, &environment);
         let kind = match result {
             Ok(()) => snapshot.start_kind(),
             Err(error) => {
-                driver.cleanup(Duration::ZERO, false)?;
                 if snapshot.path().is_none() || matches!(error, Error::MicroVmRefused { .. }) {
+                    driver.cleanup(Duration::ZERO, false)?;
                     return Err(error);
                 }
+                let restore_failure = driver.restore_failure(&error);
+                driver.cleanup(Duration::ZERO, false)?;
+                let restore_failure = restore_failure?;
+                let previous_console = driver.console_after_cleanup()?;
                 super::backend::restore_scratch_source(plan)?;
-                let directory = private_runtime_dir(runtime_dir, session_id.as_str(), &session_id)?;
+                let directory = private_runtime_dir(runtime_dir, directory_name, &session_id)?;
+                let console_tail = Arc::new(ConsoleTail::new(session_id.clone()));
+                console_tail.record(&previous_console)?;
                 driver = LinuxDriver {
                     session_id: session_id.clone(),
-                    console_tail: Arc::new(ConsoleTail::new(session_id.clone())),
+                    console_tail,
+                    restore_failure: None,
+                    output_readers: Mutex::new(Vec::new()),
                     paths: SocketPaths::new(&directory),
                     directory,
                     state: Mutex::new(Children {
@@ -610,12 +638,14 @@ impl LinuxBackend {
                         stopped: None,
                     }),
                 };
-                let cold = driver.launch(plan, plan.share_file(), None, None, &environment);
+                let cold = driver.launch(plan, plan.share_file(), None, None, false, &environment);
                 if let Err(cold_error) = cold {
                     driver.cleanup(Duration::ZERO, false)?;
                     return Err(cold_error);
                 }
-                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed)
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+                    restore_failure,
+                ))
             }
         };
         Ok(BackendHandle::from_timed_driver(
@@ -642,12 +672,13 @@ fn host_sidecar_architecture() -> Result<SidecarArchitecture> {
 
 fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> Result<PathBuf> {
     let path = root.join(name);
-    if !root.is_absolute()
-        || [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
-            path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
-        })
-    {
+    if !root.is_absolute() {
         return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InsufficientIsolation));
+    }
+    if [VIRTIO_SOCKET, VSOCK_SOCKET, API_SOCKET].iter().any(|name| {
+        path.join(name).as_os_str().as_encoded_bytes().len() > MAX_UNIX_SOCKET_PATH_BYTES
+    }) {
+        return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::SocketPathTooLong));
     }
     let parent = open(root, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW, Mode::empty())
         .map(File::from)
@@ -670,7 +701,7 @@ fn private_runtime_dir(root: &Path, name: &str, session: &MicroVmSessionId) -> R
 }
 
 enum SnapshotDecision {
-    Ready { path: PathBuf, built_now: bool },
+    Ready { path: PathBuf },
     Fallback(SnapshotFallbackReason),
 }
 
@@ -684,9 +715,8 @@ impl SnapshotDecision {
 
     fn start_kind(&self) -> VmStartKind {
         match self {
-            Self::Ready { built_now: true, .. } => VmStartKind::ColdBoot,
-            Self::Ready { built_now: false, .. } => VmStartKind::Restore,
-            Self::Fallback(reason) => VmStartKind::ColdBootFallback(*reason),
+            Self::Ready { .. } => VmStartKind::Restore,
+            Self::Fallback(reason) => VmStartKind::ColdBootFallback(reason.clone()),
         }
     }
 }
@@ -743,7 +773,7 @@ fn prepare_snapshot(
     };
     if cache_present {
         return if snapshot_files_valid(&cache, plan.session_id())? {
-            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) })
         } else {
             Ok(SnapshotDecision::Fallback(SnapshotFallbackReason::Invalid))
         };
@@ -788,19 +818,32 @@ fn prepare_snapshot(
     let mut template = LinuxDriver {
         session_id: plan.session_id().clone(),
         console_tail: Arc::new(ConsoleTail::new(plan.session_id().clone())),
+        restore_failure: None,
+        output_readers: Mutex::new(Vec::new()),
         paths: SocketPaths::new(template_dir.path()),
         directory: template_dir.path().to_path_buf(),
         state: Mutex::new(Children { vm: None, virtiofsd: None, exit: None, stopped: None }),
     };
     let environment =
         LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required };
-    if let Err(error) = template.launch(plan, &share, None, Some(&pristine_scratch), &environment) {
-        template.cleanup(Duration::ZERO, false)?;
+    if let Err(error) =
+        template.launch(plan, &share, None, Some(&pristine_scratch), true, &environment)
+    {
+        if template.cleanup(Duration::ZERO, false).is_err() {
+            let _residue_dir = template_dir.keep();
+        }
         return Err(error);
     }
     let captured = (|| -> Result<Option<SnapshotFallbackReason>> {
-        template.await_guest_ready()?;
-        match send_api_request(&template.paths.api, SNAPSHOT_PAUSE_REQUEST, plan.session_id()) {
+        template.await_template_ready()?;
+        match send_api_request(
+            &template.paths.api,
+            SNAPSHOT_PAUSE_REQUEST,
+            plan.session_id(),
+            SNAPSHOT_SUCCESS,
+            None,
+            None,
+        ) {
             Ok(()) => {}
             Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. }) => {
                 return Ok(Some(SnapshotFallbackReason::CaptureFailed));
@@ -808,6 +851,10 @@ fn prepare_snapshot(
             Err(error) => return Err(error),
         }
         let destination = pending.path().join(SNAPSHOT_DATA);
+        std::fs::DirBuilder::new()
+            .mode(SNAPSHOT_DIRECTORY_MODE)
+            .create(&destination)
+            .map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
         let body = serde_json::to_vec(&serde_json::json!({
             "destination_url": snapshot_url(&destination, plan.session_id())?
         }))
@@ -857,9 +904,9 @@ fn prepare_snapshot(
     let root_file = File::open(&root).map_err(|_| failed(MicroVmStage::Boot, plan.session_id()))?;
     match renameat_with(&root_file, pending_name, &root_file, key.as_str(), RenameFlags::NOREPLACE)
     {
-        Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: true }),
+        Ok(()) => Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) }),
         Err(_) if snapshot_files_valid(&cache, plan.session_id())? => {
-            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA), built_now: false })
+            Ok(SnapshotDecision::Ready { path: cache.join(SNAPSHOT_DATA) })
         }
         Err(_) => Err(failed(MicroVmStage::Boot, plan.session_id())),
     }
@@ -914,25 +961,191 @@ fn snapshot_setup_matches(plan: &DevicePlan, snapshot: &Path) -> Result<bool> {
     Ok(disk_digest(&image, plan.session_id())? == plan.scratch_digest())
 }
 
-fn send_api_request(path: &Path, request: &[u8], session: &MicroVmSessionId) -> Result<()> {
-    let mut api = UnixStream::connect(path).map_err(|_| failed(MicroVmStage::Boot, session))?;
-    api.set_write_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
-    api.set_read_timeout(Some(SOCKET_TIMEOUT)).map_err(|_| failed(MicroVmStage::Boot, session))?;
-    api.write_all(request).map_err(|_| failed(MicroVmStage::Boot, session))?;
+enum ApiFailure {
+    Rejected { status: String, response: String },
+    IncompleteStatus { status: String, cause: LinuxApiStatusFailure },
+    Transport { stage: LinuxApiTransportStage, cause: LinuxApiTransportCause, detail: String },
+}
+
+impl ApiFailure {
+    fn into_restore_reason(self, operation: LinuxRestoreOperation) -> RestoreFailureReason {
+        match self {
+            Self::Rejected { status, response } => {
+                RestoreFailureReason::LinuxApiRejected { operation, status, response }
+            }
+            Self::IncompleteStatus { status, cause } => {
+                RestoreFailureReason::LinuxApiStatusIncomplete { operation, status, cause }
+            }
+            Self::Transport { stage, cause, detail } => {
+                RestoreFailureReason::LinuxApiTransportFailed { operation, stage, cause, detail }
+            }
+        }
+    }
+}
+
+fn api_transport_cause(error: &io::Error) -> LinuxApiTransportCause {
+    match error.kind() {
+        io::ErrorKind::NotFound => LinuxApiTransportCause::NotFound,
+        io::ErrorKind::PermissionDenied => LinuxApiTransportCause::PermissionDenied,
+        io::ErrorKind::ConnectionRefused => LinuxApiTransportCause::ConnectionRefused,
+        io::ErrorKind::ConnectionReset => LinuxApiTransportCause::ConnectionReset,
+        io::ErrorKind::ConnectionAborted => LinuxApiTransportCause::ConnectionAborted,
+        io::ErrorKind::BrokenPipe => LinuxApiTransportCause::BrokenPipe,
+        io::ErrorKind::NotConnected => LinuxApiTransportCause::NotConnected,
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => LinuxApiTransportCause::Timeout,
+        kind => LinuxApiTransportCause::Other(format!("{kind:?}")),
+    }
+}
+
+fn capture_api_transport_failure(
+    error: &io::Error,
+    stage: LinuxApiTransportStage,
+    tail: Option<&ConsoleTail>,
+    capture: Option<&mut Option<ApiFailure>>,
+) -> Result<()> {
+    capture_api_failure(
+        ApiFailure::Transport {
+            stage,
+            cause: api_transport_cause(error),
+            detail: escaped_api_text(error.to_string().as_bytes()),
+        },
+        tail,
+        capture,
+    )
+}
+
+fn escaped_api_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).chars().flat_map(char::escape_default).collect()
+}
+
+fn capture_api_failure(
+    failure: ApiFailure,
+    tail: Option<&ConsoleTail>,
+    capture: Option<&mut Option<ApiFailure>>,
+) -> Result<()> {
+    let diagnostic = tail.map(|_| match &failure {
+        ApiFailure::Rejected { status, response } => {
+            format!("cloud-hypervisor API response: {status} {response}\n")
+        }
+        ApiFailure::IncompleteStatus { status, cause } => {
+            format!("cloud-hypervisor API status incomplete: {cause:?} {status}\n")
+        }
+        ApiFailure::Transport { stage, cause, detail } => {
+            format!("cloud-hypervisor API transport failure: {stage:?} {cause:?} {detail}\n")
+        }
+    });
+    if let Some(capture) = capture {
+        *capture = Some(failure);
+    }
+    if let Some((tail, diagnostic)) = tail.zip(diagnostic) {
+        tail.record(diagnostic.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn send_api_request(
+    path: &Path,
+    request: &[u8],
+    session: &MicroVmSessionId,
+    success: &[u8],
+    failure_tail: Option<&ConsoleTail>,
+    mut failure_capture: Option<&mut Option<ApiFailure>>,
+) -> Result<()> {
+    let mut api = match UnixStream::connect(path) {
+        Ok(api) => api,
+        Err(error) => {
+            capture_api_transport_failure(
+                &error,
+                LinuxApiTransportStage::Connect,
+                failure_tail,
+                failure_capture.as_deref_mut(),
+            )?;
+            return Err(failed(MicroVmStage::Boot, session));
+        }
+    };
+    if let Err(error) = api.set_write_timeout(Some(SOCKET_TIMEOUT)) {
+        capture_api_transport_failure(
+            &error,
+            LinuxApiTransportStage::SetWriteTimeout,
+            failure_tail,
+            failure_capture.as_deref_mut(),
+        )?;
+        return Err(failed(MicroVmStage::Boot, session));
+    }
+    if let Err(error) = api.set_read_timeout(Some(SOCKET_TIMEOUT)) {
+        capture_api_transport_failure(
+            &error,
+            LinuxApiTransportStage::SetReadTimeout,
+            failure_tail,
+            failure_capture.as_deref_mut(),
+        )?;
+        return Err(failed(MicroVmStage::Boot, session));
+    }
+    if let Err(error) = api.write_all(request) {
+        capture_api_transport_failure(
+            &error,
+            LinuxApiTransportStage::Write,
+            failure_tail,
+            failure_capture.as_deref_mut(),
+        )?;
+        return Err(failed(MicroVmStage::Boot, session));
+    }
     let mut status = [0_u8; MAX_API_STATUS_BYTES];
     let mut count = 0;
     loop {
         if count == status.len() {
+            capture_api_failure(
+                ApiFailure::IncompleteStatus {
+                    status: escaped_api_text(&status),
+                    cause: LinuxApiStatusFailure::TooLong,
+                },
+                failure_tail,
+                failure_capture.as_deref_mut(),
+            )?;
             return Err(failed(MicroVmStage::Boot, session));
         }
-        api.read_exact(&mut status[count..count + 1])
-            .map_err(|_| failed(MicroVmStage::Boot, session))?;
+        if let Err(error) = api.read_exact(&mut status[count..count + 1]) {
+            let cause = match error.kind() {
+                io::ErrorKind::UnexpectedEof => LinuxApiStatusFailure::Eof,
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                    LinuxApiStatusFailure::Timeout
+                }
+                _ => LinuxApiStatusFailure::ReadFailed,
+            };
+            capture_api_failure(
+                ApiFailure::IncompleteStatus { status: escaped_api_text(&status[..count]), cause },
+                failure_tail,
+                failure_capture.as_deref_mut(),
+            )?;
+            return Err(failed(MicroVmStage::Boot, session));
+        }
         if status[count] == b'\n' {
             break;
         }
         count += 1;
     }
-    if !status[..count].starts_with(SNAPSHOT_SUCCESS) || !status[..count].ends_with(b"\r") {
+    if !status[..count].starts_with(success) || !status[..count].ends_with(b"\r") {
+        if let Some(tail) = failure_tail {
+            let mut response = Vec::new();
+            let read = match api.set_read_timeout(Some(API_FAILURE_READ_TIMEOUT)) {
+                Ok(()) => api.take(MAX_API_FAILURE_BYTES).read_to_end(&mut response),
+                Err(error) => Err(error),
+            };
+            let status: String = String::from_utf8_lossy(&status[..count])
+                .trim_end_matches('\r')
+                .chars()
+                .flat_map(char::escape_default)
+                .collect();
+            let mut response = escaped_api_text(&response);
+            if let Err(error) = read {
+                response.push_str(&format!(" [response read: {:?}]", error.kind()));
+            }
+            capture_api_failure(
+                ApiFailure::Rejected { status, response },
+                Some(tail),
+                failure_capture,
+            )?;
+        }
         return Err(failed(MicroVmStage::Boot, session));
     }
     Ok(())
@@ -945,7 +1158,7 @@ fn send_snapshot_request(path: &Path, body: &[u8], session: &MicroVmSessionId) -
     )
     .into_bytes();
     request.extend_from_slice(body);
-    send_api_request(path, &request, session)
+    send_api_request(path, &request, session, SNAPSHOT_SUCCESS, None, None)
 }
 
 fn snapshot_url(path: &Path, session: &MicroVmSessionId) -> Result<String> {
@@ -976,23 +1189,27 @@ fn remap_snapshot_config(
         return Err(invalid());
     }
     let files = [base, scratch].into_iter().chain(plan.layer_files().iter());
-    for (disk, file) in disks.iter_mut().zip(files) {
-        let path =
-            disk.as_object_mut().and_then(|disk| disk.get_mut("path")).ok_or_else(invalid)?;
+    for (index, (disk, file)) in disks.iter_mut().zip(files).enumerate() {
+        let disk = disk.as_object_mut().ok_or_else(invalid)?;
+        let path = disk.get_mut("path").ok_or_else(invalid)?;
         if !path.is_string() {
             return Err(invalid());
         }
         *path = serde_json::Value::String(format!("{PROC_FD_PATH_PREFIX}{}", file.as_raw_fd()));
+        disk.insert(
+            "image_type".to_owned(),
+            serde_json::Value::String(RAW_DISK_CONFIG_TYPE.to_owned()),
+        );
+        disk.insert("sparse".to_owned(), serde_json::Value::Bool(false));
+        if index == SCRATCH_DISK_INDEX {
+            disk.insert("disable_io_uring".to_owned(), serde_json::Value::Bool(true));
+            disk.insert("disable_aio".to_owned(), serde_json::Value::Bool(true));
+        }
     }
-    let fs = object.get_mut("fs").and_then(serde_json::Value::as_array_mut).ok_or_else(invalid)?;
-    if fs.len() != 1 {
+    let fs = object.get("fs").ok_or_else(invalid)?;
+    if !fs.is_null() {
         return Err(invalid());
     }
-    let socket = fs[0].as_object_mut().and_then(|fs| fs.get_mut("socket")).ok_or_else(invalid)?;
-    if !socket.is_string() {
-        return Err(invalid());
-    }
-    *socket = serde_json::Value::String(paths.virtiofs.to_string_lossy().into_owned());
     let vsock =
         object.get_mut("vsock").and_then(serde_json::Value::as_object_mut).ok_or_else(invalid)?;
     let socket = vsock.get_mut("socket").ok_or_else(invalid)?;
@@ -1069,17 +1286,59 @@ struct Children {
 struct LinuxDriver {
     session_id: MicroVmSessionId,
     console_tail: Arc<ConsoleTail>,
+    restore_failure: Option<RestoreFailureReason>,
+    output_readers: Mutex<Vec<std::thread::JoinHandle<Result<()>>>>,
     directory: PathBuf,
     paths: SocketPaths,
     state: Mutex<Children>,
 }
 
 impl LinuxDriver {
-    fn await_guest_ready(&self) -> Result<()> {
+    fn console_after_cleanup(&self) -> Result<Vec<u8>> {
+        let mut readers = self
+            .output_readers
+            .lock()
+            .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?;
+        let mut reader_error = None;
+        for reader in readers.drain(..) {
+            let result = reader
+                .join()
+                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))
+                .and_then(|result| result);
+            if let Err(error) = result {
+                reader_error.get_or_insert(error);
+            }
+        }
+        if let Some(error) = reader_error {
+            return Err(error);
+        }
+        self.console_tail.snapshot()
+    }
+
+    fn restore_failure(&self, error: &Error) -> Result<RestoreFailureReason> {
+        if let Some(reason) = &self.restore_failure {
+            return Ok(reason.clone());
+        }
+        let mut state = self.lock()?;
+        if let Some(vm) = state.vm.as_mut()
+            && let Some(status) =
+                vm.try_wait().map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?
+        {
+            return Ok(RestoreFailureReason::LinuxVmExited { exit: map_exit(status) });
+        }
+        match error {
+            Error::MicroVmFailed { stage, .. } => {
+                Ok(RestoreFailureReason::LinuxLaunchFailed { stage: *stage })
+            }
+            _ => Err(error.clone()),
+        }
+    }
+
+    fn await_template_ready(&self) -> Result<()> {
         let deadline = Instant::now() + BOOT_TIMEOUT;
         loop {
             let tail = self.console_tail.snapshot()?;
-            if tail.windows(GUEST_READY_MARKER.len()).any(|part| part == GUEST_READY_MARKER) {
+            if tail.windows(TEMPLATE_READY_MARKER.len()).any(|part| part == TEMPLATE_READY_MARKER) {
                 return Ok(());
             }
             if Instant::now() >= deadline || !self.probe_liveness()? {
@@ -1144,6 +1403,7 @@ impl LinuxDriver {
         share: &File,
         restore: Option<&Path>,
         scratch_override: Option<&File>,
+        template: bool,
         environment: &LaunchEnvironment<'_>,
     ) -> Result<()> {
         let LaunchEnvironment { sidecars, host, virtio_profile_required, vm_profile_required } =
@@ -1202,9 +1462,10 @@ impl LinuxDriver {
                 &self.paths,
                 [kernel, base, scratch],
                 &self.session_id,
+                !template,
             )?,
         }
-        vm.stdout(Stdio::piped()).stderr(Stdio::null());
+        vm.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut inherited = vec![&vm_executable, kernel, base, scratch];
         inherited.extend(plan.layer_files().iter());
         prepare_child(
@@ -1228,23 +1489,105 @@ impl LinuxDriver {
             state.vm.as_mut().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
         if let Some(mut output) = child.stdout.take() {
             let tail = Arc::clone(&self.console_tail);
-            std::thread::spawn(move || {
+            let session_id = self.session_id.clone();
+            let reader = std::thread::spawn(move || -> Result<()> {
                 let mut buffer = [0_u8; HASH_BUFFER_BYTES];
-                while let Ok(count) = output.read(&mut buffer) {
+                loop {
+                    let count = output
+                        .read(&mut buffer)
+                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
                     if count == 0 {
-                        break;
+                        return Ok(());
                     }
-                    if tail.record(&buffer[..count]).is_err() {
-                        break;
-                    }
+                    tail.record(&buffer[..count])?;
                 }
             });
+            self.output_readers
+                .lock()
+                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
+                .push(reader);
+        }
+        if let Some(mut output) = child.stderr.take() {
+            let tail = Arc::clone(&self.console_tail);
+            let session_id = self.session_id.clone();
+            let reader = std::thread::spawn(move || -> Result<()> {
+                let mut buffer = [0_u8; HASH_BUFFER_BYTES];
+                loop {
+                    let count = output
+                        .read(&mut buffer)
+                        .map_err(|_| failed(MicroVmStage::Stream, &session_id))?;
+                    if count == 0 {
+                        return Ok(());
+                    }
+                    tail.record(&buffer[..count])?;
+                }
+            });
+            self.output_readers
+                .lock()
+                .map_err(|_| failed(MicroVmStage::Stream, &self.session_id))?
+                .push(reader);
         }
         drop(state);
         self.await_socket(&self.paths.api, true)?;
         self.await_socket(&self.paths.vsock, true)?;
         if restore.is_some() {
-            send_api_request(&self.paths.api, SNAPSHOT_RESUME_REQUEST, &self.session_id)?;
+            self.attach_share(plan)?;
+            let mut failure = None;
+            if let Err(error) = send_api_request(
+                &self.paths.api,
+                SNAPSHOT_RESUME_REQUEST,
+                &self.session_id,
+                SNAPSHOT_SUCCESS,
+                Some(self.console_tail.as_ref()),
+                Some(&mut failure),
+            ) {
+                self.restore_failure = failure
+                    .map(|failure| failure.into_restore_reason(LinuxRestoreOperation::Resume));
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn attach_share(&mut self, plan: &DevicePlan) -> Result<()> {
+        let mut shares = plan.devices().iter().filter_map(|device| match device {
+            Device::Share { guest_tag, .. } => Some(*guest_tag),
+            _ => None,
+        });
+        let tag = shares.next().ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        if shares.next().is_some() {
+            return Err(failed(MicroVmStage::Boot, &self.session_id));
+        }
+        let socket = self
+            .paths
+            .virtiofs
+            .to_str()
+            .ok_or_else(|| failed(MicroVmStage::Boot, &self.session_id))?;
+        let body = serde_json::to_vec(&serde_json::json!({
+            "tag": tag,
+            "socket": socket,
+        }))
+        .map_err(|_| failed(MicroVmStage::Boot, &self.session_id))?;
+        let mut request = format!(
+            "PUT {FS_HOTPLUG_REQUEST_PATH} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {SNAPSHOT_CONTENT_TYPE}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        request.extend_from_slice(&body);
+        let mut failure = None;
+        if let Err(error) = send_api_request(
+            &self.paths.api,
+            &request,
+            &self.session_id,
+            FS_HOTPLUG_SUCCESS,
+            Some(self.console_tail.as_ref()),
+            Some(&mut failure),
+        ) {
+            if let Some(failure) = failure {
+                self.restore_failure =
+                    Some(failure.into_restore_reason(LinuxRestoreOperation::AttachShare));
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -1344,6 +1687,10 @@ impl LinuxDriver {
         let mut ignored_exit = None;
         reap(virtiofsd, ResidueKind::VirtioFsProcess, &mut ignored_exit, &mut residue);
         if state.vm.is_none() && state.virtiofsd.is_none() {
+            let pid_lock = self.directory.join(format!("{VIRTIO_SOCKET}{VIRTIO_PID_LOCK_SUFFIX}"));
+            if remove_virtio_pid_lock(&pid_lock).is_err() {
+                residue.push(socket_residue(&pid_lock));
+            }
             for path in [&self.paths.api, &self.paths.vsock, &self.paths.virtiofs] {
                 match std::fs::symlink_metadata(path) {
                     Ok(metadata) if metadata.file_type().is_socket() => {
@@ -1362,9 +1709,13 @@ impl LinuxDriver {
                 residue.push(socket_residue(&self.directory));
             }
         }
+        let reader_error =
+            if state.vm.is_none() { self.console_after_cleanup().err() } else { None };
         let result = if !residue.is_empty() {
             Err(Error::MicroVmTeardown { session_id: self.session_id.clone(), residue })
         } else if let Some(error) = power_error {
+            Err(error)
+        } else if let Some(error) = reader_error {
             Err(error)
         } else {
             Ok(match state.exit {
@@ -1375,6 +1726,31 @@ impl LinuxDriver {
         state.stopped = Some(result.clone());
         result
     }
+}
+
+fn remove_virtio_pid_lock(path: &Path) -> io::Result<()> {
+    let lock = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let opened = lock.metadata()?;
+    let current = std::fs::symlink_metadata(path)?;
+    if !opened.is_file()
+        || opened.nlink() != SINGLE_LINK
+        || opened.dev() != current.dev()
+        || opened.ino() != current.ino()
+    {
+        return Err(io::Error::from_raw_os_error(libc::EINVAL));
+    }
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    std::fs::remove_file(path)
 }
 
 fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
@@ -1402,6 +1778,10 @@ fn request_power_button(path: &Path, session: &MicroVmSessionId) -> Result<()> {
 }
 
 impl BackendDriver for LinuxDriver {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.console_tail.snapshot().map(Some)
+    }
+
     fn share_binding(&self) -> ShareBinding {
         ShareBinding::HeldDescriptor
     }
@@ -1528,6 +1908,7 @@ fn build_vm_args(
     paths: &SocketPaths,
     files: [&File; 3],
     session: &MicroVmSessionId,
+    attach_share: bool,
 ) -> Result<()> {
     for path in [&paths.virtiofs, &paths.vsock, &paths.api] {
         if path.as_os_str().as_encoded_bytes().contains(&b',') {
@@ -1549,14 +1930,16 @@ fn build_vm_args(
             }
             Device::BaseDisk { read_only: true, .. } => {
                 base += 1;
-                vm.arg("--disk")
-                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", files[1].as_raw_fd()));
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},readonly=on",
+                    files[1].as_raw_fd()
+                ));
             }
             Device::ScratchDisk { read_only: false, .. } => {
                 scratch += 1;
                 vm.arg("--disk").arg(format!(
-                    "path={PROC_FD_PATH_PREFIX}{},readonly=off",
-                    files[2].as_raw_fd()
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},{SCRATCH_DISK_IO_OPTIONS}",
+                    files[2].as_raw_fd(),
                 ));
             }
             Device::LayerDisk { read_only: true, .. } => {
@@ -1565,12 +1948,17 @@ fn build_vm_args(
                     .get(layers)
                     .ok_or_else(|| failed(MicroVmStage::Preflight, session))?;
                 layers += 1;
-                vm.arg("--disk")
-                    .arg(format!("path={PROC_FD_PATH_PREFIX}{},readonly=on", file.as_raw_fd()));
+                vm.arg("--disk").arg(format!(
+                    "path={PROC_FD_PATH_PREFIX}{},{RAW_DISK_OPTIONS},readonly=on",
+                    file.as_raw_fd()
+                ));
             }
             Device::Share { guest_tag, .. } => {
                 share += 1;
-                vm.arg("--fs").arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
+                if attach_share {
+                    vm.arg("--fs")
+                        .arg(format!("tag={guest_tag},socket={}", paths.virtiofs.display()));
+                }
             }
             Device::Vsock { guest_cid, .. } => {
                 vsock += 1;
@@ -1859,9 +2247,15 @@ pub fn recover_session(session: &MicroVmSessionId, identity: &str) -> Result<Vec
     let proof: RecoveryProof =
         serde_json::from_str(identity).map_err(|_| failed(MicroVmStage::Reconcile, session))?;
     let path = &proof.runtime_directory;
+    let directory_name = session
+        .as_str()
+        .get(..SESSION_DIRECTORY_ID_BYTES)
+        .ok_or_else(|| failed(MicroVmStage::Reconcile, session))?;
+    let actual_directory_name = path.file_name().and_then(|name| name.to_str());
     if !path.is_absolute()
         || proof.vm.pid == proof.virtiofsd.pid
-        || path.file_name().and_then(|name| name.to_str()) != Some(session.as_str())
+        || (actual_directory_name != Some(directory_name)
+            && actual_directory_name != Some(session.as_str()))
         || proof.api_socket != path.join(API_SOCKET)
         || proof.vsock_socket != path.join(VSOCK_SOCKET)
         || proof.virtiofs_socket != path.join(VIRTIO_SOCKET)
@@ -1962,5 +2356,5 @@ pub fn child_spawn_error(
     }
 }
 fn failed(stage: MicroVmStage, session_id: &MicroVmSessionId) -> Error {
-    Error::MicroVmFailed { stage, session_id: session_id.clone() }
+    Error::MicroVmFailed { stage, session_id: session_id.clone(), cause: None }
 }

@@ -11,7 +11,7 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { LOCAL_CLONE_TASK_SCOPE } from '@/constants/localClone'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
-import { MESSAGE_COPY } from '@/constants/messages'
+import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 
 const REPO = '/repo'
@@ -36,12 +36,12 @@ describe('background tasks store', () => {
       const id = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
       tasks.fail(id, `keychain ${code}`, null, true, code)
     }
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]).toMatchObject({ count: 3,
-      failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } })
+    expect(useMessagesStore().items).toHaveLength(3)
+    expect(useMessagesStore().items.map(item => item.count)).toEqual([1, 1, 1])
+    expect(useMessagesStore().items[2]).toMatchObject({ failure: { code: CREDENTIAL_STORE_UNAVAILABLE_CODE } })
     const pending = tasks.begin({ kind: 'credential-approval', repoPath: REPO })
     tasks.fail(pending, 'waiting for approval', null, true, CREDENTIAL_STORE_PENDING_CODE)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(3)
     expect(tasks.tasks).toHaveLength(0)
   })
   it('drops a superseded failure before task history and messages', async () => {
@@ -202,15 +202,28 @@ describe('background tasks store', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('updates one task message when its failure code changes', () => {
+  it('updates one task message within the window and starts a new one at the boundary', () => {
     const tasks = useBackgroundTasksStore()
     const source = { kind: 'component-progress' as const, repoPath: REPO }
     tasks.recordFailure(source, 'Load failed', null, true, 'git')
     tasks.recordFailure(source, 'Load failed', null, true, 'ipc')
-    const messages = useMessagesStore().items
-    expect(messages).toHaveLength(1)
-    expect(messages[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
-    expect(messages[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
+    const messages = useMessagesStore()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ count: 2, failure: { code: 'ipc' } })
+    expect(messages.items[0]?.key).toBe(JSON.stringify(['component-progress', REPO, null, null]))
+    const firstFailure = tasks.failures[0]?.id
+    const firstMessage = messages.items[0]?.id
+    vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
+    const secondFailure = tasks.recordFailure(source, 'Load failed', null, true, 'ipc')
+    expect(secondFailure).toBe(firstFailure)
+    expect(tasks.failures).toHaveLength(1)
+    expect(messages.items).toHaveLength(2)
+    expect(messages.items).toMatchObject([
+      { id: firstMessage, count: 2, text: 'Load failed' },
+      { count: 1, text: 'Load failed' },
+    ])
+    expect(messages.items[1]?.id).not.toBe(firstMessage)
+    expect(useToastStore().items).toHaveLength(2)
   })
 
   it('publishes exhausted worker contention for its indexing unit', () => {
@@ -757,7 +770,10 @@ describe('background tasks store', () => {
     const second = report('transport', 'Second page failure')
     expect(second).toBe(first)
     expect(tasks.failures).toHaveLength(1)
-    expect(messages.items).toMatchObject([{ count: 2, failure: { code: 'transport' } }])
+    expect(messages.items).toMatchObject([
+      { count: 1, failure: { code: 'store' }, text: 'First page failure' },
+      { count: 1, failure: { code: 'transport' }, text: 'Second page failure' },
+    ])
     messages.dismissKey(key)
     expect(tasks.failures).toHaveLength(0)
 
@@ -792,7 +808,7 @@ describe('background tasks store', () => {
     tasks.recordFailure({ kind: 'refresh', repoPath: `/repo-${sources - 1}` }, 'replaced',
       retryAlways(runs[sources - 1]!))
     expect(tasks.failures).toHaveLength(sources)
-    expect(messages.items).toHaveLength(sources)
+    expect(messages.items).toHaveLength(sources + 1)
     expect(tasks.failures[0]?.message).toBe('replaced')
     expect(tasks.failures.filter(failure => failure.repoPath === `/repo-${sources - 1}`)).toHaveLength(1)
   })

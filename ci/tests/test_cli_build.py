@@ -2,12 +2,14 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
 from tools.ci import install_cli
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +30,7 @@ class CliBuildMakeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        git_binary = initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
@@ -50,11 +53,25 @@ class CliBuildMakeTests(unittest.TestCase):
         xcrun.chmod(0o700)
         git = binary / 'git'
         git.write_text('#!/bin/sh\n'
-                       'test "$1" = rev-parse && test "$2" = --git-path || exit 99\n'
-                       'printf "%s/%s\\n" "$PWD" "$3"\n')
+                       'if [ "$1" = rev-parse ] && [ "$2" = --git-path ]; then '
+                       'printf "%s/%s\\n" "$PWD" "$3"; exit 0; fi\n'
+                       'if [ "$#" -eq 2 ] && [ "$1" = rev-parse ] && '
+                       '[ "$2" = --git-common-dir ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'if [ "$#" -eq 3 ] && [ "$1" = rev-parse ] && '
+                       '[ "$2" = --path-format=absolute ] && '
+                       '[ "$3" = --git-common-dir ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'if [ "$#" -eq 6 ] && [ "$1" = -C ] && '
+                       '[ "$3" = worktree ] && [ "$4" = list ] && '
+                       '[ "$5" = --porcelain ] && [ "$6" = -z ]; then '
+                       f'exec {shlex.quote(git_binary)} "$@"; fi\n'
+                       'exit 99\n')
         git.chmod(0o700)
+        unexpected = subprocess.run([str(git), 'branch', '--list'], cwd=root,
+                                    capture_output=True, text=True)
+        self.assertEqual(unexpected.returncode, 99, unexpected.stderr)
         capture = root / 'arguments.json'
-        lock = root / 'gate.lock'
         exporter = root / 'dagger-fixture'
         exporter.write_text(f'#!{sys.executable}\n' +
                             'import json, os, pathlib, sys\n' +
@@ -70,6 +87,8 @@ class CliBuildMakeTests(unittest.TestCase):
                             '(pathlib.Path(target) / "gitvane-structural-helper").chmod(0o700)\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
+        install_dagger_fixture(binary, exporter)
+        lock = fixture_gate_lock(root, 'tcp://fixture.invalid:1234')
         artifact = root / f'dist/cli/{expected or target}/gv'
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b'previous')
@@ -77,9 +96,8 @@ class CliBuildMakeTests(unittest.TestCase):
         helper = artifact.with_name('gitvane-structural-helper')
         helper.write_bytes(b'previous helper')
         helper.chmod(0o700)
-        command = ['make', 'build-cli', f'DAGGER_CALL={exporter}',
-                   'DAGGER_ENGINE=tcp://fixture.invalid:1234',
-                   f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
+        command = ['make', 'build-cli',
+                   'DAGGER_ENGINE=tcp://fixture.invalid:1234', f'MACOS_SDK={sdk}']
         if target is not None:
             command.append(f'CLI_TARGET={target}')
         result = subprocess.run(command,

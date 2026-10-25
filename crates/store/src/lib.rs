@@ -89,6 +89,9 @@ mod secure_fs;
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use sql::agent_egress_host_approvals::{
+    agent_egress_hosts_approved, approve_agent_egress_hosts,
+};
 pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX,
     AgentArtifactWriteInput, AgentEgressDenialRecordInput,
@@ -211,7 +214,7 @@ pub use schema::{REPOSITORY_CONFIGURATION_TABLE, repository_configuration_identi
 pub use schema::ACCOUNT_REGISTRY_TABLE;
 pub use sql::AccountRegistryMutation;
 
-pub use job_sequence_ledger::JobSequenceLedger;
+pub use job_sequence_ledger::{JobSequenceLedger, MAX_ADMITTED_QUERY_KEYS};
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
@@ -222,6 +225,7 @@ pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
     set_server_activation,
 };
+pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{
     FLOW_EXECUTION_PAGE_SIZE, create_flow_execution, get_flow_execution,
     get_flow_execution_for_run, list_flow_executions, list_flow_executions_page,
@@ -280,8 +284,8 @@ pub use sql::{
     DELETE_SAVED_INBOX_FILTER_OPERATION, DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION,
     DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE,
     DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
-    FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDriverLock,
-    GET_LAST_USED_INBOX_FILTER_OPERATION, GuiBusStore, HeadReconciliation,
+    FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDecisionLock,
+    FlowExecutionDriverLock, GET_LAST_USED_INBOX_FILTER_OPERATION, GuiBusStore, HeadReconciliation,
     LAST_USED_INBOX_FILTER_SLOT, LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
     LOAD_SAVED_INBOX_FILTERS_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, LONG_OID_LENGTH,
     LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,

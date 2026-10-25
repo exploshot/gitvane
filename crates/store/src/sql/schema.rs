@@ -374,6 +374,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_egress_host_approvals (repository_identity, host_set_digest) {
+        repository_identity -> Text,
+        host_set_digest -> Text,
+    }
+}
+
+diesel::table! {
     agent_run_unread_output (run_id) {
         run_id -> Text,
         state -> Text,
@@ -1303,6 +1310,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_artifacts,
     agent_egress_denials,
     agent_egress_denial_overflow,
+    agent_egress_host_approvals,
     agent_run_provenance,
     agent_tool_calls,
     mcp_server_activations,

@@ -7,6 +7,7 @@ import { AgentRunApiError } from '@/api/agentRuns'
 import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY } from '@/constants/agentRuns'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useMessagesStore } from '@/stores/messages'
+import type { AgentRun } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   listAgentRuns: vi.fn(), getAgentRun: vi.fn(), getAgentRunDetail: vi.fn(), getAgentRunReplay: vi.fn(),
@@ -33,15 +34,47 @@ beforeEach(() => {
 })
 
 describe('agent runs store', () => {
-  it('publishes a loaded unsupported setup refusal with code and copy to Messages', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({
-      state: 'failed', failure: 'environmentSetupUnsupported' as ReturnType<typeof agentRun>['failure'],
-    })], nextCursor: null })
+  it.each([
+    ['modelRequired', AGENT_RUN_COPY.modelRequired],
+    ['modelUnavailable', AGENT_RUN_COPY.modelUnavailable],
+    ['modelRejected', AGENT_RUN_COPY.modelRejected],
+    ['toolDenied', AGENT_RUN_COPY.toolDenied],
+    ['toolStaleGrant', AGENT_RUN_COPY.toolStaleGrant],
+    ['toolTimedOut', AGENT_RUN_COPY.toolTimedOut],
+    ['toolCancelled', AGENT_RUN_COPY.toolCancelled],
+    ['toolResultRejected', AGENT_RUN_COPY.toolResultRejected],
+    ['toolPathRejected', AGENT_RUN_COPY.toolPathRejected],
+    ['toolLimitExceeded', AGENT_RUN_COPY.toolLimitExceeded],
+    ['toolProtocolRejected', AGENT_RUN_COPY.toolProtocolRejected],
+    ['toolStreamRejected', AGENT_RUN_COPY.toolStreamRejected],
+    ['toolServerActivationRejected', AGENT_RUN_COPY.toolServerActivationRejected],
+    ['toolServerLaunchRejected', AGENT_RUN_COPY.toolServerLaunchRejected],
+    ['invalidRequest', AGENT_RUN_COPY.invalidRequest],
+    ['outputUnread', AGENT_RUN_COPY.outputUnread],
+    ['environmentConfigurationInvalid', AGENT_RUN_COPY.environmentConfigurationInvalid],
+    ['environmentConfigurationVersion', AGENT_RUN_COPY.environmentConfigurationVersion],
+    ['environmentRepositoryUnavailable', AGENT_RUN_COPY.environmentRepositoryUnavailable],
+    ['environmentSetupUnsupported', AGENT_RUN_COPY.environmentSetupUnsupported],
+    ['environmentSetupFailed', AGENT_RUN_COPY.environmentSetupFailed],
+    ['environmentSetupTimedOut', AGENT_RUN_COPY.environmentSetupTimedOut],
+    ['environmentNetworkUnavailable', AGENT_RUN_COPY.environmentNetworkUnavailable],
+    ['environmentLayerUnavailable', AGENT_RUN_COPY.environmentLayerUnavailable],
+    ['environmentRestoreUnavailable', AGENT_RUN_COPY.environmentRestoreUnavailable],
+    ['environmentOverlayUnavailable', AGENT_RUN_COPY.environmentOverlayUnavailable],
+  ])('publishes %s with typed copy through Messages', async (failure, message) => {
+    const run = agentRun({ state: 'failed', failure: failure as AgentRun['failure'] })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
     await useAgentRunsStore().open(AGENT_TEST_REPOSITORY)
-    expect(useMessagesStore().items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ severity: 'error', text: AGENT_RUN_COPY.environmentSetupUnsupported,
-        failure: { kind: 'agent-run', code: 'environmentSetupUnsupported' } }),
-    ]))
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({
+      key: `agent-run:${run.runId}`,
+      identity: { kind: 'agent-run', subject: run.runId },
+      severity: 'error',
+      failure: { kind: 'agent-run', code: failure },
+      source: AGENT_RUN_COPY.runFailed,
+      text: message,
+    })
   })
 
   it('publishes a live environment refusal to Messages', async () => {

@@ -37,6 +37,7 @@ const GITHUB_ISSUE_STATE_OPEN: &str = "open";
 const GITHUB_ISSUE_STATE_CLOSED: &str = "closed";
 const GITHUB_PULL_STATE_ALL: &str = "all";
 const GITHUB_CHECK_RUN_FILTER_ALL: &str = "all";
+const GITHUB_ISSUE_WEB_SEGMENT: &str = "issues";
 const GITHUB_PULL_WEB_SEGMENT: &str = "pull";
 const GITHUB_ACTIONS_SLUG: &str = "github-actions";
 const ACTIONS_RUN_FORBIDDEN_STATUS: u16 = 403;
@@ -367,24 +368,72 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn reference_issue(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<Option<ProviderIssue>> {
+        self.repository_path(repository).await?;
+        let (owner, name) = repository.locator().require_flat()?;
+        let issue_number = positive_number(number)?;
+        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
+        let issue = crate::provider_issues::github_issue(
+            &value,
+            self.scope().instance(),
+            repository.locator(),
+        )?;
+        match issue {
+            Some(issue) if issue.number == number => {
+                self.issue_with_details(repository, issue).await.map(Some)
+            }
+            Some(_) => Err(wire::rejected("issue number")),
+            None => {
+                if wire::count(&value, "number")? != number {
+                    return Err(wire::rejected("pull request number"));
+                }
+                let origin = self.scope().instance().web_origin();
+                let raw_url = wire::text(&value, "html_url")?;
+                let url = reqwest::Url::parse(&raw_url).map_err(|_| wire::rejected("html_url"))?;
+                let issue_url =
+                    origin.resolve(&[owner, name, GITHUB_ISSUE_WEB_SEGMENT, &issue_number], &[])?;
+                let pull_url =
+                    origin.resolve(&[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number], &[])?;
+                if !origin.contains(&url)
+                    || (url.path() != issue_url.path() && url.path() != pull_url.path())
+                {
+                    return Err(wire::rejected("html_url"));
+                }
+                let marker = wire::object(&value, "pull_request")?;
+                if marker.get("html_url").is_some() {
+                    web_url_within(
+                        &wire::text(marker, "html_url")?,
+                        origin,
+                        "pull_request.html_url",
+                        &[owner, name, GITHUB_PULL_WEB_SEGMENT, &issue_number],
+                    )?;
+                }
+                Ok(None)
+            }
+        }
+    }
+
     pub async fn issue(
         &self,
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ProviderIssue> {
-        self.repository_path(repository).await?;
+        self.reference_issue(repository, number)
+            .await?
+            .ok_or(Error::ProviderIssueIsPullRequest { number })
+    }
+
+    async fn issue_with_details(
+        &self,
+        repository: &RepositoryIdentity,
+        mut issue: ProviderIssue,
+    ) -> Result<ProviderIssue> {
         let (owner, name) = repository.locator().require_flat()?;
-        let issue_number = positive_number(number)?;
-        let value = self.client.get(&["repos", owner, name, "issues", &issue_number]).await?;
-        let mut issue = crate::provider_issues::github_issue(
-            &value,
-            self.scope().instance(),
-            repository.locator(),
-        )?
-        .ok_or_else(|| wire::rejected("issue is a pull request"))?;
-        if issue.number != number {
-            return Err(wire::rejected("issue number"));
-        }
+        let issue_number = positive_number(issue.number)?;
         let comments = crate::provider_issues::issue_rows(
             &self.client,
             &["repos", owner, name, "issues", &issue_number, "comments"],

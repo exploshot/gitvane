@@ -404,7 +404,7 @@ class GateSupervisorTests(unittest.TestCase):
         fast = make.split('\nverify-fast:\n', 1)[1].split('\n\n', 1)[0]
         self.assertNotIn('rm -f .gate.log .gate.sha', fast)
         self.assertIn('gate.py run --managed', fast)
-        self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1500', make)
+        self.assertIn('GATE_SILENCE_DEFAULT_SECONDS := 1000', make)
         self.assertIn('GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)', make)
         self.assertIn('DAGGER_CALL := dagger call --progress plain', make)
         self.assertIn('DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed', make)
@@ -713,6 +713,39 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertFalse(gate.alive(int(pid.read_text())))
             finally:
                 gate.SILENCE_DEADLINE.reset(token)
+                if pid.exists():
+                    try:
+                        os.killpg(int(pid.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_timeout_while_reporting_silence_still_kills_child(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pid = root / 'child.pid'
+            script = ('import os,pathlib,sys,time\n'
+                      'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n'
+                      'time.sleep(30)\n')
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.2, stream=False,
+                             command=[sys.executable, '-c', script, str(pid)])
+            original_verdict = gate.verdict
+            interrupted = []
+
+            def interrupt_verdict(path, state, message):
+                if 'No command output' in message and not interrupted:
+                    interrupted.append(True)
+                    raise gate.GateSilenceTimeout('Preparation alarm during silence verdict')
+                original_verdict(path, state, message)
+
+            try:
+                with mock.patch.object(gate, 'verdict', side_effect=interrupt_verdict):
+                    self.assertEqual(gate.run(args), 1)
+                self.assertEqual(interrupted, [True])
+                self.assertTrue(pid.exists())
+                self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
+                self.assertFalse(gate.alive(int(pid.read_text())))
+            finally:
                 if pid.exists():
                     try:
                         os.killpg(int(pid.read_text()), signal.SIGKILL)

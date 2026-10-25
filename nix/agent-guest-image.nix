@@ -1,4 +1,4 @@
-{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision, ptraceSmoke }:
+{ pkgs, pkgsUnstable, rustToolchain, system, nixpkgsRevision }:
 
 let
   lib = pkgs.lib;
@@ -28,6 +28,8 @@ let
   temporaryMode = "1777";
   scratchMagicOffset = 1080;
   scratchMagicHex = "53ef";
+  worktreeMountAttempts = 1200;
+  worktreeMountRetryDelay = "0.1";
   claudeCode = pkgsUnstable.claude-code.overrideAttrs (_: { doInstallCheck = false; });
   codex = pkgsUnstable.codex;
   commandPackages = {
@@ -59,7 +61,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -include ${./guest-inbox.h} ${./guest-mcp-relay.c} -o gitvane-mcp-relay
+      $CC -O2 -Wall -Wextra -Werror -static -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} ${./guest-mcp-relay.c} -o gitvane-mcp-relay
     '';
     installPhase = ''
       mkdir -p "$out/bin"
@@ -71,7 +73,7 @@ let
     version = "1";
     dontUnpack = true;
     buildPhase = ''
-      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} ${./guest-task-service.c} -o gitvane-task-service
+      $CC -O2 -Wall -Wextra -Werror -static -D_GNU_SOURCE -include ${commandHeader} -include ${./guest-input.h} -include ${./guest-inbox.h} -include ${./guest-mcp-channel.h} -include ${./guest-sha256.h} -include ${./guest-profile-control.h} ${./guest-task-service.c} -o gitvane-task-service
       $CC -O2 -Wall -Wextra -Werror -static ${./guest-preview-proxy.c} -o gitvane-preview-proxy
     '';
     installPhase = ''
@@ -139,14 +141,24 @@ let
   kernelArchConfig = pkgs.writeText "gitvane-guest-kernel-arch.config" (
     if system == "x86_64-linux" then ''
       CONFIG_HYPERVISOR_GUEST=y
+      CONFIG_PARAVIRT=y
+      CONFIG_KVM_GUEST=y
       CONFIG_PVH=y
+      CONFIG_ACPI=y
+      CONFIG_HOTPLUG_PCI=y
+      CONFIG_HOTPLUG_PCI_ACPI=y
+      CONFIG_PCI_MSI=y
+      CONFIG_SMP=y
       CONFIG_SERIAL_8250=y
       CONFIG_SERIAL_8250_CONSOLE=y
     '' else ''
       CONFIG_OF=y
       CONFIG_ARM_GIC=y
       CONFIG_ARM_GIC_V3=y
+      CONFIG_ARM_GIC_V3_ITS=y
       CONFIG_ARM_PSCI_FW=y
+      CONFIG_PCI_MSI=y
+      CONFIG_SMP=y
       CONFIG_PCI_HOST_GENERIC=y
       CONFIG_SERIAL_AMBA_PL011=y
       CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
@@ -261,23 +273,30 @@ let
   runtimeMount = pkgs.writeScript "gitvane-runtime-mount" ''
     #!${busybox}/bin/sh
     set -eu
-    step() { printf 'gitvane-runtime: %s\n' "$1"; }
+    stage=scratch-detect
+    trap 'status=$?; if [ "$status" -ne 0 ]; then printf "gitvane-runtime: failed at %s (exit %s)\n" "$stage" "$status" >&2; fi' EXIT
+    step() { stage="$1"; printf 'gitvane-runtime: %s\n' "$stage"; }
     scratchMagic=$(${busybox}/bin/dd if=/dev/vdb bs=1 skip=${toString scratchMagicOffset} count=2 2>/dev/null | ${busybox}/bin/od -An -tx1 | ${busybox}/bin/tr -d '[:space:]')
     if [ "$scratchMagic" = "${scratchMagicHex}" ]; then
       step scratch-restore
     else
       step scratch-format
       ${pkgs.e2fsprogs}/bin/mkfs.ext4 -F -q /dev/vdb
+      step scratch-sync
+      ${busybox}/bin/sync
     fi
     step scratch-mount
     ${busybox}/bin/mount -t ext4 /dev/vdb /scratch
     step scratch-permissions
     ${busybox}/bin/chown ${toString previewUid}:${toString previewGid} /scratch
     ${busybox}/bin/chmod ${previewScratchMode} /scratch
-    step store-overlay
+    step store-directories
     ${busybox}/bin/mkdir -p /run/gitvane/base-store /scratch/store-upper /scratch/store-work /scratch/nix-var
+    step store-var-bind
     ${busybox}/bin/mount --bind /scratch/nix-var /nix/var
+    step store-base-bind
     ${busybox}/bin/mount --bind /nix/store /run/gitvane/base-store
+    step store-overlay
     ${busybox}/bin/mount -t overlay overlay -o lowerdir=/run/gitvane/base-store,upperdir=/scratch/store-upper,workdir=/scratch/store-work /nix/store
     step optional-layers
     ${lib.concatMapStringsSep "\n    " (runtime: ''
@@ -312,6 +331,7 @@ let
         fi
       done
     fi
+    step store-registration
     if [ -x /bin/nix-store ]; then
       ${busybox}/bin/mkdir -p /nix/var/nix
       /bin/nix-store --load-db < /etc/gitvane/store-registration
@@ -321,6 +341,7 @@ let
         fi
       '') layerRuntimes}
     fi
+    step ready
     ${busybox}/bin/touch /run/gitvane/runtime-ready
   '';
   init = pkgs.writeScript "gitvane-guest-init" ''
@@ -355,7 +376,16 @@ let
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
     step worktree-virtiofs
-    ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree
+    printf 'gitvane-init: awaiting worktree virtiofs\n'
+    attempt=0
+    until ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree 2>/dev/null; do
+      attempt=$((attempt + 1))
+      if [ "$attempt" -ge ${toString worktreeMountAttempts} ]; then
+        ${busybox}/bin/mount -t virtiofs gitvane-worktree /worktree && break
+        exit 1
+      fi
+      ${busybox}/bin/sleep ${worktreeMountRetryDelay}
+    done
     export HOME=/run/gitvane
     export PATH=/bin:/run/gitvane/layers/user/bin
     step services
@@ -381,7 +411,7 @@ pkgs.stdenvNoCC.mkDerivation {
   pname = "gitvane-agent-guest-image";
   version = "2";
   dontUnpack = true;
-  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 ] ++ lib.optional ptraceSmoke pkgs.proot;
+  nativeBuildInputs = [ pkgs.squashfsTools pkgs.python3 pkgs.proot ];
   buildPhase = ''
     export LC_ALL=C
     for fragment in ${kernelCommonConfig} ${kernelArchConfig}; do
@@ -488,7 +518,6 @@ PY
     cmp guest-manifest.json extracted-manifest.json
     unsquashfs -cat rootfs.squashfs etc/inittab > extracted-inittab
     cmp root/etc/inittab extracted-inittab
-    ${lib.optionalString ptraceSmoke ''
     mkdir -p smoke-root
     cp -a root/. smoke-root/
     mkdir -p smoke-root/run/gitvane/layers/codex smoke-root/run/gitvane/layers/claude-code smoke-root/run/gitvane/layers/rust-toolchain smoke-root/run/gitvane/layers/nix-builder
@@ -498,7 +527,6 @@ PY
       fi
     done
     ${busybox}/bin/sh ${./guest-lint-smoke.sh}
-    ''}
     python3 - root rootfs.squashfs <<'PY' > size-report.json
 import json
 import pathlib

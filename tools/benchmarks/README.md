@@ -181,7 +181,7 @@ from older run scripts; the test no longer installs a credential payload.
 On Linux, also set `NGG_MICROVM_BENCH_SIDECAR_DIR` and
 `NGG_MICROVM_BENCH_SIDECAR_SHA256` to the absolute bundle directory and its
 manifest digest. Run from the repository root. The runner writes
-`tools/benchmarks/microvm/records/<run>.json` only after all ten cycles finish
+`tools/benchmarks/microvm/records/<run>.json` only after all requested cycles finish
 with clean teardown. It refuses before starting a cycle when KVM or the macOS
 virtualization entitlement is unavailable. A guest that never emits stdout or
 stderr fails the run rather than receiving a fabricated first-output time. The
@@ -201,7 +201,8 @@ its timings cover the real VM backend and guest transport, not provider egress.
 Each cycle starts a new session against the same immutable guest artifacts.
 `preflight_ns` starts at the public session call and ends when the backend
 launch begins; `boot_to_handshake_ns` ends when the guest handshake returns;
-`first_output_ns` ends when a one-byte guest task completes and its stdout is
+`spawn_ns` ends when the public session start call returns; `first_output_ns`
+ends when a one-byte guest task completes and its stdout is
 received; `stop_ns`
 starts at the public stop call and ends when the backend stop returns; and
 `teardown_ns` ends when the public stop returns its complete report. The first
@@ -214,12 +215,43 @@ resource or a still-active macOS VM after teardown
 rejects the record. `first_output_bytes_per_second` is a one-byte task output
 sample, not sustained guest or VirtioFS throughput. The handshake resource
 probe runs before the task, so first-output
-latency and its bytes/s sample include probe time. Start percentiles stop at
-the handshake mark and exclude that probe.
+ latency and its bytes/s sample include probe time. Start percentiles stop at
+ the handshake mark and exclude that probe.
+
+On macOS, each cycle's `boot_trace` timestamps typed events in nanoseconds from
+the entry to `VzActor::start`. It includes template and session VZ calls,
+restore and fallback decisions, the first console byte for each VM, guest init
+and runtime stages, task start and listening, vsock attempts, and verified
+handshake acceptance. Console events are stamped when the host receives each
+complete line; they are not guest clock readings. The trace stores at most 2048
+events and sets `truncated` if that limit is reached. It never stores console
+text. Other backends record `boot_trace: null`.
+If a macOS launch fails after tracing begins, `<run>.failure.json` records
+`status: failed`, the typed `restore_failure`, and the boot trace. It does not
+contain start percentiles or count as an accepted measurement.
+If all cycles complete but warm restore acceptance fails, the same failure
+artifact contains the rejected measurement and its per-cycle traces and typed
+restore failure. It does not count as an accepted measurement.
 
 Preserve the test binary's
 build revision, signing mode, artifact provenance, host load and full command
 beside any accepted record. `first_cycle_start_ns` and
-`subsequent_start` p50/p95/p99 summarize preflight plus boot to handshake;
-the per-cycle values remain the raw evidence. Report misses against the plan's
-200 ms target without changing the data. No live result is present in this tree.
+`subsequent_start` retain the chronological preflight-to-handshake summaries.
+`spawn` reports p50/p95/max across public session start calls.
+`cold_start` includes cold boots and cold fallbacks; `warm_start` includes only
+successful restores. Both report p50/p95/max and their sample counts, so an
+absent restore population remains `null` on Linux. On macOS, an accepted record
+requires every repeat cycle to report a successful restore callback and a
+restored start; a cold fallback rejects the run. `teardown` reports p50/p95/max
+from stop request through cleanup. Host RAM, signing mode, scratch filesystem,
+manifest, kernel, rootfs and sidecar SHA-256 digests, artifact sizes and
+repetitions accompany the per-cycle evidence. Report misses against the plan's
+200 ms target without changing the data. Match artifact digests and source
+revision before comparing records in this tree.
+
+The six 2026-10-21 orchestrator records predate these fields. Their
+`historical_gaps` arrays identify host facts, spawn timings and start
+classifications that were never captured. Available maximum timings were
+derived from the recorded cycles. Artifact sizes were matched by digest
+against staged files, and teardown percentiles were derived from the recorded
+cycles. These legacy records are incomplete acceptance evidence.

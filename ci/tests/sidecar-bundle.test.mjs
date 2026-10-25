@@ -14,6 +14,21 @@ test('sidecar bundle uses the two native Linux architectures', () => {
   assert.match(source, /selectGuestArchitecture\(requestedArch, await dag\.defaultPlatform\(\)\)/)
 })
 
+test('sidecar nix config disables syscall filtering for emulated builds', () => {
+  const config = source.match(/^const NIX_CONFIG = '([^']+)'$/m)
+  assert.ok(config)
+  assert.match(config[1], /(?:^|\\n)filter-syscalls = false(?:\\n|$)/)
+  assert.match(source, /\.withEnvVariable\('NIX_CONFIG', NIX_CONFIG\)/)
+})
+
+test('every sidecar nix build prints build logs', () => {
+  const buildCommands = [...source.matchAll(/\bnix build[^\n]*/g)].map(([command]) => command)
+  assert.equal(buildCommands.length, 2)
+  for (const command of buildCommands) {
+    assert.match(command, /(?:^|\s)--print-build-logs(?:\s|$)/)
+  }
+})
+
 test('sidecar bundle entrypoint and manifest wiring are declared', () => {
   const declared = source.match(/for name in ([a-z-]+(?: [a-z-]+)+); do/)
   assert.ok(declared)

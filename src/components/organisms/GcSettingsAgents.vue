@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcSegmentedControl from '@/components/atoms/GcSegmentedControl.vue'
 import GcNumericSetting from '@/components/molecules/GcNumericSetting.vue'
+import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { AGENT_CLI_OPTIONS, AGENT_CONCURRENCY_CONTROL_ID, AGENT_SETTINGS_COPY as copy, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, NUMERIC_SETTING_COPY, SETTINGS_TOAST_KEYS } from '@/constants/settings'
 import { useSettingsStore, type ResolvedAppSettings } from '@/stores/settings'
 import { useToastStore } from '@/stores/toasts'
@@ -21,6 +22,10 @@ const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => {
     statusLabel: installed === undefined ? undefined : installed ? copy.installed : copy.missing }
 }))
 const ready = computed(() => settings.loaded && !settings.busy)
+const codexModel = ref('')
+const claudeCodeModel = ref('')
+watch(() => settings.settings.agents.codexModel, value => { codexModel.value = value ?? '' }, { immediate: true })
+watch(() => settings.settings.agents.claudeCodeModel, value => { claudeCodeModel.value = value ?? '' }, { immediate: true })
 function setCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', value: ResolvedAppSettings['agents']['reviewerCli']): void {
   void settings.setAgentCli(role, value)
 }
@@ -43,6 +48,14 @@ function valid(): void {
     </GcSettingsRow>
     <GcSettingsRow :label="copy.conflict">
       <GcSegmentedControl :label="copy.conflict" :model-value="settings.settings.agents.conflictCli" :options="cliOptions" :disabled="!ready" @update:model-value="setCli('conflictCli', $event)" />
+    </GcSettingsRow>
+  </GcSettingsGroup>
+  <GcSettingsGroup :title="copy.modelGroup">
+    <GcSettingsRow :label="copy.codexModel" :description="copy.modelHint">
+      <GcTextInput v-model="codexModel" variant="settings" :label="copy.codexModel" :placeholder="copy.modelPlaceholder" mono :disabled="!ready" @blur="settings.setAgentModel('codexModel', codexModel)" />
+    </GcSettingsRow>
+    <GcSettingsRow :label="copy.claudeCodeModel" :description="copy.modelHint">
+      <GcTextInput v-model="claudeCodeModel" variant="settings" :label="copy.claudeCodeModel" :placeholder="copy.modelPlaceholder" mono :disabled="!ready" @blur="settings.setAgentModel('claudeCodeModel', claudeCodeModel)" />
     </GcSettingsRow>
   </GcSettingsGroup>
   <GcSettingsGroup :title="copy.concurrencyGroup">

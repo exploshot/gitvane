@@ -13,6 +13,7 @@ src/types/generated
 .gate.fast.log
 .gate.fast.sha
 .gate.yt-poll/
+.yt-poll/
 dist
 .direnv
 ci/node_modules
@@ -30,5 +31,6 @@ src-tauri/tauri.macos.conf.json
 .claude/worktrees/
 
 .scratch/
+.scratch-yt-poll/
 src-tauri/binaries/gitvane-structural-helper-*
 .git-run.log

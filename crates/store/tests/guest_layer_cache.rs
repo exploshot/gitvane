@@ -3,15 +3,21 @@ use shared_errors::{Error, MicroVmRefusal};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, InstalledGuestLayer};
+use store::guest_layer_cache::{
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, InstalledGuestLayer,
+};
 
 const LAYER_BYTES: &[u8] = b"cached guest layer";
+const LEGACY_GUEST_DISK_FILE_MODE: u32 = 0o600;
+const UNWRITABLE_OBJECT_DIRECTORY_MODE: u32 = 0o500;
+const PRIVATE_OBJECT_DIRECTORY_MODE: u32 = 0o700;
 const STAGED_NAME: &str = "layer.squashfs";
 const CONCURRENT_OPERATION_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCK_CONTENTION_OBSERVATION: Duration = Duration::from_millis(100);
 const MINIMUM_TEST_FUNCTION_POPULATION: usize = 5;
 const MINIMUM_CONCURRENT_TEST_POPULATION: usize = 1;
 const CONCURRENT_REMOVAL_TESTS: [&str; 2] = [
@@ -158,7 +164,7 @@ fn busy_object_lease_refuses_without_waiting() {
             &source,
         )
         .expect("install");
-    let locked = fs::OpenOptions::new().read(true).write(true).open(object).expect("object");
+    let locked = fs::File::open(object).expect("object");
     rustix::fs::flock(&locked, rustix::fs::FlockOperation::LockExclusive).expect("lock");
     assert!(matches!(
         cache.lease_object(&digest),
@@ -166,6 +172,34 @@ fn busy_object_lease_refuses_without_waiting() {
     ));
     drop(locked);
     assert!(cache.lease_object(&digest).is_ok());
+}
+
+#[test]
+fn base_view_reader_waits_for_install_writer() {
+    let root = tempfile::tempdir().expect("root");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.path().join("guest-layers/.guest-base-view.lock"))
+        .expect("base view lock");
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive).expect("writer lock");
+    let (attempted_tx, attempted_rx) = mpsc::channel();
+    let (leased_tx, leased_rx) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        attempted_tx.send(()).expect("lease attempt");
+        leased_tx.send(cache.lease_base_view().is_ok()).expect("lease result");
+    });
+    attempted_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("lease attempt");
+    assert!(matches!(
+        leased_rx.recv_timeout(LOCK_CONTENTION_OBSERVATION),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    drop(lock);
+    assert!(leased_rx.recv_timeout(CONCURRENT_OPERATION_TIMEOUT).expect("reader lease"));
+    worker.join().expect("reader worker");
 }
 
 #[test]
@@ -644,6 +678,10 @@ fn stale_base_view_is_replaced() {
     assert_eq!(fs::read(view.join(files[0])).expect("manifest"), second[0]);
     assert_eq!(fs::read(view.join(files[1])).expect("kernel"), second[1]);
     assert_eq!(fs::read(view.join(files[2])).expect("disk"), second[2]);
+    assert_eq!(
+        fs::metadata(view.join(files[2])).expect("disk mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
 }
 
 #[test]
@@ -843,6 +881,7 @@ fn corrupt_indexed_object_is_replaced() {
         nixpkgs_revision: None,
     };
     let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("writable object");
     fs::write(&object, vec![b'x'; LAYER_BYTES.len()]).expect("corrupt object");
     assert!(
         cache
@@ -858,6 +897,70 @@ fn corrupt_indexed_object_is_replaced() {
             .verified_layer(&layer.name, &layer.sha256, layer.bytes)
             .expect("repaired status")
             .is_some()
+    );
+}
+
+#[test]
+fn writable_installed_object_is_replaced_with_read_only_copy() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let layer = InstalledGuestLayer {
+        name: "codex".to_owned(),
+        sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+        bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
+    };
+    let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(0o600)).expect("old mode");
+    assert!(
+        cache
+            .verified_layer(&layer.name, &layer.sha256, layer.bytes)
+            .expect("writable layer status")
+            .is_none()
+    );
+    cache.install(layer.clone(), &source).expect("reinstall");
+    assert_eq!(
+        fs::metadata(&object).expect("reinstalled mode").mode() & 0o777,
+        GUEST_DISK_FILE_MODE
+    );
+    assert!(
+        cache
+            .verified_layer(&layer.name, &layer.sha256, layer.bytes)
+            .expect("read-only layer status")
+            .is_some()
+    );
+}
+
+#[test]
+fn failed_repair_preserves_indexed_object() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let cache = GuestLayerCache::new(root.path()).expect("cache");
+    let source = root.path().join("source");
+    fs::write(&source, LAYER_BYTES).expect("source");
+    let layer = InstalledGuestLayer {
+        name: "codex".to_owned(),
+        sha256: format!("{:x}", Sha256::digest(LAYER_BYTES)),
+        bytes: LAYER_BYTES.len() as u64,
+        nixpkgs_revision: None,
+    };
+    let object = cache.install(layer.clone(), &source).expect("install");
+    fs::set_permissions(&object, fs::Permissions::from_mode(LEGACY_GUEST_DISK_FILE_MODE))
+        .expect("legacy mode");
+    let directory = object.parent().expect("object directory");
+    fs::set_permissions(directory, fs::Permissions::from_mode(UNWRITABLE_OBJECT_DIRECTORY_MODE))
+        .expect("unwritable directory");
+    let repair = cache.install(layer.clone(), &source);
+    fs::set_permissions(directory, fs::Permissions::from_mode(PRIVATE_OBJECT_DIRECTORY_MODE))
+        .expect("restore directory");
+    assert!(repair.is_err());
+    assert_eq!(cache.installed().expect("installed index"), vec![layer.clone()]);
+    assert!(cache.object_exists(&layer.sha256).expect("indexed object"));
+    assert_eq!(fs::read(&object).expect("original object"), LAYER_BYTES);
+    assert_eq!(
+        fs::metadata(&object).expect("original mode").mode() & 0o777,
+        LEGACY_GUEST_DISK_FILE_MODE
     );
 }
 

@@ -33,9 +33,12 @@ KERNEL_COMMON_OPTIONS = {
     'VIRTIO_PCI', 'VSOCKETS', 'VIRTIO_VSOCKETS',
 }
 KERNEL_ARCH_OPTIONS = {
-    'x86_64-linux': {'HYPERVISOR_GUEST', 'PVH', 'SERIAL_8250', 'SERIAL_8250_CONSOLE'},
-    'aarch64-linux': {'OF', 'ARM_GIC', 'ARM_GIC_V3', 'ARM_PSCI_FW',
-                      'PCI_HOST_GENERIC', 'SERIAL_AMBA_PL011', 'SERIAL_AMBA_PL011_CONSOLE'},
+    'x86_64-linux': {'HYPERVISOR_GUEST', 'PARAVIRT', 'KVM_GUEST', 'PVH', 'ACPI',
+                     'HOTPLUG_PCI', 'HOTPLUG_PCI_ACPI', 'PCI_MSI', 'SMP',
+                     'SERIAL_8250', 'SERIAL_8250_CONSOLE'},
+    'aarch64-linux': {'OF', 'ARM_GIC', 'ARM_GIC_V3', 'ARM_GIC_V3_ITS',
+                      'ARM_PSCI_FW', 'PCI_MSI', 'SMP', 'PCI_HOST_GENERIC',
+                      'SERIAL_AMBA_PL011', 'SERIAL_AMBA_PL011_CONSOLE'},
 }
 SQUASHFS_MAGIC = b'hsqs'
 SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')

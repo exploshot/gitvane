@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from make_fixture import fixture_gate_lock, initialize_fixture_repository, install_dagger_fixture
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -15,6 +17,7 @@ class TauriBuildMakeTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        initialize_fixture_repository(root)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
         gate = root / 'tools/ci/gate.py'
         gate.parent.mkdir(parents=True)
@@ -33,11 +36,11 @@ class TauriBuildMakeTests(unittest.TestCase):
                             'pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(sys.argv[1:]))\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
-        lock = root / 'gate.lock'
-        evidence = root / 'gate.evidence.lock'
-        result = subprocess.run(['make', 'tauri-build', f'DAGGER_CALL={exporter}',
+        install_dagger_fixture(binary, exporter)
+        lock = fixture_gate_lock(root, 'tcp://fixture.invalid:1234')
+        evidence = root / '.git/gate.evidence.lock'
+        result = subprocess.run(['make', 'tauri-build',
                                  'DAGGER_ENGINE=tcp://fixture.invalid:1234',
-                                 f'GATE_LOCK={lock}', f'GATE_EVIDENCE_LOCK={evidence}',
                                  f'TAURI_TARGET={target}', f'TAURI_QA_MCP={qa}'],
                                 cwd=root, env={**os.environ, 'CAPTURE': str(capture), 'RESULT': str(status),
                                                'LOCK': str(lock),

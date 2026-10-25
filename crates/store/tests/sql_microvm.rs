@@ -546,12 +546,44 @@ fn profile_revocation_is_durable_without_persisting_payload() {
 }
 
 #[test]
-fn process_identity_is_persisted_only_while_booting() {
+fn session_record_lookup_is_keyed_and_includes_residue() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let new = record(&mut connection, 11);
+    let id = &new.session.session_id;
+    assert!(MicroVmRepository::get_microvm_record(&mut connection, id).expect("lookup").is_none());
+    MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    let residue =
+        TeardownResidue { kind: ResidueKind::Overlay, identifier: id.as_str().to_owned() };
+    MicroVmRepository::record_microvm_residue(&mut connection, id, std::slice::from_ref(&residue))
+        .expect("residue");
+    let stored = MicroVmRepository::get_microvm_record(&mut connection, id)
+        .expect("lookup")
+        .expect("session record");
+    assert_eq!(stored.session.state, MicroVmState::Preparing);
+    assert_eq!(stored.scratch_path, new.scratch_path);
+    assert_eq!(stored.residue, vec![residue]);
+}
+
+#[test]
+fn process_identity_is_persisted_before_and_during_boot() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let new = record(&mut connection, 10);
     let id = &new.session.session_id;
     MicroVmRepository::record_microvm_preparing(&mut connection, &new).expect("preparing");
+    let preparing_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": new.run_fence,
+        "backend": format!("pid:{}", std::process::id()),
+    })
+    .to_string();
+    MicroVmRepository::record_microvm_process_identity(&mut connection, id, &preparing_identity)
+        .expect("prelaunch identity");
+    let rows = MicroVmRepository::list_unsettled_microvms(&mut connection).expect("prelaunch rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].session.state, MicroVmState::Preparing);
+    assert_eq!(rows[0].process_identity, preparing_identity);
     MicroVmRepository::transition_microvm_state(
         &mut connection,
         id,

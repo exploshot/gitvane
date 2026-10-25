@@ -257,6 +257,59 @@ fn build_linear_two_node_stack(path: &Path) -> Stack {
 }
 
 #[tokio::test]
+async fn stacks_first_open_uses_persisted_backend_sequence() {
+    const SESSION_ENV: &str = "NGG2009_STACK_SESSION";
+    const REPOSITORY_ENV: &str = "NGG2009_STACK_REPOSITORY";
+    const PRIOR_READS: usize = 3;
+    if let Ok(session) = std::env::var(SESSION_ENV) {
+        let data_dir = workspace_runtime::app_data::app_data_dir().unwrap();
+        ngg::ipc::dispatch::initialize_scheduler(&data_dir).unwrap();
+        let repository = PathBuf::from(std::env::var(REPOSITORY_ENV).unwrap());
+        let store_dir = data_dir.join("store");
+        std::fs::create_dir_all(&store_dir).unwrap();
+        let store = sql_store_fixture(&store_dir).await;
+        enroll(&repository);
+        let reads = if session == "first" { PRIOR_READS } else { 1 };
+        for _ in 0..reads {
+            ngg::stack_commands::list_stacks_for_repository_impl(
+                &store,
+                repository.to_str().unwrap().to_owned(),
+            )
+            .await
+            .unwrap();
+        }
+        let ledger = store::JobSequenceLedger::open(&data_dir).unwrap();
+        std::fs::write(data_dir.join(session), ledger.max_sequence().unwrap().to_string()).unwrap();
+        return;
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let repository = directory.path().join("repository");
+    std::fs::create_dir_all(&repository).unwrap();
+    init_repo_with_trunk_file(&repository);
+    let executable = std::env::current_exe().unwrap();
+    let mut issued = Vec::new();
+    for session in ["first", "second"] {
+        let result = Command::new(&executable)
+            .args(["--exact", "stack_commands::stacks_first_open_uses_persisted_backend_sequence"])
+            .env(workspace_runtime::app_data::DATA_DIR_ENV_VAR, directory.path())
+            .env(SESSION_ENV, session)
+            .env(REPOSITORY_ENV, &repository)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        issued.push(
+            std::fs::read_to_string(directory.path().join(session))
+                .unwrap()
+                .parse::<u32>()
+                .unwrap(),
+        );
+    }
+    assert!(issued[0] > PRIOR_READS as u32);
+    assert!(issued[1] > issued[0]);
+}
+
+#[tokio::test]
 async fn typed_ipc_list_returns_local_chain_as_candidate_without_persisting() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

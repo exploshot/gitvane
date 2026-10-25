@@ -1,7 +1,12 @@
 use agents::microvm::session::McpHostChannel;
-use agents::{AccountPool, LeaseService, ModelAccount, SystemAccountPoolClock, SystemLeaseClock};
+use agents::{
+    AccountPool, AgentLaunchRequest, LaneLaunch, LeaseService, ModelAccount, PoolPackage,
+    SystemAccountPoolClock, SystemLeaseClock,
+};
 #[cfg(target_os = "linux")]
 use gitvane_core::agent_run_setup::packaged_gui_resource_directory;
+#[cfg(target_os = "macos")]
+use gitvane_core::agent_run_setup::resolve_gui_resource_directory;
 use gitvane_core::agent_run_setup::{
     RunServiceIntegrations, guest_image_installed, initialize_run_services,
     locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
@@ -18,9 +23,11 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
 };
-use shared_types::agent_tooling::{AgentRole, RunToolGrant};
+use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
@@ -38,6 +45,56 @@ const SECOND_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001537";
 const MODEL_FAMILY: &str = "codex";
 const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[test]
+fn debug_gui_resources_use_explicit_discovery_after_bundle_lookup_fails() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir(&resources).expect("resource directory");
+    let bundled = directory.path().join("bundled");
+    assert_eq!(
+        resolve_gui_resource_directory(Ok::<_, &str>(bundled.clone()), || {
+            panic!("discovery must not run after a successful bundle lookup")
+        })
+        .expect("bundled resources"),
+        bundled
+    );
+    assert_eq!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(resources.clone()))
+        })
+        .expect("debug resources"),
+        resources
+    );
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || Ok(None)),
+        Err(Error::Ipc { detail }) if detail == "unknown path"
+    ));
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(PathBuf::from("relative/resources")))
+        }),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            Ok(Some(directory.path().join("missing")))
+        }),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[cfg(all(target_os = "macos", not(debug_assertions)))]
+#[test]
+fn release_gui_resources_never_discover_debug_directory() {
+    assert!(matches!(
+        resolve_gui_resource_directory(Err::<PathBuf, _>("unknown path"), || {
+            panic!("release must not discover debug resources")
+        }),
+        Err(Error::Ipc { detail }) if detail == "unknown path"
+    ));
+}
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -318,6 +375,66 @@ fn desktop_pool_initialization_retries_with_latest_registry_revision() {
     let statuses = pool.snapshot().expect("pool snapshot");
     assert_eq!(statuses.len(), registry.accounts().len());
     assert!(statuses.iter().any(|status| status.id.as_str() == SECOND_ACCOUNT_ID));
+}
+
+#[test]
+fn subscription_dispatch_uses_model_provider_profile_root() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let account = profile(FIRST_ACCOUNT_ID);
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
+    store
+        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account.clone()))
+        .expect("configured account");
+    let profile_root = model_provider_profile_root(directory.path());
+    let profile_directory = profile_root.join(account.directory_name());
+    std::fs::create_dir_all(&profile_directory).expect("profile directory");
+    let (services, runner) = initialize_run_services(
+        Arc::clone(&store),
+        directory.path(),
+        Ok(None),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        Arc::new(
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        ),
+        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: None },
+    )
+    .expect("run services");
+    assert!(runner.is_none());
+    let dispatcher = services.lane_dispatcher_for_test().expect("lane dispatcher");
+    let model = ModelField::new(MODEL_FAMILY.to_owned()).expect("model");
+    let input = AgentRunInput::new(
+        BoundedText::new(INSTRUCTIONS.to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    let request =
+        AgentLaunchRequest::new(input, vec![model.clone()], Vec::new()).expect("launch request");
+    let package = PoolPackage::new(
+        AgentRunId::from_bytes(RUN_ID_BYTES),
+        MODEL_FAMILY.to_owned(),
+        Some(account.id),
+        false,
+    )
+    .expect("pool package");
+    let mut dispatch = dispatcher
+        .dispatch(&package, &model, &request)
+        .expect("subscription dispatch")
+        .expect("account lease");
+    let LaneLaunch::Subscription(command) = &dispatch.launch else {
+        panic!("subscription launch");
+    };
+    assert_eq!(command.environment[0].1, profile_directory.to_string_lossy());
+    dispatch.lease.release().expect("release account lease");
+    std::fs::remove_dir(&profile_directory).expect("remove profile directory");
+    std::fs::create_dir(directory.path().join(profile_directory.file_name().expect("name")))
+        .expect("misplaced profile directory");
+    assert!(matches!(
+        dispatcher.dispatch(&package, &model, &request),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
 }
 
 struct TestMcpHost;

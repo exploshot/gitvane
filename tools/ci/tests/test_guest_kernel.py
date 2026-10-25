@@ -31,6 +31,13 @@ class GuestKernelTests(unittest.TestCase):
         self.assertIn('cat ${kernelCommonConfig} ${kernelArchConfig} > "$out/base/kernel.required.config"', self.image)
         self.assertIn('python3 ${./verify-guest-kernel.py} "$out/base/kernel"', self.image)
 
+    def test_x86_fragment_requires_pci_msi_and_smp(self):
+        x86 = self.arch.split("'' else ''", 1)[0]
+        selected = set(re.findall(r'^\s*CONFIG_(\w+)=y$', x86, re.MULTILINE))
+        self.assertGreater(len(selected), 0)
+        self.assertIn('PCI_MSI', selected)
+        self.assertIn('SMP', selected)
+
     def test_virtio_rng_is_available_on_both_vmm_paths(self):
         selected = set(re.findall(r'^\s*CONFIG_(\w+)=y$', self.common, re.MULTILINE))
         self.assertGreaterEqual(len(selected), 40)
@@ -76,6 +83,7 @@ class GuestKernelTests(unittest.TestCase):
             selected = set(re.findall(r'CONFIG_(\w+)=y', fragment))
             self.assertGreater(len(selected), 0)
             self.assertEqual(selected, validator.KERNEL_ARCH_OPTIONS[architecture])
+        self.assertNotIn('ARM_GIC_V3_ITS_PCI', validator.KERNEL_ARCH_OPTIONS['aarch64-linux'])
 
 
 if __name__ == '__main__':

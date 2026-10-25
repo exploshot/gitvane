@@ -100,6 +100,9 @@ function rustType(tokens: Token[]): string {
     && tokens[2] === 'ScheduledCorpusSnapshot') return tokens[2]
   if (tokens.length === 5 && tokens[0] === 'workspace_runtime' && tokens[1] === '::'
     && tokens[2] === 'changelog' && tokens[3] === '::' && tokens[4] === 'ChangelogReport') return tokens[4]
+  if (tokens.length === 5 && tokens[0] === 'workspace_runtime' && tokens[1] === '::'
+    && tokens[2] === 'agent_environment' && tokens[3] === '::'
+    && tokens[4] === 'AgentHostApprovalStatus') return tokens[4]
   if (tokens.length === 3 && tokens[0] === 'workers' && tokens[1] === '::'
     && (tokens[2] === 'RemoteWorkerOutputEvent' || tokens[2] === 'RemoteWorkerSubscription')) return tokens[2]
 
@@ -278,6 +281,7 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(rustType(rustTokens('Channel<workers::RemoteWorkerOutputEvent>'))).toBe('TAURI_CHANNEL<RemoteWorkerOutputEvent>')
     expect(rustType(rustTokens('Result<workers::RemoteWorkerSubscription, IpcError>'))).toBe('Result<RemoteWorkerSubscription,IpcError>')
     expect(rustType(rustTokens('Option<implementation::ScheduledCorpusSnapshot>'))).toBe('ScheduledCorpusSnapshot|null')
+    expect(rustType(rustTokens('workspace_runtime::agent_environment::AgentHostApprovalStatus'))).toBe('AgentHostApprovalStatus')
     expect(rustType(rustTokens('BTreeMap<String, String>'))).toBe('Record<string,string>')
     expect(() => rustType(rustTokens('workers::UnknownAuthority'))).toThrow('Unsupported Rust type')
   })

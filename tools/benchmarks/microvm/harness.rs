@@ -1,8 +1,12 @@
 use std::ffi::OsString;
+#[cfg(target_os = "macos")]
+use std::ffi::{CStr, CString};
 use std::fmt;
 #[cfg(target_os = "linux")]
 use std::fs::File;
 use std::future::Future;
+#[cfg(target_os = "macos")]
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileTypeExt;
 #[cfg(target_os = "macos")]
 use std::os::unix::fs::MetadataExt;
@@ -13,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use agents::microvm::backend::{
-    BackendDriver, BackendHandle, GuestExitFuture, ShareBinding, VmStream,
+    BackendDriver, BackendHandle, BootTraceKind, BootTraceSnapshot, GuestExitFuture,
+    RestoreFailureReason, ShareBinding, VmStartKind, VmStream,
 };
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::protocol::{GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity};
@@ -39,7 +44,6 @@ const SHA256_HEX_LENGTH: usize = 64;
 const PERCENTILE_DENOMINATOR: usize = 100;
 const P50: usize = 50;
 const P95: usize = 95;
-const P99: usize = 99;
 const MAX_HOST_FIELD_LENGTH: usize = 128;
 const GUEST_TASK_DEADLINE: Duration = Duration::from_secs(30);
 const FIRST_OUTPUT_HOST_GRACE: Duration = Duration::from_secs(10);
@@ -69,23 +73,40 @@ const OUTPUT_EVENT_UNEXPECTED: &str = "unexpected first guest task session event
 const INVALID_CLOCK: &str = "measurement clock went backwards or overflowed";
 const INVALID_DIGEST: &str = "invalid artifact digest";
 const INVALID_HOST_FACTS: &str = "invalid host facts";
+const SCRATCH_ROOT_ENV: &str = "GITVANE_MICROVM_SCRATCH_ROOT";
 const MISSING_MILESTONE: &str = "session service did not reach measurement milestone";
 const INVALID_RESOURCES: &str = "host resource observation failed";
 const RESOURCE_RESIDUE: &str = "host resources remain after teardown";
+const COLD_AND_WARM_START_REQUIRED: &str =
+    "one cold boot or cold fallback and subsequent warm restore cycles required";
+const FAILED_RECORD_STATUS: &str = "failed";
 const NANOS_PER_SECOND: u64 = 1_000_000_000;
+#[cfg(target_os = "linux")]
+const BYTES_PER_KIB: u64 = 1024;
 #[cfg(target_os = "linux")]
 const LINUX_RUSAGE_KIB: u64 = 1024;
 const FIRST_CYCLE_LABEL: &str = "first in-process cycle";
+pub const DEFAULT_LIVE_CYCLES: usize = 20;
+const COLD_DEFINITION: &str = "cold boot or cold fallback; preflight through guest handshake";
+const WARM_DEFINITION: &str = "successful VM restore; preflight through guest handshake";
 const RUNTIME_DIRECTORY: &str = "runtime";
 const SCRATCH_DIRECTORY: &str = "scratch";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_KEY_LENGTH: usize = 64;
+#[cfg(target_os = "macos")]
+const SNAPSHOT_LOCK_SUFFIX: &str = ".lock";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_SHARE_SUFFIX: &str = ".share";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_SHARE: &str = "empty-share";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_SCRATCH: &str = "scratch.raw";
 #[cfg(target_os = "macos")]
 const SNAPSHOT_STATE: &str = "state.vzvmsave";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_MACHINE_ID: &str = "machine-id";
+#[cfg(target_os = "macos")]
+const SNAPSHOT_MACHINE_ID_MAX_BYTES: u64 = 4096;
 #[cfg(target_os = "macos")]
 const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
 #[cfg(target_os = "macos")]
@@ -105,11 +126,25 @@ const SIDECAR_SOCKET_FLAG: &str = "--socket-path";
 pub enum MeasurementError {
     Refused(MicroVmRefusal),
     Session(Error),
-    GuestExit { command: &'static str, code: i32 },
-    FirstOutput { cause: FirstOutputFailure, console_tail: Option<Vec<u8>> },
+    GuestExit {
+        command: &'static str,
+        code: i32,
+    },
+    FirstOutput {
+        cause: FirstOutputFailure,
+        console_tail: Option<Vec<u8>>,
+    },
     Invalid(&'static str),
     Residue(Vec<TeardownResidue>),
-    WithSecondary { primary: Box<Self>, secondary: Box<Self> },
+    WithSecondary {
+        primary: Box<Self>,
+        secondary: Box<Self>,
+    },
+    FailedCycle {
+        primary: Box<Self>,
+        boot_trace: BootTraceSnapshot,
+        restore_failure: Option<RestoreFailureReason>,
+    },
 }
 
 #[derive(Debug)]
@@ -126,12 +161,32 @@ impl MeasurementError {
                 primary: Box::new((*primary).with_console_tail(console_tail)),
                 secondary,
             },
+            Self::FailedCycle { primary, boot_trace, restore_failure } => Self::FailedCycle {
+                primary: Box::new((*primary).with_console_tail(console_tail)),
+                boot_trace,
+                restore_failure,
+            },
             other => other,
         }
     }
 
     fn with_secondary(self, secondary: Self) -> Self {
         Self::WithSecondary { primary: Box::new(self), secondary: Box::new(secondary) }
+    }
+
+    pub(crate) fn with_boot_trace(self, boot_trace: BootTraceSnapshot) -> Self {
+        let restore_failure = restore_failure_from_trace(&boot_trace);
+        Self::FailedCycle { primary: Box::new(self), boot_trace, restore_failure }
+    }
+
+    pub fn failed_cycle_trace(&self) -> Option<(&BootTraceSnapshot, Option<RestoreFailureReason>)> {
+        match self {
+            Self::FailedCycle { boot_trace, restore_failure, .. } => {
+                Some((boot_trace, restore_failure.clone()))
+            }
+            Self::WithSecondary { primary, .. } => primary.failed_cycle_trace(),
+            _ => None,
+        }
     }
 }
 
@@ -155,7 +210,7 @@ impl fmt::Display for MeasurementError {
                     }
                 }
                 if let Some(bytes) = console_tail {
-                    write!(formatter, "; guest console tail: {}", String::from_utf8_lossy(bytes))?;
+                    write!(formatter, "; guest console tail bytes: {}", bytes.len())?;
                 }
                 Ok(())
             }
@@ -163,6 +218,9 @@ impl fmt::Display for MeasurementError {
             Self::Residue(items) => write!(formatter, "microVM teardown left residue: {items:?}"),
             Self::WithSecondary { primary, secondary } => {
                 write!(formatter, "{primary}; secondary failure: {secondary}")
+            }
+            Self::FailedCycle { primary, restore_failure, .. } => {
+                write!(formatter, "{primary}; restore failure: {restore_failure:?}")
             }
         }
     }
@@ -204,6 +262,9 @@ pub struct HostFacts {
     pub architecture: String,
     pub cpu_model: String,
     pub kernel_version: String,
+    pub ram_bytes: u64,
+    pub signing_mode: String,
+    pub scratch_filesystem: String,
 }
 
 pub trait HostProbe: Send + Sync {
@@ -229,37 +290,25 @@ impl HostProbe for NativeHostProbe {
                 architecture: command_output("uname", &["-m"])?,
                 cpu_model,
                 kernel_version: command_output("uname", &["-r"])?,
+                ram_bytes: host_ram_bytes()?,
+                signing_mode: "not_applicable".to_owned(),
+                scratch_filesystem: scratch_filesystem()?,
             };
             facts.validate()?;
             Ok(facts)
         }
         #[cfg(target_os = "macos")]
         {
-            let hypervisor = Command::new("sysctl")
-                .args(["-n", "kern.hv_support"])
-                .output()
-                .map_err(|_| MeasurementError::Refused(MicroVmRefusal::MissingEntitlement))?;
-            if !hypervisor.status.success() || hypervisor.stdout != b"1\n" {
-                return Err(MeasurementError::Refused(MicroVmRefusal::MissingEntitlement));
-            }
-            let executable = std::env::current_exe()
-                .map_err(|_| MeasurementError::Refused(MicroVmRefusal::MissingEntitlement))?;
-            let output = Command::new("codesign")
-                .args(["-d", "--entitlements", "-"])
-                .arg(executable)
-                .output()
-                .map_err(|_| MeasurementError::Refused(MicroVmRefusal::MissingEntitlement))?;
-            if !output.status.success()
-                || !String::from_utf8_lossy(&output.stdout)
-                    .contains("com.apple.security.virtualization")
-            {
-                return Err(MeasurementError::Refused(MicroVmRefusal::MissingEntitlement));
-            }
+            agents::microvm::session::native_virtualization_available()
+                .map_err(MeasurementError::from)?;
             let facts = HostFacts {
                 os: command_output("sw_vers", &["-productVersion"])?,
                 architecture: command_output("uname", &["-m"])?,
                 cpu_model: mac_cpu_model()?,
                 kernel_version: command_output("uname", &["-r"])?,
+                ram_bytes: host_ram_bytes()?,
+                signing_mode: signing_mode()?,
+                scratch_filesystem: scratch_filesystem()?,
             };
             facts.validate()?;
             Ok(facts)
@@ -298,9 +347,97 @@ fn command_output(program: &str, args: &[&str]) -> MeasurementResult<String> {
         .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))
 }
 
+#[cfg(target_os = "linux")]
+fn host_ram_bytes() -> MeasurementResult<u64> {
+    let memory = std::fs::read_to_string("/proc/meminfo")
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    let kib = memory
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"))
+        .and_then(|line| line.split_whitespace().next())
+        .ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))?
+        .parse::<u64>()
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    kib.checked_mul(BYTES_PER_KIB).ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))
+}
+
+#[cfg(target_os = "macos")]
+fn host_ram_bytes() -> MeasurementResult<u64> {
+    command_output("sysctl", &["-n", "hw.memsize"])?
+        .parse()
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))
+}
+
+fn scratch_root() -> MeasurementResult<PathBuf> {
+    let path = std::env::var_os(SCRATCH_ROOT_ENV)
+        .map(PathBuf::from)
+        .ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    if !path.is_absolute() {
+        return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
+    }
+    Ok(path)
+}
+
+#[cfg(target_os = "linux")]
+fn scratch_filesystem() -> MeasurementResult<String> {
+    let path = scratch_root()?;
+    command_output(
+        "stat",
+        &["-f", "-c", "%T", path.to_str().ok_or(MeasurementError::Invalid(INVALID_HOST_FACTS))?],
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn scratch_filesystem() -> MeasurementResult<String> {
+    let path = CString::new(scratch_root()?.as_os_str().as_bytes())
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    let mut facts = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::statfs(path.as_ptr(), facts.as_mut_ptr()) } != 0 {
+        return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
+    }
+    let facts = unsafe { facts.assume_init() };
+    unsafe { CStr::from_ptr(facts.f_fstypename.as_ptr()) }
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))
+}
+
+#[cfg(target_os = "macos")]
+fn signing_mode() -> MeasurementResult<String> {
+    let executable =
+        std::env::current_exe().map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    let output = Command::new("codesign")
+        .args(["-dv", "--verbose=2"])
+        .arg(executable)
+        .output()
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    if !output.status.success() {
+        return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
+    }
+    let details = std::str::from_utf8(&output.stderr)
+        .map_err(|_| MeasurementError::Invalid(INVALID_HOST_FACTS))?;
+    if details.lines().any(|line| line == "Signature=adhoc") {
+        Ok("ad_hoc".to_owned())
+    } else if details.lines().any(|line| line.starts_with("Authority=")) {
+        Ok("certificate".to_owned())
+    } else {
+        Err(MeasurementError::Invalid(INVALID_HOST_FACTS))
+    }
+}
+
 impl HostFacts {
     fn validate(&self) -> MeasurementResult<()> {
-        for value in [&self.os, &self.architecture, &self.cpu_model, &self.kernel_version] {
+        if self.ram_bytes == 0 {
+            return Err(MeasurementError::Invalid(INVALID_HOST_FACTS));
+        }
+        for value in [
+            &self.os,
+            &self.architecture,
+            &self.cpu_model,
+            &self.kernel_version,
+            &self.signing_mode,
+            &self.scratch_filesystem,
+        ] {
             if value.is_empty()
                 || value.len() > MAX_HOST_FIELD_LENGTH
                 || value.chars().any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
@@ -314,17 +451,39 @@ impl HostFacts {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ArtifactDigests {
+    pub manifest_sha256: String,
     pub kernel_sha256: String,
     pub rootfs_sha256: String,
     pub sidecar_sha256: Option<String>,
+    pub sizes: ArtifactSizes,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ArtifactSizes {
+    pub manifest_bytes: u64,
+    pub kernel_bytes: u64,
+    pub rootfs_bytes: u64,
+    pub sidecar_bytes: Option<u64>,
 }
 
 impl ArtifactDigests {
     fn validate(&self) -> MeasurementResult<()> {
-        for digest in
-            [Some(&self.kernel_sha256), Some(&self.rootfs_sha256), self.sidecar_sha256.as_ref()]
-                .into_iter()
-                .flatten()
+        if self.sizes.manifest_bytes == 0
+            || self.sizes.kernel_bytes == 0
+            || self.sizes.rootfs_bytes == 0
+            || self.sizes.sidecar_bytes == Some(0)
+            || self.sidecar_sha256.is_some() != self.sizes.sidecar_bytes.is_some()
+        {
+            return Err(MeasurementError::Invalid(INVALID_DIGEST));
+        }
+        for digest in [
+            Some(&self.manifest_sha256),
+            Some(&self.kernel_sha256),
+            Some(&self.rootfs_sha256),
+            self.sidecar_sha256.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
         {
             if digest.len() != SHA256_HEX_LENGTH
                 || !digest
@@ -338,10 +497,11 @@ impl ArtifactDigests {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CycleTimings {
     pub preflight_ns: u64,
     pub boot_to_handshake_ns: u64,
+    pub spawn_ns: u64,
     pub first_output_ns: u64,
     pub stop_ns: u64,
     pub teardown_ns: u64,
@@ -349,6 +509,16 @@ pub struct CycleTimings {
     pub first_output_bytes_per_second: u64,
     pub guest_true_exit_code: i32,
     pub virtiofs: GuestIoSample,
+    pub boot_trace: Option<BootTraceSnapshot>,
+    pub restore_failure: Option<RestoreFailureReason>,
+    pub start_kind: Option<VmStartKind>,
+}
+
+pub fn restore_failure_from_trace(trace: &BootTraceSnapshot) -> Option<RestoreFailureReason> {
+    trace.events.iter().find_map(|event| match &event.kind {
+        BootTraceKind::VzRestoreCompleted { failure } => failure.clone(),
+        _ => None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -563,7 +733,7 @@ fn scan_resources(
             path.strip_prefix(root).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         #[cfg(target_os = "macos")]
         if relative == Path::new(SCRATCH_DIRECTORY).join(agents::microvm::MACOS_SNAPSHOT_DIRECTORY)
-            && snapshot_cache_complete(&path)?
+            && snapshot_cache_valid(&path)?
         {
             continue;
         }
@@ -583,7 +753,7 @@ fn scan_resources(
 }
 
 #[cfg(target_os = "macos")]
-fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
+fn snapshot_cache_valid(path: &Path) -> MeasurementResult<bool> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
     if !metadata.is_dir()
@@ -594,22 +764,61 @@ fn snapshot_cache_complete(path: &Path) -> MeasurementResult<bool> {
     }
     let entries =
         std::fs::read_dir(path).map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+    let mut templates = Vec::new();
+    let mut shares = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { return Ok(false) };
-        if name.len() != SNAPSHOT_KEY_LENGTH
-            || !name.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            || !entry
-                .file_type()
-                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
-                .is_dir()
+        let (key, is_lock, is_share) = match name.strip_suffix(SNAPSHOT_LOCK_SUFFIX) {
+            Some(key) => (key, true, false),
+            None => match name.strip_suffix(SNAPSHOT_SHARE_SUFFIX) {
+                Some(key) => (key, false, true),
+                None => (name, false, false),
+            },
+        };
+        if key.len() != SNAPSHOT_KEY_LENGTH
+            || !key.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Ok(false);
+        }
+        if is_lock {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if !metadata.is_file()
+                || metadata.mode() & 0o777 != SNAPSHOT_FILE_MODE
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || metadata.nlink() != SNAPSHOT_FILE_LINKS
+                || metadata.len() != 0
+            {
+                return Ok(false);
+            }
+            continue;
+        }
+        if is_share {
+            let metadata = std::fs::symlink_metadata(entry.path())
+                .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?;
+            if !metadata.is_dir()
+                || metadata.mode() & 0o777 != SNAPSHOT_DIRECTORY_MODE
+                || metadata.uid() != unsafe { libc::geteuid() }
+                || std::fs::read_dir(entry.path())
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .next()
+                    .is_some()
+            {
+                return Ok(false);
+            }
+            shares.push(key.to_owned());
+            continue;
+        }
+        if !entry.file_type().map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?.is_dir()
             || !snapshot_template_complete(&entry.path())?
         {
             return Ok(false);
         }
+        templates.push(key.to_owned());
     }
-    Ok(true)
+    Ok(templates.len() == shares.len() && shares.iter().all(|share| templates.contains(share)))
 }
 
 #[cfg(target_os = "macos")]
@@ -640,12 +849,14 @@ fn snapshot_template_complete(path: &Path) -> MeasurementResult<bool> {
                     .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
                     .next()
                     .is_none()
-        } else if name == SNAPSHOT_SCRATCH || name == SNAPSHOT_STATE {
+        } else if name == SNAPSHOT_SCRATCH || name == SNAPSHOT_STATE || name == SNAPSHOT_MACHINE_ID
+        {
             kind.is_file()
                 && metadata.mode() & 0o777 == SNAPSHOT_FILE_MODE
                 && metadata.uid() == unsafe { libc::geteuid() }
                 && metadata.nlink() == SNAPSHOT_FILE_LINKS
                 && metadata.len() > 0
+                && (name != SNAPSHOT_MACHINE_ID || metadata.len() <= SNAPSHOT_MACHINE_ID_MAX_BYTES)
         } else {
             false
         };
@@ -655,10 +866,12 @@ fn snapshot_template_complete(path: &Path) -> MeasurementResult<bool> {
         names.push(name.to_owned());
     }
     names.sort_unstable();
-    Ok(names.len() == 3
-        && names[0] == SNAPSHOT_SHARE
-        && names[1] == SNAPSHOT_SCRATCH
-        && names[2] == SNAPSHOT_STATE)
+    Ok(names.iter().map(String::as_str).eq([
+        SNAPSHOT_SHARE,
+        SNAPSHOT_MACHINE_ID,
+        SNAPSHOT_SCRATCH,
+        SNAPSHOT_STATE,
+    ]))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -690,19 +903,101 @@ pub struct BootPercentiles {
     pub samples: usize,
     pub p50_ns: u64,
     pub p95_ns: u64,
-    pub p99_ns: u64,
+    pub max_ns: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TeardownPercentiles {
+    pub samples: usize,
+    pub p50_ns: u64,
+    pub p95_ns: u64,
+    pub max_ns: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MeasurementRecord {
     pub host: HostFacts,
     pub digests: ArtifactDigests,
+    pub repetitions: usize,
     pub cycles: Vec<CycleTimings>,
     pub first_cycle_start_ns: u64,
     pub first_cycle_label: &'static str,
     pub subsequent_start: Option<BootPercentiles>,
+    pub spawn: BootPercentiles,
+    pub cold_definition: &'static str,
+    pub warm_definition: &'static str,
+    pub cold_start: Option<BootPercentiles>,
+    pub warm_start: Option<BootPercentiles>,
+    pub teardown: TeardownPercentiles,
     pub residue: Vec<TeardownResidue>,
     pub resources: Vec<ResourceCycle>,
+}
+
+pub fn require_warm_restores(
+    record: &MeasurementRecord,
+    expected_cycles: usize,
+) -> MeasurementResult<()> {
+    if expected_cycles < 2
+        || record.repetitions != expected_cycles
+        || record.cycles.len() != expected_cycles
+        || !matches!(
+            &record.cycles[0].start_kind,
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_))
+        )
+        || record.cycles.iter().skip(1).any(|cycle| cycle.start_kind != Some(VmStartKind::Restore))
+        || record.cycles.iter().skip(1).any(|cycle| cycle.restore_failure.is_some())
+        || record.cycles.iter().skip(1).any(|cycle| {
+            !cycle.boot_trace.as_ref().is_some_and(|trace| {
+                trace.events.iter().any(|event| {
+                    matches!(&event.kind, BootTraceKind::VzRestoreCompleted { failure: None })
+                })
+            })
+        })
+        || record.cold_start.as_ref().map(|sample| sample.samples) != Some(1)
+        || record.warm_start.as_ref().map(|sample| sample.samples) != Some(expected_cycles - 1)
+    {
+        return Err(MeasurementError::Invalid(COLD_AND_WARM_START_REQUIRED));
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct FailedMeasurementRecord<'a> {
+    pub status: &'static str,
+    pub boot_trace: &'a BootTraceSnapshot,
+    pub restore_failure: Option<RestoreFailureReason>,
+}
+
+pub fn failed_measurement_record(error: &MeasurementError) -> Option<FailedMeasurementRecord<'_>> {
+    error.failed_cycle_trace().map(|(boot_trace, restore_failure)| FailedMeasurementRecord {
+        status: FAILED_RECORD_STATUS,
+        boot_trace,
+        restore_failure,
+    })
+}
+
+#[derive(Serialize)]
+pub struct RejectedMeasurementRecord<'a> {
+    pub status: &'static str,
+    pub error: String,
+    pub restore_failure: Option<RestoreFailureReason>,
+    pub measurement: &'a MeasurementRecord,
+}
+
+pub fn rejected_measurement_record<'a>(
+    record: &'a MeasurementRecord,
+    error: &MeasurementError,
+) -> RejectedMeasurementRecord<'a> {
+    RejectedMeasurementRecord {
+        status: FAILED_RECORD_STATUS,
+        error: error.to_string(),
+        restore_failure: record
+            .cycles
+            .iter()
+            .skip(1)
+            .find_map(|cycle| cycle.restore_failure.clone()),
+        measurement: record,
+    }
 }
 
 pub trait SessionCycle: Send {
@@ -745,6 +1040,8 @@ struct MeasuredBackend {
     marks: SharedMilestones,
     clock: Arc<dyn MeasurementClock>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
+    #[cfg(target_os = "macos")]
+    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
 }
 
 impl SessionBackend for MeasuredBackend {
@@ -764,7 +1061,28 @@ impl SessionBackend for MeasuredBackend {
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
         mark(Milestone::Preflight, &self.marks, self.clock.as_ref())?;
-        let inner = Arc::new(self.inner.launch(spec, share, scratch)?);
+        #[cfg(target_os = "macos")]
+        agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(|_| {
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            }
+        })?;
+        let launched = self.inner.launch(spec, share, scratch);
+        #[cfg(target_os = "macos")]
+        if launched.is_err() {
+            let trace = agents::microvm::backend::macos_take_failed_boot_trace_for_test().map_err(
+                |_| Error::MicroVmRefused {
+                    stage: MicroVmStage::Boot,
+                    reason: MicroVmRefusal::InsufficientIsolation,
+                },
+            )?;
+            *self.failed_trace.lock().map_err(|_| Error::MicroVmRefused {
+                stage: MicroVmStage::Boot,
+                reason: MicroVmRefusal::InsufficientIsolation,
+            })? = trace;
+        }
+        let inner = Arc::new(launched?);
         *self.launched.lock().map_err(|_| Error::MicroVmRefused {
             stage: MicroVmStage::Boot,
             reason: MicroVmRefusal::InsufficientIsolation,
@@ -789,6 +1107,12 @@ struct MeasuredDriver {
 impl BackendDriver for MeasuredDriver {
     fn console_tail(&self) -> Result<Option<Vec<u8>>> {
         self.inner.console_tail()
+    }
+    fn boot_trace(&self) -> Result<Option<BootTraceSnapshot>> {
+        self.inner.boot_trace()
+    }
+    fn record_boot_event(&self, kind: BootTraceKind) -> Result<()> {
+        self.inner.record_boot_event(kind)
     }
 
     fn probe_liveness(&self) -> Result<bool> {
@@ -879,8 +1203,8 @@ impl GuestTransport for MeasuredTransport {
     fn close(&self, id: &MicroVmSessionId) -> Result<()> {
         self.inner.close(id)
     }
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
-        self.inner.open_mcp(backend)
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.inner.open_mcp(backend, hello)
     }
     fn start_egress(
         &self,
@@ -901,6 +1225,7 @@ pub struct MicroVmCycle {
     resource_probe: Arc<Mutex<Option<Arc<dyn ResourceProbe>>>>,
     in_cycle: Arc<Mutex<Option<ResourceSnapshot>>>,
     launched: Arc<Mutex<Option<Arc<BackendHandle>>>>,
+    failed_trace: Arc<Mutex<Option<BootTraceSnapshot>>>,
     console_capture: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
@@ -918,12 +1243,15 @@ impl MicroVmCycle {
         let resource_probe = Arc::new(Mutex::new(None));
         let in_cycle = Arc::new(Mutex::new(None));
         let launched = Arc::new(Mutex::new(None));
+        let failed_trace = Arc::new(Mutex::new(None));
         let services = SessionServices::new(
             Arc::new(MeasuredBackend {
                 inner: backend,
                 marks: Arc::clone(&marks),
                 clock: Arc::clone(&clock),
                 launched: Arc::clone(&launched),
+                #[cfg(target_os = "macos")]
+                failed_trace: Arc::clone(&failed_trace),
             }),
             records,
             gateway,
@@ -944,6 +1272,7 @@ impl MicroVmCycle {
             resource_probe,
             in_cycle,
             launched,
+            failed_trace,
             console_capture: None,
         }
     }
@@ -998,6 +1327,7 @@ impl SessionCycle for MicroVmCycle {
                 let start = self.clock.now();
                 let (session, mut events) =
                     MicroVmSession::start(spec, self.services.clone()).await?;
+                let spawned = self.clock.now();
                 let guest_phase = async {
                     let first = tokio::time::timeout(
                         FIRST_OUTPUT_DEADLINE,
@@ -1142,9 +1472,19 @@ impl SessionCycle for MicroVmCycle {
                     .checked_mul(NANOS_PER_SECOND)
                     .and_then(|bytes| bytes.checked_div(first_output_ns))
                     .ok_or(MeasurementError::Invalid(INVALID_CLOCK))?;
+                let launched = self
+                    .launched
+                    .lock()
+                    .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                    .clone()
+                    .ok_or(MeasurementError::Invalid(MISSING_MILESTONE))?;
+                let boot_trace = launched.boot_trace()?;
+                let restore_failure = boot_trace.as_ref().and_then(restore_failure_from_trace);
+                let start_kind = launched.start_timing().map(|timing| timing.kind);
                 Ok(CycleTimings {
                     preflight_ns: elapsed(start, preflight_end)?,
                     boot_to_handshake_ns: elapsed(preflight_end, handshake)?,
+                    spawn_ns: elapsed(start, spawned)?,
                     first_output_ns,
                     stop_ns: elapsed(stop_started, backend_stopped)?,
                     teardown_ns: elapsed(backend_stopped, teardown_end)?,
@@ -1152,6 +1492,9 @@ impl SessionCycle for MicroVmCycle {
                     first_output_bytes_per_second,
                     guest_true_exit_code,
                     virtiofs,
+                    boot_trace,
+                    restore_failure,
+                    start_kind,
                 })
             }
             .await;
@@ -1185,6 +1528,14 @@ impl SessionCycle for MicroVmCycle {
                         Ok(console_tail) => error.with_console_tail(console_tail),
                         Err(secondary) => error.with_secondary(secondary),
                     };
+                    let failed_trace = self
+                        .failed_trace
+                        .lock()
+                        .map_err(|_| MeasurementError::Invalid(INVALID_RESOURCES))?
+                        .take();
+                    if let Some(trace) = failed_trace {
+                        primary = primary.with_boot_trace(trace);
+                    }
                     if let Err(secondary) = close_result {
                         primary = primary.with_secondary(secondary);
                     }
@@ -1243,28 +1594,73 @@ pub async fn measure_microvm(spec: MeasurementSpec<'_>) -> MeasurementResult<Mea
     let first_cycle_start_ns =
         start_duration(cycles.first().ok_or(MeasurementError::Invalid("missing measured cycle"))?)?;
     let subsequent_start = if cycles.len() > 1 {
-        let mut values: Vec<u64> =
+        let values: Vec<u64> =
             cycles.iter().skip(1).map(start_duration).collect::<MeasurementResult<_>>()?;
-        values.sort_unstable();
-        Some(BootPercentiles {
-            samples: values.len(),
-            p50_ns: percentile(&values, P50)?,
-            p95_ns: percentile(&values, P95)?,
-            p99_ns: percentile(&values, P99)?,
-        })
+        boot_percentiles(values)?
     } else {
         None
+    };
+    let spawn = boot_percentiles(cycles.iter().map(|cycle| cycle.spawn_ns).collect())?
+        .ok_or(MeasurementError::Invalid("missing measured cycle"))?;
+    let mut cold_values = Vec::new();
+    let mut warm_values = Vec::new();
+    for cycle in &cycles {
+        match &cycle.start_kind {
+            Some(VmStartKind::ColdBoot | VmStartKind::ColdBootFallback(_)) => {
+                cold_values.push(start_duration(cycle)?);
+            }
+            Some(VmStartKind::Restore) => warm_values.push(start_duration(cycle)?),
+            None => {}
+        }
+    }
+    let cold_start = boot_percentiles(cold_values)?;
+    let warm_start = boot_percentiles(warm_values)?;
+    let mut teardown_values: Vec<u64> = cycles
+        .iter()
+        .map(|cycle| {
+            cycle
+                .stop_ns
+                .checked_add(cycle.teardown_ns)
+                .ok_or(MeasurementError::Invalid(INVALID_CLOCK))
+        })
+        .collect::<MeasurementResult<_>>()?;
+    teardown_values.sort_unstable();
+    let teardown = TeardownPercentiles {
+        samples: teardown_values.len(),
+        p50_ns: percentile(&teardown_values, P50)?,
+        p95_ns: percentile(&teardown_values, P95)?,
+        max_ns: *teardown_values.last().ok_or(MeasurementError::Invalid(INVALID_CLOCK))?,
     };
     Ok(MeasurementRecord {
         host,
         digests: spec.digests,
+        repetitions: cycles.len(),
         cycles,
         first_cycle_start_ns,
         first_cycle_label: FIRST_CYCLE_LABEL,
         subsequent_start,
+        spawn,
+        cold_definition: COLD_DEFINITION,
+        warm_definition: WARM_DEFINITION,
+        cold_start,
+        warm_start,
+        teardown,
         residue: Vec::new(),
         resources,
     })
+}
+
+fn boot_percentiles(mut values: Vec<u64>) -> MeasurementResult<Option<BootPercentiles>> {
+    if values.is_empty() {
+        return Ok(None);
+    }
+    values.sort_unstable();
+    Ok(Some(BootPercentiles {
+        samples: values.len(),
+        p50_ns: percentile(&values, P50)?,
+        p95_ns: percentile(&values, P95)?,
+        max_ns: *values.last().ok_or(MeasurementError::Invalid(INVALID_CLOCK))?,
+    }))
 }
 
 fn added<T: PartialEq>(before: &[T], after: &[T]) -> bool {

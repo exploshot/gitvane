@@ -23,6 +23,8 @@ export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'history_index_retry',
   'worktree_occupied_by_agent',
   'repository_scope_busy',
+  'repository_checkout_coordination_busy',
+  'repository_lease_busy',
   'agent_lease_advisory_busy',
   'advisory_corpus_sync_busy',
   'repository_lease_capacity',

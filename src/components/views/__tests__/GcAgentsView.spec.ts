@@ -1704,6 +1704,24 @@ describe('GcAgentsView', () => {
     expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.sessionUnavailable)).toBe(true)
   })
 
+  it('reports inbox delivery failure in the message centre', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({
+      rows: [agentRun({ state: 'failed', failure: 'inboxDeliveryFailed' as AgentRun['failure'] })], nextCursor: null,
+    })
+    mountView()
+    await flushPromises()
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxDeliveryFailed)).toBe(true)
+  })
+
+  it('reports malformed inbox frames separately in the message centre', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({
+      rows: [agentRun({ state: 'failed', failure: 'inboxProtocolRejected' as AgentRun['failure'] })], nextCursor: null,
+    })
+    mountView()
+    await flushPromises()
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxProtocolRejected)).toBe(true)
+  })
+
   it('shows the durable account wait and reset time with cancel available', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({
       rows: [agentRun({ state: 'waitingForAccount', waitingResetAtMs: WAITING_RESET_AT_MS })], nextCursor: null,

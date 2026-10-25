@@ -7,7 +7,7 @@ import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { KEYBOARD_BINDING_COPY, KEYBOARD_SHORTCUTS, keyboardBindingConflict, setActiveKeyboardBindings, validKeyboardChord } from '@/constants/keyboardShortcuts'
 import { DEFAULT_PERFORMANCE_SETTINGS, PERFORMANCE_FIELDS } from '@/constants/performance'
 import type { PerformanceKey } from '@/constants/performance'
-import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, NUMERIC_SETTING_COPY, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, SETTINGS_VALIDATION_MESSAGE_IDENTITY, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
+import { ACCENT_DOCUMENT_ATTRIBUTE, AGENT_MODEL_MAX_BYTES, AGENT_SETTINGS_DEFAULT_CONCURRENCY, AGENT_SETTINGS_MAX_CONCURRENCY, AGENT_SETTINGS_MIN_CONCURRENCY, AGENT_SETTINGS_COPY, CONTENT_WIDTH_DOCUMENT_ATTRIBUTE, DEFAULT_INTERFACE_SCALE_PERCENT, DEFAULT_UI_FONT_SIZE_PX, DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, FIRST_SESSION_COUNT_SEQUENCE, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT, MAX_UI_FONT_SIZE_PX, MIN_INTERFACE_SCALE_PERCENT, MIN_UI_FONT_SIZE_PX, NUMERIC_SETTING_COPY, SANDBOX_DEFAULT_CPU, SANDBOX_DEFAULT_MEMORY_BYTES, SANDBOX_DEFAULT_OUTPUT_BYTES, SANDBOX_DEFAULT_RUNTIME_SECONDS, SANDBOX_MAX_CPU, SANDBOX_MAX_MEMORY_BYTES, SANDBOX_MAX_OUTPUT_BYTES, SANDBOX_MAX_RUNTIME_SECONDS, SANDBOX_MIN_CPU, SANDBOX_MIN_MEMORY_BYTES, SANDBOX_MIN_OUTPUT_BYTES, SANDBOX_MIN_RUNTIME_SECONDS, SETTINGS_COPY, SETTINGS_TOAST_KEYS, SETTINGS_VALIDATION_MESSAGE_IDENTITY, THEME_DOCUMENT_ATTRIBUTE, THEME_PREFERENCE_DOCUMENT_ATTRIBUTE, UI_FONT_OFFSET_TOKEN, UI_FONT_SIZE_TOKEN } from '@/constants/settings'
 import type { AgentSettingsStatus, AppSettings, ApplicationIdentity, AppearanceTheme, BranchIntegrationDefault, StoreIdentity, SurfaceDensity, WorkspaceSession } from '@/types/generated/bindings'
 import { commands } from '@/api/ipcCommands'
 import { useToastStore } from '@/stores/toasts'
@@ -18,7 +18,7 @@ import { MESSAGE_COPY } from '@/constants/messages'
 import { errorMessage } from '@/utils/ipcError'
 import { LOCAL_PULL_REQUEST_SESSION_PREFIX, localPullRequestIdFromSurface } from '@/constants/localPullRequests'
 
-export type ResolvedAppSettings = AppSettings & { diffLayout: DiffMode } & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'agents' | 'sandboxing' | 'worktrees'>>
+export type ResolvedAppSettings = AppSettings & { diffLayout: DiffMode; agents: NonNullable<AppSettings['agents']> & { codexModel: string | null; claudeCodeModel: string | null } } & Required<Pick<AppSettings, 'performance' | 'keyboard' | 'sandboxing' | 'worktrees'>>
 
 interface SettingsStoreState {
   settings: ResolvedAppSettings
@@ -55,7 +55,7 @@ function defaultSettings(): ResolvedAppSettings {
     branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
     performance: { ...DEFAULT_PERFORMANCE_SETTINGS },
     keyboard: { bindings: {} },
-    agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
+    agents: { reviewerCli: 'codex', featureCli: 'codex', conflictCli: 'codex', codexModel: null, claudeCodeModel: null, maxConcurrentAgents: AGENT_SETTINGS_DEFAULT_CONCURRENCY },
     sandboxing: { isolationBackend: 'microVm', networkPolicy: 'allowlist', cpuCount: SANDBOX_DEFAULT_CPU, memoryBytes: SANDBOX_DEFAULT_MEMORY_BYTES, runtimeSeconds: SANDBOX_DEFAULT_RUNTIME_SECONDS, outputBytes: SANDBOX_DEFAULT_OUTPUT_BYTES },
     worktrees: { defaultParentTemplate: '', branchPrefix: '', pruneStaleOnOpen: false },
   }
@@ -68,7 +68,7 @@ function resolveSettings(settings: AppSettings): ResolvedAppSettings {
     diffLayout: (settings as AppSettings & { diffLayout?: DiffMode }).diffLayout ?? defaults.diffLayout,
     performance: settings.performance ?? defaults.performance,
     keyboard: settings.keyboard ?? defaults.keyboard,
-    agents: settings.agents ?? defaults.agents,
+    agents: { ...defaults.agents, ...(settings.agents ?? {}) },
     sandboxing: settings.sandboxing ?? defaults.sandboxing,
     worktrees: settings.worktrees ?? defaults.worktrees,
   }
@@ -232,6 +232,16 @@ export const useSettingsStore = defineStore('settings', {
     },
     setAgentCli(role: 'reviewerCli' | 'featureCli' | 'conflictCli', cli: ResolvedAppSettings['agents']['reviewerCli']): Promise<boolean> {
       return this.persist(current => ({ ...current, agents: { ...current.agents, [role]: cli } }))
+    },
+    setAgentModel(cli: 'codexModel' | 'claudeCodeModel', value: string): Promise<boolean> {
+      const model = value.trim()
+      const key = `${SETTINGS_VALIDATION_MESSAGE_IDENTITY.agents}:${cli}`
+      if (new TextEncoder().encode(model).length > AGENT_MODEL_MAX_BYTES || [...model].some(char => /[\p{Cc}\p{Cf}]/u.test(char))) {
+        useMessagesStore().add({ key, severity: 'error', source: SETTINGS_COPY.title, text: AGENT_SETTINGS_COPY.invalidModel })
+        return Promise.resolve(false)
+      }
+      return this.persist(current => ({ ...current, agents: { ...current.agents, [cli]: model || null } }))
+        .then(saved => { if (saved) useMessagesStore().dismissKey(key); return saved })
     },
     setMaxConcurrentAgents(value: number): Promise<boolean> {
       const key = SETTINGS_VALIDATION_MESSAGE_IDENTITY.agents
@@ -516,6 +526,7 @@ export const useSettingsStore = defineStore('settings', {
       const key = saving ? SETTINGS_TOAST_KEYS.sessionSave : SETTINGS_TOAST_KEYS.sessionRestore
       const action = {
         label: SETTINGS_COPY.retrySession,
+        identity: key,
         run: async () => {
           const persistence = await import('@/composables/useSessionPersistence')
           await persistence.retrySessionPersistence()
@@ -547,6 +558,7 @@ export const useSettingsStore = defineStore('settings', {
         source: SETTINGS_COPY.title, text: SETTINGS_COPY.sessionReadFailed,
         action: {
           label: SETTINGS_COPY.retrySessionRead,
+          identity: SETTINGS_TOAST_KEYS.sessionRead,
           run: async () => { await this.loadSavedSession() },
         },
       })

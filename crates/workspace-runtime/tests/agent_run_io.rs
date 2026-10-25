@@ -1042,7 +1042,7 @@ impl MicroVmBackendHandle for FakeBackend {
         Box::pin(async move {
             Ok(TeardownReport {
                 session_id,
-                scratch_used_bytes: None,
+                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
                 guest_stopped: true,
                 sidecars_reaped: true,
                 mounts_released: true,
@@ -1100,6 +1100,42 @@ async fn deterministic_stream_preserves_every_output_byte() {
     let output = validate_runner_output(handle.run_id(), &mut stream).await.expect("validated");
     assert_eq!(output.text().as_str().as_bytes(), COMPLETE_FAKE_OUTPUT);
     assert_eq!(output.terminal(), RunTerminal::Completed);
+}
+
+#[tokio::test]
+async fn reversed_stream_arrival_preserves_stdout_before_stderr() {
+    let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+    sender
+        .send(SessionEvent::Stderr {
+            sequence: FIRST_SEQUENCE,
+            bytes: EventBytes::try_from(THIRD_FAKE_OUTPUT.to_vec()).expect("stderr output"),
+        })
+        .await
+        .expect("send stderr output");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: SECOND_SEQUENCE,
+            bytes: EventBytes::try_from(FIRST_FAKE_OUTPUT.to_vec()).expect("first stdout output"),
+        })
+        .await
+        .expect("send first stdout output");
+    sender
+        .send(SessionEvent::Stdout {
+            sequence: THIRD_SEQUENCE,
+            bytes: EventBytes::try_from(SECOND_FAKE_OUTPUT.to_vec()).expect("second stdout output"),
+        })
+        .await
+        .expect("send second stdout output");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: FOURTH_SEQUENCE,
+            outcome: GuestExit::Code { code: EXIT_CODE },
+        })
+        .await
+        .expect("send terminal");
+    let mut stream = handle.take_output().await.expect("stream");
+    let output = validate_runner_output(handle.run_id(), &mut stream).await.expect("validated");
+    assert_eq!(output.text().as_str().as_bytes(), COMPLETE_FAKE_OUTPUT);
 }
 
 #[tokio::test]

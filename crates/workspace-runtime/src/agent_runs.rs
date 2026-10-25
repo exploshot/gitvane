@@ -6,6 +6,7 @@ use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
 use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
+use crate::agent_history::AgentHistoryService;
 use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
@@ -34,13 +35,15 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, Result,
+    AgentHistoryRejection, AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error,
+    MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_bus::{
     BusDeliveryId, BusMailbox, BusPage, BusPageRequest, BusPrincipalId, MailboxMode,
 };
+use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
     AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
@@ -58,7 +61,7 @@ use shared_types::remote_workers::WorkerOutcome;
 use shared_types::repository_configuration::{
     EffectiveConfiguration, ResolutionContext, resolve_configuration,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map::Entry};
 use std::fs::File;
 use std::future::Future;
 use std::io::ErrorKind;
@@ -72,12 +75,14 @@ use store::{
     AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
     list_server_activations, matching_tool_approvals,
 };
+
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
 
 pub const DEFAULT_RUN_CAPACITY: usize = 4;
+pub const AGENT_ARTIFACT_CHUNK_BYTES: u32 = 8 * 1024;
 const CODEX_MODEL_FAMILY: &str = "codex";
 const CLAUDE_MODEL_FAMILY: &str = "claude";
 pub const MAX_RETAINED_RUN_OUTPUTS: usize = 16;
@@ -97,6 +102,10 @@ const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(400);
+const INBOX_DOORBELL_MAX_ATTEMPTS: usize = 5;
+const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
@@ -114,6 +123,13 @@ fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
 enum DoorbellOutcome {
     Delivered,
     RunEnded,
+    Failed(RunFailure),
+}
+
+enum InboxWorkerOutcome {
+    Finished,
+    Failed(RunFailure),
+    TerminalError(Error),
 }
 
 async fn send_inbox_doorbell_live(
@@ -121,12 +137,23 @@ async fn send_inbox_doorbell_live(
     fence: RepositoryLeaseFence,
     revision: u64,
 ) -> Result<DoorbellOutcome> {
+    let mut attempts = 0;
     loop {
         tokio::select! {
+            biased;
             result = handle.send_inbox_doorbell(fence, revision) => {
+                attempts += 1;
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
-                    Err(error) => eprintln!("agent inbox doorbell retry: {error}"),
+                    Err(error) => {
+                        if !transient_inbox_doorbell_error(&error)
+                            || attempts >= INBOX_DOORBELL_MAX_ATTEMPTS
+                        {
+                            eprintln!("agent inbox doorbell stopped: {error}");
+                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
+                        }
+                        eprintln!("agent inbox doorbell retry: {error}");
+                    }
                 }
             }
             result = handle.terminal_waiter() => {
@@ -135,13 +162,65 @@ async fn send_inbox_doorbell_live(
             }
         }
         tokio::select! {
-            _ = tokio::time::sleep(INBOX_DOORBELL_RETRY_INTERVAL) => {},
+            _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
             result = handle.terminal_waiter() => {
                 result?;
                 return Ok(DoorbellOutcome::RunEnded);
             }
         }
     }
+}
+
+fn inbox_doorbell_retry_interval(attempt: usize) -> std::time::Duration {
+    let mut interval = INBOX_DOORBELL_RETRY_INTERVAL;
+    for _ in 1..attempt {
+        interval = interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
+    }
+    interval
+}
+
+#[cfg(feature = "test-support")]
+pub fn inbox_doorbell_retry_interval_for_test(attempt: usize) -> std::time::Duration {
+    inbox_doorbell_retry_interval(attempt)
+}
+
+fn finish_inbox_subscription(
+    bus: &crate::agent_bus::BusService,
+    subscription_id: u64,
+) -> Result<()> {
+    let mut remaining = INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS;
+    loop {
+        match bus.finish_subscription(subscription_id) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                remaining -= 1;
+                if remaining == 0 {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+fn inbox_run_failure(error: &Error) -> RunFailure {
+    match error.root_cause() {
+        Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. } => {
+            RunFailure::InboxProtocolRejected
+        }
+        _ => RunFailure::InboxDeliveryFailed,
+    }
+}
+
+fn transient_inbox_doorbell_error(error: &Error) -> bool {
+    matches!(
+        error.root_cause(),
+        Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestTaskBusy
+                | MicroVmRefusal::GuestTaskTimedOut
+                | MicroVmRefusal::GuestStreamClosed,
+            ..
+        } | Error::MicroVmFailed { .. }
+    )
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -336,7 +415,7 @@ pub struct RunServices {
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
-    terminal_recovery: Arc<AsyncMutex<HashSet<AgentRunId>>>,
+    terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
@@ -381,6 +460,8 @@ pub struct RunServices {
     before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
+    before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
@@ -519,7 +600,7 @@ impl RunServices {
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
             abandoned_authors: Arc::new(AsyncMutex::new(HashSet::new())),
-            terminal_recovery: Arc::new(AsyncMutex::new(HashSet::new())),
+            terminal_recovery: Arc::new(AsyncMutex::new(HashMap::new())),
             pending_terminal_settlements: Arc::new(AsyncMutex::new(HashSet::new())),
             pending_recovery_proofs: Arc::new(AsyncMutex::new(HashMap::new())),
             outputs: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -564,6 +645,8 @@ impl RunServices {
             before_store_admission: None,
             #[cfg(feature = "test-support")]
             before_inbox_observe: None,
+            #[cfg(feature = "test-support")]
+            before_inbox_stop: None,
             #[cfg(feature = "test-support")]
             before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
@@ -641,6 +724,12 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn with_before_inbox_stop_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_inbox_stop = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn with_before_queued_cancel_transition_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_queued_cancel_transition = Some(gate);
         self
@@ -658,7 +747,7 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub async fn terminal_recovery_pending_for_test(&self, run_id: AgentRunId) -> bool {
-        self.terminal_recovery.lock().await.contains(&run_id)
+        self.terminal_recovery.lock().await.contains_key(&run_id)
     }
 
     #[cfg(feature = "test-support")]
@@ -742,6 +831,47 @@ impl RunServices {
             .await
     }
 
+    async fn fail_running_inbox_delivery(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+        failure: RunFailure,
+    ) -> Result<AgentRunRecord> {
+        let intent = if current.run.state == RunState::RecoveryBlocked {
+            if current.run.failure != Some(failure) {
+                return Err(persistence());
+            }
+            current.clone()
+        } else {
+            self.retry_terminal_transition(current, RunTransition::RecoveryBlocked(failure))
+                .await?;
+            self.store.get_agent_run(current.run.run_id).await?
+        };
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.before_inbox_stop
+            && let Some(gate) = gate.lock().await.take()
+        {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        let stop = self
+            .lifecycle
+            .stop(
+                intent.run.run_id,
+                intent.run.revision,
+                entry.permit.as_ref(),
+                entry.handle.as_ref(),
+            )
+            .await?;
+        if !stop.confirmed() {
+            return Err(run_error(AgentRunError::StopUnconfirmed {
+                run_id: intent.run.run_id.to_hex(),
+            }));
+        }
+        self.retry_terminal_transition(&intent, RunTransition::Failed(failure)).await?;
+        self.store.get_agent_run(intent.run.run_id).await
+    }
+
     fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
         #[cfg(feature = "test-support")]
         let targeted_failure = if let Some((run_id, enabled)) = &self.account_completion_failure_run
@@ -758,10 +888,16 @@ impl RunServices {
     }
 
     async fn reconcile_terminal_recovery(&self) -> Result<()> {
-        let mut pending = self.terminal_recovery.lock().await.iter().copied().collect::<Vec<_>>();
-        pending.sort_unstable();
+        let mut pending = self
+            .terminal_recovery
+            .lock()
+            .await
+            .iter()
+            .map(|(run_id, failure)| (*run_id, *failure))
+            .collect::<Vec<_>>();
+        pending.sort_unstable_by_key(|(run_id, _)| *run_id);
         let mut first_error = None;
-        for run_id in pending {
+        for (run_id, failure) in pending {
             let mut entries = self.live.lock().await;
             let current = match self.store.get_agent_run(run_id).await {
                 Ok(current) => current,
@@ -811,6 +947,20 @@ impl RunServices {
                 }
                 continue;
             }
+            if let Some(
+                failure @ (RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected),
+            ) = current.run.failure
+                && current.run.state == RunState::RecoveryBlocked
+            {
+                let Some(entry) = entries.get_mut(&run_id) else {
+                    continue;
+                };
+                match self.fail_running_inbox_delivery(&current, entry, failure).await {
+                    Ok(_) => self.queue_notify.notify_one(),
+                    Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
+                }
+                continue;
+            }
             if current.run.state != RunState::Running {
                 self.pending_terminal_settlements.lock().await.remove(&run_id);
                 if let Some(entry) = entries.get_mut(&run_id)
@@ -848,7 +998,20 @@ impl RunServices {
                 self.queue_notify.notify_one();
                 continue;
             }
-            match retire_limit_error(self, &mut entries, &current, RunFailure::Persistence).await {
+            if matches!(
+                failure,
+                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+            ) {
+                let Some(entry) = entries.get_mut(&run_id) else {
+                    continue;
+                };
+                match self.fail_running_inbox_delivery(&current, entry, failure).await {
+                    Ok(_) => self.queue_notify.notify_one(),
+                    Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
+                }
+                continue;
+            }
+            match retire_limit_error(self, &mut entries, &current, failure).await {
                 Ok(()) => {
                     self.terminal_recovery.lock().await.remove(&run_id);
                     self.queue_notify.notify_one();
@@ -862,8 +1025,18 @@ impl RunServices {
         }
     }
 
-    async fn hand_off_terminal_recovery(&self, run_id: AgentRunId) {
-        self.terminal_recovery.lock().await.insert(run_id);
+    async fn hand_off_terminal_recovery(&self, run_id: AgentRunId, failure: RunFailure) {
+        let mut pending = self.terminal_recovery.lock().await;
+        match pending.entry(run_id) {
+            Entry::Vacant(entry) => {
+                entry.insert(failure);
+            }
+            Entry::Occupied(mut entry) if failure != RunFailure::Persistence => {
+                entry.insert(failure);
+            }
+            Entry::Occupied(_) => {}
+        }
+        drop(pending);
         self.queue_notify.notify_one();
     }
 
@@ -1294,6 +1467,11 @@ impl RunServices {
         self
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn lane_dispatcher_for_test(&self) -> Option<&LaneDispatcher> {
+        self.lane_dispatcher.as_deref()
+    }
+
     pub fn with_no_accounts(mut self) -> Self {
         self.account_pool = None;
         self.durable_account_pool = true;
@@ -1330,43 +1508,39 @@ impl RunServices {
         if record.run.required_isolation == IsolationClass::OsSandbox {
             return Ok(None);
         }
-        let Some(pool) = self.current_account_pool()? else {
+        if self.current_account_pool()?.is_none() {
             if (self.require_account_pool || self.durable_account_pool)
                 && record.run.required_isolation == IsolationClass::MicroVm
             {
                 return Err(run_error(AgentRunError::PoolNoAccounts));
             }
             return Ok(None);
-        };
+        }
         let run = &record.run;
         let family = match &self.pool_family {
             Some(family) => family.clone(),
-            None if run.required_isolation == IsolationClass::MicroVm => match run.kind {
-                RunKind::LocalTask => {
-                    let families = pool
-                        .snapshot()?
-                        .into_iter()
-                        .filter(|account| account.enabled)
-                        .flat_map(|account| account.model_families)
-                        .collect::<std::collections::HashSet<_>>();
-                    if families.len() != 1 {
-                        return Err(Error::Validation {
-                            reason: "local task account model family is ambiguous".to_owned(),
-                        });
+            None if run.required_isolation == IsolationClass::MicroVm => {
+                let cli = if let Some(cli) =
+                    record.input.as_ref().and_then(AgentRunInput::selected_cli)
+                {
+                    cli
+                } else if self.lane_dispatcher.is_some() {
+                    let input = record.input.as_ref().ok_or_else(|| {
+                        run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+                    })?;
+                    if input.provider_model().is_none() {
+                        return Err(run_error(AgentRunError::ModelRequired));
                     }
-                    families.into_iter().next().ok_or_else(|| Error::Validation {
-                        reason: "local task account model family is missing".to_owned(),
-                    })?
-                }
-                _ => {
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                } else {
                     let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-                    let cli = crate::operational_settings::cli_for_role(&settings, run.kind)?;
-                    match cli {
-                        AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
-                        AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
-                    }
+                    crate::operational_settings::cli_for_role(&settings, run.kind)?
+                };
+                match cli {
+                    AgentCli::Codex => CODEX_MODEL_FAMILY.to_owned(),
+                    AgentCli::ClaudeCode => CLAUDE_MODEL_FAMILY.to_owned(),
                 }
-            },
+            }
             None => return Ok(None),
         };
         Ok(Some(
@@ -1388,7 +1562,7 @@ impl RunServices {
             return Ok(Some((None, None)));
         };
         let pool = self.current_account_pool()?.ok_or_else(persistence)?;
-        match pool.acquire(&package)? {
+        match pool.acquire_for_dispatch(&package)? {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(&pool), lease);
@@ -1412,7 +1586,7 @@ impl RunServices {
         let model = input
             .provider_model()
             .cloned()
-            .ok_or_else(|| run_error(AgentRunError::InvalidRequest))?;
+            .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
         let request = AgentLaunchRequest::new(input, vec![model.clone()], Vec::new())?;
         let dispatch = dispatcher.prepare_leased(package, &model, &request, lease)?;
         Ok((Some(dispatch.lease), Some(dispatch.launch)))
@@ -1509,7 +1683,40 @@ impl RunServices {
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let request = self.authorize_request(request)?;
+        let mut request = self.authorize_request(request)?;
+        let stored_input = match self.store.get_agent_run(request.run_id).await {
+            Ok(record) => {
+                Some(record.input.ok_or_else(|| run_error(AgentRunError::InvalidRequest))?)
+            }
+            Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(input) = stored_input {
+            if request.input.provider_model().is_none()
+                && let Some(model) = input.provider_model()
+            {
+                request.input = request.input.with_provider_model(model.clone());
+            }
+            if let Some(cli) = input.selected_cli() {
+                request.input = request.input.with_selected_cli(cli);
+            }
+        } else if self.lane_dispatcher.is_some()
+            || request.required_isolation == IsolationClass::MicroVm
+        {
+            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+            let cli = match request.kind {
+                RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
+                    crate::operational_settings::cli_for_role(&settings, request.kind)?
+                }
+                RunKind::UserLayerBuild => return Err(run_error(AgentRunError::InvalidRequest)),
+            };
+            if self.lane_dispatcher.is_some() && request.input.provider_model().is_none() {
+                let model = crate::operational_settings::model_for_cli(&settings, cli)
+                    .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+                request.input = request.input.with_provider_model(model);
+            }
+            request.input = request.input.with_selected_cli(cli);
+        }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
         self.launch
@@ -1749,8 +1956,8 @@ impl RunServices {
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
             Ok(awaiting_approval) => awaiting_approval,
-            Err(error @ Error::AgentTooling { .. }) => {
-                self.fail_queued(run.run_id, RunFailure::Admission).await?;
+            Err(error @ Error::AgentTooling { reason }) => {
+                self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
                 return Err(error);
             }
             Err(error) => {
@@ -1766,6 +1973,14 @@ impl RunServices {
         }
         let capacity = match self.dispatch_capacity(&record) {
             Ok(capacity) => capacity,
+            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
@@ -1801,8 +2016,19 @@ impl RunServices {
         let account = self.acquire_account(&record);
         let account = match account {
             Ok(account) => account,
-            Err(error @ Error::AgentTooling { .. })
-            | Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
+            Err(error @ Error::AgentTooling { reason }) => {
+                self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest }) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                self.fail_queued(run.run_id, RunFailure::ModelRequired).await?;
+                return Err(error);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
@@ -2050,6 +2276,7 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
+        drop(permit);
         let started = Box::pin(self.start_prepared(
             prepared.clone(),
             grant,
@@ -2059,7 +2286,7 @@ impl RunServices {
         ))
         .await;
         match started {
-            Ok((running, handle, host_mcp)) => {
+            Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
                 let cli_session_context = subscription_cli.then(|| {
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
@@ -2072,13 +2299,13 @@ impl RunServices {
                         .ok_or_else(persistence)?;
                     Ok::<_, Error>((tool, model))
                 });
-                if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
+                let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
                     let fence_value = mcp_grant.fence();
                     #[cfg(feature = "test-support")]
                     let before_inbox_observe = self.before_inbox_observe.clone();
-                    tokio::spawn(async move {
+                    Some(tokio::spawn(async move {
                         let result = async {
                             #[cfg(feature = "test-support")]
                             if let Some(gate) = before_inbox_observe {
@@ -2101,18 +2328,12 @@ impl RunServices {
                                 let mut poll = tokio::time::interval(INBOX_POLL_INTERVAL);
                                 poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
-                                if initial_revision > 0
-                                    && matches!(
-                                        send_inbox_doorbell_live(
-                                            &inbox_handle,
-                                            fence,
-                                            initial_revision
-                                        )
-                                        .await?,
-                                        DoorbellOutcome::RunEnded
-                                    )
-                                {
-                                    return Ok(());
+                                if initial_revision > 0 {
+                                    match send_inbox_doorbell_live(&inbox_handle, fence, initial_revision).await? {
+                                        DoorbellOutcome::Delivered => {}
+                                        DoorbellOutcome::RunEnded => return Ok(None),
+                                        DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
+                                    }
                                 }
                                 loop {
                                     let revision = tokio::select! {
@@ -2133,29 +2354,57 @@ impl RunServices {
                                             changed.map_err(|_| Error::AgentTooling {
                                                 reason: AgentToolingRejection::StaleGrant,
                                             })?;
-                                            return Ok(());
+                                            return Ok(None);
                                         }
-                                        result = inbox_handle.terminal_waiter() => return result,
+                                        result = inbox_handle.terminal_waiter() => return result.map(|()| None),
                                     };
-                                    if matches!(
-                                        send_inbox_doorbell_live(&inbox_handle, fence, revision)
-                                            .await?,
-                                        DoorbellOutcome::RunEnded
-                                    ) {
-                                        return Ok(());
+                                    match send_inbox_doorbell_live(&inbox_handle, fence, revision).await? {
+                                        DoorbellOutcome::Delivered => {}
+                                        DoorbellOutcome::RunEnded => return Ok(None),
+                                        DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
                                     }
                                 }
                             }
                             .await;
-                            bus.finish_subscription(subscription.subscription_id)?;
-                            delivery
+                            let cleanup = finish_inbox_subscription(&bus, subscription.subscription_id);
+                            match (delivery, cleanup) {
+                                (Err(error), Err(cleanup_error)) => {
+                                    eprintln!("agent inbox subscription cleanup failed: {cleanup_error}");
+                                    Err(error)
+                                }
+                                (Err(error), Ok(())) => Err(error),
+                                (Ok(Some(failure)), Err(error)) => {
+                                    eprintln!("agent inbox subscription cleanup failed: {error}");
+                                    Ok(Some(failure))
+                                }
+                                (Ok(Some(failure)), Ok(())) => Ok(Some(failure)),
+                                (Ok(None), cleanup) => cleanup.map(|()| None),
+                            }
                         }
                         .await;
-                        if let Err(error) = result {
-                            eprintln!("agent inbox doorbell stopped: {error}");
+                        match result {
+                            Ok(Some(failure)) => InboxWorkerOutcome::Failed(failure),
+                            Ok(None) => InboxWorkerOutcome::Finished,
+                            Err(error)
+                                if matches!(
+                                    error.root_cause(),
+                                    Error::AgentRun {
+                                        reason: AgentRunError::RunnerLost { .. }
+                                            | AgentRunError::StopUnconfirmed { .. },
+                                    }
+                                ) =>
+                            {
+                                InboxWorkerOutcome::TerminalError(error)
+                            }
+                            Err(error) => {
+                                eprintln!("agent inbox worker stopped: {error}");
+                                InboxWorkerOutcome::Failed(inbox_run_failure(&error))
+                            }
                         }
-                    });
-                }
+                    }))
+                } else {
+                    None
+                };
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let mcp_handle = Arc::clone(&handle);
@@ -2267,7 +2516,17 @@ impl RunServices {
                     };
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
-                            let output = output.as_ref().map_err(|_| persistence())?;
+                            let output =
+                                output.as_ref().map_err(|error| match error.root_cause() {
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                        ..
+                                    } => Error::MicroVmRefused {
+                                        stage: MicroVmStage::Egress,
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                    },
+                                    _ => persistence(),
+                                })?;
                             let bytes = raw_cli_output.as_deref().ok_or_else(persistence)?;
                             if terminal_limit {
                                 agents::limited_session_from_cli_output(tool, &model, bytes)
@@ -2306,13 +2565,47 @@ impl RunServices {
                 let services = self.clone();
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
-                    let terminal_result = terminal.await;
+                    tokio::pin!(terminal);
+                    let (mut terminal_result, task_result) = if let Some(mut inbox_task) =
+                        inbox_task
+                    {
+                        tokio::select! {
+                            biased;
+                            result = &mut inbox_task => {
+                                if matches!(&result, Ok(InboxWorkerOutcome::Failed(_) | InboxWorkerOutcome::TerminalError(_)) | Err(_)) {
+                                    (Ok(()), result)
+                                } else {
+                                    (terminal.await, result)
+                                }
+                            }
+                            result = &mut terminal => (result, inbox_task.await),
+                        }
+                    } else {
+                        (terminal.await, Ok(InboxWorkerOutcome::Finished))
+                    };
+                    let inbox_failure = match task_result {
+                        Ok(InboxWorkerOutcome::Finished) => None,
+                        Ok(InboxWorkerOutcome::Failed(failure)) => Some(failure),
+                        Ok(InboxWorkerOutcome::TerminalError(error)) => {
+                            terminal_result = Err(error);
+                            None
+                        }
+                        Err(error) => {
+                            eprintln!("agent inbox worker failed: {error}");
+                            Some(RunFailure::Persistence)
+                        }
+                    };
+                    let recovery_failure = match inbox_failure {
+                        Some(failure) => failure,
+                        None => RunFailure::Persistence,
+                    };
                     let mut entries = live.lock().await;
                     let Some(entry) = entries.get_mut(&run_id) else {
                         return;
                     };
-                    let terminal_confirmed = terminal_result.is_ok();
+                    let terminal_confirmed = terminal_result.is_ok() || inbox_failure.is_some();
                     if terminal_confirmed
+                        && inbox_failure.is_none()
                         && (entry.account_lease.is_some()
                             || entry.handle.isolation() == IsolationClass::MicroVm)
                     {
@@ -2339,14 +2632,14 @@ impl RunServices {
                         Err(error) => {
                             eprintln!("agent run settlement read failed: {error}");
                             if terminal_confirmed {
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
                         }
                     };
                     if current.run.state != RunState::Running {
                         if terminal_confirmed {
-                            services.hand_off_terminal_recovery(run_id).await;
+                            services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                         }
                         return;
                     }
@@ -2355,12 +2648,15 @@ impl RunServices {
                         Err(error) => {
                             eprintln!("agent run settlement clock failed: {error}");
                             if terminal_confirmed {
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
                         }
                     };
-                    let limit_failure = if terminal_signal.is_some() && terminal_result.is_ok() {
+                    let limit_failure = if inbox_failure.is_none()
+                        && terminal_signal.is_some()
+                        && terminal_result.is_ok()
+                    {
                         match services.runner.inspect(entry.handle.as_ref()).await {
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
                                 WorkerOutcome::Exited { code },
@@ -2371,7 +2667,7 @@ impl RunServices {
                             Ok(_) => false,
                             Err(error) => {
                                 eprintln!("agent run limit outcome inspection failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                                 return;
                             }
                         }
@@ -2393,12 +2689,12 @@ impl RunServices {
                             Ok(stop) if stop.confirmed() => {}
                             Ok(_) => {
                                 eprintln!("agent run limit stop unconfirmed");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                                 return;
                             }
                             Err(error) => {
                                 eprintln!("agent run limit stop failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                                 return;
                             }
                         };
@@ -2413,7 +2709,7 @@ impl RunServices {
                             .await
                             {
                                 eprintln!("agent run limit retirement failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
                         };
@@ -2443,7 +2739,7 @@ impl RunServices {
                             .await
                             {
                                 eprintln!("agent run limit retirement failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
                         };
@@ -2468,7 +2764,9 @@ impl RunServices {
                                 .await
                                 {
                                     eprintln!("agent run limit retirement failed: {release_error}");
-                                    services.hand_off_terminal_recovery(run_id).await;
+                                    services
+                                        .hand_off_terminal_recovery(run_id, recovery_failure)
+                                        .await;
                                 }
                                 return;
                             }
@@ -2489,7 +2787,9 @@ impl RunServices {
                                 .await
                                 {
                                     eprintln!("agent run limit retirement failed: {retire_error}");
-                                    services.hand_off_terminal_recovery(run_id).await;
+                                    services
+                                        .hand_off_terminal_recovery(run_id, recovery_failure)
+                                        .await;
                                 }
                                 return;
                             }
@@ -2548,7 +2848,7 @@ impl RunServices {
                                 }
                             }
                             if !retired {
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
                         }
@@ -2609,7 +2909,9 @@ impl RunServices {
                             Ok(PoolAdmission::Leased(_)) => {
                                 if let Err(error) = lease.release() {
                                     eprintln!("model account cooling release failed: {error}");
-                                    services.hand_off_terminal_recovery(run_id).await;
+                                    services
+                                        .hand_off_terminal_recovery(run_id, recovery_failure)
+                                        .await;
                                     return;
                                 }
                             }
@@ -2617,7 +2919,7 @@ impl RunServices {
                             | Err(Error::AgentRun { reason: AgentRunError::PoolCooling }) => {}
                             Err(error) => {
                                 eprintln!("model account cooling failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                                 return;
                             }
                         }
@@ -2625,6 +2927,7 @@ impl RunServices {
                     }
                     let idle_session = if entry.subscription_cli
                         && services.bus.is_some()
+                        && inbox_failure.is_none()
                         && terminal_result.is_ok()
                         && terminal_signal.is_none()
                     {
@@ -2643,99 +2946,133 @@ impl RunServices {
                     } else {
                         Ok(None)
                     };
-                    let retry_completed_settlement =
-                        terminal_confirmed && matches!(&idle_session, Ok(None));
-                    let settled = match idle_session {
-                        Ok(Some(session_id)) => {
-                            match lifecycle
-                                .stop(
-                                    run_id,
-                                    current.run.revision,
-                                    entry.permit.as_ref(),
-                                    entry.handle.as_ref(),
-                                )
-                                .await
-                            {
-                                Ok(report)
-                                    if report.confirmed()
-                                        && matches!(
-                                            report.verdict(),
-                                            RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(
-                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                                            ))
-                                        ) =>
-                                {
-                                    match services
-                                        .terminal_transition(
-                                            &current,
-                                            RunTransition::Idle { session_id },
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => store.get_agent_run(run_id).await,
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Ok(report)
-                                    if report.confirmed()
-                                        && matches!(
-                                            report.verdict(),
-                                            RunnerStopVerdict::Exited(_)
-                                        ) =>
-                                {
-                                    match services
-                                        .terminal_transition(
-                                            &current,
-                                            RunTransition::Failed(RunFailure::RunnerFailed),
-                                        )
-                                        .await
-                                    {
-                                        Ok(_) => store.get_agent_run(run_id).await,
-                                        Err(error) => Err(error),
-                                    }
-                                }
-                                Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
-                                    run_id: run_id.to_hex(),
-                                })),
-                                Err(error) => Err(error),
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("agent run session unavailable: {error}");
-                            let failure = if matches!(
-                                error,
-                                Error::MicroVmRefused {
-                                    reason: MicroVmRefusal::UserLayerBaseIncompatible,
-                                    ..
-                                }
-                            ) {
-                                RunFailure::UserLayerBaseIncompatible
-                            } else {
-                                RunFailure::SessionUnavailable
-                            };
-                            match services
-                                .terminal_transition(&current, RunTransition::Failed(failure))
-                                .await
-                            {
-                                Ok(_) => store.get_agent_run(run_id).await,
-                                Err(error) => Err(error),
-                            }
-                        }
-                        Ok(None) => match terminal_result {
-                            Ok(()) => services.settle_terminal(&current, entry, now).await,
-                            Err(error) => {
-                                eprintln!("agent run terminal observation failed: {error}");
-                                lifecycle
-                                    .block_terminal_observation(
+                    let retry_completed_settlement = terminal_confirmed
+                        && inbox_failure.is_none()
+                        && matches!(&idle_session, Ok(None));
+                    let settled = if let Some(failure) = inbox_failure {
+                        services.fail_running_inbox_delivery(&current, entry, failure).await
+                    } else {
+                        match idle_session {
+                            Ok(Some(session_id)) => {
+                                match lifecycle
+                                    .stop(
                                         run_id,
                                         current.run.revision,
                                         entry.permit.as_ref(),
                                         entry.handle.as_ref(),
-                                        now,
                                     )
                                     .await
+                                {
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(
+                                                    RunnerExitEvidence::MicroVm(
+                                                        GuestExit::Refused {
+                                                            reason:
+                                                                MicroVmRefusal::EgressSocketStalled,
+                                                        }
+                                                    )
+                                                )
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Failed(
+                                                    RunFailure::EgressSocketStalled,
+                                                ),
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(
+                                                    RunnerExitEvidence::MicroVm(GuestExit::Code {
+                                                        code: SUCCESS_GUEST_EXIT_CODE
+                                                    })
+                                                )
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Idle { session_id },
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(report)
+                                        if report.confirmed()
+                                            && matches!(
+                                                report.verdict(),
+                                                RunnerStopVerdict::Exited(_)
+                                            ) =>
+                                    {
+                                        match services
+                                            .terminal_transition(
+                                                &current,
+                                                RunTransition::Failed(RunFailure::RunnerFailed),
+                                            )
+                                            .await
+                                        {
+                                            Ok(_) => store.get_agent_run(run_id).await,
+                                            Err(error) => Err(error),
+                                        }
+                                    }
+                                    Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
+                                        run_id: run_id.to_hex(),
+                                    })),
+                                    Err(error) => Err(error),
+                                }
                             }
-                        },
+                            Err(error) => {
+                                eprintln!("agent run session unavailable: {error}");
+                                let failure = match error.root_cause() {
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::UserLayerBaseIncompatible,
+                                        ..
+                                    } => RunFailure::UserLayerBaseIncompatible,
+                                    Error::MicroVmRefused {
+                                        reason: MicroVmRefusal::EgressSocketStalled,
+                                        ..
+                                    } => RunFailure::EgressSocketStalled,
+                                    _ => RunFailure::SessionUnavailable,
+                                };
+                                match services
+                                    .terminal_transition(&current, RunTransition::Failed(failure))
+                                    .await
+                                {
+                                    Ok(_) => store.get_agent_run(run_id).await,
+                                    Err(error) => Err(error),
+                                }
+                            }
+                            Ok(None) => match terminal_result {
+                                Ok(()) => services.settle_terminal(&current, entry, now).await,
+                                Err(error) => {
+                                    eprintln!("agent run terminal observation failed: {error}");
+                                    lifecycle
+                                        .block_terminal_observation(
+                                            run_id,
+                                            current.run.revision,
+                                            entry.permit.as_ref(),
+                                            entry.handle.as_ref(),
+                                            now,
+                                        )
+                                        .await
+                                }
+                            },
+                        }
                     };
                     match settled {
                         Ok(settled)
@@ -2764,7 +3101,7 @@ impl RunServices {
                                 && let Err(error) = services.complete_account_lease(lease)
                             {
                                 eprintln!("model account lease settlement failed: {error}");
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                                 return;
                             }
                             entry.account_lease = None;
@@ -2783,14 +3120,16 @@ impl RunServices {
                                 }
                                 Err(error) => {
                                     eprintln!("agent run cleanup failed: {error}");
-                                    services.hand_off_terminal_recovery(run_id).await;
+                                    services
+                                        .hand_off_terminal_recovery(run_id, recovery_failure)
+                                        .await;
                                 }
                             }
                         }
                         Ok(settled) => {
                             eprintln!("agent run {run_id} retained in {:?}", settled.run.state);
                             if terminal_confirmed {
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                         }
                         Err(error) => {
@@ -2803,7 +3142,7 @@ impl RunServices {
                                         .await
                                         .insert(run_id);
                                 }
-                                services.hand_off_terminal_recovery(run_id).await;
+                                services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                         }
                     }
@@ -2863,6 +3202,14 @@ impl RunServices {
                     }
                     Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
                         RunTransition::Failed(RunFailure::WorktreeChanged)
+                    }
+                    Error::AgentRun { reason: AgentRunError::ModelRequired } => {
+                        RunTransition::Failed(RunFailure::ModelRequired)
+                    }
+                    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+                    | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
+                    Error::AgentTooling { reason } => {
+                        RunTransition::Failed(tooling_run_failure(*reason))
                     }
                     Error::MicroVmRefused {
                         reason: MicroVmRefusal::UserLayerBaseIncompatible,
@@ -2981,8 +3328,13 @@ impl RunServices {
         mut launch: agents::WorkerProcessLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
-    ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
-        let RunGrant { permit, admission, repository_path, owner } = grant;
+    ) -> Result<(
+        AgentRunRecord,
+        RunHandle,
+        Option<(RunToolGrant, EffectiveConfiguration)>,
+        Arc<RepositoryLocalLeasePermit>,
+    )> {
+        let RunGrant { mut permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let egress_account_id = match account_lease.as_ref() {
             Some(lease) => {
@@ -3004,6 +3356,10 @@ impl RunServices {
             ))
             .await?
         };
+        Arc::get_mut(&mut permit)
+            .ok_or(Error::RepositoryLeaseStateUnavailable)?
+            .release_checkout_coordination()
+            .map_err(|error| map_lease_error(&admission, error))?;
         let identity = AgentWorktreeIdentity {
             repository_id: prepared.run.repository_id.clone(),
             worktree_id: prepared.run.worktree_id.ok_or_else(persistence)?,
@@ -3170,13 +3526,49 @@ impl RunServices {
             now_ms()?.max(prepared.run.updated_at_ms),
         ))
         .await?;
-        Ok((record, handle, host_mcp))
+        Ok((record, handle, host_mcp, permit))
     }
 
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub async fn detail(
+        &self,
+        run_id: AgentRunId,
+        after_step_sequence: Option<u64>,
+        after_artifact_id: Option<String>,
+        limit: u32,
+    ) -> Result<AgentRunDetail> {
+        self.get(run_id).await?;
+        self.store.get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit).await
+    }
+
+    pub async fn read_artifact_chunk(
+        &self,
+        run_id: AgentRunId,
+        artifact_id: String,
+        offset: u64,
+        max_bytes: u32,
+    ) -> Result<AgentArtifactChunk> {
+        self.get(run_id).await?;
+        if max_bytes == 0 || max_bytes > AGENT_ARTIFACT_CHUNK_BYTES {
+            return Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest });
+        }
+        if self.store.agent_artifact_run_id(artifact_id.clone()).await? != run_id {
+            return Err(Error::AgentHistory {
+                reason: AgentHistoryRejection::ArtifactMissing { artifact_id },
+            });
+        }
+        let root = self
+            .history_root
+            .clone()
+            .ok_or(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })?;
+        AgentHistoryService::new(Arc::clone(&self.store), root)
+            .artifact_chunk(artifact_id, offset, max_bytes)
+            .await
     }
 
     pub async fn remove_completed_author_worktree(&self, run_id: AgentRunId) -> Result<AgentRun> {
@@ -4071,7 +4463,15 @@ impl RunServices {
                 };
                 let transition = if owner_live && unavailable {
                     None
-                } else if unavailable {
+                } else if unavailable
+                    && !(record.run.state == RunState::RecoveryBlocked
+                        && matches!(
+                            record.run.failure,
+                            Some(
+                                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                            )
+                        ))
+                {
                     match record.run.state {
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::WorktreeChanged) =>
@@ -4114,12 +4514,29 @@ impl RunServices {
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::Cancelled
+                            } else if let Some(
+                                failure @ (RunFailure::InboxDeliveryFailed
+                                | RunFailure::InboxProtocolRejected),
+                            ) = record.run.failure
+                            {
+                                RunTransition::Failed(failure)
                             } else {
                                 RunTransition::Failed(RunFailure::RunnerLost)
                             })
                         }
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::StopUnconfirmed) =>
+                        {
+                            None
+                        }
+                        RunState::RecoveryBlocked
+                            if matches!(
+                                record.run.failure,
+                                Some(
+                                    RunFailure::InboxDeliveryFailed
+                                        | RunFailure::InboxProtocolRejected
+                                )
+                            ) =>
                         {
                             None
                         }
@@ -4189,7 +4606,7 @@ impl RunServices {
                         let pending_leases = entries
                             .iter()
                             .filter_map(|(run_id, entry)| {
-                                (entry.account_lease.is_some() && pending.contains(run_id))
+                                (entry.account_lease.is_some() && pending.contains_key(run_id))
                                     .then_some(*run_id)
                             })
                             .collect::<Vec<_>>();
@@ -4392,6 +4809,12 @@ impl RunServices {
                     continue;
                 }
                 Err(
+                    Error::RepositoryCheckoutCoordinationBusy { .. } | Error::RepositoryLeaseBusy,
+                ) => {
+                    pending = true;
+                    continue;
+                }
+                Err(
                     error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
                 ) => {
                     self.fail_queued(run_id, RunFailure::IsolationUnavailable).await?;
@@ -4401,6 +4824,31 @@ impl RunServices {
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } }) => {
                     self.fail_queued(run_id, RunFailure::WorktreeChanged).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::ModelRequired }) => {
+                    self.fail_queued(run_id, RunFailure::ModelRequired).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::InvalidRequest })
+                | Err(error @ Error::Validation { .. }) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(error @ Error::AgentRun { reason: AgentRunError::OutputUnread { .. } }) => {
+                    self.fail_queued(run_id, RunFailure::OutputUnread).await?;
                     if submitted_run == Some(run_id) {
                         return Err(error);
                     }
@@ -4790,7 +5238,7 @@ impl RunServices {
                     if let Some(lease) = entry.account_lease.as_mut()
                         && let Err(error) = self.complete_account_lease(lease)
                     {
-                        self.hand_off_terminal_recovery(run_id).await;
+                        self.hand_off_terminal_recovery(run_id, RunFailure::Persistence).await;
                         return Err(error);
                     }
                     live.remove(&run_id);
@@ -4847,7 +5295,7 @@ impl RunServices {
                 if let Some(lease) = entry.account_lease.as_mut()
                     && let Err(error) = self.complete_account_lease(lease)
                 {
-                    self.hand_off_terminal_recovery(run_id).await;
+                    self.hand_off_terminal_recovery(run_id, RunFailure::Persistence).await;
                     return Err(error);
                 }
                 let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
@@ -5077,7 +5525,8 @@ pub async fn validate_runner_output_with_limit(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
-    let mut bytes = Vec::new();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
     let mut invalid = false;
     let terminal = loop {
         let frame = match stream.recv().await {
@@ -5090,10 +5539,24 @@ pub async fn validate_runner_output_with_limit(
             Err(error) => return Err(error),
         };
         match frame {
-            RunnerOutputFrame::Stdout(chunk) | RunnerOutputFrame::Stderr(chunk) => {
-                let length = bytes.len().checked_add(chunk.as_slice().len());
+            RunnerOutputFrame::Stdout(chunk) => {
+                let length = stdout
+                    .len()
+                    .checked_add(stderr.len())
+                    .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
-                    bytes.extend_from_slice(chunk.as_slice());
+                    stdout.extend_from_slice(chunk.as_slice());
+                } else {
+                    invalid = true;
+                }
+            }
+            RunnerOutputFrame::Stderr(chunk) => {
+                let length = stdout
+                    .len()
+                    .checked_add(stderr.len())
+                    .and_then(|length| length.checked_add(chunk.as_slice().len()));
+                if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
+                    stderr.extend_from_slice(chunk.as_slice());
                 } else {
                     invalid = true;
                 }
@@ -5138,11 +5601,13 @@ pub async fn validate_runner_output_with_limit(
             }));
         }
     };
-    let text = String::from_utf8(bytes)
+    let stdout = String::from_utf8(stdout)
+        .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+    let stderr = String::from_utf8(stderr)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let (observed, terminal_signal) = if observe_cli_limits {
-        let observed = agents::limit_signal_from_cli_output(text.as_bytes())?;
-        let terminal = match text.lines().rev().find(|line| {
+        let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
+        let terminal = match stdout.lines().rev().find(|line| {
             let record = line.trim();
             !record.is_empty() && (strict_cli_records || record.starts_with('{'))
         }) {
@@ -5155,8 +5620,12 @@ pub async fn validate_runner_output_with_limit(
     } else {
         (None, None)
     };
-    let raw_cli_output = strict_cli_records.then(|| text.as_bytes().to_vec());
-    let text = if strict_cli_records { redact_cli_session_ids(run_id, &text)? } else { text };
+    let raw_cli_output = strict_cli_records.then(|| stdout.as_bytes().to_vec());
+    let text = if strict_cli_records {
+        redact_cli_session_ids(run_id, &stdout)? + &redact_cli_session_ids(run_id, &stderr)?
+    } else {
+        stdout + &stderr
+    };
     let output = BoundedText::new(text)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
@@ -5381,6 +5850,24 @@ fn now_ms() -> Result<i64> {
 
 fn run_error(reason: AgentRunError) -> Error {
     Error::AgentRun { reason }
+}
+
+fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
+    match reason {
+        AgentToolingRejection::Denied => RunFailure::ToolDenied,
+        AgentToolingRejection::StaleGrant => RunFailure::ToolStaleGrant,
+        AgentToolingRejection::TimedOut => RunFailure::ToolTimedOut,
+        AgentToolingRejection::Cancelled => RunFailure::ToolCancelled,
+        AgentToolingRejection::RejectedResult => RunFailure::ToolResultRejected,
+        AgentToolingRejection::PathRejected => RunFailure::ToolPathRejected,
+        AgentToolingRejection::ModelRejected => RunFailure::ModelRejected,
+        AgentToolingRejection::ModelUnavailable => RunFailure::ModelUnavailable,
+        AgentToolingRejection::LimitExceeded => RunFailure::ToolLimitExceeded,
+        AgentToolingRejection::ProtocolRejected => RunFailure::ToolProtocolRejected,
+        AgentToolingRejection::StreamRejected => RunFailure::ToolStreamRejected,
+        AgentToolingRejection::ServerActivationRejected => RunFailure::ToolServerActivationRejected,
+        AgentToolingRejection::ServerLaunchRejected => RunFailure::ToolServerLaunchRejected,
+    }
 }
 
 fn isolation_unavailable() -> Error {

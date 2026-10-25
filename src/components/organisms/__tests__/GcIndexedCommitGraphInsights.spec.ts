@@ -181,7 +181,7 @@ it('routes a history index failure to messages while keeping the graph surface',
 })
 
 // see NGG-1964
-it('retains one indexed history failure across code changes, navigation and unmount until indexing succeeds', async () => {
+it('retains both indexed history messages across code changes, navigation and unmount until indexing succeeds', async () => {
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(() => {}))
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
@@ -196,31 +196,34 @@ it('retains one indexed history failure across code changes, navigation and unmo
 
   repository.commitIndexError = { code: 'transport', message: 'Second index failure' }
   await nextTick()
-  expect(messages.items.filter(item => item.key === key)).toMatchObject([{
-    id: first?.id, count: 2, text: 'Second index failure', failure: { code: 'transport' },
-  }])
+  expect(messages.items.filter(item => item.ownerKey === key)).toMatchObject([
+    { id: first?.id, count: 1, text: 'First index failure', failure: { code: 'git' } },
+    { count: 1, text: 'Second index failure', failure: { code: 'transport' } },
+  ])
 
   await wrapper.setProps({ repositoryKey: '/other' })
-  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  expect(messages.items.filter(item => item.ownerKey === key)).toHaveLength(2)
   wrapper.unmount()
-  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  expect(messages.items.filter(item => item.ownerKey === key)).toHaveLength(2)
+  expect(first?.action?.disabled?.()).toBe(true)
 
   const reopened = graph(pinia)
   await nextTick()
+  expect(first?.action?.disabled?.()).toBe(false)
   repository.commitIndexError = null
   await nextTick()
-  expect(messages.items.filter(item => item.key === key)).toHaveLength(1)
+  expect(messages.items.filter(item => item.ownerKey === key)).toHaveLength(2)
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
     refs: [], snapshot: 'recovered', indexedCount: 0, totalCount: 0, isComplete: true,
   } })
   await messages.act(first!.id)
   await vi.advanceTimersByTimeAsync(0)
-  expect(messages.items.filter(item => item.key === key)).toHaveLength(0)
+  expect(messages.items.filter(item => item.ownerKey === key)).toHaveLength(0)
   reopened.unmount()
 })
 
 // see NGG-1964
-it('shares one repository index failure across startup and status responses', async () => {
+it('keeps startup and status index messages separate while sharing a Background jobs failure', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
     code: 'transport', message: 'Status index failure',
   } })
@@ -236,9 +239,10 @@ it('shares one repository index failure across startup and status responses', as
   const messageId = messages.items[0]!.id
   const failureId = tasks.failures[0]!.id
   await vi.advanceTimersByTimeAsync(0)
-  expect(messages.items).toMatchObject([{
-    id: messageId, key: 'history-index:/repo', text: 'Status index failure', failure: { code: 'transport' },
-  }])
+  expect(messages.items).toMatchObject([
+    { id: messageId, key: 'history-index:/repo', text: 'Startup index failure', failure: { code: 'git' } },
+    { text: 'Status index failure', failure: { code: 'transport' } },
+  ])
   expect(tasks.failures).toMatchObject([{ id: failureId, messageKey: 'history-index:/repo' }])
   expect(messages.items[0]?.action?.disabled?.()).toBe(false)
   expect(tasks.failures[0]?.retry?.available()).toBe(true)

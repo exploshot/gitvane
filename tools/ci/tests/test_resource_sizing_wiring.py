@@ -167,7 +167,12 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(snapshot_verbs, ["cross ? 'zigbuild' : 'build'"])
         self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", build_functions['daemonBuild'])
         self.assertNotIn('CARGO_SNAPSHOT', build_functions['daemonMacosBuild'])
-        self.assertIn("'--release'", build_functions['daemonMacosBuild'])
+        macos_build = build_functions['daemonMacosBuild']
+        self.assertEqual(macos_build.count("'--profile', DAEMON_RELEASE_PROFILE"), 2)
+        self.assertNotIn("'--release'", macos_build)
+        self.assertIn('target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}', macos_build)
+        self.assertIn('target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle', macos_build)
+        self.assertIn('target/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}', macos_build)
         self.assertNotIn('daemonBundle', source)
         self.assertNotIn('DAEMON_TEST_PROFILE', source)
         self.assertIn('[profile.test.package."*"]', (ROOT / 'Cargo.toml').read_text())

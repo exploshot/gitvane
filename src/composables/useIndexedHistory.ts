@@ -12,6 +12,7 @@ import type { BackgroundFailureId, BackgroundTaskId } from '@/stores/backgroundT
 import { commands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type { CommitNode, GraphLayoutRow, GraphPageRef, GraphSeedFilter, IpcError } from '@/types/generated/bindings'
+import type { IndexedHistoryError } from '@/types/indexedHistory'
 
 export const INDEX_CACHE_LIMIT = 5000
 export const INDEX_PREFETCH = 500
@@ -57,6 +58,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const tasks = useBackgroundTasksStore()
   const messages = useMessagesStore()
   const rangeOwner = Symbol()
+  const historyOwner = Symbol()
   let progressPath: string | null = null
   let progressFilter: string | null = null
   let progressTask: BackgroundTaskId | null = null
@@ -74,8 +76,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const refs = shallowRef<GraphPageRef[]>([])
   const statusError = ref<string | null>(null)
   const rangeError = ref<string | null>(null)
-  const statusIpcError = ref<IpcError | null>(null)
-  const rangeIpcError = ref<IpcError | null>(null)
+  const statusIpcError = ref<IndexedHistoryError | null>(null)
+  const rangeIpcError = ref<IndexedHistoryError | null>(null)
   const layoutPending = ref(false)
   const error = computed(() => rangeError.value ?? statusError.value)
   const ipcError = computed(() => rangeError.value !== null ? rangeIpcError.value : statusIpcError.value)
@@ -125,8 +127,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const repo = progressPath
     if (repo === null) return
     const retryOwner = {
-      available: () => !disposed && path.value === repo,
-      run: retry,
+      available: () => messages.canRetryIndexedHistory(repo),
+      run: () => messages.retryIndexedHistory(repo),
     }
     if (progressFailure !== null) {
       progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, message, retryOwner, true, code)
@@ -142,12 +144,16 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   function reportStartupFailure(failure: IpcError): void {
     const repo = path.value
     if (repo === null || snapshot.value !== null) return
+    if (isTransientBusy(failure) || isJobCancelled(failure) || isJobSuperseded(failure)) {
+      queueProgress()
+      return
+    }
     statusError.value = failure.message
     statusIpcError.value = failure
     if (progressPath !== repo) {
       progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, failure.message, {
-        available: () => !disposed && path.value === repo,
-        run: retry,
+        available: () => messages.canRetryIndexedHistory(repo),
+        run: () => messages.retryIndexedHistory(repo),
       }, true, failure.code)
       return
     }
@@ -223,7 +229,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     transientRangeExhausted = false
     schedule()
   }
-  function failRange(rangeKey: string, first: number, count: number, message: string, ipc: IpcError | null, code?: string, exhausted = false): void {
+  function failRange(rangeKey: string, first: number, count: number, message: string, ipc: IndexedHistoryError | null, code?: string, exhausted = false): void {
     layoutPending.value = false
     if (progressPath === null || snapshot.value === null) return
     const repo = progressPath
@@ -474,14 +480,20 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const sameUnit = progressPath === path.value && progressFilter === filterKey
     if (!retryFailed && sameUnit && transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) return
     generation += 1
-    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+    if (progressPath !== null) {
+      messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+      messages.unregisterIndexedHistoryRetry(progressPath, historyOwner)
+    }
     if (progressPath !== path.value || progressFilter !== filterKey) previousCompleteCount = null
     else if (isComplete.value) previousCompleteCount = indexedCount.value
     releaseProgress()
     if (progressPath === path.value) retire()
     else clearRetired()
     progressPath = path.value
-    if (progressPath !== null) messages.registerIndexedRangeRetry(progressPath, rangeOwner, retryFailedRange)
+    if (progressPath !== null) {
+      messages.registerIndexedRangeRetry(progressPath, rangeOwner, retryFailedRange)
+      messages.registerIndexedHistoryRetry(progressPath, historyOwner, retry)
+    }
     progressFilter = filterKey
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null
@@ -507,7 +519,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1
-    if (progressPath !== null) messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+    if (progressPath !== null) {
+      messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
+      messages.unregisterIndexedHistoryRetry(progressPath, historyOwner)
+    }
     releaseProgress()
     if (rangeTimer !== null) clearTimeout(rangeTimer)
     rangeTimer = null

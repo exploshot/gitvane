@@ -19,8 +19,6 @@ use std::time::{Duration, Instant};
 
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
-const UNKNOWN_LEASE_OWNER: &str = "unknown";
-const ESTABLISHING_LEASE_TASK: &str = "establishing";
 const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
 const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
 
@@ -275,8 +273,8 @@ impl MutationAdmission for LeaseMutationAdmission {
 }
 fn retry_runtime_lease(error: &LeaseError) -> bool {
     match error {
-        LeaseError::Occupied => true,
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
+        LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => true,
+        LeaseError::RepositoryLeaseOccupied { owner, task_id, .. } => {
             owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
         }
         _ => false,
@@ -344,16 +342,17 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
                 task_id,
             }
         }
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner,
-            task_id,
-        },
-        LeaseError::Occupied => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner: UNKNOWN_LEASE_OWNER.to_owned(),
-            task_id: ESTABLISHING_LEASE_TASK.to_owned(),
-        },
+        LeaseError::RepositoryLeaseOccupied { worktree, owner, task_id } => {
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: worktree.display().to_string(),
+                owner,
+                task_id,
+            }
+        }
+        LeaseError::Occupied => Error::RepositoryLeaseBusy,
+        LeaseError::CheckoutCoordinationOccupied => {
+            Error::RepositoryCheckoutCoordinationBusy { run_id: None }
+        }
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }

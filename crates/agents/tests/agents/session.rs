@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -19,6 +19,8 @@ use agents::microvm::backend::{
     BackendDriver, BackendHandle, CONSOLE_TAIL_BYTES, ConsoleTail, GuestExitFuture, GuestLayerDisk,
     ShareBinding, VmStream,
 };
+#[cfg(target_os = "linux")]
+use agents::microvm::linux::SESSION_DIRECTORY_ID_BYTES;
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::microvm::protocol::{
     GuestChannel, GuestFrame, GuestHandshake, HOST_NONCE_BYTES, MountIdentity, MountReport,
@@ -31,8 +33,8 @@ use agents::microvm::session::{
     SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
     SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
     clear_idle_read_timeout, connect_session_stream, forward_worker_events,
-    read_handshake_frame_bounded, read_output_ready_bounded, validate_preview_snapshot_mount,
-    validate_worker_mount,
+    guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
+    validate_preview_snapshot_mount, validate_worker_mount,
 };
 
 #[cfg(target_os = "macos")]
@@ -51,8 +53,8 @@ use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
-    Result, WorkerError, WorkerResult,
+    AgentRunError, AgentToolingRejection, Error, MicroVmFailureCause, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage, Result, WorkerError, WorkerResult,
 };
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
@@ -62,7 +64,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{CliSessionId, GitVaneTool, McpServerActivation, RunToolGrant};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
-    SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
+    ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
 };
 use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerStream};
 use shared_types::repository_configuration::{
@@ -77,6 +79,7 @@ const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct DelayedTaskListener {
     attempts: Arc<AtomicUsize>,
+    succeed_at: usize,
 }
 
 impl BackendDriver for DelayedTaskListener {
@@ -94,8 +97,12 @@ impl BackendDriver for DelayedTaskListener {
 
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
-        if attempt < 2 {
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, session_id: session_id() })
+        if attempt < self.succeed_at {
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stream,
+                session_id: session_id(),
+                cause: Some(MicroVmFailureCause::HostSocket),
+            })
         } else {
             Ok(Box::new(Cursor::new(Vec::new())))
         }
@@ -107,10 +114,67 @@ fn native_session_connect_waits_for_guest_task_listener() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
         attempts: Arc::clone(&attempts),
+        succeed_at: 2,
     }));
     let stream = connect_session_stream(&backend, &session_id());
     assert!(stream.is_ok());
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn worker_teardown_cleans_retained_template_with_session_backend() {
+    use agents::microvm::session::stop_worker_with_backend_for_test;
+
+    let backend = || {
+        BackendHandle::from_driver(Box::new(DelayedTaskListener {
+            attempts: Arc::new(AtomicUsize::new(0)),
+            succeed_at: 0,
+        }))
+    };
+    let id = session_id();
+    let (called, report) = stop_worker_with_backend_for_test(&id, backend(), false);
+    assert!(called);
+    assert!(report.expect("clean teardown").residue.is_empty());
+
+    let (called, result) = stop_worker_with_backend_for_test(&id, backend(), true);
+    assert!(called);
+    let Error::MicroVmTeardown { residue, .. } = result.expect_err("retained actor residue") else {
+        panic!("teardown must report residue");
+    };
+    assert_eq!(residue.len(), 2);
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::VmProcess));
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
+}
+
+#[test]
+fn native_worker_connect_retries_listener_and_preserves_typed_failure() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+        succeed_at: 2,
+    }));
+    assert!(agents::microvm::session::connect_worker_stream(&backend, &session_id()).is_ok());
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let backend = BackendHandle::from_driver(Box::new(DelayedTaskListener {
+        attempts: Arc::clone(&attempts),
+        succeed_at: usize::MAX,
+    }));
+    assert!(matches!(
+        agents::microvm::session::connect_worker_stream_with_wait_for_test(
+            &backend,
+            &session_id(),
+            Duration::ZERO
+        ),
+        Err(Error::MicroVmFailed {
+            stage: MicroVmStage::Stream,
+            cause: Some(MicroVmFailureCause::HostSocket),
+            ..
+        })
+    ));
+    assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -330,6 +394,7 @@ const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
 const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
+const EMERGENCY_EVENT_RESERVATION: usize = 5;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
@@ -608,7 +673,7 @@ fn contained_backend(
 fn clean_contained_report() -> TeardownReport {
     TeardownReport {
         session_id: session_id(),
-        scratch_used_bytes: None,
+        scratch_usage: ScratchUsage::NotMeasured,
         guest_stopped: true,
         sidecars_reaped: true,
         mounts_released: true,
@@ -1693,6 +1758,7 @@ async fn native_worker_event_burst_retains_exit() {
                 }
             },
             || Ok(()),
+            || Ok(()),
             sender,
         );
     });
@@ -1706,6 +1772,41 @@ async fn native_worker_event_burst_retains_exit() {
     }
     reader.join().expect("reader");
     assert_eq!(received, WORKER_EVENT_BURST + 1);
+}
+
+#[tokio::test]
+async fn native_worker_rejects_terminal_before_guest_channel_close() {
+    let (sender, mut receiver) = tokio::sync::mpsc::channel(WORKER_EVENT_QUEUE_CAPACITY);
+    let reader = std::thread::spawn(move || {
+        forward_worker_events(
+            || {
+                Ok((
+                    SessionEvent::Exited {
+                        sequence: 1,
+                        outcome: GuestExit::Code { code: SUCCESS_EXIT_CODE },
+                    },
+                    false,
+                ))
+            },
+            || {
+                Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Stream,
+                    reason: MicroVmRefusal::InvalidGuestProtocol,
+                })
+            },
+            || Ok(()),
+            sender,
+        );
+    });
+    assert!(matches!(
+        receiver.recv().await,
+        Some(Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }))
+    ));
+    assert!(receiver.recv().await.is_none());
+    reader.join().expect("reader");
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1949,6 +2050,7 @@ impl BackendDriver for FakeDriver {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(Some(b"guest startup console".to_vec()))
@@ -1973,7 +2075,11 @@ impl BackendDriver for FakeDriver {
     fn stop(&self, _grace: Duration) -> Result<GuestExit> {
         self.log.lock().expect("log").push("backend_stop");
         if self.stop_fails.load(Ordering::Acquire) {
-            Err(Error::MicroVmFailed { stage: MicroVmStage::Stop, session_id: session_id() })
+            Err(Error::MicroVmFailed {
+                stage: MicroVmStage::Stop,
+                session_id: session_id(),
+                cause: None,
+            })
         } else {
             Ok(GuestExit::Code { code: 0 })
         }
@@ -2152,8 +2258,16 @@ struct FakeRecords {
     log: Log,
     failure: Option<Failure>,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    unsettled_result: Arc<Mutex<Option<UnsettledResult>>>,
+    record_result: Arc<Mutex<Option<UnsettledResult>>>,
     worktree_path: PathBuf,
     resume_record: Arc<Notify>,
+}
+
+#[derive(Clone, Copy)]
+enum UnsettledResult {
+    Error,
+    Empty,
 }
 
 impl SessionRecords for FakeRecords {
@@ -2169,6 +2283,7 @@ impl SessionRecords for FakeRecords {
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Preflight,
                     session_id: record.session.session_id,
+                    cause: None,
                 });
             }
             records.lock().expect("records").push(MicroVmRecord {
@@ -2253,18 +2368,53 @@ impl SessionRecords for FakeRecords {
         let records = Arc::clone(&self.records);
         Box::pin(async move {
             let mut records = records.lock().expect("records");
-            let row = records
-                .iter_mut()
-                .find(|row| row.session.session_id == id)
-                .expect("session record");
+            let row =
+                records.iter_mut().find(|row| row.session.session_id == id).ok_or_else(|| {
+                    Error::RecordNotFound {
+                        table: "microvm_sessions",
+                        detail: id.as_str().to_owned(),
+                    }
+                })?;
             row.residue = items;
             Ok(())
         })
     }
 
+    fn record(&self, id: MicroVmSessionId) -> SessionFuture<Option<MicroVmRecord>> {
+        let records = Arc::clone(&self.records);
+        let record_result = Arc::clone(&self.record_result);
+        Box::pin(async move {
+            match *record_result.lock().expect("record result") {
+                Some(UnsettledResult::Error) => Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Reconcile,
+                    session_id: id,
+                    cause: None,
+                }),
+                Some(UnsettledResult::Empty) => Ok(None),
+                None => Ok(records
+                    .lock()
+                    .expect("records")
+                    .iter()
+                    .find(|row| row.session.session_id == id)
+                    .cloned()),
+            }
+        })
+    }
+
     fn unsettled(&self) -> SessionFuture<Vec<MicroVmRecord>> {
         let records = Arc::clone(&self.records);
-        Box::pin(async move { Ok(records.lock().expect("records").clone()) })
+        let unsettled_result = Arc::clone(&self.unsettled_result);
+        Box::pin(async move {
+            match *unsettled_result.lock().expect("unsettled result") {
+                Some(UnsettledResult::Error) => Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Reconcile,
+                    session_id: session_id(),
+                    cause: None,
+                }),
+                Some(UnsettledResult::Empty) => Ok(Vec::new()),
+                None => Ok(records.lock().expect("records").clone()),
+            }
+        })
     }
 }
 
@@ -2331,11 +2481,13 @@ impl SessionGateway for FakeGateway {
     fn switch_policy(
         &self,
         _session: &MicroVmSessionId,
-        hosts: &[String],
+        _repository_id: &str,
+        setup_hosts: &[String],
+        _agent_hosts: &[String],
         credentials_enabled: bool,
     ) -> Result<()> {
-        if !credentials_enabled && !hosts.is_empty() {
-            assert_eq!(hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
+        if !credentials_enabled && !setup_hosts.is_empty() {
+            assert_eq!(setup_hosts, &[SETUP_ALLOWED_HOST.to_owned()]);
         }
         let phase = if credentials_enabled { "agent_policy" } else { "setup_policy" };
         self.log.lock().expect("log").push(phase);
@@ -2354,6 +2506,7 @@ impl SessionGateway for FakeGateway {
                 return Err(Error::MicroVmFailed {
                     stage: MicroVmStage::Egress,
                     session_id: session,
+                    cause: None,
                 });
             }
             let allowed =
@@ -2474,6 +2627,7 @@ impl SessionGateway for StreamingGateway {
 struct FakeTransport {
     log: Log,
     stream_failed: Arc<AtomicBool>,
+    egress_write_blocked: Arc<AtomicBool>,
     failure: Option<Failure>,
     stream_frames: usize,
     empty_frame_channels: Vec<GuestChannel>,
@@ -2485,6 +2639,7 @@ struct FakeTransport {
     frames_available: Arc<Notify>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
@@ -2624,10 +2779,16 @@ impl GuestTransport for FakeTransport {
     }
 
     fn send(&self, frame: GuestFrame) -> Result<()> {
+        if frame.channel() == GuestChannel::Egress {
+            while self.egress_write_blocked.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         if self.stream_failed.load(Ordering::Acquire) {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: frame.session_id().clone(),
+                cause: None,
             });
         }
         if frame.channel() == GuestChannel::Egress {
@@ -2783,6 +2944,7 @@ impl GuestTransport for FakeTransport {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(())
@@ -2794,12 +2956,14 @@ impl GuestTransport for FakeTransport {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stop,
                 session_id: session_id(),
+                cause: None,
             });
         }
         Ok(())
     }
 
-    fn open_mcp(&self, _backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+    fn open_mcp(&self, _backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.mcp_hellos.lock().expect("mcp hellos").push(hello.to_vec());
         if self.failure == Some(Failure::BlockingMcp) {
             return Ok(Box::new(BlockingMcpStream {
                 signal: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
@@ -2917,7 +3081,10 @@ struct Fixture {
     change_before_restore: Arc<Mutex<Option<RestoreCacheChange>>>,
     change_after_restore: LateRestoreChange,
     records: Arc<Mutex<Vec<MicroVmRecord>>>,
+    unsettled_result: Arc<Mutex<Option<UnsettledResult>>>,
+    record_result: Arc<Mutex<Option<UnsettledResult>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
@@ -2925,6 +3092,7 @@ struct Fixture {
     blocked_guest_read: Arc<AtomicBool>,
     fail_cancel_write: Arc<AtomicBool>,
     stream_failed: Arc<AtomicBool>,
+    egress_write_blocked: Arc<AtomicBool>,
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
@@ -2950,9 +3118,38 @@ struct Fixture {
     limits: ResourceLimits,
 }
 
+struct FixtureSetup {
+    failure: Option<Failure>,
+    stream_frames: usize,
+    output_bytes: u64,
+    empty_frame_channels: Vec<GuestChannel>,
+    egress_payloads: Vec<Vec<u8>>,
+    trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
+    runtime: Duration,
+}
+
 impl Fixture {
     fn new(failure: Option<Failure>) -> Self {
         Self::new_with_output_limit(failure, 0, OUTPUT_BYTES)
+    }
+
+    fn new_on_live_scratch() -> Self {
+        let parent = PathBuf::from(
+            std::env::var("GITVANE_MICROVM_SCRATCH_ROOT").expect("external live scratch root"),
+        );
+        assert!(parent.is_absolute());
+        Self::build(
+            FixtureSetup {
+                failure: None,
+                stream_frames: 0,
+                output_bytes: OUTPUT_BYTES,
+                empty_frame_channels: Vec::new(),
+                egress_payloads: Vec::new(),
+                trailing_frames: Vec::new(),
+                runtime: RUNTIME,
+            },
+            Some(&parent),
+        )
     }
 
     fn new_with_stream(failure: Option<Failure>, stream_frames: usize) -> Self {
@@ -3027,7 +3224,40 @@ impl Fixture {
         trailing_frames: Vec<(GuestChannel, Vec<u8>)>,
         runtime: Duration,
     ) -> Self {
-        let root = tempfile::tempdir().expect("temporary root");
+        Self::build(
+            FixtureSetup {
+                failure,
+                stream_frames,
+                output_bytes,
+                empty_frame_channels,
+                egress_payloads,
+                trailing_frames,
+                runtime,
+            },
+            None,
+        )
+    }
+
+    fn build(setup: FixtureSetup, parent: Option<&Path>) -> Self {
+        let FixtureSetup {
+            failure,
+            stream_frames,
+            output_bytes,
+            empty_frame_channels,
+            egress_payloads,
+            trailing_frames,
+            runtime,
+        } = setup;
+        let root = match parent {
+            Some(parent) => tempfile::tempdir_in(parent).expect("external temporary root"),
+            None => tempfile::tempdir().expect("temporary root"),
+        };
+        if let Some(parent) = parent {
+            assert_eq!(
+                fs::metadata(root.path()).expect("temporary root metadata").dev(),
+                fs::metadata(parent).expect("external root metadata").dev(),
+            );
+        }
         let path = root.path().canonicalize().expect("canonical temp root");
         let checkout = path.join("checkout");
         let repo = Repository::init(&checkout).expect("repository");
@@ -3091,7 +3321,10 @@ impl Fixture {
         let change_before_restore = Arc::new(Mutex::new(None));
         let change_after_restore = Arc::new(Mutex::new(None));
         let records = Arc::new(Mutex::new(Vec::new()));
+        let unsettled_result = Arc::new(Mutex::new(None));
+        let record_result = Arc::new(Mutex::new(None));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let mcp_hellos = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
@@ -3099,6 +3332,7 @@ impl Fixture {
         let blocked_guest_read = Arc::new(AtomicBool::new(false));
         let fail_cancel_write = Arc::new(AtomicBool::new(false));
         let stream_failed = Arc::new(AtomicBool::new(false));
+        let egress_write_blocked = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let frames_available = Arc::new(Notify::new());
@@ -3138,6 +3372,8 @@ impl Fixture {
             log: Arc::clone(&log),
             failure,
             records: Arc::clone(&records),
+            unsettled_result: Arc::clone(&unsettled_result),
+            record_result: Arc::clone(&record_result),
             worktree_path: worktree.canonical_path.clone(),
             resume_record: Arc::clone(&resume_record),
         });
@@ -3149,6 +3385,7 @@ impl Fixture {
         let transport_service: Arc<dyn GuestTransport> = Arc::new(FakeTransport {
             log: Arc::clone(&log),
             stream_failed: Arc::clone(&stream_failed),
+            egress_write_blocked: Arc::clone(&egress_write_blocked),
             failure,
             stream_frames,
             empty_frame_channels,
@@ -3160,6 +3397,7 @@ impl Fixture {
             frames_available: Arc::clone(&frames_available),
             guest_nonce: Arc::clone(&guest_nonce),
             profile_frames: Arc::clone(&profile_frames),
+            mcp_hellos: Arc::clone(&mcp_hellos),
             mounted_root,
             mounted_path,
             exchange_active: Arc::clone(&exchange_active),
@@ -3179,7 +3417,10 @@ impl Fixture {
             change_before_restore,
             change_after_restore,
             records,
+            unsettled_result,
+            record_result,
             profile_frames,
+            mcp_hellos,
             egress_replies,
             doorbell_requests,
             doorbell_reply,
@@ -3187,6 +3428,7 @@ impl Fixture {
             blocked_guest_read,
             fail_cancel_write,
             stream_failed,
+            egress_write_blocked,
             frames_drained,
             frames,
             frames_available,
@@ -3411,9 +3653,17 @@ async fn challenge_cleanup_failure_on_mount_refusal_is_typed() {
     let fixture = Fixture::new(Some(Failure::MountCleanupRefusal));
     let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    let error = result.err().expect("mount cleanup must fail");
     assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
@@ -3428,9 +3678,17 @@ async fn challenge_cleanup_failure_on_handshake_timeout_is_typed() {
     let fixture = Fixture::new(Some(Failure::MountCleanupTimeout));
     let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    let error = result.err().expect("mount cleanup must fail");
     assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused {
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
@@ -3589,7 +3847,7 @@ async fn idle_ready_session_discards_blank_scratch_without_residue() {
     assert!(!scratch.is_empty());
     assert!(scratch.iter().all(|byte| *byte == 0));
     let report = session.stop(STOP_GRACE).await.expect("idle stop");
-    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
     assert!(report.overlay_removed);
     assert!(report.residue.is_empty());
     assert!(!Path::new(&scratch_path).exists());
@@ -3744,39 +4002,36 @@ async fn stopped_session_reports_guest_scratch_usage() {
     disk.write_all(&FREE_BLOCKS.to_le_bytes()).expect("free blocks");
     assert_eq!(session.scratch_used_bytes().expect("live usage"), EXPECTED_USED_BYTES);
     let report = session.stop(STOP_GRACE).await.expect("stop");
-    assert_eq!(report.scratch_used_bytes, Some(EXPECTED_USED_BYTES));
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(EXPECTED_USED_BYTES));
 }
 
 #[tokio::test]
-async fn unreadable_scratch_usage_blocks_clean_teardown_after_overlay_removal() {
+async fn superblockless_nonzero_scratch_reports_unavailable_usage_after_removal() {
     let fixture = Fixture::new(None);
     let records = Arc::clone(&fixture.records);
     let (session, _events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let scratch_path = records.lock().expect("records")[0].scratch_path.clone();
-    write_scratch_usage(Path::new(&scratch_path), EXT4_BLOCK_COUNT);
     let mut disk = fs::OpenOptions::new().write(true).open(&scratch_path).expect("scratch disk");
-    disk.seek(SeekFrom::Start(EXT4_SUPERBLOCK_OFFSET + EXT4_MAGIC_OFFSET)).expect("magic offset");
-    disk.write_all(&[0_u8; EXT4_MAGIC.len()]).expect("corrupt magic");
-    assert!(matches!(
-        session.stop(STOP_GRACE).await,
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    disk.seek(SeekFrom::Start(SCRATCH_BYTES - 1)).expect("scratch end");
+    disk.write_all(&[1]).expect("nonzero scratch");
+    let report = session.stop(STOP_GRACE).await.expect("stop");
+    assert_eq!(report.scratch_usage, ScratchUsage::Unavailable);
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
     assert!(!Path::new(&scratch_path).exists());
     {
         let records = records.lock().expect("records");
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].session.state, MicroVmState::Stopping);
-        assert_eq!(records[0].residue.len(), 1);
-        assert_eq!(records[0].residue[0].kind, ResidueKind::Overlay);
+        assert_eq!(records[0].session.state, MicroVmState::Stopped);
+        assert!(records[0].residue.is_empty());
     }
-    assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
+    assert_eq!(session.stop(STOP_GRACE).await.expect("repeat stop"), report);
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
+async fn failed_worker_launch_reports_unavailable_usage_without_deadlock() {
     let fixture = Fixture::new(None);
     let root = fixture.base_path.parent().expect("canonical fixture root");
     let manifest = root.join("worker-manifest");
@@ -3826,13 +4081,12 @@ async fn failed_worker_launch_reports_scratch_usage_error_without_deadlock() {
     .await
     .expect("stop deadline")
     .expect("stop task");
-    assert!(matches!(
-        result,
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    let report = result.expect("stop");
+    assert_eq!(report.scratch_usage, ScratchUsage::Unavailable);
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
     assert!(!scratch_path.exists());
-    assert!(matches!(backend.stop_start(id).await, Err(Error::MicroVmTeardown { .. })));
+    assert_eq!(backend.stop_start(id).await.expect("repeat stop"), report);
 }
 
 #[tokio::test]
@@ -4035,14 +4289,81 @@ fn preparing_recovery_reclaims_blank_scratch_without_residue() {
     };
     assert!(scratch_path.is_file());
     let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
-    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
     assert!(report.overlay_removed);
     assert!(report.residue.is_empty());
     assert!(!scratch_path.exists());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
-fn preparing_recovery_reports_zero_superblock_with_data_as_residue() {
+fn macos_recovery_requires_exited_host_before_reclaiming_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let mut record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity,
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.process_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": FENCE,
+        "backend": format!("pid:{}", std::process::id()),
+    })
+    .to_string();
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.session.state = MicroVmState::Preparing;
+    assert!(matches!(
+        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
+    assert!(scratch_path.is_file());
+    record.session.state = MicroVmState::Ready;
+    let mut child = std::process::Command::new("/usr/bin/true").spawn().expect("child");
+    let exited_pid = child.id();
+    assert!(child.wait().expect("child exit").success());
+    record.process_identity = serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": FENCE,
+        "backend": format!("pid:{exited_pid}"),
+    })
+    .to_string();
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
+    assert!(report.guest_stopped);
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+}
+
+#[test]
+fn preparing_recovery_reports_zero_superblock_with_data_as_unavailable_usage() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let scratch = ScratchLayer::create(
@@ -4068,11 +4389,10 @@ fn preparing_recovery_reports_zero_superblock_with_data_as_residue() {
         oauth_revoked_at_ms: None,
         residue: Vec::new(),
     };
-    assert!(matches!(
-        NativeSessionBackend.recover(&record, RunAttempt::new(1)),
-        Err(Error::MicroVmTeardown { ref residue, .. })
-            if residue.len() == 1 && residue[0].kind == ResidueKind::Overlay
-    ));
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert_eq!(report.scratch_usage, ScratchUsage::Unavailable);
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
     assert!(!scratch_path.exists());
 }
 
@@ -4207,6 +4527,60 @@ async fn selected_cli_profile_bad_ack_refuses_ready() {
 }
 
 #[tokio::test]
+async fn startup_settles_record_when_unsettled_lookup_fails_or_misses_record() {
+    for unsettled_result in [UnsettledResult::Error, UnsettledResult::Empty] {
+        let mut fixture = Fixture::new(Some(Failure::BadProfileAck));
+        fixture.spec = fixture.spec.with_selected_cli_profile(
+            SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+                .expect("profile"),
+        );
+        *fixture.unsettled_result.lock().expect("unsettled result") = Some(unsettled_result);
+        let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+        assert!(result.is_err());
+        let log = fixture.log.lock().expect("log");
+        let issued = log.iter().position(|entry| *entry == "issue").expect("issued gateway");
+        let revoked = log.iter().position(|entry| *entry == "revoke").expect("revoked gateway");
+        let stopped = log.iter().position(|entry| *entry == "backend_stop").expect("stopped vm");
+        assert_eq!(log.iter().filter(|entry| **entry == "issue").count(), 1);
+        assert_eq!(log.iter().filter(|entry| **entry == "revoke").count(), 1);
+        assert!(issued < revoked);
+        assert!(revoked < stopped);
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].session.state, MicroVmState::Stopped);
+        assert!(records[0].residue.is_empty());
+        assert!(records[0].oauth_revoked_at_ms.is_some());
+        assert!(!Path::new(&records[0].scratch_path).exists());
+    }
+}
+
+#[tokio::test]
+async fn startup_retains_recorded_scratch_when_both_lookups_fail_or_miss() {
+    for lookup_result in [UnsettledResult::Error, UnsettledResult::Empty] {
+        let mut fixture = Fixture::new(Some(Failure::BadProfileAck));
+        fixture.spec = fixture.spec.with_selected_cli_profile(
+            SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
+                .expect("profile"),
+        );
+        *fixture.unsettled_result.lock().expect("unsettled result") = Some(lookup_result);
+        *fixture.record_result.lock().expect("record result") = Some(lookup_result);
+        let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+        assert!(result.is_err());
+        let log = fixture.log.lock().expect("log");
+        assert_eq!(log.iter().filter(|entry| **entry == "revoke").count(), 1);
+        assert_eq!(log.iter().filter(|entry| **entry == "backend_stop").count(), 1);
+        drop(log);
+        let records = fixture.records.lock().expect("records");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].session.state, MicroVmState::Booting);
+        assert!(records[0].oauth_revoked_at_ms.is_some());
+        assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Record));
+        assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Overlay));
+        assert!(Path::new(&records[0].scratch_path).is_file());
+    }
+}
+
+#[tokio::test]
 async fn selected_cli_profile_missing_ack_refuses_ready() {
     let mut fixture = Fixture::new(Some(Failure::NoInstallReply));
     fixture.spec = fixture.spec.with_selected_cli_profile(
@@ -4243,7 +4617,19 @@ async fn startup_abort_without_revoke_reply_still_stops_backend() {
             .expect("profile"),
     );
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
-    assert!(matches!(result, Err(Error::MicroVmTeardown { .. })));
+    let error = result.err().expect("startup must fail");
+    assert!(matches!(
+        error.root_cause(),
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Handshake,
+            reason: MicroVmRefusal::InvalidGuestProtocol,
+        }
+    ));
+    assert!(matches!(
+        error.cleanup(),
+        Some(Error::MicroVmTeardown { residue, .. })
+            if !residue.is_empty() && residue.iter().any(|item| item.kind == ResidueKind::Socket)
+    ));
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
     assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
 }
@@ -4350,6 +4736,92 @@ async fn blocking_launch_and_native_io_leave_executor_responsive() {
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
+fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> GuestCommandSpec {
+    GuestCommandSpec {
+        program,
+        arguments: vec!["exec".to_owned()],
+        environment: environment
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+        stdin: Vec::new(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
+            Vec::new(),
+        )
+        .expect("task input"),
+        resume_session: None,
+    }
+}
+
+#[test]
+fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[
+            ("CODEX_HOME", "/host/codex"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+        ],
+    );
+    let guest = guest_subscription_command(&command, "codex").expect("guest command");
+    assert_eq!(guest.environment, vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())]);
+}
+
+#[test]
+fn claude_subscription_rewrites_profile_and_preserves_guest_egress_url() {
+    let base_url = "http://127.0.0.1:43175/anthropic/00000000-0000-0000-0000-000000000075";
+    let command = subscription_command(
+        "/bin/claude",
+        &[
+            ("CLAUDE_CONFIG_DIR", "/host/claude"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ("ANTHROPIC_BASE_URL", base_url),
+        ],
+    );
+    let guest = guest_subscription_command(&command, "claude").expect("guest command");
+    assert_eq!(
+        guest.environment,
+        vec![
+            ("CLAUDE_CONFIG_DIR".to_owned(), "/run/gitvane/claude".to_owned()),
+            ("ANTHROPIC_BASE_URL".to_owned(), base_url.to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn subscription_refuses_unexpected_environment_key_at_preflight() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[
+            ("CODEX_HOME", "/host/codex"),
+            ("GITVANE_EGRESS_ACCOUNT_ID", "00000000-0000-0000-0000-000000000075"),
+            ("PATH", "/host/bin"),
+        ],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
+}
+
+#[test]
+fn subscription_refuses_duplicate_environment_key_at_preflight() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[("CODEX_HOME", "/host/codex"), ("CODEX_HOME", "/host/second")],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
+}
+
 #[tokio::test]
 async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
@@ -4397,12 +4869,16 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let guest_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
-        environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
+        environment: vec![
+            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), selected_account.as_str().to_owned()),
+        ],
         stdin: CONTAINED_TASK.as_bytes().to_vec(),
         input: input.clone(),
         resume_session: Some(session_id),
     };
     let mut expected_command = guest_command.clone();
+    expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
     expected_command
         .environment
         .push(("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()));
@@ -5443,6 +5919,28 @@ async fn live_guest_receives_body_free_inbox_doorbell_with_run_fence() {
 }
 
 #[tokio::test]
+async fn live_guest_nonzero_doorbell_exit_is_delivery_refusal() {
+    const DOORBELL_FAILURE_EXIT_CODE: u8 = 1;
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let mut reply = DOORBELL_REPLY.to_vec();
+    let code_index = reply.len().checked_sub(2).expect("exit frame");
+    reply[code_index] = DOORBELL_FAILURE_EXIT_CODE;
+    *fixture.doorbell_reply.lock().expect("guest reply") = reply;
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    assert!(matches!(
+        session.send_inbox_doorbell(run_id, fence, REVISION).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed { exit_code },
+        }) if exit_code == i32::from(DOORBELL_FAILURE_EXIT_CODE)
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn raw_guest_mcp_install_is_refused_before_transport() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
@@ -5505,6 +6003,38 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
             )
             .is_err()
     );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_mcp_open_sends_relay_hello_to_guest() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let mcp_hellos = Arc::clone(&fixture.mcp_hellos);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let channel = session
+        .open_host_mcp_channel(
+            run_id,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            agents::microvm::backend::RELAY_PORT,
+        )
+        .await
+        .expect("mcp channel");
+    {
+        let hello = mcp_hellos.lock().expect("mcp hellos");
+        assert_eq!(hello.len(), 1);
+        let actual: serde_json::Value = serde_json::from_slice(&hello[0]).expect("relay hello");
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "runId": run_id,
+                "fence": FENCE,
+                "vmId": channel.peer_session_id(),
+                "nonce": channel.peer_nonce(),
+            })
+        );
+    }
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -5622,6 +6152,59 @@ async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
 }
 
 #[tokio::test]
+async fn guest_validation_refusal_and_following_request_reach_run_stream() {
+    const EXPECTED_DECISIONS: usize = 2;
+    let valid = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": "https://allowed.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("valid request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![
+            egress_json_with_credit(b"{}".to_vec(), 1),
+            egress_json_with_credit(valid, TEST_EGRESS_MAILBOX_CREDITS),
+        ],
+    );
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let mut decisions = Vec::new();
+    for _ in 0..EXPECTED_DECISIONS {
+        decisions.push(
+            tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .expect("event deadline")
+                .expect("decision"),
+        );
+    }
+    assert_eq!(decisions.len(), EXPECTED_DECISIONS);
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|event| matches!(
+                event,
+                SessionEvent::EgressDenied { reason: EgressDenyReason::InvalidRequest, .. }
+            ))
+            .count(),
+        1
+    );
+    assert_eq!(
+        decisions
+            .iter()
+            .filter(|event| matches!(event, SessionEvent::EgressAllowed { .. }))
+            .count(),
+        1
+    );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
     let payload = serde_json::to_vec(&serde_json::json!({
         "capability": b"pending capability",
@@ -5658,6 +6241,220 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .expect("exit event");
     assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn excess_egress_flows_report_refusals_and_only_stalled_replies_stop_session() {
+    const FLOW_CAPACITY: usize = 8;
+    const EXIT_DEADLINE: Duration = Duration::from_millis(500);
+    const STALL_DEADLINE: Duration = Duration::from_secs(3);
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"pending capability",
+        "account_id": "101",
+        "url": "https://api.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    for (count, early_backend_exit, block_writes) in [
+        (FLOW_CAPACITY, true, true),
+        (FLOW_CAPACITY + 1, true, true),
+        (FLOW_CAPACITY + 1, false, true),
+        (FLOW_CAPACITY + 2, true, false),
+    ] {
+        let payloads = (0..count)
+            .map(|_| egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS))
+            .collect();
+        let fixture =
+            Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), payloads);
+        fixture.egress_write_blocked.store(block_writes, Ordering::Release);
+        let services = SessionServices::new(
+            Arc::clone(&fixture.backend_service),
+            Arc::clone(&fixture.record_service),
+            Arc::new(PendingGateway { started: Arc::new(Notify::new()) }),
+            Arc::clone(&fixture.transport_service),
+            Arc::clone(&fixture.clock_service),
+        );
+        let drained = Arc::clone(&fixture.frames_drained);
+        let early_exit = Arc::clone(&fixture.early_exit);
+        let exit_notify = Arc::clone(&fixture.exit_notify);
+        let blocked = Arc::clone(&fixture.egress_write_blocked);
+        let (session, mut events) =
+            MicroVmSession::start(fixture.spec, services).await.expect("start");
+        tokio::time::timeout(EXIT_DEADLINE, drained.notified()).await.expect("requests consumed");
+        for _ in FLOW_CAPACITY..count {
+            let refusal = tokio::time::timeout(EXIT_DEADLINE, events.recv())
+                .await
+                .expect("refusal deadline")
+                .expect("refusal event");
+            assert!(matches!(
+                refusal,
+                SessionEvent::EgressDenied { reason: EgressDenyReason::FlowLimit, .. }
+            ));
+        }
+        if count == FLOW_CAPACITY {
+            assert!(events.try_recv().is_err());
+        }
+        if early_backend_exit {
+            early_exit.store(true, Ordering::Release);
+            exit_notify.notify_one();
+        } else {
+            let stalled = tokio::time::timeout(STALL_DEADLINE, events.recv())
+                .await
+                .expect("socket stall deadline")
+                .expect("socket stall event");
+            assert!(matches!(
+                stalled,
+                SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. }
+            ));
+        }
+        let exit = tokio::time::timeout(
+            if early_backend_exit { EXIT_DEADLINE } else { STALL_DEADLINE },
+            events.recv(),
+        )
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+        if early_backend_exit {
+            assert!(matches!(exit, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+        } else {
+            assert!(matches!(
+                exit,
+                SessionEvent::Exited {
+                    outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                    ..
+                }
+            ));
+        }
+        blocked.store(false, Ordering::Release);
+        session.stop(STOP_GRACE).await.expect("stop");
+    }
+}
+
+#[tokio::test]
+async fn full_run_stream_does_not_block_excess_flow_monitoring() {
+    const FLOW_CAPACITY: usize = 8;
+    const FIRST_REFUSAL_SEQUENCE: u64 = FLOW_CAPACITY as u64 + 1;
+    const COMPLETED_REFUSALS: usize = 2;
+    const BLOCKED_REFUSALS: usize = 2;
+    const EXIT_DEADLINE: Duration = Duration::from_millis(500);
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"pending capability",
+        "account_id": "101",
+        "url": "https://api.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let initial = (0..FLOW_CAPACITY)
+        .map(|_| egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS))
+        .collect();
+    let fixture = Fixture::new_with_egress_payloads(None, 0, OUTPUT_BYTES, Vec::new(), initial);
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(PendingGateway { started: Arc::new(Notify::new()) }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let drained = Arc::clone(&fixture.frames_drained);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let replies = Arc::clone(&fixture.egress_replies);
+    let blocked = Arc::clone(&fixture.egress_write_blocked);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let log = Arc::clone(&fixture.log);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    tokio::time::timeout(EXIT_DEADLINE, drained.notified()).await.expect("initial requests");
+    let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
+    let saturated = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
+    assert!(saturated > COMPLETED_REFUSALS);
+    for _ in 0..saturated {
+        session
+            .record_egress_denial(host.clone(), EgressDenyReason::HostNotAllowed)
+            .expect("fill run stream");
+    }
+    let guest_nonce = nonce.lock().expect("guest nonce").expect("installed nonce");
+    let send_request = |sequence| {
+        let frame = GuestFrame::new(
+            GuestChannel::Egress,
+            session.description().session_id.clone(),
+            guest_nonce,
+            sequence,
+            egress_json_with_credit(payload.clone(), TEST_EGRESS_MAILBOX_CREDITS),
+            agents::microvm::protocol::FrameLimits::default(),
+        )
+        .expect("request frame");
+        frames.lock().expect("frames").push_back(frame);
+        available.notify_one();
+    };
+    for index in 0..COMPLETED_REFUSALS {
+        send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
+        tokio::time::timeout(EXIT_DEADLINE, async {
+            while replies.lock().expect("replies").len() <= index {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("completed refusal reply");
+    }
+    assert_eq!(events.len(), SESSION_EVENT_QUEUE_CAPACITY - EMERGENCY_EVENT_RESERVATION);
+    blocked.store(true, Ordering::Release);
+    for index in COMPLETED_REFUSALS..COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1 {
+        send_request(FIRST_REFUSAL_SEQUENCE + index as u64);
+    }
+    tokio::time::timeout(EXIT_DEADLINE, async {
+        while !frames.lock().expect("frames").is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("excess requests consumed");
+    tokio::time::timeout(EXIT_DEADLINE, async {
+        while !log.lock().expect("log").contains(&"backend_stop") {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("monitor stopped backend with full run stream");
+    let mut flow_limited = 0;
+    let mut socket_stalled = 0;
+    let mut exited = 0;
+    let mut last_sequence = 0;
+    for _ in 0..SESSION_EVENT_QUEUE_CAPACITY {
+        let event = tokio::time::timeout(EXIT_DEADLINE, events.recv())
+            .await
+            .expect("event deadline")
+            .expect("event");
+        assert!(event.sequence() > last_sequence);
+        last_sequence = event.sequence();
+        match event {
+            SessionEvent::EgressDenied { reason: EgressDenyReason::FlowLimit, .. } => {
+                flow_limited += 1;
+            }
+            SessionEvent::EgressDenied { reason: EgressDenyReason::SocketStalled, .. } => {
+                socket_stalled += 1;
+            }
+            SessionEvent::Exited {
+                outcome: GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled },
+                ..
+            } => {
+                exited += 1;
+            }
+            SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(flow_limited, COMPLETED_REFUSALS + BLOCKED_REFUSALS + 1);
+    assert_eq!(socket_stalled, 1);
+    assert_eq!(exited, 1);
+    assert!(events.try_recv().is_err());
+    blocked.store(false, Ordering::Release);
+    drop(events);
+    drop(session);
 }
 
 #[tokio::test]
@@ -6378,8 +7175,10 @@ async fn egress_denials_leave_truncation_and_terminal_capacity() {
     let fixture = Fixture::new(None);
     let (session, mut events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    let available =
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    let available = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
     assert!(available > 0);
     let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
     for _ in 0..available {
@@ -6431,7 +7230,10 @@ async fn saturated_event_queue_fails_session_with_terminal_evidence() {
     }
     assert_eq!(
         output_count,
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION
+        SESSION_EVENT_QUEUE_CAPACITY
+            - EMERGENCY_EVENT_RESERVATION
+            - TERMINAL_EVENT_RESERVATION
+            - TRUNCATION_EVENT_RESERVATION
     );
     assert_eq!(truncation, Some(STREAM_FRAME_BYTES as u64));
     session.stop(STOP_GRACE).await.expect("stop");
@@ -6485,8 +7287,10 @@ async fn empty_guest_frame_flood_emits_truncation_and_lost_exit() {
 
 #[tokio::test]
 async fn empty_output_at_queue_bound_preserves_successful_terminal_evidence() {
-    let available =
-        SESSION_EVENT_QUEUE_CAPACITY - TERMINAL_EVENT_RESERVATION - TRUNCATION_EVENT_RESERVATION;
+    let available = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
     assert!(available > 0);
     let fixture = Fixture::new_with_output_frames(
         None,
@@ -6556,15 +7360,26 @@ fn recovery_identity(
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
+enum RecoveryDirectoryFormat {
+    Short,
+    Full,
+}
+
+#[cfg(target_os = "linux")]
+fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
+    directory_format: RecoveryDirectoryFormat,
+) {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let mut vm = std::process::Command::new("sleep").arg("30").spawn().expect("vm child");
     let mut sidecar = std::process::Command::new("sleep").arg("30").spawn().expect("sidecar child");
     let runtime_root = fixture._root.path().join("runtime");
     fs::create_dir(&runtime_root).expect("runtime root");
-    let runtime = runtime_root.join(id.as_str());
+    let directory_name = match directory_format {
+        RecoveryDirectoryFormat::Short => &id.as_str()[..SESSION_DIRECTORY_ID_BYTES],
+        RecoveryDirectoryFormat::Full => id.as_str(),
+    };
+    let runtime = runtime_root.join(directory_name);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
     let scratch = ScratchLayer::create(
@@ -6610,12 +7425,28 @@ fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn recovery_reaps_proven_processes_and_removes_runtime_and_scratch() {
+    assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
+        RecoveryDirectoryFormat::Short,
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn recovery_reaps_proven_processes_from_legacy_full_session_directory() {
+    assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
+        RecoveryDirectoryFormat::Full,
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     let fixture = Fixture::new(None);
     let id = fixture.spec.description().session_id.clone();
     let runtime_root = fixture._root.path().join("runtime");
     fs::create_dir(&runtime_root).expect("runtime root");
-    let runtime = runtime_root.join(id.as_str());
+    let runtime = runtime_root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
     fs::create_dir(&runtime).expect("runtime session");
     fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
     let scratch = ScratchLayer::create(
@@ -6680,7 +7511,7 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     record.process_identity = identity.to_string();
     let report =
         NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("blank scratch recovery");
-    assert_eq!(report.scratch_used_bytes, Some(0));
+    assert_eq!(report.scratch_usage, ScratchUsage::Measured(0));
     assert!(report.residue.is_empty());
     assert!(!scratch_path.exists());
     assert!(unrelated.try_wait().expect("child status").is_none());
@@ -6689,40 +7520,6 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
     other.kill().expect("kill second child");
     unrelated.wait().expect("reap unrelated child");
     other.wait().expect("reap second child");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn virtualization_entitlement_preflight_refuses_missing_or_false_value() {
-    let cases: [&[u8]; 2] =
-        [b"<plist></plist>", b"<key>com.apple.security.virtualization</key><false/>"];
-    assert_eq!(cases.len(), 2);
-    for bytes in cases {
-        assert!(matches!(
-            agents::microvm::session::check_virtualization_entitlement_output(true, bytes),
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: MicroVmRefusal::MissingEntitlement
-            })
-        ));
-    }
-    assert!(
-        agents::microvm::session::check_virtualization_entitlement_output(
-            true,
-            b"<key>com.apple.security.virtualization</key><true/>"
-        )
-        .is_ok()
-    );
-    assert!(matches!(
-        agents::microvm::session::check_virtualization_entitlement_output(
-            false,
-            b"<key>com.apple.security.virtualization</key><true/>"
-        ),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::MissingEntitlement
-        })
-    ));
 }
 
 #[tokio::test]
@@ -7173,6 +7970,21 @@ async fn signaled_guest_task_reports_nonzero_exit_and_keeps_vm_alive() {
     assert!(session.stop(STOP_GRACE).await.expect("stop").guest_stopped);
 }
 
+#[test]
+fn task_terminal_requires_clean_guest_channel_close() {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let mut closed = Cursor::new(Vec::<u8>::new());
+    agents::microvm::task_protocol::await_close(&mut closed, deadline).expect("guest close");
+    let mut trailing = Cursor::new(vec![1_u8]);
+    assert!(matches!(
+        agents::microvm::task_protocol::await_close(&mut trailing, deadline),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Stream,
+            reason: MicroVmRefusal::InvalidGuestProtocol
+        })
+    ));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
@@ -7189,7 +8001,11 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::set_permissions(&template, fs::Permissions::from_mode(0o700)).expect("template mode");
     fs::set_permissions(template.join("empty-share"), fs::Permissions::from_mode(0o700))
         .expect("share mode");
-    for name in ["state.vzvmsave", "scratch.raw"] {
+    let stable_share = template.with_extension("share");
+    fs::create_dir(&stable_share).expect("stable share");
+    fs::set_permissions(&stable_share, fs::Permissions::from_mode(0o700))
+        .expect("stable share mode");
+    for name in ["state.vzvmsave", "scratch.raw", "machine-id"] {
         let path = template.join(name);
         fs::write(&path, b"cached state").expect("snapshot file");
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).expect("snapshot mode");
@@ -7198,13 +8014,49 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
     fs::write(leaked.join("scratch.raw"), b"leaked scratch").expect("leaked file");
     let roots = Arc::new(Mutex::new(vec![root.path().to_path_buf()]));
     let probe = NativeResourceProbe { roots };
+    let assert_clean_cache = |measured: &measurement_harness::ResourceSnapshot| {
+        assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
+        assert!(
+            measured
+                .scratch_files
+                .iter()
+                .any(|path| path == "0/scratch/active-session/scratch.raw")
+        );
+        assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
+        assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    };
     let measured = probe.snapshot().expect("resource snapshot");
-    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/active-session"));
-    assert!(
-        measured.scratch_files.iter().any(|path| path == "0/scratch/active-session/scratch.raw")
-    );
-    assert!(measured.scratch_dirs.iter().all(|path| !path.contains("vm-snapshots")));
-    assert!(measured.scratch_files.iter().all(|path| !path.contains("vm-snapshots")));
+    assert_clean_cache(&measured);
+
+    let lock = snapshot.join(format!("{}.lock", "a".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&lock, b"").expect("snapshot lock");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with lock");
+    assert_clean_cache(&measured);
+    let orphan_share = snapshot.join(format!("{}.share", "b".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::create_dir(&orphan_share).expect("orphan template share");
+    fs::set_permissions(&orphan_share, fs::Permissions::from_mode(0o700))
+        .expect("orphan share mode");
+    let measured = probe.snapshot().expect("resource snapshot with orphan share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_dirs.iter().any(|path| {
+        path.ends_with(&format!("vm-snapshots/{}.share", "b".repeat(TEMPLATE_KEY_LENGTH)))
+    }));
+    fs::remove_dir(&orphan_share).expect("remove orphan share");
+    let orphan_lock = snapshot.join(format!("{}.lock", "b".repeat(TEMPLATE_KEY_LENGTH)));
+    fs::write(&orphan_lock, b"").expect("orphan snapshot lock");
+    fs::set_permissions(&orphan_lock, fs::Permissions::from_mode(0o600)).expect("orphan lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with orphan lock");
+    assert_clean_cache(&measured);
+    fs::remove_file(&orphan_lock).expect("remove orphan lock");
+    fs::write(stable_share.join("unexpected"), b"residue").expect("dirty stable share");
+    let measured = probe.snapshot().expect("resource snapshot with dirty stable share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_file(stable_share.join("unexpected")).expect("clean stable share");
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o644)).expect("invalid lock mode");
+    let measured = probe.snapshot().expect("resource snapshot with invalid lock");
+    assert!(measured.scratch_files.iter().any(|path| path.ends_with(".lock")));
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o600)).expect("restore lock mode");
 
     fs::write(snapshot.join("stray"), b"residue").expect("stray snapshot file");
     let measured = probe.snapshot().expect("resource snapshot with residue");
@@ -7219,9 +8071,28 @@ fn measurement_resource_probe_excludes_persistent_vz_snapshot_cache() {
         format!("0/scratch/vm-snapshots/{}/unexpected", "a".repeat(TEMPLATE_KEY_LENGTH));
     assert!(measured.scratch_files.iter().any(|path| path == &unexpected));
     fs::remove_file(template.join("unexpected")).expect("remove template residue");
+    fs::remove_file(template.join("machine-id")).expect("remove template identifier");
+    let measured = probe.snapshot().expect("resource snapshot with missing template identifier");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::write(template.join("machine-id"), b"cached identity")
+        .expect("restore template identifier");
+    fs::set_permissions(template.join("machine-id"), fs::Permissions::from_mode(0o600))
+        .expect("template identifier mode");
     fs::remove_file(template.join("state.vzvmsave")).expect("remove template state");
     let measured = probe.snapshot().expect("resource snapshot with incomplete template");
     assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    fs::remove_dir_all(&template).expect("remove incomplete template");
+    let measured = probe.snapshot().expect("resource snapshot with orphan stable share");
+    assert!(measured.scratch_dirs.iter().any(|path| path == "0/scratch/vm-snapshots"));
+    assert!(measured.scratch_dirs.iter().any(|path| {
+        path.ends_with(&format!("vm-snapshots/{}.share", "a".repeat(TEMPLATE_KEY_LENGTH)))
+    }));
+    fs::remove_dir(&stable_share).expect("remove orphan stable share");
+    let measured = probe.snapshot().expect("resource snapshot with lock only");
+    assert_clean_cache(&measured);
+    fs::remove_file(&lock).expect("remove snapshot lock");
+    let measured = probe.snapshot().expect("resource snapshot with empty cache");
+    assert_clean_cache(&measured);
 }
 
 #[tokio::test]
@@ -7383,14 +8254,56 @@ async fn live_store_fixture_inserts_parent_before_microvm_session() {
     assert_eq!(stored.expect("session row").session.session_id, session.session_id);
 }
 
+const LIVE_CYCLES: usize = measurement_harness::DEFAULT_LIVE_CYCLES;
+
+fn benchmark_scratch_root(
+    shared: &Mutex<Option<ScratchRoot>>,
+    candidate: &ScratchRoot,
+) -> ScratchRoot {
+    shared
+        .lock()
+        .expect("shared benchmark scratch")
+        .get_or_insert_with(|| candidate.clone())
+        .clone()
+}
+
+#[test]
+fn benchmark_cycles_keep_first_scratch_root_for_template_reuse() {
+    assert_eq!(LIVE_CYCLES, 20);
+    let first = tempfile::tempdir().expect("first scratch root");
+    let second = tempfile::tempdir().expect("second scratch root");
+    fs::set_permissions(first.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private first scratch root");
+    fs::set_permissions(second.path(), fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private second scratch root");
+    let first_root = ScratchRoot::new(first.path().canonicalize().expect("first canonical root"))
+        .expect("first scratch");
+    let second_root =
+        ScratchRoot::new(second.path().canonicalize().expect("second canonical root"))
+            .expect("second scratch");
+    let session_id =
+        MicroVmSessionId::try_from("a".repeat(SESSION_ID_HEX_BYTES)).expect("session id");
+    let shared = Mutex::new(None);
+    let selected_first = benchmark_scratch_root(&shared, &first_root);
+    let selected_second = benchmark_scratch_root(&shared, &second_root);
+    assert_ne!(
+        ScratchLayer::planned_path(&first_root, &session_id),
+        ScratchLayer::planned_path(&second_root, &session_id)
+    );
+    assert_eq!(
+        ScratchLayer::planned_path(&selected_first, &session_id),
+        ScratchLayer::planned_path(&selected_second, &session_id)
+    );
+}
+
 #[tokio::test]
 #[ignore]
 async fn live_microvm_subscription_reaches_ready() {
     use measurement_harness::{
-        ArtifactDigests, MeasurementClock, MeasurementResult, MeasurementSpec, MicroVmCycle,
-        MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle, measure_microvm,
+        ArtifactDigests, ArtifactSizes, MeasurementClock, MeasurementResult, MeasurementSpec,
+        MicroVmCycle, MonotonicClock, NativeHostProbe, NativeResourceProbe, SessionCycle,
+        measure_microvm,
     };
-    const LIVE_CYCLES: usize = 10;
     const LIVE_SCRATCH_BYTES: u64 = 512 * 1024 * 1024;
     const RECORD_DIRECTORY: &str = "tools/benchmarks/microvm/records";
 
@@ -7406,6 +8319,24 @@ async fn live_microvm_subscription_reaches_ready() {
         })
     }
 
+    fn directory_bytes(root: &Path) -> u64 {
+        let mut total = 0_u64;
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(directory).expect("sidecar directory") {
+                let entry = entry.expect("sidecar entry");
+                let metadata = entry.path().symlink_metadata().expect("sidecar metadata");
+                assert!(!metadata.file_type().is_symlink());
+                if metadata.is_dir() {
+                    pending.push(entry.path());
+                } else if metadata.is_file() {
+                    total = total.checked_add(metadata.len()).expect("sidecar size");
+                }
+            }
+        }
+        total
+    }
+
     let run_label = required("NGG_MICROVM_BENCH_RUN");
     assert!(!run_label.is_empty());
     assert!(run_label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'));
@@ -7415,6 +8346,7 @@ async fn live_microvm_subscription_reaches_ready() {
     let kernel_digest = digest("NGG_MICROVM_BENCH_KERNEL_SHA256");
     let rootfs_digest = digest("NGG_MICROVM_BENCH_ROOTFS_SHA256");
     let manifest_digest = required("NGG_MICROVM_BENCH_MANIFEST_SHA256");
+    let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -7424,9 +8356,16 @@ async fn live_microvm_subscription_reaches_ready() {
         None
     };
     let digests = ArtifactDigests {
+        manifest_sha256: manifest_digest.clone(),
         kernel_sha256: required("NGG_MICROVM_BENCH_KERNEL_SHA256"),
         rootfs_sha256: required("NGG_MICROVM_BENCH_ROOTFS_SHA256"),
         sidecar_sha256: sidecar.as_ref().map(|(_, value)| value.clone()),
+        sizes: ArtifactSizes {
+            manifest_bytes,
+            kernel_bytes,
+            rootfs_bytes,
+            sidecar_bytes: sidecar.as_ref().map(|(path, _)| directory_bytes(path)),
+        },
     };
     let keep_dir = std::env::var_os("NGG_MICROVM_BENCH_KEEP_DIR").map(PathBuf::from);
     if let Some(directory) = &keep_dir {
@@ -7434,6 +8373,7 @@ async fn live_microvm_subscription_reaches_ready() {
         fs::create_dir_all(directory).expect("benchmark keep directory");
     }
     let roots = Mutex::new(Vec::<TempDir>::new());
+    let shared_scratch = Mutex::new(None);
     let consoles: Vec<_> =
         (0..LIVE_CYCLES).map(|_| Arc::new(Mutex::new(None::<Vec<u8>>))).collect();
     let resource_roots = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
@@ -7441,7 +8381,8 @@ async fn live_microvm_subscription_reaches_ready() {
     let factory = |cycle: usize,
                    clock: Arc<dyn MeasurementClock>|
      -> MeasurementResult<Box<dyn SessionCycle>> {
-        let fixture = Fixture::new(None);
+        let fixture = Fixture::new_on_live_scratch();
+        let scratch_root = benchmark_scratch_root(&shared_scratch, &fixture.scratch_root);
         let root = fixture._root;
         let root_path = root.path().to_path_buf();
         roots.lock().expect("fixture roots").push(root);
@@ -7449,7 +8390,6 @@ async fn live_microvm_subscription_reaches_ready() {
         std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), PRIVATE_RUNTIME_MODE)
             .create(&runtime)
             .expect("runtime directory");
-        let (manifest_bytes, kernel_bytes, rootfs_bytes) = pinned_guest_sizes(&manifest);
         let artifacts = SessionArtifacts::new(
             SessionArtifactFiles {
                 manifest: manifest.clone(),
@@ -7484,7 +8424,7 @@ async fn live_microvm_subscription_reaches_ready() {
             fixture.worktree,
             root_path.join("checkout"),
             artifacts,
-            SessionCapacity::new(fixture.scratch_root, limits),
+            SessionCapacity::new(scratch_root, limits),
             REVISION,
         )?;
         let handle = tokio::runtime::Handle::current();
@@ -7544,8 +8484,32 @@ async fn live_microvm_subscription_reaches_ready() {
     }
     let record = match measurement {
         Ok(record) => record,
-        Err(error) => panic!("live measurement: {error}"),
+        Err(error) => {
+            if let Some(failure) = measurement_harness::failed_measurement_record(&error) {
+                fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+                let destination =
+                    Path::new(RECORD_DIRECTORY).join(format!("{run_label}.failure.json"));
+                fs::write(
+                    destination,
+                    serde_json::to_vec_pretty(&failure).expect("serialize failure record"),
+                )
+                .expect("record failed measurement");
+            }
+            panic!("live measurement: {error}")
+        }
     };
+    #[cfg(target_os = "macos")]
+    if let Err(error) = measurement_harness::require_warm_restores(&record, LIVE_CYCLES) {
+        fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
+        let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.failure.json"));
+        let failure = measurement_harness::rejected_measurement_record(&record, &error);
+        fs::write(
+            destination,
+            serde_json::to_vec_pretty(&failure).expect("serialize rejected measurement"),
+        )
+        .expect("record rejected measurement");
+        panic!("live measurement: {error}")
+    }
     fs::create_dir_all(RECORD_DIRECTORY).expect("record directory");
     let destination = Path::new(RECORD_DIRECTORY).join(format!("{run_label}.json"));
     let json = serde_json::to_vec_pretty(&record).expect("serialize record");
@@ -7569,11 +8533,47 @@ const LIVE_STDOUT_MODE: &str = "--stdout";
 const LIVE_MANIFEST_MODE: &str = "--manifest";
 const LIVE_EXPECTED_BASE_PACKAGES: usize = 9;
 const LIVE_TRUE_PROGRAM: &str = "/bin/true";
+const LIVE_PROFILE_SCAN_BYTES: usize = 64 * 1024;
+
+fn live_artifact_contains_bytes(path: &Path, needle: &[u8]) -> bool {
+    assert!(!needle.is_empty());
+    let mut file = fs::File::open(path).expect("guest artifact");
+    let mut buffer = [0_u8; LIVE_PROFILE_SCAN_BYTES];
+    let mut overlap = Vec::with_capacity(LIVE_PROFILE_SCAN_BYTES + needle.len());
+    loop {
+        let count = file.read(&mut buffer).expect("guest artifact bytes");
+        if count == 0 {
+            return false;
+        }
+        overlap.extend_from_slice(&buffer[..count]);
+        if overlap.windows(needle.len()).any(|part| part == needle) {
+            return true;
+        }
+        let retained = needle.len() - 1;
+        if overlap.len() > retained {
+            let discard = overlap.len() - retained;
+            overlap.drain(..discard);
+        }
+    }
+}
+
+#[test]
+fn live_profile_artifact_scan_detects_split_dummy_value() {
+    let root = tempfile::tempdir().expect("artifact fixture");
+    let path = root.path().join("scratch.raw");
+    let dummy = b"generated-test-only-value";
+    let mut bytes = vec![b'x'; LIVE_PROFILE_SCAN_BYTES - 3];
+    bytes.extend_from_slice(dummy);
+    fs::write(&path, bytes).expect("artifact bytes");
+    assert!(live_artifact_contains_bytes(&path, dummy));
+    assert!(!live_artifact_contains_bytes(&path, b"different-test-only-value"));
+}
 
 struct DelayedNativeBackend {
     armed: Arc<AtomicBool>,
     delayed: Arc<AtomicBool>,
     console: Arc<Mutex<Option<Vec<u8>>>>,
+    launch_started: Arc<Mutex<Option<Instant>>>,
 }
 
 impl SessionBackend for DelayedNativeBackend {
@@ -7595,13 +8595,18 @@ impl SessionBackend for DelayedNativeBackend {
         share: &agents::microvm::share::WorktreeShare,
         scratch: &ScratchLayer,
     ) -> Result<BackendHandle> {
+        *self.launch_started.lock().expect("launch timer") = Some(Instant::now());
         let native = NativeSessionBackend.launch(spec, share, scratch)?;
-        Ok(BackendHandle::from_driver(Box::new(DelayedNativeDriver {
-            native,
-            armed: Arc::clone(&self.armed),
-            delayed: Arc::clone(&self.delayed),
-            console: Arc::clone(&self.console),
-        })))
+        let timing = native.start_timing().expect("native start timing");
+        Ok(BackendHandle::from_timed_driver(
+            Box::new(DelayedNativeDriver {
+                native,
+                armed: Arc::clone(&self.armed),
+                delayed: Arc::clone(&self.delayed),
+                console: Arc::clone(&self.console),
+            }),
+            timing,
+        ))
     }
 
     fn recover(&self, record: &MicroVmRecord, attempt: RunAttempt) -> Result<TeardownReport> {
@@ -7617,9 +8622,14 @@ struct DelayedNativeDriver {
 }
 
 impl BackendDriver for DelayedNativeDriver {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.native.console_tail()
+    }
+
     fn stop(&self, grace: Duration) -> Result<GuestExit> {
+        let stopped = self.native.stop(grace);
         *self.console.lock().expect("console capture") = self.native.console_tail()?;
-        self.native.stop(grace)
+        stopped
     }
 
     fn wait(&self) -> GuestExitFuture<'_> {
@@ -7658,7 +8668,7 @@ impl BackendDriver for DelayedNativeDriver {
 }
 
 #[test]
-fn delayed_native_driver_captures_console_before_stop() {
+fn delayed_native_driver_captures_console_after_stop() {
     struct StoppingConsoleDriver {
         stopped: Arc<AtomicBool>,
     }
@@ -7700,8 +8710,9 @@ fn delayed_native_driver_captures_console_before_stop() {
         delayed: Arc::new(AtomicBool::new(false)),
         console: Arc::clone(&console),
     };
+    assert_eq!(driver.console_tail().expect("console tail"), Some(b"setup failure".to_vec()));
     assert_eq!(driver.stop(STOP_GRACE).expect("stop"), GuestExit::Lost);
-    assert_eq!(console.lock().expect("console").as_deref(), Some(b"setup failure".as_slice()));
+    assert_eq!(console.lock().expect("console").as_deref(), Some(b"stopped".as_slice()));
 }
 
 struct DelayedNativeStream {
@@ -7788,7 +8799,40 @@ async fn persisted_parent_precedes_sql_session_start() {
     assert!(report.guest_stopped);
 }
 
-async fn start_live_acceptance_session() -> (
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn macos_sql_start_reaches_launch_and_cleans_pre_gateway_failure() {
+    let fixture = Fixture::new(Some(Failure::Launch));
+    let run_id = fixture.spec.description().run_id;
+    let sql = live_store(fixture._root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP)
+        .await
+        .expect("session store");
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::new(gitvane_core::agent_run_egress::ProviderSessionGateway::new()),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let result = MicroVmSession::start(fixture.spec, services).await;
+    assert!(matches!(result, Err(Error::MicroVmFailed { stage: MicroVmStage::Boot, .. })));
+    {
+        let log = fixture.log.lock().expect("log");
+        assert!(log.contains(&"launch"));
+        assert!(!log.contains(&"issue"));
+        assert!(!log.contains(&"revoke"));
+    }
+    let records = sql.list_unsettled_microvms().await.expect("recorded session");
+    assert_eq!(records.len(), 0);
+    let record = sql.get_microvm_record_for_run(run_id).await.expect("session lookup");
+    let record = record.expect("stopped session");
+    assert_eq!(record.session.state, MicroVmState::Stopped);
+    assert!(!Path::new(&record.scratch_path).exists());
+}
+
+async fn start_live_acceptance_session(
+    selected_profile: Option<SelectedCliProfile>,
+) -> (
     TempDir,
     MicroVmSession,
     tokio::sync::mpsc::Receiver<SessionEvent>,
@@ -7796,10 +8840,12 @@ async fn start_live_acceptance_session() -> (
     Arc<AtomicBool>,
     Arc<Mutex<Option<Vec<u8>>>>,
     PathBuf,
+    Arc<store::SqlStore>,
 ) {
-    let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } = Fixture::new(None);
+    let Fixture { _root: root, worktree, scratch_root, gateway_service, .. } =
+        Fixture::new_on_live_scratch();
     let runtime = root.path().join("runtime");
-    fs::create_dir(&runtime).expect("runtime directory");
+    fs::DirBuilder::new().mode(PRIVATE_RUNTIME_MODE).create(&runtime).expect("runtime directory");
     let sidecar = if cfg!(target_os = "linux") {
         Some((
             PathBuf::from(live_required("NGG_MICROVM_BENCH_SIDECAR_DIR")),
@@ -7825,6 +8871,12 @@ async fn start_live_acceptance_session() -> (
         runtime,
     )
     .expect("live artifacts");
+    #[cfg(target_os = "linux")]
+    let artifacts = artifacts.with_trusted_sidecar_owner_for_test(
+        agents::microvm::linux::SidecarOwnerPolicy::trusted_fixture_owner(unsafe {
+            libc::geteuid()
+        }),
+    );
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {
@@ -7857,23 +8909,33 @@ async fn start_live_acceptance_session() -> (
         REVISION,
     )
     .expect("live spec");
+    let spec = match selected_profile {
+        Some(profile) => spec.with_selected_cli_profile(profile),
+        None => spec,
+    };
     let sql = live_store(root.path(), run_id, LIVE_ACCEPTANCE_RUN_GROUP).await.expect("live store");
     let armed = Arc::new(AtomicBool::new(false));
     let delayed = Arc::new(AtomicBool::new(false));
     let console = Arc::new(Mutex::new(None));
+    let launch_started = Arc::new(Mutex::new(None::<Instant>));
     let services = SessionServices::new(
         Arc::new(DelayedNativeBackend {
             armed: Arc::clone(&armed),
             delayed: Arc::clone(&delayed),
             console: Arc::clone(&console),
+            launch_started: Arc::clone(&launch_started),
         }),
-        Arc::new(agents::microvm::session::SqlSessionRecords::new(sql)),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
         gateway_service,
         Arc::new(agents::microvm::session::NativeGuestTransport::new()),
         Arc::new(agents::microvm::session::SystemSessionClock),
     );
     let (session, events) = MicroVmSession::start(spec, services).await.expect("live session");
-    (root, session, events, armed, delayed, console, worktree_path)
+    eprintln!("GITVANE_START_KIND={:?}", session.vm_start_timing().expect("start kind").kind);
+    let launch_to_ready =
+        launch_started.lock().expect("launch timer").expect("native launch").elapsed();
+    eprintln!("GITVANE_LAUNCH_TO_READY_NS={}", launch_to_ready.as_nanos());
+    (root, session, events, armed, delayed, console, worktree_path, sql)
 }
 
 fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
@@ -7899,16 +8961,57 @@ fn live_acceptance_task(program: &str, arguments: &[&str]) -> GuestTask {
 #[tokio::test]
 #[ignore]
 async fn live_guest_reads_embedded_manifest_from_base_image() {
-    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
+    let start_kind = session.vm_start_timing().expect("start kind").kind;
     let task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MANIFEST_MODE],
     );
     let result = session.run_guest_task(&task).await;
-    let report = session.stop(STOP_GRACE).await.expect("live teardown");
-    assert!(report.guest_stopped);
-    let result = result.expect("guest manifest read");
+    let stopped = session.stop(STOP_GRACE).await;
+    let console = match console.lock() {
+        Ok(console) => console,
+        Err(error) => panic!("guest console lock: {error}"),
+    };
+    let console = match console.as_deref() {
+        Some(console) => console,
+        None => panic!("guest console tail unavailable"),
+    };
+    let report = match stopped {
+        Ok(report) => report,
+        Err(error) => {
+            panic!("live teardown: {error}; console: {}", String::from_utf8_lossy(console))
+        }
+    };
+    assert!(
+        report.guest_stopped,
+        "guest did not stop; console: {}",
+        String::from_utf8_lossy(console)
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        start_kind,
+        agents::microvm::backend::VmStartKind::Restore,
+        "session cold booted; console: {}",
+        String::from_utf8_lossy(console)
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        matches!(
+            start_kind,
+            agents::microvm::backend::VmStartKind::ColdBoot
+                | agents::microvm::backend::VmStartKind::Restore
+        ),
+        "session fell back; console: {}",
+        String::from_utf8_lossy(console)
+    );
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            panic!("guest manifest read: {error}; console: {}", String::from_utf8_lossy(console))
+        }
+    };
     assert_eq!(result.exit_code, 0);
     let actual: serde_json::Value =
         serde_json::from_slice(&result.stdout).expect("in-guest manifest json");
@@ -7930,10 +9033,23 @@ async fn live_guest_reads_embedded_manifest_from_base_image() {
 async fn live_guest_delivers_inbox_doorbell_during_running_task() {
     const READY_FILE: &str = "doorbell-ready";
     const RELEASE_FILE: &str = "doorbell-release";
+    const RECEIVED_FILE: &str = "doorbell-received";
     const TASK_OUTPUT: &str = "task output";
-    const TASK_SCRIPT: &str = "from pathlib import Path\nimport time\nPath('doorbell-ready').write_text('ready')\nprint('task output', end='', flush=True)\ndeadline = time.monotonic() + 20\nwhile not Path('doorbell-release').exists():\n    if time.monotonic() >= deadline:\n        raise TimeoutError('release missing')\n    time.sleep(0.02)";
-    let (_root, session, _events, _armed, _delayed, _console, worktree) =
-        start_live_acceptance_session().await;
+    const TASK_SCRIPT: &str = concat!(
+        "from pathlib import Path\nimport socket\nimport time\n",
+        "listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\n",
+        "listener.bind('\\0gitvane-inbox-doorbell')\nlistener.settimeout(20)\n",
+        "Path('doorbell-ready').write_text('ready')\n",
+        "print('task output', end='', flush=True)\n",
+        "Path('doorbell-received').write_text(str(int.from_bytes(listener.recv(8), 'big')))\n",
+        "deadline = time.monotonic() + 20\n",
+        "while not Path('doorbell-release').exists():\n",
+        "    if time.monotonic() >= deadline:\n",
+        "        raise TimeoutError('release missing')\n",
+        "    time.sleep(0.02)"
+    );
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
     let session = Arc::new(session);
     let run_id = session.description().run_id;
     let task_session = Arc::clone(&session);
@@ -7958,6 +9074,17 @@ async fn live_guest_delivers_inbox_doorbell_during_running_task() {
         .await
         .expect("doorbell during task");
     assert!(!running.is_finished());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !worktree.join(RECEIVED_FILE).exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("guest doorbell receiver");
+    assert_eq!(
+        fs::read_to_string(worktree.join(RECEIVED_FILE)).expect("received revision"),
+        REVISION.to_string()
+    );
     fs::write(worktree.join(RELEASE_FILE), b"release").expect("release task");
     let result = running.await.expect("task join").expect("guest task");
     assert_eq!(result.stdout, TASK_OUTPUT.as_bytes());
@@ -7976,8 +9103,8 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     const SETUP_SCRIPT: &str =
         "from pathlib import Path; Path('installed.txt').write_text('setup dependency')";
     const AGENT_SCRIPT: &str = "from pathlib import Path; print(Path('/worktree/installed.txt').read_text(), end=''); Path('agent-edit.txt').write_text('agent edit')";
-    let (_root, session, _events, _armed, _delayed, console, worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
     fs::create_dir(worktree.join(STAGE_NAME)).expect("staged setup directory");
     let setup_profile = WorkerProcessProfile::new(
         PathBuf::from(MEASURED_IO_PROGRAM),
@@ -8034,8 +9161,8 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {
-    let (_root, session, _events, _armed, _delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, _armed, _delayed, _console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
     let limit_task = live_acceptance_task(
         MEASURED_IO_PROGRAM,
         &[LIVE_PYTHON_COMMAND_OPTION, LIVE_GUEST_SCRIPT, LIVE_MEMORY_LIMIT_MODE],
@@ -8072,8 +9199,8 @@ async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() 
 #[tokio::test]
 #[ignore]
 async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
-    let (_root, session, _events, armed, delayed, _console, _worktree) =
-        start_live_acceptance_session().await;
+    let (_root, session, _events, armed, delayed, _console, _worktree, _sql) =
+        start_live_acceptance_session(None).await;
     armed.store(true, Ordering::Release);
     let size = LIVE_STDOUT_BYTES.to_string();
     let seed = LIVE_STDOUT_SEED.to_string();
@@ -8091,6 +9218,65 @@ async fn live_guest_large_stdout_survives_delayed_reader_in_order() {
     let expected: Vec<u8> =
         (0..LIVE_STDOUT_BYTES).map(|index| LIVE_STDOUT_SEED.wrapping_add(index as u8)).collect();
     assert_eq!(result.stdout, expected);
+}
+
+#[tokio::test]
+#[ignore]
+async fn live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked() {
+    const CLI: &str = "codex";
+    const AUTH_PATH: &str = "/run/gitvane/codex/auth.json";
+    const PROFILE_SCRIPT: &str = "import hashlib,json,os,pathlib\np=pathlib.Path('/run/gitvane/codex/auth.json')\nmounts=(line.split() for line in pathlib.Path('/proc/mounts').read_text().splitlines())\nrun=next((fields[2] for fields in mounts if fields[1]=='/run'),None)\nprint(json.dumps({'path':str(p),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'mode':os.stat(p).st_mode&0o777,'run_fs':run}))";
+    let mut token = [0_u8; 32];
+    getrandom::fill(&mut token).expect("generated dummy credential");
+    let token_hex = token.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let secret = format!("{{\"access_token\":\"{token_hex}\"}}").into_bytes();
+    let profile = SelectedCliProfile::new(CLI.to_owned(), secret.clone()).expect("dummy profile");
+    let (_root, session, mut events, _armed, _delayed, console, _worktree, sql) =
+        start_live_acceptance_session(Some(profile)).await;
+    let run_id = session.description().run_id;
+    let before = sql
+        .get_microvm_record_for_run(run_id)
+        .await
+        .expect("session record")
+        .expect("recorded session");
+    assert!(before.oauth_revoked_at_ms.is_none());
+    let scratch = PathBuf::from(before.scratch_path);
+    let task =
+        live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, PROFILE_SCRIPT]);
+    let result = session.run_guest_task(&task).await.expect("guest profile inspection");
+    assert_eq!(result.exit_code, 0);
+    assert!(result.stderr.is_empty());
+    let observed: serde_json::Value =
+        serde_json::from_slice(&result.stdout).expect("guest profile report");
+    let expected_digest = format!("{:x}", sha2::Sha256::digest(&secret));
+    assert_eq!(observed["path"].as_str(), Some(AUTH_PATH));
+    assert_eq!(observed["sha256"].as_str(), Some(expected_digest.as_str()));
+    assert_eq!(observed["mode"].as_u64(), Some(0o600));
+    assert_eq!(observed["run_fs"].as_str(), Some("tmpfs"));
+    let base = PathBuf::from(live_required("NGG_MICROVM_BENCH_ROOTFS"));
+    for path in [scratch.as_path(), base.as_path()] {
+        assert!(!live_artifact_contains_bytes(path, &secret));
+    }
+    let report = session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(report.guest_stopped && report.overlay_removed && report.residue.is_empty());
+    assert!(!scratch.exists());
+    let after = sql
+        .get_microvm_record_for_run(run_id)
+        .await
+        .expect("session record after stop")
+        .expect("recorded session after stop");
+    assert!(after.oauth_revoked_at_ms.is_some());
+    let console_bytes = console.lock().expect("guest console");
+    let console_bytes = console_bytes.as_ref().expect("captured guest console");
+    assert!(!console_bytes.is_empty());
+    assert!(!console_bytes.windows(secret.len()).any(|part| part == secret.as_slice()));
+    let mut event_count = 0;
+    while let Ok(event) = events.try_recv() {
+        event_count += 1;
+        let line = format!("{event:?}");
+        assert!(!line.as_bytes().windows(secret.len()).any(|part| part == secret.as_slice()));
+    }
+    assert!(event_count > 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -8119,7 +9305,7 @@ for label, address in [("direct_external", "8.8.8.8"), ("direct_lan", "192.168.1
 print(json.dumps(results, sort_keys=True), flush=True)
 "#;
 
-    let fixture = Fixture::new(None);
+    let fixture = Fixture::new_on_live_scratch();
     let architecture = if cfg!(target_arch = "aarch64") {
         GuestArchitecture::Aarch64
     } else {
@@ -8262,6 +9448,147 @@ print(json.dumps(results, sort_keys=True), flush=True)
     assert!(decisions.iter().any(|event| matches!(event, SessionEvent::EgressDenied { host, reason: EgressDenyReason::AddressForbidden, .. } if host.as_str() == LAN_HOST)));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn live_guest_egress_dns_rebinding_refusal_reaches_run_stream() {
+    const PROBE_RUNTIME: Duration = Duration::from_secs(90);
+    const PROBE_OUTPUT_UPDATES: usize = 16;
+    const EXPECTED_DECISIONS: usize = 2;
+    const STABLE_HOST: &str = "cache.nixos.org";
+    const REBIND_HOST: &str = "registry.npmjs.org";
+    const GUEST_PROBE: &str = r#"import json, subprocess
+targets = [("stable", "https://cache.nixos.org/gitvane"), ("rebind", "https://registry.npmjs.org/gitvane")]
+results = {}
+for label, url in targets:
+    result = subprocess.run(["/bin/gitvane-egress", "", "GET", url], capture_output=True, timeout=30)
+    results[label] = result.returncode
+print(json.dumps(results, sort_keys=True), flush=True)
+"#;
+    let fixture = Fixture::new_on_live_scratch();
+    let architecture = if cfg!(target_arch = "aarch64") {
+        GuestArchitecture::Aarch64
+    } else {
+        GuestArchitecture::X86_64
+    };
+    let description = SessionDescription::new(
+        AgentRunId::from_bytes(RUN_BYTES),
+        IsolationClass::MicroVm,
+        architecture,
+        std::env::var("NGG_MICROVM_BENCH_MANIFEST_SHA256").expect("manifest digest"),
+    )
+    .expect("description");
+    let spec = SessionSpec::new(
+        description,
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        live_egress_artifacts(fixture._root.path()),
+        SessionCapacity::new(
+            fixture.scratch_root.clone(),
+            ResourceLimits::new(
+                VCPUS,
+                MEMORY_BYTES,
+                512 * 1024 * 1024,
+                OUTPUT_BYTES,
+                PROBE_RUNTIME,
+            )
+            .expect("limits"),
+        ),
+        REVISION,
+    )
+    .expect("spec");
+    let sql = live_store(
+        fixture._root.path(),
+        AgentRunId::from_bytes(RUN_BYTES),
+        LIVE_ACCEPTANCE_RUN_GROUP,
+    )
+    .await
+    .expect("sql store");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let transport = Arc::new(LiveEgressProbeTransport::new());
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::new(agents::microvm::session::SqlSessionRecords::new(Arc::clone(&sql))),
+        Arc::new(
+            gitvane_core::agent_run_egress::ProviderSessionGateway::configured_with_components(
+                sql,
+                Arc::new(LiveRebindingResolver(Arc::clone(&calls))),
+                Arc::new(LiveEgressHttpTransport),
+            ),
+        ),
+        transport.clone(),
+        Arc::new(agents::microvm::session::SystemSessionClock),
+    );
+    let (session, events) = MicroVmSession::start(spec, services).await.expect("native session");
+    let mut task_stream = transport.take_task_stream();
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(
+            WorkerProcessProfile::new(
+                PathBuf::from("/bin/python3"),
+                vec!["-c".into(), GUEST_PROBE.into()],
+                Vec::new(),
+            )
+            .expect("probe profile"),
+        ),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: PROBE_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: PROBE_RUNTIME,
+            output_updates: PROBE_OUTPUT_UPDATES,
+        },
+    })
+    .expect("probe task");
+    write_request(&mut task_stream, &task).expect("send task");
+    let mut protocol =
+        GuestTaskProtocol::with_output_updates(PROBE_OUTPUT_UPDATES).expect("protocol");
+    protocol.acknowledge(&mut task_stream).expect("acknowledgement");
+    let mut output = Vec::new();
+    loop {
+        let (event, residue) =
+            protocol.next(&mut task_stream, Instant::now() + PROBE_RUNTIME).expect("guest event");
+        assert!(!residue);
+        match event {
+            SessionEvent::Stdout { bytes, .. } => output.extend_from_slice(bytes.as_slice()),
+            SessionEvent::Exited { outcome: GuestExit::Code { code: 0 }, .. } => break,
+            SessionEvent::Exited { outcome, .. } => panic!("guest probe failed: {outcome:?}"),
+            _ => {}
+        }
+    }
+    let result: serde_json::Value = serde_json::from_slice(&output).expect("guest output");
+    assert_eq!(result["stable"], 0);
+    assert_eq!(result["rebind"], 1);
+    assert_eq!(calls.load(Ordering::Acquire), 2);
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let mut run_events = handle.take_micro_vm_events().expect("run events");
+    drop(task_stream);
+    handle.stop_micro_vm().await.expect("native stop");
+    let mut decisions = Vec::new();
+    loop {
+        let event = tokio::time::timeout(PROBE_RUNTIME, run_events.recv())
+            .await
+            .expect("event deadline")
+            .expect("run event");
+        if matches!(event, SessionEvent::Exited { .. }) {
+            break;
+        }
+        if matches!(event, SessionEvent::EgressAllowed { .. } | SessionEvent::EgressDenied { .. }) {
+            decisions.push(event);
+        }
+    }
+    assert_eq!(decisions.len(), EXPECTED_DECISIONS);
+    assert!(decisions.iter().any(|event| matches!(event,
+        SessionEvent::EgressAllowed { host, .. } if host.as_str() == STABLE_HOST
+    )));
+    assert!(decisions.iter().any(|event| matches!(event,
+        SessionEvent::EgressDenied {
+            host,
+            reason: EgressDenyReason::AddressForbidden,
+            ..
+        } if host.as_str() == REBIND_HOST
+    )));
+}
+
 fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     fn required(name: &str) -> String {
         std::env::var(name).expect("required live guest egress artifact")
@@ -8304,7 +9631,26 @@ fn live_egress_artifacts(root: &Path) -> SessionArtifacts {
     .expect("live artifacts")
 }
 
+#[derive(Clone)]
 struct LiveEgressResolver;
+
+#[derive(Clone)]
+struct LiveRebindingResolver(Arc<AtomicUsize>);
+
+impl providers::egress::Resolver for LiveRebindingResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<std::net::IpAddr>> {
+        let address = if host == "registry.npmjs.org" && self.0.fetch_add(1, Ordering::AcqRel) > 0 {
+            LIVE_PRIVATE_EGRESS_ADDRESS
+        } else {
+            LIVE_PUBLIC_EGRESS_ADDRESS
+        };
+        Ok(vec![address.parse().expect("resolver address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn providers::egress::Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
 
 const LIVE_PRIVATE_EGRESS_HOST: &str = "pypi.org";
 const LIVE_PRIVATE_EGRESS_ADDRESS: &str = "192.168.1.1";
@@ -8318,6 +9664,10 @@ impl providers::egress::Resolver for LiveEgressResolver {
             LIVE_PUBLIC_EGRESS_ADDRESS
         };
         Ok(vec![address.parse().expect("probe address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn providers::egress::Resolver + Send + Sync> {
+        Arc::new(self.clone())
     }
 }
 
@@ -8398,8 +9748,8 @@ impl GuestTransport for LiveEgressProbeTransport {
         self.inner.close(id)
     }
 
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
-        self.inner.open_mcp(backend)
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.inner.open_mcp(backend, hello)
     }
 
     fn start_egress(

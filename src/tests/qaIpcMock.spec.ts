@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 415
+const QA_REGISTERED_COMMAND_COUNT = 418
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -111,6 +111,15 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     await expect(internals.invoke('get_changelog', {
       repoPath: QA_STACK_REPO, fromRef: 'main', toRef: 'HEAD',
     })).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
+  })
+
+  it('covers agent egress host approval with typed unavailable results without a QA repository', async () => {
+    const registered = registeredCommands()
+    const approvalCommands = ['get_agent_egress_host_approval', 'approve_agent_egress_hosts']
+    for (const command of approvalCommands) {
+      expect(registered).toContain(command)
+      await expect(internals.invoke(command)).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
+    }
   })
 
   it('keeps repository settings scoped to each QA repository', async () => {

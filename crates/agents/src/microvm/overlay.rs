@@ -1,31 +1,33 @@
 #[cfg(target_os = "macos")]
 use std::ffi::CStr;
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(target_os = "macos")]
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use rustix::fs::{
-    AtFlags, Dir, FallocateFlags, Mode, OFlags, fallocate, fchmod, fstatvfs, linkat, mkdirat, open,
-    openat, unlinkat,
+    AtFlags, Dir, Mode, OFlags, fchmod, fstatvfs, linkat, mkdirat, open, openat, unlinkat,
 };
-use sha2::{Digest, Sha256};
+#[cfg(not(target_os = "macos"))]
+use rustix::fs::{FallocateFlags, fallocate};
 use shared_errors::{
     AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result, TeardownResidue,
     microvm::ResidueKind,
 };
+use store::guest_layer_cache::{GUEST_DISK_FILE_MODE, guest_disk_is_read_only};
 use store::{AgentEnvironmentCache, SelectedAgentEnvironmentSnapshot};
 
 const MAX_BASE_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MAX_SCRATCH_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const HASH_BUFFER_BYTES: usize = 64 * 1024;
+#[cfg(target_os = "macos")]
+const STAT_BLOCK_BYTES: u64 = 512;
 const DIRECTORY_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;
-const WRITABLE_MODE_BITS: u32 = 0o222;
 const UNTRUSTED_MODE_BITS: u32 = 0o077;
 const SESSION_MARKER: &str = "gitvane-microvm-scratch-v2";
 const MARKER_NAME: &str = ".owner";
@@ -214,6 +216,7 @@ pub struct ScratchLayer {
     directory: Arc<File>,
     base: Arc<File>,
     scratch: Arc<File>,
+    creation_metadata: Metadata,
 }
 
 impl ScratchLayer {
@@ -235,10 +238,10 @@ impl ScratchLayer {
         base: &BaseImage,
         quota: ScratchQuota,
     ) -> Result<Self> {
-        let base_file = Arc::new(verify_base(base)?);
         if !root_is_current(root) {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree));
         }
+        let base_file = Arc::new(verify_base(base, root, session)?);
         let space =
             fstatvfs(root.directory.as_ref()).map_err(|_| failed(MicroVmStage::Preflight))?;
         let available = space
@@ -255,12 +258,13 @@ impl ScratchLayer {
         )
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
         match initialize(root.directory.as_ref(), session, quota) {
-            Ok((directory, scratch)) => Ok(Self {
+            Ok((directory, scratch, creation_metadata)) => Ok(Self {
                 session: session.clone(),
                 root: root.clone(),
                 directory: Arc::new(directory),
                 base: base_file,
                 scratch: Arc::new(scratch),
+                creation_metadata,
             }),
             Err(error) => {
                 let residue = discard_directory(root, session, None)?;
@@ -278,6 +282,22 @@ impl ScratchLayer {
 
     pub fn scratch_device(&self) -> BlockDevice {
         BlockDevice { file: self.scratch.clone(), read_only: false }
+    }
+
+    pub(crate) fn is_fresh_blank(&self, file: &File) -> Result<bool> {
+        let current = file.metadata().map_err(|_| failed(MicroVmStage::Boot))?;
+        let original = &self.creation_metadata;
+        Ok(current.dev() == original.dev()
+            && current.ino() == original.ino()
+            && current.len() == original.len()
+            && current.mode() == original.mode()
+            && current.uid() == original.uid()
+            && current.nlink() == original.nlink()
+            && current.blocks() == original.blocks()
+            && current.mtime() == original.mtime()
+            && current.mtime_nsec() == original.mtime_nsec()
+            && current.ctime() == original.ctime()
+            && current.ctime_nsec() == original.ctime_nsec())
     }
 
     pub fn restore_environment(
@@ -308,9 +328,9 @@ impl ScratchLayer {
     pub fn reset_environment(&self) -> Result<()> {
         let bytes = self.scratch.metadata().map_err(|_| failed(MicroVmStage::Boot))?.len();
         self.scratch.set_len(0).map_err(|_| failed(MicroVmStage::Boot))?;
-        fallocate(&self.scratch, FallocateFlags::empty(), 0, bytes)
-            .map_err(|_| failed(MicroVmStage::Boot))?;
-        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))
+        allocate_scratch(&self.scratch, bytes, MicroVmStage::Boot)?;
+        self.scratch.sync_all().map_err(|_| failed(MicroVmStage::Boot))?;
+        Ok(())
     }
 
     pub fn publish_environment(&self, cache: &AgentEnvironmentCache, key: &str) -> Result<()> {
@@ -490,7 +510,7 @@ fn initialize(
     root: &File,
     session: &MicroVmSessionId,
     quota: ScratchQuota,
-) -> Result<(File, File)> {
+) -> Result<(File, File, Metadata)> {
     let directory = File::from(
         openat(
             root,
@@ -529,11 +549,40 @@ fn initialize(
     );
     fchmod(&scratch, Mode::from_raw_mode(FILE_MODE as _))
         .map_err(|_| failed(MicroVmStage::Preflight))?;
-    fallocate(&scratch, FallocateFlags::empty(), 0, quota.0)
-        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::DiskLimit))?;
+    allocate_scratch(&scratch, quota.0, MicroVmStage::Preflight)?;
     scratch.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
     directory.sync_all().map_err(|_| failed(MicroVmStage::Preflight))?;
-    Ok((directory, scratch))
+    let creation_metadata = scratch.metadata().map_err(|_| failed(MicroVmStage::Preflight))?;
+    Ok((directory, scratch, creation_metadata))
+}
+
+pub(crate) fn allocate_scratch(file: &File, bytes: u64, stage: MicroVmStage) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let length =
+            libc::off_t::try_from(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        let mut allocation: libc::fstore_t = unsafe { std::mem::zeroed() };
+        allocation.fst_flags = libc::F_ALLOCATEALL;
+        allocation.fst_posmode = libc::F_PEOFPOSMODE;
+        allocation.fst_length = length;
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &mut allocation) } != 0 {
+            return Err(refused(stage, MicroVmRefusal::DiskLimit));
+        }
+        file.set_len(bytes).map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+        let allocated = file
+            .metadata()
+            .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?
+            .blocks()
+            .checked_mul(STAT_BLOCK_BYTES)
+            .ok_or_else(|| refused(stage, MicroVmRefusal::DiskLimit))?;
+        if allocated < bytes {
+            return Err(refused(stage, MicroVmRefusal::DiskLimit));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    fallocate(file, FallocateFlags::empty(), 0, bytes)
+        .map_err(|_| refused(stage, MicroVmRefusal::DiskLimit))?;
+    Ok(())
 }
 
 fn discard_directory(
@@ -751,7 +800,7 @@ fn marker_contents(session: &MicroVmSessionId, identity: &std::fs::Metadata) -> 
     format!("{SESSION_MARKER}\n{session}\n{}:{}\n", identity.dev(), identity.ino())
 }
 
-fn verify_base(base: &BaseImage) -> Result<File> {
+fn verify_base(base: &BaseImage, root: &ScratchRoot, session: &MicroVmSessionId) -> Result<File> {
     let parent = base
         .path
         .parent()
@@ -761,7 +810,7 @@ fn verify_base(base: &BaseImage) -> Result<File> {
         .file_name()
         .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
     let directory = open_directory(parent, MicroVmStage::Artifact)?;
-    let mut file = File::from(
+    let file = File::from(
         openat(
             &directory,
             name,
@@ -773,37 +822,24 @@ fn verify_base(base: &BaseImage) -> Result<File> {
     let metadata = file.metadata().map_err(|_| failed(MicroVmStage::Artifact))?;
     if !metadata.is_file()
         || metadata.nlink() != 1
-        || metadata.mode() & WRITABLE_MODE_BITS != 0
+        || !guest_disk_is_read_only(metadata.mode())
         || metadata.len() == 0
         || metadata.len() > MAX_BASE_IMAGE_BYTES
     {
         return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
     }
-    let mut hash = Sha256::new();
-    let mut buffer = [0u8; HASH_BUFFER_BYTES];
-    let mut bytes_read = 0u64;
-    loop {
-        let size = file.read(&mut buffer).map_err(|_| failed(MicroVmStage::Artifact))?;
-        if size == 0 {
-            break;
-        }
-        bytes_read = bytes_read
-            .checked_add(size as u64)
-            .ok_or_else(|| refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest))?;
-        if bytes_read > metadata.len() {
-            return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-        }
-        hash.update(&buffer[..size]);
-    }
-    if bytes_read != metadata.len() {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-    }
-    let digest: [u8; 32] = hash.finalize().into();
-    if digest != base.expected_sha256 {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::InvalidGuestDigest));
-    }
-    file.seek(SeekFrom::Start(0)).map_err(|_| failed(MicroVmStage::Artifact))?;
-    Ok(file)
+    let pending =
+        tempfile::NamedTempFile::new_in(&root.path).map_err(|_| failed(MicroVmStage::Artifact))?;
+    super::backend::copy_sparse(&file, pending.as_file(), session)?;
+    pending
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(GUEST_DISK_FILE_MODE))
+        .map_err(|_| failed(MicroVmStage::Artifact))?;
+    let mut pinned = File::open(pending.path()).map_err(|_| failed(MicroVmStage::Artifact))?;
+    drop(pending);
+    super::backend::verify_digest(&mut pinned, base.expected_sha256, metadata.len())?;
+    pinned.seek(SeekFrom::Start(0)).map_err(|_| failed(MicroVmStage::Artifact))?;
+    Ok(pinned)
 }
 
 fn open_directory(path: &Path, stage: MicroVmStage) -> Result<File> {

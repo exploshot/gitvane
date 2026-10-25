@@ -1,18 +1,22 @@
 use super::measurement_harness as harness;
+use agents::microvm::backend::{SnapshotFallbackReason, VmStartKind};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use harness::{
-    ArtifactDigests, HostFacts, HostProbe, MeasurementClock, MeasurementError, MeasurementFuture,
-    MeasurementResult, MeasurementSpec, NativeResourceProbe, ResourceProbe, ResourceSnapshot,
-    SessionCycle, measure_microvm,
+    ArtifactDigests, ArtifactSizes, HostFacts, HostProbe, MeasurementClock, MeasurementError,
+    MeasurementFuture, MeasurementResult, MeasurementSpec, NativeResourceProbe, ResourceProbe,
+    ResourceSnapshot, SessionCycle, measure_microvm,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, TeardownResidue, microvm::ResidueKind};
 
 const CYCLES: usize = 3;
+const DEFAULT_WARM_CYCLES: usize = harness::DEFAULT_LIVE_CYCLES - 1;
 const TICK_NANOS: u64 = 7;
+const MAX_SAMPLES: usize = 101;
+const OUTLIER_TICK_NANOS: u64 = TICK_NANOS * 10;
 const SHA256_HEX_BYTES: usize = 64;
 const SECRET: &str = "private-token";
 const HOST_PATH: &str = "/private/agent/checkout";
@@ -92,18 +96,23 @@ fn guest_io_sample_rejects_incomplete_or_reversed_phase() {
 struct FakeClock {
     start: Instant,
     ticks: AtomicUsize,
+    tick_nanos: u64,
 }
 
 impl FakeClock {
     fn new() -> Self {
-        Self { start: Instant::now(), ticks: AtomicUsize::new(0) }
+        Self::with_tick(TICK_NANOS)
+    }
+
+    fn with_tick(tick_nanos: u64) -> Self {
+        Self { start: Instant::now(), ticks: AtomicUsize::new(0), tick_nanos }
     }
 }
 
 impl MeasurementClock for FakeClock {
     fn now(&self) -> Instant {
         let tick = self.ticks.fetch_add(1, Ordering::SeqCst) as u64;
-        self.start + Duration::from_nanos(tick * TICK_NANOS)
+        self.start + Duration::from_nanos(tick * self.tick_nanos)
     }
 }
 
@@ -121,6 +130,9 @@ impl HostProbe for FakeHost {
             architecture: "x86_64".to_owned(),
             cpu_model: "fixture cpu".to_owned(),
             kernel_version: "fixture kernel".to_owned(),
+            ram_bytes: 16 * 1024 * 1024 * 1024,
+            signing_mode: "not_applicable".to_owned(),
+            scratch_filesystem: "ext4".to_owned(),
         })
     }
 }
@@ -129,6 +141,7 @@ struct FakeSessionServices {
     clock: Arc<dyn MeasurementClock>,
     residue: bool,
     in_process_vm_active: bool,
+    start_kind: Option<VmStartKind>,
 }
 
 impl SessionCycle for FakeSessionServices {
@@ -145,6 +158,7 @@ impl SessionCycle for FakeSessionServices {
             let start = self.clock.now();
             let preflight = self.clock.now();
             let handshake = self.clock.now();
+            let spawned = self.clock.now();
             let output = self.clock.now();
             let stopped = self.clock.now();
             let teardown = self.clock.now();
@@ -157,6 +171,7 @@ impl SessionCycle for FakeSessionServices {
             Ok(harness::CycleTimings {
                 preflight_ns: nanos(start, preflight),
                 boot_to_handshake_ns: nanos(preflight, handshake),
+                spawn_ns: nanos(start, spawned),
                 first_output_ns: nanos(handshake, output),
                 stop_ns: nanos(output, stopped),
                 teardown_ns: nanos(stopped, teardown),
@@ -172,6 +187,9 @@ impl SessionCycle for FakeSessionServices {
                     write_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                     read_bytes_per_second: IO_BYTES as u64 * NANOS_PER_SECOND,
                 },
+                boot_trace: None,
+                restore_failure: None,
+                start_kind: self.start_kind.clone(),
             })
         })
     }
@@ -183,9 +201,16 @@ fn nanos(start: Instant, end: Instant) -> u64 {
 
 fn digests() -> ArtifactDigests {
     ArtifactDigests {
+        manifest_sha256: "d".repeat(SHA256_HEX_BYTES),
         kernel_sha256: "a".repeat(SHA256_HEX_BYTES),
         rootfs_sha256: "b".repeat(SHA256_HEX_BYTES),
         sidecar_sha256: Some("c".repeat(SHA256_HEX_BYTES)),
+        sizes: ArtifactSizes {
+            manifest_bytes: 1,
+            kernel_bytes: 2,
+            rootfs_bytes: 3,
+            sidecar_bytes: Some(4),
+        },
     }
 }
 
@@ -309,7 +334,12 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
         FakeResources { snapshots: std::sync::Mutex::new([before.clone(), after.clone()].into()) };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let record = measure_microvm(MeasurementSpec {
         cycles: 1,
@@ -333,11 +363,429 @@ async fn resource_snapshots_and_first_output_sample_are_recorded() {
 }
 
 #[tokio::test]
+async fn default_live_cycles_record_cold_warm_spawn_teardown_and_residue() {
+    let host = FakeHost { refusal: None };
+    let snapshots =
+        (0..harness::DEFAULT_LIVE_CYCLES * 2).map(|_| ResourceSnapshot::default()).collect();
+    let probe = FakeResources { snapshots: std::sync::Mutex::new(snapshots) };
+    let factory = |index: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 { VmStartKind::ColdBoot } else { VmStartKind::Restore }),
+        }))
+    };
+    let mut record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: Some(&probe),
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("default measurement");
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect("warm restore record");
+    assert_eq!(harness::DEFAULT_LIVE_CYCLES, 20);
+    assert!(!record.cycles.is_empty());
+    assert_eq!(record.repetitions, harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.cycles.len(), record.repetitions);
+    assert_eq!(record.resources.len(), record.repetitions);
+    assert_eq!(record.spawn.samples, record.repetitions);
+    assert_eq!(record.teardown.samples, record.repetitions);
+    assert_eq!(record.cold_start.as_ref().expect("cold start").samples, 1);
+    assert_eq!(record.warm_start.as_ref().expect("warm start").samples, DEFAULT_WARM_CYCLES);
+    assert!(record.residue.is_empty());
+    let json = serde_json::to_value(&record).expect("default measurement JSON");
+    assert_eq!(json["cycles"].as_array().expect("cycle samples").len(), record.repetitions);
+    assert_eq!(json["cycles"][0]["start_kind"], "cold_boot");
+    assert_eq!(json["cycles"][1]["start_kind"], "restore");
+    assert_eq!(json["spawn"]["samples"].as_u64(), Some(record.repetitions as u64));
+    assert_eq!(json["teardown"]["samples"].as_u64(), Some(record.repetitions as u64));
+    assert_eq!(json["residue"].as_array().expect("residue samples").len(), 0);
+    record.cycles[1].boot_trace = None;
+    assert!(matches!(
+        harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
+
+    let cold_factory = |index: usize,
+                        clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 {
+                VmStartKind::ColdBoot
+            } else {
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::RestoreFailed(
+                    agents::microvm::backend::RestoreFailureReason::DispatchTimeout,
+                ))
+            }),
+        }))
+    };
+    let mut cold_only = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &cold_factory,
+    })
+    .await
+    .expect("cold-only measurement");
+    assert_eq!(cold_only.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert!(cold_only.warm_start.is_none());
+    assert!(matches!(
+        harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES),
+        Err(MeasurementError::Invalid(_))
+    ));
+    let restore_failure = agents::microvm::backend::RestoreFailureReason::ResumeFailed;
+    cold_only.cycles[1].restore_failure = Some(restore_failure.clone());
+    cold_only.cycles[1].boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+        events: vec![agents::microvm::backend::BootTraceEvent {
+            elapsed_ns: TICK_NANOS,
+            kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted {
+                failure: Some(restore_failure),
+            },
+        }],
+        truncated: false,
+    });
+    let rejection = harness::require_warm_restores(&cold_only, harness::DEFAULT_LIVE_CYCLES)
+        .expect_err("cold fallback must be rejected");
+    let diagnostic = harness::rejected_measurement_record(&cold_only, &rejection);
+    let json = serde_json::to_value(diagnostic).expect("rejected measurement JSON");
+    assert_eq!(json["status"], "failed");
+    assert_eq!(json["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"].as_array().expect("cycles").len(),
+        harness::DEFAULT_LIVE_CYCLES
+    );
+    assert_eq!(json["measurement"]["cycles"][1]["restore_failure"], "resume_failed");
+    assert_eq!(
+        json["measurement"]["cycles"][1]["boot_trace"]["events"][0]["kind"]["vz_restore_completed"]
+            ["failure"],
+        "resume_failed"
+    );
+
+    let failed_factory = |index: usize,
+                          clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: index == DEFAULT_WARM_CYCLES,
+            in_process_vm_active: false,
+            start_kind: Some(VmStartKind::Restore),
+        }))
+    };
+    let failed = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &failed_factory,
+    })
+    .await;
+    assert!(matches!(failed, Err(MeasurementError::Residue(_))));
+}
+
+#[tokio::test]
+async fn first_cycle_restore_is_warm_and_fails_cold_requirement() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: Some(VmStartKind::Restore),
+            }))
+        };
+    let mut record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("first restore measurement");
+    assert_eq!(record.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.first_cycle_start_ns, TICK_NANOS * 2);
+    assert!(record.cold_start.is_none());
+    assert_eq!(record.warm_start.as_ref().expect("restore timing").samples, record.cycles.len());
+    let json = serde_json::to_value(&record).expect("first restore measurement JSON");
+    assert_eq!(json["cycles"][0]["start_kind"], "restore");
+    assert!(json["cold_start"].is_null());
+    assert_eq!(json["warm_start"]["samples"].as_u64(), Some(record.cycles.len() as u64));
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    let rejection = harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect_err("missing cold start must fail");
+    assert!(matches!(
+        rejection,
+        MeasurementError::Invalid(
+            "one cold boot or cold fallback and subsequent warm restore cycles required"
+        )
+    ));
+}
+
+#[tokio::test]
+async fn first_cycle_cold_fallback_meets_cold_requirement() {
+    let host = FakeHost { refusal: None };
+    let factory = |index: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(if index == 0 {
+                VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed)
+            } else {
+                VmStartKind::Restore
+            }),
+        }))
+    };
+    let mut record = measure_microvm(MeasurementSpec {
+        cycles: harness::DEFAULT_LIVE_CYCLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("fallback first measurement");
+    assert_eq!(record.cycles.len(), harness::DEFAULT_LIVE_CYCLES);
+    assert_eq!(record.cold_start.as_ref().expect("fallback timing").samples, 1);
+    assert_eq!(record.warm_start.as_ref().expect("restore timing").samples, DEFAULT_WARM_CYCLES);
+    let json = serde_json::to_value(&record).expect("fallback first measurement JSON");
+    assert_eq!(json["cycles"][0]["start_kind"]["cold_boot_fallback"], "capture_failed");
+    assert_eq!(json["cycles"][1]["start_kind"], "restore");
+    for cycle in record.cycles.iter_mut().skip(1) {
+        cycle.boot_trace = Some(agents::microvm::backend::BootTraceSnapshot {
+            events: vec![agents::microvm::backend::BootTraceEvent {
+                elapsed_ns: TICK_NANOS,
+                kind: agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None },
+            }],
+            truncated: false,
+        });
+    }
+    harness::require_warm_restores(&record, harness::DEFAULT_LIVE_CYCLES)
+        .expect("first cold fallback and subsequent restores");
+}
+
+#[test]
+fn restore_failure_reason_is_typed_in_trace_and_record_projection() {
+    use agents::microvm::backend::{
+        BootTraceEvent, BootTraceKind, BootTraceSnapshot, RestoreFailureReason,
+    };
+    use shared_errors::VzErrorDomain;
+
+    let reason = RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 };
+    let failed = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason.clone()) },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&failed), Some(reason));
+    let json = serde_json::to_value(&failed).expect("restore failure JSON");
+    assert_eq!(
+        json["events"][0]["kind"]["vz_restore_completed"]["failure"]["framework"]["code"],
+        2
+    );
+    let restored = BootTraceSnapshot {
+        events: vec![BootTraceEvent {
+            elapsed_ns: 7,
+            kind: BootTraceKind::VzRestoreCompleted { failure: None },
+        }],
+        truncated: false,
+    };
+    assert_eq!(harness::restore_failure_from_trace(&restored), None);
+    assert!(serde_json::to_value(&restored).expect("restore success JSON")["events"][0]
+        ["kind"]["vz_restore_completed"]["failure"]
+        .is_null());
+    for (reason, expected) in [
+        (RestoreFailureReason::ShareBindingFailed, "share_binding_failed"),
+        (RestoreFailureReason::ResumeFailed, "resume_failed"),
+    ] {
+        let post_callback_failed = BootTraceSnapshot {
+            events: vec![
+                BootTraceEvent {
+                    elapsed_ns: 7,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: None },
+                },
+                BootTraceEvent {
+                    elapsed_ns: 8,
+                    kind: BootTraceKind::VzRestoreCompleted { failure: Some(reason.clone()) },
+                },
+            ],
+            truncated: false,
+        };
+        assert_eq!(harness::restore_failure_from_trace(&post_callback_failed), Some(reason));
+        let failure =
+            MeasurementError::Invalid("restore failed").with_boot_trace(post_callback_failed);
+        let record = harness::failed_measurement_record(&failure).expect("failed cycle record");
+        let json = serde_json::to_value(record).expect("failed cycle JSON");
+        assert_eq!(json["status"], "failed");
+        assert_eq!(json["restore_failure"], expected);
+        assert_eq!(json["boot_trace"]["events"].as_array().expect("events").len(), 2);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn restore_callback_and_receive_failures_reach_record_projection() {
+    use agents::microvm::backend::{
+        RestoreFailureReason, macos_failed_boot_trace_round_trip_for_test,
+        macos_restore_completion_for_test, macos_take_failed_boot_trace_for_test,
+    };
+    use shared_errors::{MicroVmSessionId, VzErrorDomain};
+
+    let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/microvm/macos.rs"));
+    assert!(source.contains("send_restore_callback_result(error, &tx);"));
+    let restore = source
+        .split_once("fn restore(&self, path: &Path, plan: &DevicePlan)")
+        .expect("restore production path")
+        .1
+        .split_once("fn save_template(")
+        .expect("restore production boundary")
+        .0;
+    assert!(restore.contains("receive_restore_completion("));
+    assert!(restore.contains("RestoreFailureReason::StateFileIo"));
+    assert!(restore.contains("RestoreFailureReason::ShareBindingFailed"));
+    assert!(restore.contains("RestoreFailureReason::ResumeFailed"));
+    assert!(restore.contains("recoverable_restore_failure("));
+    assert!(
+        restore
+            .find("if let Err(error) = self.set_session_share(plan)")
+            .expect("session share binding")
+            < restore.find("self.operate(VmOperation::Resume)").expect("guest resume")
+    );
+    let start = source
+        .split_once("fn start_with_mode(")
+        .expect("start production path")
+        .1
+        .split_once("fn build(")
+        .expect("start production boundary")
+        .0;
+    assert!(start.contains("record_failed_boot_trace(&boot_trace)?;"));
+
+    let id = MicroVmSessionId::try_from("measurement-restore".to_owned()).expect("session id");
+    let scenarios = [
+        None,
+        Some(RestoreFailureReason::Framework { domain: VzErrorDomain::Virtualization, code: 2 }),
+        Some(RestoreFailureReason::DispatchTimeout),
+        Some(RestoreFailureReason::DispatchDisconnected),
+        Some(RestoreFailureReason::CallbackTimeout),
+        Some(RestoreFailureReason::CallbackDisconnected),
+        Some(RestoreFailureReason::StateFileIo),
+        Some(RestoreFailureReason::ShareBindingFailed),
+        Some(RestoreFailureReason::ResumeFailed),
+    ];
+    let mut succeeded = 0;
+    let mut failed = 0;
+    for expected in scenarios.iter().cloned() {
+        let (actual, trace) = macos_restore_completion_for_test(&id, expected.clone())
+            .expect("restore callback result");
+        if expected == Some(RestoreFailureReason::ShareBindingFailed) {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Mount,
+                    ..
+                })
+            ));
+            failed += 1;
+        } else if matches!(
+            &expected,
+            None | Some(RestoreFailureReason::Framework { .. })
+                | Some(RestoreFailureReason::StateFileIo | RestoreFailureReason::ResumeFailed)
+        ) {
+            assert_eq!(actual.expect("known restore completion"), expected);
+            succeeded += 1;
+        } else {
+            assert!(matches!(
+                actual,
+                Err(shared_errors::Error::MicroVmFailed {
+                    stage: shared_errors::MicroVmStage::Boot,
+                    ..
+                })
+            ));
+            failed += 1;
+        }
+        assert_eq!(harness::restore_failure_from_trace(&trace), expected);
+        let post_callback_failure = expected == Some(RestoreFailureReason::ShareBindingFailed);
+        assert_eq!(trace.events.len(), if post_callback_failure { 2 } else { 1 });
+        if post_callback_failure {
+            assert!(matches!(
+                &trace.events[0].kind,
+                agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure: None }
+            ));
+        }
+        assert!(matches!(
+            trace.events.last().map(|event| &event.kind),
+            Some(agents::microvm::backend::BootTraceKind::VzRestoreCompleted { failure })
+                if failure == &expected
+        ));
+        if let Some(reason) = expected {
+            let failure = MeasurementError::Invalid("restore failed").with_boot_trace(trace);
+            let record = harness::failed_measurement_record(&failure).expect("failed record");
+            let json = serde_json::to_value(record).expect("failed record JSON");
+            assert_eq!(
+                json["restore_failure"],
+                serde_json::to_value(reason).expect("typed restore reason")
+            );
+        }
+    }
+    assert_eq!((succeeded, failed), (4, 5));
+    let trace =
+        macos_failed_boot_trace_round_trip_for_test(&id, RestoreFailureReason::CallbackTimeout)
+            .expect("failed boot trace handoff");
+    assert_eq!(
+        harness::restore_failure_from_trace(&trace),
+        Some(RestoreFailureReason::CallbackTimeout)
+    );
+    assert!(macos_take_failed_boot_trace_for_test().expect("trace consumed").is_none());
+}
+
+#[tokio::test]
 async fn new_resource_after_teardown_rejects_record() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let scenarios = [
         ResourceSnapshot { vmm_pids: vec![42], ..ResourceSnapshot::default() },
@@ -386,7 +834,12 @@ async fn in_process_vm_left_active_rejects_record_with_unchanged_host_pid() {
         FakeResources { snapshots: std::sync::Mutex::new([unchanged.clone(), unchanged].into()) };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: true }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: true,
+                start_kind: None,
+            }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: 1,
@@ -406,10 +859,21 @@ async fn in_process_vm_left_active_rejects_record_with_unchanged_host_pid() {
 #[tokio::test]
 async fn positive_cycles_are_recorded_with_injected_clock() {
     let host = FakeHost { refusal: None };
-    let factory =
-        |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+    let factory = |index: usize,
+                   clock: Arc<dyn MeasurementClock>|
+     -> MeasurementResult<Box<dyn SessionCycle>> {
+        let start_kind = match index {
+            0 => VmStartKind::ColdBoot,
+            1 => VmStartKind::ColdBootFallback(SnapshotFallbackReason::CaptureFailed),
+            _ => VmStartKind::Restore,
         };
+        Ok(Box::new(FakeSessionServices {
+            clock,
+            residue: false,
+            in_process_vm_active: false,
+            start_kind: Some(start_kind),
+        }))
+    };
     let record = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
         host: &host,
@@ -422,6 +886,7 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     .expect("measurement");
     assert!(!record.cycles.is_empty());
     assert_eq!(record.cycles.len(), CYCLES);
+    assert_eq!(record.repetitions, CYCLES);
     assert_eq!(record.first_cycle_start_ns, TICK_NANOS * 2);
     assert_eq!(record.first_cycle_label, "first in-process cycle");
     let warm = record.subsequent_start.as_ref().expect("warm summary");
@@ -429,14 +894,78 @@ async fn positive_cycles_are_recorded_with_injected_clock() {
     assert_eq!(warm.samples, CYCLES - 1);
     assert_eq!(warm.p50_ns, TICK_NANOS * 2);
     assert_eq!(warm.p95_ns, TICK_NANOS * 2);
-    assert_eq!(warm.p99_ns, TICK_NANOS * 2);
+    assert_eq!(warm.max_ns, TICK_NANOS * 2);
+    assert_eq!(record.spawn.samples, CYCLES);
+    assert_eq!(record.spawn.p50_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.p95_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.max_ns, TICK_NANOS * 3);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").samples, 2);
+    assert_eq!(record.warm_start.as_ref().expect("restore summary").samples, 1);
+    assert_eq!(record.teardown.samples, CYCLES);
+    assert_eq!(record.teardown.p50_ns, TICK_NANOS * 2);
+    assert_eq!(record.teardown.p95_ns, TICK_NANOS * 2);
+    assert_eq!(record.teardown.max_ns, TICK_NANOS * 2);
+    assert!(record.cold_definition.contains("cold fallback"));
+    assert!(record.warm_definition.contains("successful VM restore"));
+    assert_eq!(record.host.ram_bytes, 16 * 1024 * 1024 * 1024);
+    assert_eq!(record.host.signing_mode, "not_applicable");
+    assert_eq!(record.host.scratch_filesystem, "ext4");
+    assert_eq!(record.digests.sizes.manifest_bytes, 1);
+    assert_eq!(record.digests.sizes.kernel_bytes, 2);
+    assert_eq!(record.digests.sizes.rootfs_bytes, 3);
+    let json = serde_json::to_value(&record).expect("measurement JSON");
+    assert_eq!(json["repetitions"].as_u64(), Some(CYCLES as u64));
+    assert_eq!(json["cold_start"]["samples"].as_u64(), Some(2));
+    assert_eq!(json["warm_start"]["samples"].as_u64(), Some(1));
+    assert_eq!(json["spawn"]["max_ns"].as_u64(), Some(TICK_NANOS * 3));
+    assert_eq!(json["cycles"][0]["spawn_ns"].as_u64(), Some(TICK_NANOS * 3));
+    assert!(json["warm_start"].get("p99_ns").is_none());
+    assert_eq!(json["teardown"]["max_ns"].as_u64(), Some(TICK_NANOS * 2));
+    assert_eq!(json["host"]["ram_bytes"].as_u64(), Some(16 * 1024 * 1024 * 1024));
+    assert_eq!(json["digests"]["sizes"]["rootfs_bytes"].as_u64(), Some(3));
+    assert_eq!(
+        json["digests"]["manifest_sha256"].as_str(),
+        Some("d".repeat(SHA256_HEX_BYTES).as_str())
+    );
     for cycle in record.cycles {
         assert_eq!(cycle.preflight_ns, TICK_NANOS);
         assert_eq!(cycle.boot_to_handshake_ns, TICK_NANOS);
-        assert_eq!(cycle.first_output_ns, TICK_NANOS);
+        assert_eq!(cycle.spawn_ns, TICK_NANOS * 3);
+        assert_eq!(cycle.first_output_ns, TICK_NANOS * 2);
         assert_eq!(cycle.stop_ns, TICK_NANOS);
         assert_eq!(cycle.teardown_ns, TICK_NANOS);
     }
+}
+
+#[tokio::test]
+async fn start_and_spawn_summaries_report_the_observed_maximum() {
+    let host = FakeHost { refusal: None };
+    let factory =
+        |index: usize, _: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
+            let tick = if index == MAX_SAMPLES - 1 { OUTLIER_TICK_NANOS } else { TICK_NANOS };
+            Ok(Box::new(FakeSessionServices {
+                clock: Arc::new(FakeClock::with_tick(tick)),
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: Some(VmStartKind::ColdBoot),
+            }))
+        };
+    let record = measure_microvm(MeasurementSpec {
+        cycles: MAX_SAMPLES,
+        host: &host,
+        clock: Arc::new(FakeClock::new()),
+        digests: digests(),
+        resource_probe: None,
+        cycle_factory: &factory,
+    })
+    .await
+    .expect("measurement");
+    assert_eq!(record.cycles.len(), MAX_SAMPLES);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").samples, MAX_SAMPLES);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").p95_ns, TICK_NANOS * 2);
+    assert_eq!(record.cold_start.as_ref().expect("cold summary").max_ns, OUTLIER_TICK_NANOS * 2);
+    assert_eq!(record.spawn.p95_ns, TICK_NANOS * 3);
+    assert_eq!(record.spawn.max_ns, OUTLIER_TICK_NANOS * 3);
 }
 
 #[tokio::test]
@@ -444,7 +973,12 @@ async fn residue_rejects_the_entire_measurement() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: true, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: true,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
@@ -465,7 +999,12 @@ async fn missing_hypervisor_refuses_before_cycle_factory() {
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: CYCLES,
@@ -485,7 +1024,12 @@ async fn serialized_record_contains_digests_without_secret_or_host_path() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let record = measure_microvm(MeasurementSpec {
         cycles: 1,
@@ -512,7 +1056,12 @@ async fn zero_cycles_are_refused() {
     let host = FakeHost { refusal: None };
     let factory =
         |_: usize, clock: Arc<dyn MeasurementClock>| -> MeasurementResult<Box<dyn SessionCycle>> {
-            Ok(Box::new(FakeSessionServices { clock, residue: false, in_process_vm_active: false }))
+            Ok(Box::new(FakeSessionServices {
+                clock,
+                residue: false,
+                in_process_vm_active: false,
+                start_kind: None,
+            }))
         };
     let result = measure_microvm(MeasurementSpec {
         cycles: 0,

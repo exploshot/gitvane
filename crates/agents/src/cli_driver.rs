@@ -1,5 +1,4 @@
 use crate::AgentRunFuture;
-use crate::microvm::backend::RELAY_PORT;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -598,7 +597,7 @@ impl ClaudeCodeDriver {
                 "mcpServers": {
                     "gitvane": {
                         "command": GUEST_MCP_RELAY,
-                        "args": [RELAY_PORT.to_string()],
+                        "args": [],
                     }
                 }
             })
@@ -699,7 +698,7 @@ impl CodexDriver {
             "-c".to_owned(),
             format!("mcp_servers.gitvane.command=\"{GUEST_MCP_RELAY}\""),
             "-c".to_owned(),
-            format!("mcp_servers.gitvane.args=[\"{RELAY_PORT}\"]"),
+            "mcp_servers.gitvane.args=[]".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),

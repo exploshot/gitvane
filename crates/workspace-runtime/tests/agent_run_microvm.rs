@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
+use store::guest_layer_cache::{
+    BaseViewInstall, GUEST_DISK_FILE_MODE, GuestLayerCache, GuestLayerStaging,
+    guest_disk_is_read_only,
+};
 use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_limits};
 
 #[cfg(target_os = "linux")]
@@ -378,6 +381,19 @@ fn fixture(resource: &Path, app_data: &Path) -> PathBuf {
     app_data.join("guest-image")
 }
 
+fn substitute_base_disk(guest: &Path, bytes: &[u8]) {
+    let disk = guest.join("rootfs.squashfs");
+    assert!(guest_disk_is_read_only(fs::metadata(&disk).expect("base disk").permissions().mode()));
+    let replacement = guest.join("replacement-rootfs.squashfs");
+    fs::write(&replacement, bytes).expect("replacement disk");
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(GUEST_DISK_FILE_MODE))
+        .expect("replacement mode");
+    fs::rename(&replacement, &disk).expect("substitute disk");
+    assert!(guest_disk_is_read_only(
+        fs::metadata(&disk).expect("substituted disk").permissions().mode()
+    ));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn bundle_locates_verified_fixture() {
@@ -438,7 +454,7 @@ fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let guest = fixture(&resource, &app_data);
     let trusted_digest = trusted_fixture_digest();
     fs::write(guest.join("kernel"), SUBSTITUTED_KERNEL_BYTES).expect("substitute kernel");
-    fs::write(guest.join("rootfs.squashfs"), SUBSTITUTED_DISK_BYTES).expect("substitute disk");
+    substitute_base_disk(&guest, SUBSTITUTED_DISK_BYTES);
     let mut manifest: serde_json::Value =
         serde_json::from_slice(&fixture_manifest_bytes()).expect("fixture manifest");
     manifest["kernelSha256"] = serde_json::json!(digest(SUBSTITUTED_KERNEL_BYTES));
@@ -994,9 +1010,7 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
                 .expect("write");
             }
             "base_disk" => fs::remove_file(guest.join("rootfs.squashfs")).expect("remove disk"),
-            "base_digest" => {
-                fs::write(guest.join("rootfs.squashfs"), b"tampered").expect("tamper disk")
-            }
+            "base_digest" => substitute_base_disk(&guest, b"tampered"),
             "invalid_layer_set" | "oversized_base" | "size_mismatch" => {
                 let mut manifest: serde_json::Value = serde_json::from_slice(
                     &fs::read(guest.join("manifest.json")).expect("manifest"),

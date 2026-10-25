@@ -5,6 +5,7 @@ use git_engine::{
 };
 use git2::{Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
+use shared_types::DiffSide;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
     WorktreeDisposition, WorktreeId,
@@ -464,7 +465,7 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
             body: "Please revise".to_owned(),
             created_at: 1,
             file_path: "author.txt".to_owned(),
-            side: git_engine::DiffSide::New,
+            side: DiffSide::New,
             line: 1,
         },
         GitEnvironmentPolicy::ScrubInherited,

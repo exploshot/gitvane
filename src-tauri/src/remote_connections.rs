@@ -1739,6 +1739,9 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "provider_account_in_use" => Ok(IpcErrorCode::AccountRegistry),
         "provider" => Ok(IpcErrorCode::Provider),
         "worktree_occupied_by_agent" => Ok(IpcErrorCode::WorktreeOccupiedByAgent),
+        "repository_checkout_coordination_busy" => {
+            Ok(IpcErrorCode::RepositoryCheckoutCoordinationBusy)
+        }
         "repository_lease_handoff_refused" => Ok(IpcErrorCode::RepositoryLeaseHandoffRefused),
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "agent_lease_advisory_busy" => Ok(IpcErrorCode::AgentLeaseAdvisoryBusy),

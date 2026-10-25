@@ -123,6 +123,26 @@ fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
 }
 
 #[test]
+fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
+    let holders = [
+        (None, "repository checkout coordination is busy; holder: unknown"),
+        (
+            Some("6ef373e45beb43f08f7e7ba706f0b03a".to_owned()),
+            "repository checkout coordination is busy; holder: 6ef373e45beb43f08f7e7ba706f0b03a",
+        ),
+    ];
+    assert_eq!(holders.len(), 2);
+    for (run_id, message) in holders {
+        let error = Error::RepositoryCheckoutCoordinationBusy { run_id };
+        let ipc = IpcError::from(&error);
+        assert_eq!(ipc.code, IpcErrorCode::RepositoryCheckoutCoordinationBusy);
+        assert_eq!(ipc.message, message);
+        assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+        assert!(ipc.refusal.is_none());
+    }
+}
+
+#[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),

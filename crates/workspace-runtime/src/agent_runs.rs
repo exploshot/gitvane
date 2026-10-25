@@ -1663,12 +1663,13 @@ impl RunServices {
         Ok(IsolationClass::OsSandbox)
     }
 
-    pub fn local_reviewer_available(&self) -> bool {
-        self.effective_isolation().is_ok()
+    pub fn local_reviewer_available(&self) -> Result<bool> {
+        let account_pool_available =
+            !self.require_account_pool || self.current_account_pool()?.is_some();
+        Ok(self.effective_isolation().is_ok()
             && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
             && self.mcp_host.is_some()
-            && (!self.require_account_pool
-                || self.current_account_pool().is_ok_and(|pool| pool.is_some()))
+            && account_pool_available)
     }
 
     fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {

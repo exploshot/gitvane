@@ -1,6 +1,7 @@
 use git_engine::{
-    AgentWorktreeIdentity, GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId,
-    LocalPullRequestState,
+    AdvanceLocalPullRequestHeadOutcome, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
+    GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
+    OpenLocalPullRequestOutcome,
 };
 use git2::{Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
@@ -11,9 +12,9 @@ use shared_types::agent_runtime::{
 use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishOutcome,
-    AuthorPublishRefusal, author_artifact, prepare_author_worktree, publish_author_artifact,
-    publish_author_run,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishGit,
+    AuthorPublishOutcome, AuthorPublishRefusal, author_artifact, prepare_author_worktree,
+    publish_author_artifact, publish_author_artifact_with_git, publish_author_run,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -23,6 +24,105 @@ const HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const REVISION: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const NEXT_REVISION: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const ID: &str = "local-review";
+const RACE_ID: &str = "local-race";
+const POST_PROJECTION_OPEN: usize = 3;
+
+#[derive(Default)]
+struct RacingGit {
+    create_head: Option<String>,
+    advance_head: Option<String>,
+    late_head: Option<String>,
+    opens: Cell<usize>,
+}
+
+impl AuthorPublishGit for RacingGit {
+    fn open(
+        &self,
+        repo_path: &str,
+        id: &LocalPullRequestId,
+    ) -> Result<OpenLocalPullRequestOutcome> {
+        self.opens.set(self.opens.get() + 1);
+        if self.opens.get() == POST_PROJECTION_OPEN
+            && let Some(head) = &self.late_head
+        {
+            let OpenLocalPullRequestOutcome::Found(current) =
+                git_engine::open_local_pull_request(repo_path, id)?
+            else {
+                panic!("pull request missing before late race");
+            };
+            assert!(matches!(
+                git_engine::advance_local_pull_request_head(
+                    repo_path,
+                    &git_engine::AdvanceLocalPullRequestHeadRequest {
+                        id: id.clone(),
+                        expected_revision_oid: current.revision_oid,
+                        head: head.clone(),
+                    },
+                    GitEnvironmentPolicy::ScrubInherited,
+                )?,
+                AdvanceLocalPullRequestHeadOutcome::Advanced(_)
+            ));
+        }
+        git_engine::open_local_pull_request(repo_path, id)
+    }
+
+    fn create(
+        &self,
+        repo_path: &str,
+        request: &git_engine::CreateLocalPullRequestRequest,
+        environment: GitEnvironmentPolicy,
+    ) -> Result<CreateLocalPullRequestOutcome> {
+        if let Some(head) = &self.create_head {
+            assert!(matches!(
+                git_engine::create_local_pull_request(
+                    repo_path,
+                    &git_engine::CreateLocalPullRequestRequest {
+                        head: head.clone(),
+                        ..request.clone()
+                    },
+                    environment,
+                )?,
+                CreateLocalPullRequestOutcome::Created(_)
+            ));
+        }
+        let outcome = git_engine::create_local_pull_request(repo_path, request, environment)?;
+        if self.create_head.is_some() {
+            assert!(matches!(
+                &outcome,
+                CreateLocalPullRequestOutcome::Refused(
+                    git_engine::LocalPullRequestCreateRefusal::AlreadyExists { .. }
+                )
+            ));
+        }
+        Ok(outcome)
+    }
+
+    fn advance(
+        &self,
+        repo_path: &str,
+        request: &git_engine::AdvanceLocalPullRequestHeadRequest,
+        environment: GitEnvironmentPolicy,
+    ) -> Result<AdvanceLocalPullRequestHeadOutcome> {
+        let result = git_engine::advance_local_pull_request_head(repo_path, request, environment)?;
+        if let (Some(head), AdvanceLocalPullRequestHeadOutcome::Advanced(first)) =
+            (&self.advance_head, &result)
+        {
+            assert!(matches!(
+                git_engine::advance_local_pull_request_head(
+                    repo_path,
+                    &git_engine::AdvanceLocalPullRequestHeadRequest {
+                        id: request.id.clone(),
+                        expected_revision_oid: first.revision_oid.clone(),
+                        head: head.clone(),
+                    },
+                    environment,
+                )?,
+                AdvanceLocalPullRequestHeadOutcome::Advanced(_)
+            ));
+        }
+        Ok(result)
+    }
+}
 
 struct FakeGit {
     pull_request: LocalPullRequest,
@@ -309,15 +409,150 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
     };
     assert_eq!(advanced.head_oid.as_str(), revised.to_string());
     assert_ne!(advanced.revision_oid.as_str(), revision);
-    assert_eq!(
+    assert!(
+        sql.delete_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(ID),
+        )
+        .await
+        .expect("remove projection")
+    );
+    assert!(matches!(
         publish_author_artifact(
             repository_path,
-            revision_artifact,
+            revision_artifact.clone(),
             &sql,
             GitEnvironmentPolicy::ScrubInherited,
         )
         .await
-        .expect("stale outcome"),
+        .expect("repeat revision"),
+        AuthorPublishOutcome::Published { record: repeated }
+            if repeated.revision_oid == advanced.revision_oid
+    ));
+    let projection = sql
+        .get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(ID),
+        )
+        .await
+        .expect("projection")
+        .expect("current projection");
+    assert_eq!(projection.record.revision_oid, advanced.revision_oid);
+    assert_eq!(
+        publish_author_artifact(
+            repository_path,
+            AuthorArtifact::Revision {
+                id: ID.to_owned(),
+                expected_revision_oid: revision,
+                head_oid: base.to_string(),
+            },
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("stale revision"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
+    );
+}
+
+#[tokio::test]
+async fn create_race_reopens_matching_result_and_refuses_conflict() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let head = commit(&repository, Some(base), "head");
+    let revised = commit(&repository, Some(head), "revised");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let artifact = AuthorArtifact::New {
+        id: ID.to_owned(),
+        title: "Review".to_owned(),
+        base_oid: base.to_string(),
+        head_oid: head.to_string(),
+    };
+    let matching = RacingGit { create_head: Some(head.to_string()), ..RacingGit::default() };
+    assert!(matches!(
+        publish_author_artifact_with_git(
+            repository_path,
+            artifact.clone(),
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            &matching,
+        )
+        .await
+        .expect("matching create race"),
+        AuthorPublishOutcome::Published { record } if record.head_oid.as_str() == head.to_string()
+    ));
+    let conflicting = RacingGit { create_head: Some(revised.to_string()), ..RacingGit::default() };
+    let conflicting_artifact = AuthorArtifact::New { id: RACE_ID.to_owned(), ..artifact };
+    assert_eq!(
+        publish_author_artifact_with_git(
+            repository_path,
+            conflicting_artifact,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            &conflicting,
+        )
+        .await
+        .expect("conflicting create race"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::AlreadyExists },
+    );
+    assert!(
+        sql.get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(RACE_ID),
+        )
+        .await
+        .expect("conflicting projection")
+        .is_none()
+    );
+}
+
+#[tokio::test]
+async fn concurrent_ref_advance_projects_current_revision_before_returning() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let head = commit(&repository, Some(base), "head");
+    let revised = commit(&repository, Some(head), "revised");
+    let latest = commit(&repository, Some(revised), "latest");
+    let next = commit(&repository, Some(latest), "next");
+    let late = commit(&repository, Some(next), "late");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let created = publish_author_artifact(
+        repository_path,
+        AuthorArtifact::New {
+            id: ID.to_owned(),
+            title: "Review".to_owned(),
+            base_oid: base.to_string(),
+            head_oid: head.to_string(),
+        },
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("create");
+    let AuthorPublishOutcome::Published { record } = created else {
+        panic!("expected created result");
+    };
+    let racing = RacingGit { advance_head: Some(latest.to_string()), ..RacingGit::default() };
+    assert_eq!(
+        publish_author_artifact_with_git(
+            repository_path,
+            AuthorArtifact::Revision {
+                id: ID.to_owned(),
+                expected_revision_oid: record.revision_oid.as_str().to_owned(),
+                head_oid: revised.to_string(),
+            },
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            &racing,
+        )
+        .await
+        .expect("race outcome"),
         AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
     );
     let projection = sql
@@ -328,5 +563,40 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         .await
         .expect("projection")
         .expect("current projection");
-    assert_eq!(projection.record.revision_oid, advanced.revision_oid);
+    let OpenLocalPullRequestOutcome::Found(current) = git_engine::open_local_pull_request(
+        repository_path,
+        &LocalPullRequestId::parse(ID).expect("id"),
+    )
+    .expect("open") else {
+        panic!("current pull request missing");
+    };
+    assert_eq!(projection.record.head_oid.as_str(), latest.to_string());
+    assert_eq!(projection.record.revision_oid.as_str(), current.revision_oid);
+    let late_race = RacingGit { late_head: Some(late.to_string()), ..RacingGit::default() };
+    assert_eq!(
+        publish_author_artifact_with_git(
+            repository_path,
+            AuthorArtifact::Revision {
+                id: ID.to_owned(),
+                expected_revision_oid: current.revision_oid,
+                head_oid: next.to_string(),
+            },
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+            &late_race,
+        )
+        .await
+        .expect("late race outcome"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
+    );
+    assert_eq!(late_race.opens.get(), POST_PROJECTION_OPEN);
+    let projection = sql
+        .get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(ID),
+        )
+        .await
+        .expect("late projection")
+        .expect("current late projection");
+    assert_eq!(projection.record.head_oid.as_str(), late.to_string());
 }

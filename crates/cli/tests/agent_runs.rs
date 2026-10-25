@@ -28,7 +28,7 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentWorktreeAvailability, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText,
-    IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
+    IsolationClass, RunAttempt, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -43,7 +43,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{open_app_sql_store, open_peer_sql_store};
-use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome,
+};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices, record_egress_denial};
@@ -111,6 +113,8 @@ const LONG_FIELD_CURSOR_PATH_BYTES: usize = MAX_JSON_RESULT_BYTES;
 const OVERSIZED_RUN_TEMPLATE_SEED: u8 = 151;
 const RUN_WORKTREE_UPDATE: &str = "UPDATE agent_runs SET worktree_id = ?, worktree_path = ?, worktree_admin_identity = ? WHERE run_id = ?";
 const RECORDED_RUN_SEED: u8 = 49;
+const AUTHOR_PUBLISH_RUN_SEED: u8 = 50;
+const AUTHOR_PUBLISH_WORKTREE_SEED: u8 = 51;
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct RunFixture {
@@ -210,6 +214,77 @@ async fn run_command(fixture: &RunFixture, command: RunCommand) -> gitvane_cli::
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn publish_command_creates_a_review_from_a_completed_author_run() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([AUTHOR_PUBLISH_RUN_SEED; 16]);
+    let worktree_id = WorktreeId::from_bytes([AUTHOR_PUBLISH_WORKTREE_SEED; 16]);
+    let repository_path = fixture.repository.path.to_str().expect("repository path");
+    let identity =
+        git_engine::create_agent_worktree(repository_path, run_id, worktree_id).expect("worktree");
+    let worktree = git2::Repository::open(&identity.canonical_path).expect("worktree repository");
+    std::fs::write(identity.canonical_path.join(common::TRACKED), "published\n")
+        .expect("author change");
+    let mut index = worktree.index().expect("index");
+    index.add_path(std::path::Path::new(common::TRACKED)).expect("stage author change");
+    let tree = worktree.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    let parent = worktree.find_commit(fixture.repository.head).expect("parent");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let head = worktree
+        .commit(Some("HEAD"), &signature, &signature, "author change", &tree, &[&parent])
+        .expect("author commit");
+    let record = store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new("publish-author".to_owned()).expect("group"),
+            repository_id: identity.repository_id,
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: Some(worktree_id),
+            worktree_path: Some(
+                identity.canonical_path.to_str().expect("worktree path").to_owned(),
+            ),
+            kind: RunKind::Author,
+            state: RunState::Completed,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: Some(IsolationClass::MicroVm),
+            attempt: RunAttempt::new(1),
+            revision: 1,
+            disposition: WorktreeDisposition::CleanRemovable,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: 1,
+            updated_at_ms: 2,
+        },
+        source_worktree_path: None,
+        task_ref: format!("author:{}:Review", fixture.repository.head),
+        input: None,
+        worktree_admin_identity: Some(identity.admin_identity),
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        resume_session_id: None,
+        ended_at_ms: Some(2),
+    };
+    fixture.store.insert_agent_run(record).await.expect("author record");
+    let output = run_command(&fixture, RunCommand::Publish { run_id: run_id.to_hex() }).await;
+    assert_bounded(&output);
+    let outcome: AuthorPublishOutcome = serde_json::from_value(output.result).expect("outcome");
+    let AuthorPublishOutcome::Published { record } = outcome else {
+        panic!("expected published review");
+    };
+    assert_eq!(record.head_oid.as_str(), head.to_string());
+    assert_eq!(record.id.as_str(), format!("local-{run_id}"));
+    let projection = fixture
+        .store
+        .get_local_pull_request_projection(record.repository_identity.clone(), record.id.clone())
+        .await
+        .expect("projection")
+        .expect("published projection");
+    assert_eq!(projection.record, record);
 }
 
 fn assert_bounded(output: &gitvane_cli::Output) {

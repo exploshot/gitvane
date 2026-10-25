@@ -71,6 +71,7 @@ const PROVIDER_FAILURE_CODE: &str = "provider_response";
 const PROVIDER_FAILURE_DETAIL: &str = "endpoint unavailable";
 const PROVIDER_FAILURE_MESSAGE: &str = "provider 'github' returned HTTP 503: endpoint unavailable";
 const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const CACHED_PR_POPULATION_FLOOR: usize = 2;
 
 struct TestClock(AtomicI64);
 
@@ -471,7 +472,11 @@ async fn stalled_keychain_does_not_delay_cached_pull_request_service_listing() {
     let source = FakeSource::new("1001");
     source.script_page(
         PrInboxBucket::Authored,
-        Ok(CapabilityOutcome::Available(page(vec![inbox_item(11, 1, 1, false)]))),
+        Ok(CapabilityOutcome::Available(page(vec![
+            inbox_item(11, 1, 1, false),
+            inbox_item(11, 2, 2, false),
+            inbox_item(12, 3, 3, false),
+        ]))),
     );
     let accounts = vec![InboxAccount {
         id: account_id(&connection_id, &provider_account_id),
@@ -496,7 +501,7 @@ async fn stalled_keychain_does_not_delay_cached_pull_request_service_listing() {
         .await
         .unwrap();
     let population = stored.rows.len();
-    assert!(population >= 1);
+    assert!(population >= CACHED_PR_POPULATION_FLOOR);
 
     let (started_tx, started_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
@@ -514,6 +519,7 @@ async fn stalled_keychain_does_not_delay_cached_pull_request_service_listing() {
         .await
         .unwrap()
         .unwrap();
+    assert!(!restoring.is_finished());
     let listed = tokio::time::timeout(
         LOCAL_READ_DEADLINE,
         list_pull_request_inbox_service_scoped(
@@ -534,9 +540,10 @@ async fn stalled_keychain_does_not_delay_cached_pull_request_service_listing() {
     .unwrap()
     .unwrap();
     assert_eq!(listed.items.len(), population);
-    assert_eq!(listed.items[0].connection_id, connection_id);
+    assert!(listed.items.iter().all(|item| item.connection_id == connection_id));
     assert_eq!(listed.accounts.len(), 1);
     assert_eq!(listed.accounts[0].state, PrInboxAccountState::CredentialPending);
+    assert!(!restoring.is_finished());
     release_tx.send(()).unwrap();
     restoring.await.unwrap().unwrap();
 }

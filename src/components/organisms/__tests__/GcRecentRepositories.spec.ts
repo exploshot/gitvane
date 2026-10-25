@@ -25,10 +25,11 @@ import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 
-const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
+const { loadRecentRepositories, replaceRecentRepositories, listProviderAccounts, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
   registerWindow, connect, listSshConfigHosts, listRemoteDirectory } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  listProviderAccounts: vi.fn(),
   openRepository: vi.fn(),
   canonicalizeRepositoryPath: vi.fn(),
   listRepositoryGrants: vi.fn(),
@@ -41,6 +42,7 @@ const { loadRecentRepositories, replaceRecentRepositories, openRepository, canon
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
+    listProviderAccounts,
     openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts,
     listRemoteDirectory } }
 })
@@ -66,6 +68,7 @@ beforeEach(() => {
   localStorage.removeItem(currentRecentRepositoriesKey()!)
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  listProviderAccounts.mockReset().mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
@@ -90,9 +93,12 @@ describe('GcRecentRepositories', () => {
   it('shows loading then renders cached repositories while account approval is unresolved', async () => {
     let completeRead: ((value: { status: 'ok'; data: { path: string; openedAt: number }[] }) => void) | undefined
     loadRecentRepositories.mockImplementationOnce(() => new Promise(resolve => { completeRead = resolve }))
+    listProviderAccounts.mockImplementationOnce(() => new Promise(() => {}))
     const { wrapper, recent, pinia } = mountRecent()
     const providers = useProvidersStore(pinia)
-    providers.accountsLoading = true
+    void providers.loadAccounts()
+    expect(listProviderAccounts).toHaveBeenCalledOnce()
+    expect(providers.accountsLoading).toBe(true)
     expect(wrapper.get('[role="status"]').text()).toContain(WORKSPACE_COPY.checking)
     expect(wrapper.text()).not.toContain(DASHBOARD_COPY.noRecent)
     const entries = Array.from({ length: RECENT_REPOSITORIES_PREVIEW }, (_, index) => ({
@@ -106,7 +112,7 @@ describe('GcRecentRepositories', () => {
     await loading
     await flushPromises()
     expect(recent.repositories).toHaveLength(population)
-    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(RECENT_REPOSITORIES_PREVIEW)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(population)
     expect(providers.accountsLoading).toBe(true)
   })
   it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {

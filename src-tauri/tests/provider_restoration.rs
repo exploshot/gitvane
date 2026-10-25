@@ -14,9 +14,12 @@ use providers::contract::{
     identity::AccountScope,
 };
 use shared_errors::{Error, Result};
+use shared_types::WorktreeViewPatch;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, named_job_for_scope};
 
 const SQL_APP_DIRECTORY: &str = "app";
 const GITHUB_HOST: &str = "github.com";
@@ -29,6 +32,11 @@ const FIRST_RECONCILIATION: u8 = 1;
 const SUPERSEDED_RECONCILIATION: u8 = 2;
 const LATEST_RECONCILIATION: u8 = 3;
 const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const RECENT_REPOSITORY_FIXTURE_COUNT: i64 = 3;
+const LOCAL_REPOSITORY_POPULATION_FLOOR: usize = 2;
+const RESTORED_SEARCH: &str = "saved workspace search";
+const WORKSPACE_RESTORE_JOB: &str = "workspace-restore";
+const MISSING_RESTORED_WORKSPACE: &str = "saved workspace view is missing";
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
     Arc::new(store::open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
@@ -138,6 +146,99 @@ async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
     assert!(cached.is_empty());
     assert_eq!(reconnect.len(), population);
     assert!(reconnect[0].credential_pending);
+    release_tx.send(()).unwrap();
+    restoring.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn stalled_keychain_does_not_queue_recent_repository_or_workspace_restore_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let recent_profile = RecentRepositoryProfile::Development;
+    let entries = (1..=RECENT_REPOSITORY_FIXTURE_COUNT)
+        .map(|index| RecentRepositoryEntry {
+            path: directory
+                .path()
+                .join(format!("repository-{index}"))
+                .to_string_lossy()
+                .into_owned(),
+            opened_at: index,
+            availability: None,
+        })
+        .collect::<Vec<_>>();
+    workspace_runtime::recent_repositories::replace(&database, recent_profile, entries)
+        .await
+        .unwrap();
+    let stored =
+        workspace_runtime::recent_repositories::list(&database, recent_profile).await.unwrap();
+    let population = stored.len();
+    assert!(population >= LOCAL_REPOSITORY_POPULATION_FLOOR);
+    let worktree = directory.path().join("workspace-checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    store::patch_worktree_view_state(
+        &database,
+        &WorktreeViewPatch {
+            worktree_path: worktree.to_string_lossy().into_owned(),
+            changes: [("search".into(), serde_json::json!(RESTORED_SEARCH))].into(),
+        },
+    )
+    .unwrap();
+    store::put_provider_profile(&database, &profile(1)).unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!restoring.is_finished());
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let restore_job = named_job_for_scope(WORKSPACE_RESTORE_JOB, &worktree).unwrap();
+    let restore_scope = worktree.clone();
+    let view_store = Arc::clone(&database);
+    let (recent, view) = tokio::join!(
+        tokio::time::timeout(
+            LOCAL_READ_DEADLINE,
+            workspace_runtime::recent_repositories::load(&database, recent_profile, Vec::new()),
+        ),
+        tokio::time::timeout(
+            LOCAL_READ_DEADLINE,
+            scheduler.run(
+                GitOperationKind::Read,
+                Some(restore_scope),
+                Some(restore_job.clone()),
+                move |_| {
+                    let read = store::get_worktree_view_state(&view_store, &worktree)?;
+                    let state = read.state.ok_or_else(|| Error::Validation {
+                        reason: MISSING_RESTORED_WORKSPACE.into(),
+                    })?;
+                    Ok(state.search)
+                },
+            ),
+        ),
+    );
+    let recent = recent.unwrap().unwrap();
+    assert_eq!(recent.len(), population);
+    assert_eq!(recent, stored);
+    assert_eq!(view.unwrap().unwrap(), RESTORED_SEARCH);
+    assert!(matches!(
+        scheduler.poll(&restore_job).unwrap().phase,
+        shared_types::JobPhase::Succeeded
+    ));
+    assert!(!restoring.is_finished());
     release_tx.send(()).unwrap();
     restoring.await.unwrap().unwrap();
 }

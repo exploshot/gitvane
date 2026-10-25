@@ -46,6 +46,28 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
 const METADATA_REFRESH_RETRIES: usize = 3;
 const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
 
+pub fn retry_automatic_refresh<T>(
+    mut read: impl FnMut() -> Result<T, Error>,
+    validate: impl Fn() -> Result<(), Error>,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<T, Error> {
+    let mut attempts = 0;
+    loop {
+        match read() {
+            Err(Error::RepositoryMetadataChanged { .. }) => {
+                validate()?;
+                checkpoint()?;
+                if attempts >= METADATA_REFRESH_RETRIES {
+                    return Err(Error::RepositoryScopeBusy);
+                }
+                attempts += 1;
+                std::thread::sleep(METADATA_REFRESH_SETTLE);
+            }
+            result => return result,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
     tag = "operation",
@@ -806,9 +828,8 @@ pub async fn execute_read_in_lane(
                         | ReadOperation::CommitGraph { .. }
                         | ReadOperation::ChangeToken {}
                 );
-                let mut attempts = 0;
-                let result = loop {
-                    let result = authority.admission.with_binding(|| {
+                let mut read = || {
+                    authority.admission.with_binding(|| {
                         dispatch_read(
                             path,
                             operation.clone(),
@@ -818,18 +839,16 @@ pub async fn execute_read_in_lane(
                             &|| context.checkpoint(),
                             &|completed, total| context.report(completed, total),
                         )
-                    });
-                    match result {
-                        Err(Error::RepositoryMetadataChanged { .. })
-                            if automatic_refresh && attempts < METADATA_REFRESH_RETRIES =>
-                        {
-                            authority.scope.validate_repository_admission(&authority.admission)?;
-                            context.checkpoint()?;
-                            attempts += 1;
-                            std::thread::sleep(METADATA_REFRESH_SETTLE);
-                        }
-                        result => break result?,
-                    }
+                    })
+                };
+                let result = if automatic_refresh {
+                    retry_automatic_refresh(
+                        &mut read,
+                        || authority.scope.validate_repository_admission(&authority.admission),
+                        || context.checkpoint(),
+                    )?
+                } else {
+                    read()?
                 };
                 authority.scope.validate_repository_admission(&authority.admission)?;
                 context.checkpoint()?;

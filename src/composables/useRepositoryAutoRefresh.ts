@@ -9,7 +9,7 @@ import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
 
-import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeToken, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -69,11 +69,11 @@ function createTabController(
 
   function clearTimer(): void { if (timer !== undefined) { clearTimeout(timer); timer = undefined } }
   function visible(): boolean { return document.visibilityState !== 'hidden' }
-  function schedule(): void {
+  function schedule(retryDelayMs?: number): void {
     clearTimer()
     if (alive && visible() && repoPath.value !== null && !isRemoteRepository(repoPath.value) && loadState.value === 'ready') {
       const performance = useSettingsStore().settings.performance
-      const interval = watchKind.value === 'active' ? performance.reconciliationIntervalMs : performance.refreshIntervalMs
+      const interval = retryDelayMs ?? (watchKind.value === 'active' ? performance.reconciliationIntervalMs : performance.refreshIntervalMs)
       timer = setTimeout(() => { void poll('reconcile') }, interval)
     }
   }
@@ -150,7 +150,7 @@ function createTabController(
           pendingFocus = false
           void poll('focus')
         } else {
-          schedule()
+          schedule(refreshSkipped && pendingInvalidation ? REPOSITORY_REFRESH.watchRetryInitialMs : undefined)
           // see NGG-244
           if (remote && alive && path === repoPath.value) remoteConnections.settleSync(path)
         }

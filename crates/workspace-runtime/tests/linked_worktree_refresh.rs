@@ -1,13 +1,18 @@
 #![cfg(unix)]
 
+use std::cell::Cell;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
+use shared_types::DiffTarget;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
+use workspace_runtime::reads::{
+    ReadOperation, ReadServices, execute_read, retry_automatic_refresh,
+};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -15,6 +20,10 @@ use workspace_runtime::repository_watch::RepositoryWatchService;
 
 const WATCH_EVENT_DEADLINE: Duration = Duration::from_secs(10);
 const EXPECTED_WORKTREES: usize = 2;
+const EXPECTED_DIFF_FILES: usize = 1;
+const METADATA_CHANGES_BEFORE_SUCCESS: usize = 3;
+const EXPECTED_REFRESH_ATTEMPTS: usize = METADATA_CHANGES_BEFORE_SUCCESS + 1;
+const LINKED_FILE: &str = "linked.txt";
 
 #[tokio::test]
 async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavailable() {
@@ -54,6 +63,25 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     .expect("initial token")
     .into_change_token()
     .expect("token result");
+    execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        checkout.clone(),
+        ReadOperation::DiffFiles {
+            target: DiffTarget::TreeToTree {
+                old_sha: initial.to_string(),
+                new_sha: initial.to_string(),
+            },
+            tracked_only: true,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("baseline diff")
+    .into_diff_files()
+    .expect("baseline diff result");
 
     let (sender, receiver) = mpsc::channel();
     let watcher = RepositoryWatchService::new(move |event| {
@@ -67,7 +95,12 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         .expect("watch subscription");
 
     let linked_repository = Repository::open(&linked).expect("linked repository");
-    let tree = linked_repository.find_tree(tree_id).expect("linked tree");
+    std::fs::write(linked.join(LINKED_FILE), b"linked content\n").expect("linked file");
+    let mut index = linked_repository.index().expect("linked index");
+    index.add_path(Path::new(LINKED_FILE)).expect("stage linked file");
+    index.write().expect("write linked index");
+    let linked_tree_id = index.write_tree().expect("linked tree id");
+    let tree = linked_repository.find_tree(linked_tree_id).expect("linked tree");
     let parent = linked_repository.find_commit(initial).expect("linked parent");
     let updated = linked_repository
         .commit(Some("HEAD"), &signature, &signature, "linked update", &tree, &[&parent])
@@ -111,6 +144,24 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         .expect("linked record");
     let updated_sha = updated.to_string();
     assert_eq!(linked_record.head_oid.as_deref(), Some(updated_sha.as_str()));
+    let files = execute_read(
+        Arc::clone(&scope),
+        &scheduler,
+        services.clone(),
+        checkout.clone(),
+        ReadOperation::DiffFiles {
+            target: DiffTarget::TreeToTree { old_sha: initial.to_string(), new_sha: updated_sha },
+            tracked_only: true,
+        },
+        None,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("linked commit diff")
+    .into_diff_files()
+    .expect("linked diff result");
+    assert_eq!(files.len(), EXPECTED_DIFF_FILES);
+    assert_eq!(files[0].new_path.as_deref(), Some(LINKED_FILE));
 
     std::fs::rename(checkout.join(".git"), root.path().join("moved.git"))
         .expect("move selected repository git directory");
@@ -126,4 +177,62 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
     .await;
     assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
     watcher.shutdown().expect("watch shutdown");
+}
+
+#[test]
+fn metadata_refresh_retries_then_reports_transient_contention() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    Repository::init(&checkout).expect("repository");
+    let scope = RepositoryScope::default();
+    let identity = repository_identity_from_directory(&checkout).expect("repository identity");
+    scope
+        .grant_repository_identity(identity, &checkout, GrantSource::UserDialog)
+        .expect("repository grant");
+    let admission = scope.admit(&checkout).expect("admission");
+    let changed =
+        || Error::RepositoryMetadataChanged { role: "Git directory", path: checkout.join(".git") };
+
+    let attempts = Cell::new(0);
+    let refreshed = retry_automatic_refresh(
+        || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() <= METADATA_CHANGES_BEFORE_SUCCESS {
+                Err(changed())
+            } else {
+                Ok("refreshed")
+            }
+        },
+        || scope.validate_repository_admission(&admission),
+        || Ok(()),
+    )
+    .expect("refresh after contention");
+    assert_eq!(refreshed, "refreshed");
+    assert_eq!(attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
+
+    attempts.set(0);
+    let busy = retry_automatic_refresh::<()>(
+        || {
+            attempts.set(attempts.get() + 1);
+            Err(changed())
+        },
+        || scope.validate_repository_admission(&admission),
+        || Ok(()),
+    );
+    assert!(matches!(busy, Err(Error::RepositoryScopeBusy)));
+    assert_eq!(attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
+
+    attempts.set(0);
+    std::fs::rename(checkout.join(".git"), root.path().join("moved.git"))
+        .expect("move selected Git directory");
+    let unavailable = retry_automatic_refresh::<()>(
+        || {
+            attempts.set(attempts.get() + 1);
+            Err(changed())
+        },
+        || scope.validate_repository_admission(&admission),
+        || Ok(()),
+    );
+    assert!(matches!(unavailable, Err(Error::RepositoryPathUnavailable { .. })));
+    assert_eq!(attempts.get(), 1);
 }

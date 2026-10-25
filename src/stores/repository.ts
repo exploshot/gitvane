@@ -254,6 +254,11 @@ function recordWorktreeUnavailable(state: RepositoryTabState, error: IpcError): 
 }
 
 function failRepositoryRefresh(state: RepositoryTabState, error: IpcError): void {
+  if (isTransientBusy(error) && !isSchedulerSaturated(error)) {
+    state.refreshError = null
+    state.refreshState = 'idle'
+    return
+  }
   state.refreshError = error
   state.refreshState = 'error'
   if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(state, error)
@@ -1197,6 +1202,10 @@ export const useRepositoryStore = defineStore('repository', {
             return outcome
           }
           outcome.remoteFailureKind = 'retry'
+        }
+        if (!remote && isTransientBusy(failure) && !isSchedulerSaturated(failure)) {
+          outcome.refreshSkipped = true
+          return outcome
         }
         this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
       }

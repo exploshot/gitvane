@@ -110,9 +110,9 @@ watch([filter, filterFields], () => {
 let initialized = false
 let reloadAfterInitialization = false
 watch([() => accounts.value.map(account => account.connectionId).join(),
-  () => providerStore.accountRestorationRevision], () => {
+  () => providerStore.accountRestorationRevision], ([, revision], [, previousRevision]) => {
   if (initialized) void store.load()
-  else reloadAfterInitialization = true
+  else if (revision !== previousRevision) reloadAfterInitialization = true
 })
 
 onMounted(async () => {
@@ -258,7 +258,7 @@ async function saveFilter(): Promise<void> {
     </template>
     <template v-else>
     <p v-if="rows.length === 0 && (store.initialLoadPending || (accounts.length === 0 && providerStore.unavailable.length === 0 && !providerStore.accountsLoaded))" role="status">{{ copy.loading }}</p>
-    <GcEmptyState v-else-if="accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <GcEmptyState v-else-if="rows.length === 0 && accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0 || providerStore.unavailable.length > 0 || rows.length > 0">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>

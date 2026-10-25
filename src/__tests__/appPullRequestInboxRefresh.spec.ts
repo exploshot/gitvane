@@ -18,7 +18,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 
-const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), changed: null as null | ((value: { payload: unknown }) => void), restored: null as null | ((value: { payload: unknown }) => void) }))
+const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), changed: null as null | ((value: { payload: unknown }) => void) }))
 const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
 const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT, PROVIDER_ACCOUNTS_RESTORED_EVENT]
 
@@ -129,11 +129,7 @@ it('reloads accounts after the restoration listener is registered', async () => 
 it('publishes restoration revisions after account reloads with unchanged connected accounts', async () => {
   const pinia = createPinia()
   const providers = useProvidersStore(pinia)
-  event.restored = null
-  event.listen.mockImplementation((name: string, handler: (value: { payload: unknown }) => void) => {
-    if (name === PROVIDER_ACCOUNTS_RESTORED_EVENT) event.restored = handler
-    return Promise.resolve(event.unlisten)
-  })
+  event.listen.mockClear().mockResolvedValue(event.unlisten)
   vi.mocked(bootstrapProviderAccounts).mockClear().mockResolvedValue(undefined)
   const wrapper = shallowMount(App, { global: { plugins: [pinia] } })
   try {
@@ -141,8 +137,10 @@ it('publishes restoration revisions after account reloads with unchanged connect
     const revision = providers.accountRestorationRevision
     expect(revision).toBeGreaterThan(0)
     expect(providers.accounts).toHaveLength(0)
-    expect(event.restored).not.toBeNull()
-    event.restored?.({ payload: null })
+    const restored = event.listen.mock.calls.find(call => call[0] === PROVIDER_ACCOUNTS_RESTORED_EVENT)?.[1] as
+      ((value: { payload: unknown }) => void) | undefined
+    expect(restored).toBeTypeOf('function')
+    restored?.({ payload: null })
     await flushPromises()
     expect(providers.accountRestorationRevision).toBe(revision + 1)
     expect(providers.accounts).toHaveLength(0)

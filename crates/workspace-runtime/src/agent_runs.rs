@@ -129,8 +129,8 @@ enum DoorbellOutcome {
     Failed(RunFailure),
 }
 
-struct RelayExitSignal {
-    exited: AtomicBool,
+struct McpHostExitSignal {
+    ended: AtomicBool,
     notify: Notify,
 }
 
@@ -142,7 +142,7 @@ enum InboxWorkerOutcome {
 
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
-    relay_exit: &RelayExitSignal,
+    mcp_host_exit: &McpHostExitSignal,
     fence: RepositoryLeaseFence,
     revision: u64,
 ) -> Result<DoorbellOutcome> {
@@ -150,11 +150,11 @@ async fn send_inbox_doorbell_live(
     let mut relay_deadline = None;
     let mut relay_unbound_seen = false;
     loop {
-        let notified = relay_exit.notify.notified();
+        let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if relay_unbound_seen && relay_exit.exited.load(Ordering::Acquire) {
-            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+        if relay_unbound_seen && mcp_host_exit.ended.load(Ordering::Acquire) {
+            return Ok(mcp_host_terminal_outcome(handle));
         }
         tokio::select! {
             biased;
@@ -169,8 +169,8 @@ async fn send_inbox_doorbell_live(
                             relay_deadline.get_or_insert_with(|| {
                                 tokio::time::Instant::now() + INBOX_RELAY_ATTACH_WINDOW
                             });
-                            if relay_exit.exited.load(Ordering::Acquire) {
-                                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+                            if mcp_host_exit.ended.load(Ordering::Acquire) {
+                                return Ok(mcp_host_terminal_outcome(handle));
                             }
                         }
                         let relay_window_expired = relay_deadline.is_some_and(|deadline| {
@@ -197,7 +197,7 @@ async fn send_inbox_doorbell_live(
                 return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
             }
             _ = &mut notified, if relay_unbound_seen => {
-                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+                return Ok(mcp_host_terminal_outcome(handle));
             }
         }
         tokio::select! {
@@ -207,7 +207,7 @@ async fn send_inbox_doorbell_live(
                 return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
             }
             _ = &mut notified, if relay_unbound_seen => {
-                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+                return Ok(mcp_host_terminal_outcome(handle));
             }
         }
     }
@@ -218,6 +218,14 @@ fn relay_terminal_outcome(handle: &RunHandle, relay_unbound_seen: bool) -> Doorb
         DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
     } else {
         DoorbellOutcome::RunEnded
+    }
+}
+
+fn mcp_host_terminal_outcome(handle: &RunHandle) -> DoorbellOutcome {
+    if matches!(handle.current_liveness(), RunnerLiveness::Exited(_)) {
+        DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
+    } else {
+        DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable)
     }
 }
 
@@ -2403,8 +2411,8 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
-                let relay_exit = Arc::new(RelayExitSignal {
-                    exited: AtomicBool::new(false),
+                let mcp_host_exit = Arc::new(McpHostExitSignal {
+                    ended: AtomicBool::new(false),
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
@@ -2421,7 +2429,7 @@ impl RunServices {
                 let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
-                    let inbox_relay_exit = Arc::clone(&relay_exit);
+                    let inbox_mcp_host_exit = Arc::clone(&mcp_host_exit);
                     let fence_value = mcp_grant.fence();
                     #[cfg(feature = "test-support")]
                     let before_inbox_observe = self.before_inbox_observe.clone();
@@ -2449,7 +2457,7 @@ impl RunServices {
                                 poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0 {
-                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_relay_exit, fence, initial_revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, initial_revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
@@ -2478,7 +2486,7 @@ impl RunServices {
                                         }
                                         result = inbox_handle.terminal_waiter() => return result.map(|()| None),
                                     };
-                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_relay_exit, fence, revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
@@ -2528,7 +2536,7 @@ impl RunServices {
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let mcp_handle = Arc::clone(&handle);
-                    let mcp_relay_exit = Arc::clone(&relay_exit);
+                    let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
                         let result = async {
                             let fence =
@@ -2538,28 +2546,17 @@ impl RunServices {
                                     }
                                 })?;
                             let channel = tokio::select! {
-                                result = mcp_handle.open_host_mcp_channel(fence) => {
-                                    match result {
-                                        Ok(channel) => channel,
-                                        Err(error) => {
-                                            mcp_relay_exit.exited.store(true, Ordering::Release);
-                                            mcp_relay_exit.notify.notify_waiters();
-                                            return Err(error);
-                                        }
-                                    }
-                                },
+                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
                             tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective) => {
-                                    mcp_relay_exit.exited.store(true, Ordering::Release);
-                                    mcp_relay_exit.notify.notify_waiters();
-                                    result
-                                },
+                                result = host.serve(channel, mcp_grant, effective) => result,
                                 result = mcp_handle.terminal_waiter() => result,
                             }
                         }
                         .await;
+                        mcp_host_exit.ended.store(true, Ordering::Release);
+                        mcp_host_exit.notify.notify_waiters();
                         if let Err(error) = result {
                             eprintln!("agent MCP host stopped: {error}");
                         }
@@ -3007,6 +3004,18 @@ impl RunServices {
                             }
                             return;
                         }
+                        if terminal_limit
+                            && entry.handle.isolation() == IsolationClass::MicroVm
+                            && let Err(error) = persist_guest_serial_tail(
+                                Arc::clone(&store),
+                                &terminal_slot,
+                                entry.handle.as_ref(),
+                                run_id,
+                            )
+                            .await
+                        {
+                            eprintln!("agent guest serial artifact failed: {error}");
+                        }
                         services.outputs.lock().await.remove(&run_id);
                         if terminal_limit {
                             if let Some(lease) = entry.account_lease.as_mut()
@@ -3229,6 +3238,19 @@ impl RunServices {
                             },
                         }
                     };
+                    if let Ok(settled) = &settled
+                        && settled.run.state == RunState::Failed
+                        && entry.handle.isolation() == IsolationClass::MicroVm
+                        && let Err(error) = persist_guest_serial_tail(
+                            Arc::clone(&store),
+                            &terminal_slot,
+                            entry.handle.as_ref(),
+                            run_id,
+                        )
+                        .await
+                    {
+                        eprintln!("agent guest serial artifact failed: {error}");
+                    }
                     match settled {
                         Ok(settled)
                             if settled.run.state == RunState::Idle
@@ -4057,7 +4079,7 @@ impl RunServices {
             notified.as_mut().enable();
             let value = slot.value.lock().await;
             if value.is_none() {
-                if record.run.state == RunState::Failed {
+                if record.run.state == RunState::Failed && slot.finished.load(Ordering::Acquire) {
                     return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
                 }
                 if slot.consumed.load(Ordering::Acquire) {

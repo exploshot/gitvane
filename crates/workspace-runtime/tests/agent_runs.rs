@@ -3070,7 +3070,7 @@ async fn subscription_inbox_wake_reaches_driver(
     if send_during_turn {
         fixture.services = fixture.services.with_mcp_host(Arc::new(RecordingMcpHost::default()));
     }
-    if check == WakeCheck::ArtifactRedaction {
+    if check == WakeCheck::ArtifactRedaction || missing_session {
         fixture.services =
             fixture.services.with_history_root(fixture._scratch.path().to_path_buf());
     }
@@ -3211,6 +3211,35 @@ async fn subscription_inbox_wake_reaches_driver(
         let failed = wait_for_state(&fixture.services, running.run_id, RunState::Failed).await;
         assert_eq!(failed.failure, Some(RunFailure::SessionUnavailable));
         assert_eq!(dispatches.lock().expect("wake dispatches").len(), EXPECTED_LANE_DISPATCHES);
+        let history = AgentHistoryService::new(
+            Arc::clone(&fixture.store),
+            fixture._scratch.path().to_path_buf(),
+        );
+        let serial = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+            loop {
+                let detail = history
+                    .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+                    .await
+                    .expect("failed run detail");
+                let serial: Vec<_> = detail
+                    .artifacts
+                    .into_iter()
+                    .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
+                    .collect();
+                if !serial.is_empty() {
+                    break serial;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("serial artifact deadline");
+        assert_eq!(serial.len(), 1);
+        let chunk = history
+            .artifact_chunk(serial[0].id.clone(), 0, GUEST_SERIAL_TEST_TAIL.len() as u32)
+            .await
+            .expect("serial artifact chunk");
+        assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
         return;
     }
     let idle = wait_for_state(&fixture.services, running.run_id, RunState::Idle).await;
@@ -4171,6 +4200,7 @@ async fn queued_guest_mail_refusal_retries_subscription_cleanup() {
         None,
         None,
         true,
+        None,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -4201,12 +4231,27 @@ async fn queued_guest_mail_reports_relay_exit_before_binding() {
 }
 
 #[tokio::test]
-async fn queued_guest_mail_reports_channel_failure_before_host_serves() {
+async fn queued_guest_mail_reports_channel_failure_without_guest_exit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::ChannelFails(Arc::clone(&attempts), Arc::new(Notify::new()))),
         None,
         None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn failed_run_waits_for_bounded_output_collection() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::CorruptOutput(Arc::clone(&attempts))),
+        None,
+        None,
+        false,
+        Some(gate),
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -4438,6 +4483,7 @@ async fn queued_guest_mail_reaches_guest(
         transition_failures,
         before_stop,
         false,
+        None,
     )
     .await;
 }
@@ -4447,6 +4493,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     transition_failures: Option<Arc<AtomicUsize>>,
     before_stop: Option<Arc<RunGate>>,
     fail_subscription_finish_once: bool,
+    output_before_finish: Option<Arc<RunGate>>,
 ) {
     let failure_injection = transition_failures.clone();
     let expect_no_output = matches!(send_failure.as_ref(), Some(DoorbellFailure::Permanent(_)));
@@ -4470,9 +4517,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
-        Some(DoorbellFailure::RelayExits(_) | DoorbellFailure::ChannelFails(_, _)) => {
-            Some(RunFailure::InboxRelayExited)
-        }
+        Some(DoorbellFailure::RelayExits(_)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         _ => None,
     };
     let mut launch = process_config(PROCESS_ARGUMENT);
@@ -4508,6 +4554,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     };
     let services = if let Some(gate) = &before_stop {
         services.with_before_inbox_stop_for_test(Arc::clone(gate))
+    } else {
+        services
+    };
+    let services = if let Some(gate) = &output_before_finish {
+        services.with_output_before_finish_for_test(Arc::clone(gate))
     } else {
         services
     };
@@ -4580,6 +4631,21 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     if let Some(expected_failure) = expected_failure {
         let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
         assert_eq!(failed.failure, Some(expected_failure));
+        if let Some(gate) = output_before_finish {
+            tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+                .await
+                .expect("output collection gate");
+            let read = services.read_validated_output(running.run_id);
+            tokio::pin!(read);
+            assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
+            gate.release.notify_one();
+            assert!(matches!(
+                tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
+                    .await
+                    .expect("failed output deadline"),
+                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+            ));
+        }
         if expect_no_output {
             assert!(matches!(
                 services.read_validated_output(running.run_id).await,

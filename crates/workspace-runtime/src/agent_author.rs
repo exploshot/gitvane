@@ -1,12 +1,16 @@
 use git_engine::{
-    AgentWorktreeIdentity, LocalPullRequest, LocalPullRequestId,
+    AdvanceLocalPullRequestHeadOutcome, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
+    GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::agent_runtime::{RunKind, RunState};
+use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity};
 use specta::Type;
-use store::AgentRunRecord;
+use store::{AgentRunRecord, SqlStore};
+
+use crate::local_review_quality;
 
 pub const NEW_AUTHOR_PREFIX: &str = "author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
@@ -32,6 +36,24 @@ pub enum AuthorArtifactUnavailableReason {
     WorktreeMissing,
     WorktreeChanged,
     RepositoryUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", content = "data")]
+pub enum AuthorPublishOutcome {
+    Published { record: LocalPullRequestRecord },
+    Unavailable { reason: AuthorArtifactUnavailableReason },
+    Refused { reason: AuthorPublishRefusal },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub enum AuthorPublishRefusal {
+    AlreadyExists,
+    Changed,
+    Missing,
+    Busy,
+    Corrupt,
+    RevisionExhausted,
 }
 
 pub trait AuthorGit {
@@ -198,6 +220,146 @@ pub fn author_artifact(
             })
         }
     }
+}
+
+pub async fn publish_author_run(
+    repo_path: &str,
+    record: &AgentRunRecord,
+    store: &SqlStore,
+    environment: GitEnvironmentPolicy,
+) -> Result<AuthorPublishOutcome> {
+    if git_engine::repository_identity(repo_path)?.as_path()
+        != std::path::Path::new(&record.run.repository_id)
+    {
+        return Err(Error::RepositoryNotInSession { path: None });
+    }
+    let artifact = author_artifact(repo_path, record, &GitAuthor)?;
+    publish_author_artifact(repo_path, artifact, store, environment).await
+}
+
+pub async fn publish_author_artifact(
+    repo_path: &str,
+    artifact: AuthorArtifact,
+    store: &SqlStore,
+    environment: GitEnvironmentPolicy,
+) -> Result<AuthorPublishOutcome> {
+    let id = match &artifact {
+        AuthorArtifact::New { id, .. } | AuthorArtifact::Revision { id, .. } => {
+            LocalPullRequestId::parse(id)?
+        }
+        AuthorArtifact::Unavailable { reason } => {
+            return Ok(AuthorPublishOutcome::Unavailable { reason: reason.clone() });
+        }
+    };
+    let existing = match git_engine::open_local_pull_request(repo_path, &id)? {
+        OpenLocalPullRequestOutcome::Found(value) => Some(value),
+        OpenLocalPullRequestOutcome::Missing => None,
+        OpenLocalPullRequestOutcome::Refused(_) => {
+            return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
+        }
+    };
+    let result = match artifact {
+        AuthorArtifact::New { title, base_oid, head_oid, .. } => match existing {
+            Some(value)
+                if value.state == LocalPullRequestState::Open
+                    && value.title == title
+                    && value.base_oid == base_oid
+                    && value.head_oid == head_oid =>
+            {
+                value
+            }
+            Some(_) => {
+                return Ok(AuthorPublishOutcome::Refused {
+                    reason: AuthorPublishRefusal::AlreadyExists,
+                });
+            }
+            None => match git_engine::create_local_pull_request(
+                repo_path,
+                &git_engine::CreateLocalPullRequestRequest {
+                    id: id.clone(),
+                    title: title.clone(),
+                    base: base_oid.clone(),
+                    head: head_oid.clone(),
+                },
+                environment,
+            )? {
+                CreateLocalPullRequestOutcome::Created(value) => value,
+                CreateLocalPullRequestOutcome::Refused(
+                    git_engine::LocalPullRequestCreateRefusal::AlreadyExists { .. },
+                ) => match git_engine::open_local_pull_request(repo_path, &id)? {
+                    OpenLocalPullRequestOutcome::Found(value)
+                        if value.state == LocalPullRequestState::Open
+                            && value.title == title
+                            && value.base_oid == base_oid
+                            && value.head_oid == head_oid =>
+                    {
+                        value
+                    }
+                    _ => {
+                        return Ok(AuthorPublishOutcome::Refused {
+                            reason: AuthorPublishRefusal::AlreadyExists,
+                        });
+                    }
+                },
+                CreateLocalPullRequestOutcome::Refused(
+                    git_engine::LocalPullRequestCreateRefusal::Busy,
+                ) => {
+                    return Ok(AuthorPublishOutcome::Refused {
+                        reason: AuthorPublishRefusal::Busy,
+                    });
+                }
+            },
+        },
+        AuthorArtifact::Revision { head_oid, expected_revision_oid, .. } => match existing {
+            None => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
+            }
+            Some(value) if value.revision_oid != expected_revision_oid => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
+            }
+            Some(value) if value.state != LocalPullRequestState::Open => {
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
+            }
+            Some(value) if value.head_oid == head_oid => value,
+            Some(_) => match git_engine::advance_local_pull_request_head(
+                repo_path,
+                &git_engine::AdvanceLocalPullRequestHeadRequest {
+                    id: id.clone(),
+                    expected_revision_oid,
+                    head: head_oid,
+                },
+                environment,
+            )? {
+                AdvanceLocalPullRequestHeadOutcome::Advanced(value) => value,
+                AdvanceLocalPullRequestHeadOutcome::Refused(reason) => {
+                    let reason = match reason {
+                        git_engine::LocalPullRequestAdvanceRefusal::Changed { .. } => {
+                            AuthorPublishRefusal::Changed
+                        }
+                        git_engine::LocalPullRequestAdvanceRefusal::Missing => {
+                            AuthorPublishRefusal::Missing
+                        }
+                        git_engine::LocalPullRequestAdvanceRefusal::Busy => {
+                            AuthorPublishRefusal::Busy
+                        }
+                        git_engine::LocalPullRequestAdvanceRefusal::Corrupt(_) => {
+                            AuthorPublishRefusal::Corrupt
+                        }
+                        git_engine::LocalPullRequestAdvanceRefusal::RevisionExhausted => {
+                            AuthorPublishRefusal::RevisionExhausted
+                        }
+                    };
+                    return Ok(AuthorPublishOutcome::Refused { reason });
+                }
+            },
+        },
+        AuthorArtifact::Unavailable { .. } => {
+            return Err(unavailable());
+        }
+    };
+    let record = local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &result);
+    local_review_quality::publish(store, record.clone()).await?;
+    Ok(AuthorPublishOutcome::Published { record })
 }
 
 fn validate_oid(value: &str) -> Result<()> {

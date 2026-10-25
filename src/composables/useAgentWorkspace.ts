@@ -1,6 +1,6 @@
 import type GcAgentHistoryPanel from '@/components/organisms/GcAgentHistoryPanel.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { startAgentRun, getAgentAuthorArtifact, getAgentRunDetail, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
+import { startAgentRun, getAgentRunDetail, getAgentRunStats, readAgentArtifactChunk } from '@/api/agentRuns'
 import { getFlowExecutionForRun } from '@/api/flows'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
 import type { NodeCanvasState } from '@/types/nodeCanvas'
@@ -18,8 +18,7 @@ import {
   AGENT_MAP_LINK_LIMIT,
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
-import { LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
-import { ephemeralJobId } from '@/utils/jobId'
+import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -493,67 +492,18 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
   publishPending.value = runId
   authorMessage.value = null
   try {
-    const artifact = await getAgentAuthorArtifact(runId)
+    const result = await commands.publishAgentAuthor(runId, path)
     if (repository.repoPath !== path) return
-    if (artifact.kind === 'Unavailable') {
-      backgroundTasks.warn({ kind: 'agentRuns', repoPath: path,
-        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishUnavailable)
-      return
-    }
-    const existingRequest = { repository_path: path, id: artifact.data.id }
-    const existing = await commands.openLocalPullRequest(existingRequest,
-      await ephemeralJobId(LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, [existingRequest]))
-    if (existing.status === 'error' || existing.data.kind === 'Refused') {
-      backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
-        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
-      return
-    }
-    const current = existing.data.kind === 'Found' ? existing.data.data.record : null
-    if (current !== null && current.head_oid === artifact.data.head_oid
-      && (artifact.kind === 'Revision' || current.base_oid === artifact.data.base_oid)) {
-      workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: current.id }, current.title)
-      shell.navigate({ view: 'review', surface: shell.repositorySurface })
-      authorMessage.value = AGENT_RUN_COPY.publishSucceeded
-      return
-    }
-    const result = artifact.kind === 'New'
-      ? await commands.createLocalPullRequest({
-        repository_path: path,
-        id: artifact.data.id,
-        title: artifact.data.title,
-        base: { kind: 'Commit', data: { oid: artifact.data.base_oid } },
-        head: { kind: 'Commit', data: { oid: artifact.data.head_oid } },
-      })
-      : await commands.advanceLocalPullRequest({
-        repository_path: path,
-        id: artifact.data.id,
-        expected_revision_oid: artifact.data.expected_revision_oid,
-        head: { kind: 'Commit', data: { oid: artifact.data.head_oid } },
-      })
-    if (result.status === 'ok' && result.data.kind === 'Refused'
-      && artifact.kind === 'New' && result.data.data.reason.kind === 'AlreadyExists') {
-      const reopened = await commands.openLocalPullRequest(existingRequest,
-        await ephemeralJobId(LOCAL_PULL_REQUEST_OPEN_JOB_PREFIX, [existingRequest]))
-      if (repository.repoPath !== path) return
-      if (reopened.status === 'ok' && reopened.data.kind === 'Found'
-        && reopened.data.data.record.id === artifact.data.id
-        && reopened.data.data.record.base_oid === artifact.data.base_oid
-        && reopened.data.data.record.head_oid === artifact.data.head_oid) {
-        const record = reopened.data.data.record
-        await localPullRequests.load(path)
-        if (repository.repoPath !== path) return
-        workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: record.id }, record.title)
-        shell.navigate({ view: 'review', surface: shell.repositorySurface })
-        authorMessage.value = AGENT_RUN_COPY.publishSucceeded
-        return
-      }
-    }
     if (result.status === 'error' || result.data.kind === 'Refused') {
       backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
         subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishFailed, null)
       return
     }
-    if (repository.repoPath !== path) return
+    if (result.data.kind === 'Unavailable') {
+      backgroundTasks.warn({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishUnavailable)
+      return
+    }
     const record = result.data.data.record
     await localPullRequests.load(path)
     if (repository.repoPath !== path) return

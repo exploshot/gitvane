@@ -64,7 +64,7 @@ const RUN_MODEL: &str = "gpt-4.1-mini";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
-const AGENT_COMMAND_COUNT: usize = 27;
+const AGENT_COMMAND_COUNT: usize = 28;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
 const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
     * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
@@ -968,6 +968,7 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "replay"],
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
+        &["agent", "run", "publish", RUN_ID],
         &["agent", "run", "session", RUN_ID],
         &["agent", "run", "owners", "--cursor", OWNERS_CURSOR],
         &[
@@ -1597,6 +1598,7 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             max_bytes: ARTIFACT_CHUNK_BYTES + 1,
         },
         RunCommand::Author { run_id: run_id.to_hex() },
+        RunCommand::Publish { run_id: run_id.to_hex() },
         RunCommand::Session { run_id: run_id.to_hex() },
         RunCommand::Cancel { run_id: run_id.to_hex(), revision: queued.revision },
         RunCommand::Pause { run_id: run_id.to_hex(), revision: queued.revision },

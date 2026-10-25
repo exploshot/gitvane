@@ -76,7 +76,7 @@ pub fn record(
     }
 }
 
-async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
+pub async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
     store
         .upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
             record,

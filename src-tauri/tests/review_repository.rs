@@ -8,7 +8,7 @@ mod ipc_registration {
 
 const MINIMUM_COMMAND_POPULATION: usize = 300;
 // see NGG-1743
-const EXPECTED_COMMAND_COUNT: usize = 415;
+const EXPECTED_COMMAND_COUNT: usize = 419;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 3;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
 const PROGRESS_ARGUMENT: &str = "progress";

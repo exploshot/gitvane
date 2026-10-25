@@ -1,6 +1,8 @@
 use git_engine::{
-    AgentWorktreeIdentity, LocalPullRequest, LocalPullRequestId, LocalPullRequestState,
+    AgentWorktreeIdentity, GitEnvironmentPolicy, LocalPullRequest, LocalPullRequestId,
+    LocalPullRequestState,
 };
+use git2::{Oid, Repository, Signature, Time};
 use shared_errors::{Error, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, IsolationClass, RunAttempt, RunGroupId, RunKind, RunState,
@@ -9,8 +11,9 @@ use shared_types::agent_runtime::{
 use std::cell::{Cell, RefCell};
 use store::AgentRunRecord;
 use workspace_runtime::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, author_artifact,
-    prepare_author_worktree,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorGit, AuthorPublishOutcome,
+    AuthorPublishRefusal, author_artifact, prepare_author_worktree, publish_author_artifact,
+    publish_author_run,
 };
 
 const REPOSITORY: &str = "/repository";
@@ -204,4 +207,126 @@ fn unfinished_or_malformed_author_run_never_exposes_an_artifact() {
         AuthorArtifact::Unavailable { reason: AuthorArtifactUnavailableReason::WorktreeChanged }
     );
     assert_eq!(git.head_reads.get(), 1);
+}
+
+fn commit(repository: &Repository, parent: Option<Oid>, content: &str) -> Oid {
+    let blob = repository.blob(content.as_bytes()).expect("blob");
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    builder.insert("author.txt", blob, 0o100644).expect("tree entry");
+    let tree = repository.find_tree(builder.write().expect("tree")).expect("written tree");
+    let signature =
+        Signature::new("Fixture", "fixture@example.test", &Time::new(1, 0)).expect("signature");
+    let parents = parent
+        .map(|oid| repository.find_commit(oid).expect("parent"))
+        .into_iter()
+        .collect::<Vec<_>>();
+    let parent_refs = parents.iter().collect::<Vec<_>>();
+    repository
+        .commit(Some("refs/heads/main"), &signature, &signature, content, &tree, &parent_refs)
+        .expect("commit")
+}
+
+#[tokio::test]
+async fn publishing_author_result_creates_once_advances_with_revision_and_projects() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let head = commit(&repository, Some(base), "head");
+    let revised = commit(&repository, Some(head), "revised");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    assert!(matches!(
+        publish_author_run(
+            repository_path,
+            &record(format!("author:{base}:Review"), RunState::Completed),
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
+    let new = AuthorArtifact::New {
+        id: ID.to_owned(),
+        title: "Review".to_owned(),
+        base_oid: base.to_string(),
+        head_oid: head.to_string(),
+    };
+    let created = publish_author_artifact(
+        repository_path,
+        new.clone(),
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("publish new");
+    let AuthorPublishOutcome::Published { record } = created else {
+        panic!("expected published result");
+    };
+    let revision = record.revision_oid.as_str().to_owned();
+    let repeated = publish_author_artifact(
+        repository_path,
+        new.clone(),
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("repeat publish");
+    assert!(matches!(repeated, AuthorPublishOutcome::Published { record: repeated }
+        if repeated.revision_oid.as_str() == revision));
+    let conflicting = AuthorArtifact::New {
+        id: ID.to_owned(),
+        title: "Review".to_owned(),
+        base_oid: base.to_string(),
+        head_oid: revised.to_string(),
+    };
+    assert_eq!(
+        publish_author_artifact(
+            repository_path,
+            conflicting,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("conflict outcome"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::AlreadyExists },
+    );
+    let revision_artifact = AuthorArtifact::Revision {
+        id: ID.to_owned(),
+        expected_revision_oid: revision.clone(),
+        head_oid: revised.to_string(),
+    };
+    let advanced = publish_author_artifact(
+        repository_path,
+        revision_artifact.clone(),
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("advance");
+    let AuthorPublishOutcome::Published { record: advanced } = advanced else {
+        panic!("expected advanced result");
+    };
+    assert_eq!(advanced.head_oid.as_str(), revised.to_string());
+    assert_ne!(advanced.revision_oid.as_str(), revision);
+    assert_eq!(
+        publish_author_artifact(
+            repository_path,
+            revision_artifact,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("stale outcome"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
+    );
+    let projection = sql
+        .get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(ID),
+        )
+        .await
+        .expect("projection")
+        .expect("current projection");
+    assert_eq!(projection.record.revision_oid, advanced.revision_oid);
 }

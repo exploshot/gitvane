@@ -27,7 +27,7 @@ use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
-use workspace_runtime::agent_author::AuthorArtifact;
+use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
@@ -91,6 +91,7 @@ const LIST_ABOUT: &str = "List agent runs for this repository";
 const REPLAY_ABOUT: &str = "Replay bounded lifecycle events";
 const ARTIFACT_ABOUT: &str = "Read a bounded artifact chunk";
 const AUTHOR_ABOUT: &str = "Show the author artifact for a run";
+const PUBLISH_ABOUT: &str = "Publish a completed Author run as a local pull request";
 const SESSION_ABOUT: &str = "Show the recorded microVM session";
 const OWNERS_ABOUT: &str = "List agent worktree ownership";
 const OWNER_FIELD_ABOUT: &str = "Read a bounded agent worktree ownership field chunk";
@@ -121,6 +122,7 @@ const STATS_USD_MICRO_DIGITS: usize = 6;
 const REPLAY_COMMAND: &str = "agent.run.replay";
 const ARTIFACT_COMMAND: &str = "agent.run.artifact";
 const AUTHOR_COMMAND: &str = "agent.run.author";
+const PUBLISH_COMMAND: &str = "agent.run.publish";
 const SESSION_COMMAND: &str = "agent.run.session";
 pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
 const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
@@ -390,6 +392,11 @@ pub enum RunCommand {
     #[command(about = AUTHOR_ABOUT)]
     Author {
         #[arg(value_parser = crate::parse_text, help = "Agent run to inspect or control")]
+        run_id: String,
+    },
+    #[command(about = PUBLISH_ABOUT)]
+    Publish {
+        #[arg(value_parser = crate::parse_text, help = "Completed Author run to publish")]
         run_id: String,
     },
     #[command(about = SESSION_ABOUT)]
@@ -682,6 +689,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         RunCommand::Author { run_id } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
+        RunCommand::Publish { .. } => return Err(remote_unavailable()),
         RunCommand::Session { run_id } => {
             (SESSION_COMMAND, AgentRunOperation::Session { run_id: run_id_value(run_id)? })
         }
@@ -913,6 +921,29 @@ pub async fn run_with_services(
             }
             let artifact = services.get_author_artifact(run_id).await?;
             author_output(&artifact)
+        }
+        RunCommand::Publish { run_id } => {
+            let run_id = run_id_value(run_id)?;
+            let record = admit_run(local, store.as_ref(), run_id).await?;
+            let sql = Arc::clone(&store);
+            let outcome = local
+                .stack_mutation(
+                    workspace_runtime::jobs::MutationInterruption::Unsupported,
+                    move |path, context| {
+                        context.checkpoint()?;
+                        let repository_path = path.to_str().ok_or_else(|| Error::Validation {
+                            reason: REPOSITORY_PATH_INVALID.to_owned(),
+                        })?;
+                        gitvane_core::stack_journal::block_on(publish_author_run(
+                            repository_path,
+                            &record,
+                            sql.as_ref(),
+                            git_engine::GitEnvironmentPolicy::HonourCaller,
+                        ))
+                    },
+                )
+                .await?;
+            publish_output(&outcome)
         }
         RunCommand::Session { run_id } => {
             let run_id = run_id_value(run_id)?;
@@ -1167,6 +1198,10 @@ fn artifact_output(chunk: &AgentArtifactChunk) -> Result<Output, Failure> {
 
 fn author_output(artifact: &AuthorArtifact) -> Result<Output, Failure> {
     bounded_output(AUTHOR_COMMAND, artifact, field(&format!("{artifact:?}")))
+}
+
+fn publish_output(outcome: &AuthorPublishOutcome) -> Result<Output, Failure> {
+    bounded_output(PUBLISH_COMMAND, outcome, field(&format!("{outcome:?}")))
 }
 
 fn session_output(session: &SessionDescription) -> Result<Output, Failure> {

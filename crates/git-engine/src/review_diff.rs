@@ -187,13 +187,13 @@ pub fn checked_review_file_diff(
     if projected.status != shared_types::DiffFileStatus::Added {
         projected.old_blob = Some(shared_types::DiffBlob {
             oid: Some(delta.old_file().id().to_string()),
-            bytes: delta.old_file().size() as u64,
+            bytes: delta.old_file().size(),
         });
     }
     if projected.status != shared_types::DiffFileStatus::Deleted {
         projected.new_blob = Some(shared_types::DiffBlob {
             oid: Some(delta.new_file().id().to_string()),
-            bytes: delta.new_file().size() as u64,
+            bytes: delta.new_file().size(),
         });
     }
     checkpoint()?;

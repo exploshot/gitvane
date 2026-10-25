@@ -1216,8 +1216,11 @@ fn attach_selected_context(
     selected: Option<usize>,
 ) -> Result<(), Error> {
     for (position, file) in files.iter_mut().enumerate() {
-        let index = selected.map_or(position, |index| index);
-        let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
+        let delta = match selected {
+            Some(index) => diff.get_delta(index),
+            None => diff.get_delta(position),
+        }
+        .ok_or_else(missing_diff_file)?;
         if !matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
             || file.status == DiffFileStatus::Deleted
         {
@@ -1316,11 +1319,11 @@ impl DiffAccumulator {
             binary: false,
             old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
-                bytes: delta.old_file().size() as u64,
+                bytes: delta.old_file().size(),
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
-                bytes: delta.new_file().size() as u64,
+                bytes: delta.new_file().size(),
             }),
             hunks: Vec::new(),
             context: None,

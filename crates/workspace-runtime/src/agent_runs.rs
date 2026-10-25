@@ -141,14 +141,7 @@ async fn send_inbox_doorbell_live(
                             || attempts >= INBOX_DOORBELL_MAX_ATTEMPTS
                         {
                             eprintln!("agent inbox doorbell stopped: {error}");
-                            let failure = match error.root_cause() {
-                                Error::MicroVmRefused {
-                                    reason: MicroVmRefusal::InvalidGuestProtocol,
-                                    ..
-                                } => RunFailure::InboxProtocolRejected,
-                                _ => RunFailure::InboxDeliveryFailed,
-                            };
-                            return Ok(DoorbellOutcome::Failed(failure));
+                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
                         eprintln!("agent inbox doorbell retry: {error}");
                     }
@@ -167,6 +160,15 @@ async fn send_inbox_doorbell_live(
             }
         }
         interval = interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
+    }
+}
+
+fn inbox_run_failure(error: &Error) -> RunFailure {
+    match error.root_cause() {
+        Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. } => {
+            RunFailure::InboxProtocolRejected
+        }
+        _ => RunFailure::InboxDeliveryFailed,
     }
 }
 
@@ -420,6 +422,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    before_inbox_stop: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
@@ -603,6 +607,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_inbox_observe: None,
             #[cfg(feature = "test-support")]
+            before_inbox_stop: None,
+            #[cfg(feature = "test-support")]
             before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
@@ -675,6 +681,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_inbox_observe_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_inbox_observe = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_inbox_stop_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_inbox_stop = Some(gate);
         self
     }
 
@@ -786,22 +798,37 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRunRecord> {
+        let intent = if current.run.state == RunState::RecoveryBlocked {
+            if current.run.failure != Some(failure) {
+                return Err(persistence());
+            }
+            current.clone()
+        } else {
+            self.retry_terminal_transition(current, RunTransition::RecoveryBlocked(failure))
+                .await?;
+            self.store.get_agent_run(current.run.run_id).await?
+        };
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.before_inbox_stop {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
         let stop = self
             .lifecycle
             .stop(
-                current.run.run_id,
-                current.run.revision,
+                intent.run.run_id,
+                intent.run.revision,
                 entry.permit.as_ref(),
                 entry.handle.as_ref(),
             )
             .await?;
         if !stop.confirmed() {
             return Err(run_error(AgentRunError::StopUnconfirmed {
-                run_id: current.run.run_id.to_hex(),
+                run_id: intent.run.run_id.to_hex(),
             }));
         }
-        self.retry_terminal_transition(current, RunTransition::Failed(failure)).await?;
-        self.store.get_agent_run(current.run.run_id).await
+        self.retry_terminal_transition(&intent, RunTransition::Failed(failure)).await?;
+        self.store.get_agent_run(intent.run.run_id).await
     }
 
     fn complete_account_lease(&self, lease: &mut AccountLeaseGuard) -> Result<()> {
@@ -876,6 +903,20 @@ impl RunServices {
                         self.queue_notify.notify_one();
                     }
                     Err(error) => eprintln!("agent run terminal settlement retry failed: {error}"),
+                }
+                continue;
+            }
+            if let Some(
+                failure @ (RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected),
+            ) = current.run.failure
+                && current.run.state == RunState::RecoveryBlocked
+            {
+                let Some(entry) = entries.get_mut(&run_id) else {
+                    continue;
+                };
+                match self.fail_running_inbox_delivery(&current, entry, failure).await {
+                    Ok(_) => self.queue_notify.notify_one(),
+                    Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
                 }
                 continue;
             }
@@ -2292,8 +2333,8 @@ impl RunServices {
                         match result {
                             Ok(failure) => failure,
                             Err(error) => {
-                                eprintln!("agent inbox doorbell stopped: {error}");
-                                None
+                                eprintln!("agent inbox worker stopped: {error}");
+                                Some(inbox_run_failure(&error))
                             }
                         }
                     }))
@@ -4317,7 +4358,15 @@ impl RunServices {
                 };
                 let transition = if owner_live && unavailable {
                     None
-                } else if unavailable {
+                } else if unavailable
+                    && !(record.run.state == RunState::RecoveryBlocked
+                        && matches!(
+                            record.run.failure,
+                            Some(
+                                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                            )
+                        ))
+                {
                     match record.run.state {
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::WorktreeChanged) =>
@@ -4360,12 +4409,29 @@ impl RunServices {
                         {
                             Some(if record.run.state == RunState::Cancelling {
                                 RunTransition::Cancelled
+                            } else if let Some(
+                                failure @ (RunFailure::InboxDeliveryFailed
+                                | RunFailure::InboxProtocolRejected),
+                            ) = record.run.failure
+                            {
+                                RunTransition::Failed(failure)
                             } else {
                                 RunTransition::Failed(RunFailure::RunnerLost)
                             })
                         }
                         RunState::RecoveryBlocked
                             if record.run.failure == Some(RunFailure::StopUnconfirmed) =>
+                        {
+                            None
+                        }
+                        RunState::RecoveryBlocked
+                            if matches!(
+                                record.run.failure,
+                                Some(
+                                    RunFailure::InboxDeliveryFailed
+                                        | RunFailure::InboxProtocolRejected
+                                )
+                            ) =>
                         {
                             None
                         }

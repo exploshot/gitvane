@@ -3999,29 +3999,38 @@ async fn in_progress_cli_turn_defers_inbox_wake_until_turn_end() {
 
 #[tokio::test]
 async fn queued_guest_mail_wakes_after_subscription_starts() {
-    queued_guest_mail_reaches_guest(None, None).await;
+    queued_guest_mail_reaches_guest(None, None, None).await;
 }
 
 #[tokio::test]
 async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Once(Arc::clone(&attempts))), None).await;
+    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Once(Arc::clone(&attempts))), None, None)
+        .await;
     assert_eq!(attempts.load(Ordering::Acquire), 2);
 }
 
 #[tokio::test]
 async fn queued_guest_mail_permanent_doorbell_refusal_fails_run_without_retry() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Permanent(Arc::clone(&attempts))), None)
-        .await;
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
 }
 
 #[tokio::test]
 async fn queued_guest_mail_transient_doorbell_failure_stops_after_retry_limit() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Transient(Arc::clone(&attempts))), None)
-        .await;
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::Transient(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(attempts.load(Ordering::Acquire), INBOX_DOORBELL_RETRY_LIMIT);
 }
 
@@ -4030,6 +4039,7 @@ async fn queued_guest_mail_refusal_wins_concurrent_terminal_exit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::PermanentAndExit(Arc::clone(&attempts))),
+        None,
         None,
     )
     .await;
@@ -4043,6 +4053,7 @@ async fn queued_guest_mail_refusal_survives_terminal_transition_recovery() {
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
         Some(Arc::clone(&transition_failures)),
+        None,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -4056,6 +4067,7 @@ async fn queued_guest_mail_refusal_survives_stop_recovery() {
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::PermanentStopOnce(Arc::clone(&attempts), Arc::clone(&stop_failures))),
         None,
+        None,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -4065,15 +4077,80 @@ async fn queued_guest_mail_refusal_survives_stop_recovery() {
 #[tokio::test]
 async fn queued_guest_mail_malformed_frame_has_distinct_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    queued_guest_mail_reaches_guest(Some(DoorbellFailure::Malformed(Arc::clone(&attempts))), None)
-        .await;
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::Malformed(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn queued_guest_mail_refusal_survives_failure_after_runner_stop() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let transition_failures = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
+        Some(Arc::clone(&transition_failures)),
+        Some(gate),
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert_eq!(transition_failures.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn inbox_poll_failure_fails_running_guest() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus)
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: None,
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
+        .expect("SQL connection");
+    diesel::sql_query("DROP TABLE bus_deliveries")
+        .execute(&mut connection)
+        .expect("remove inbox delivery table");
+    gate.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
 }
 
 async fn queued_guest_mail_reaches_guest(
     send_failure: Option<DoorbellFailure>,
     transition_failures: Option<Arc<AtomicUsize>>,
+    before_stop: Option<Arc<RunGate>>,
 ) {
+    let failure_injection = transition_failures.clone();
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(
@@ -4103,6 +4180,11 @@ async fn queued_guest_mail_reaches_guest(
         ));
     let services = if let Some(failures) = transition_failures {
         services.with_terminal_transition_failures_for_test(failures)
+    } else {
+        services
+    };
+    let services = if let Some(gate) = &before_stop {
+        services.with_before_inbox_stop_for_test(Arc::clone(gate))
     } else {
         services
     };
@@ -4147,6 +4229,18 @@ async fn queued_guest_mail_reaches_guest(
     assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
     let running = services.submit(reviewer).await.expect("running guest");
     assert_eq!(running.state, RunState::Running);
+    if let Some(gate) = before_stop {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("inbox stop boundary");
+        let blocked = services.get(running.run_id).await.expect("durable inbox failure");
+        assert_eq!(blocked.state, RunState::RecoveryBlocked);
+        assert_eq!(blocked.failure, expected_failure);
+        if let Some(failures) = failure_injection {
+            failures.store(FAILED_TERMINAL_TRANSITIONS, Ordering::Release);
+        }
+        gate.release.notify_one();
+    }
     if let Some(expected_failure) = expected_failure {
         let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
         assert_eq!(failed.failure, Some(expected_failure));
@@ -9171,6 +9265,58 @@ async fn proven_dead_attempt_settles_after_restart() {
     let settled = store.get_agent_run(prepared.run.run_id).await.expect("settled row");
     assert_eq!(settled.run.state, RunState::Failed);
     assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+}
+
+#[tokio::test]
+async fn restart_preserves_persisted_inbox_refusal_after_runner_stop() {
+    let fixture = fixture().await;
+    let prepared = prepare_for_restart(&fixture).await;
+    let identity = create_agent_worktree(
+        fixture.path.to_str().expect("repository path"),
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (created, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity),
+        prepared.run.updated_at_ms,
+    )
+    .expect("worktree transition");
+    fixture
+        .store
+        .transition_agent_run(created.run.run_id, prepared.run.revision, created.clone(), step)
+        .await
+        .expect("persist worktree");
+    let (running, step) = apply_run_transition(
+        &created,
+        &RunTransition::Started(IsolationClass::DirectProcess),
+        created.run.updated_at_ms,
+    )
+    .expect("runner transition");
+    fixture
+        .store
+        .transition_agent_run(running.run.run_id, created.run.revision, running.clone(), step)
+        .await
+        .expect("persist running");
+    let (blocked, step) = apply_run_transition(
+        &running,
+        &RunTransition::RecoveryBlocked(RunFailure::InboxDeliveryFailed),
+        running.run.updated_at_ms,
+    )
+    .expect("inbox refusal transition");
+    fixture
+        .store
+        .transition_agent_run(blocked.run.run_id, running.run.revision, blocked.clone(), step)
+        .await
+        .expect("persist inbox refusal");
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &blocked);
+    let report = restarted.reconcile().await.expect("restart reconciliation");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 1);
+    let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::InboxDeliveryFailed));
 }
 
 #[tokio::test]

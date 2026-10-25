@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
 
-const EXPECTED_RUN_ERRORS: usize = 39;
+const EXPECTED_RUN_ERRORS: usize = 40;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]

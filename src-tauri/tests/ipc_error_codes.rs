@@ -33,7 +33,7 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 28;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 29;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 5;
 const LIMIT_ATTEMPTS: u64 = 3;
 

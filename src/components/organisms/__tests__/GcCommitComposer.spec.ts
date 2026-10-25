@@ -10,6 +10,7 @@ import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -107,9 +108,16 @@ describe('GcCommitComposer', () => {
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 
-  it.each(['returned', 'rejected'] as const)('retries a %s superseded insight without publishing a failure', async outcome => {
+  it.each([
+    ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'returned'],
+    ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'rejected'],
+    ['busy', 'history_index_busy', 'returned'],
+    ['busy', 'history_index_busy', 'rejected'],
+    ['pending', CREDENTIAL_STORE_PENDING_CODE, 'returned'],
+    ['pending', CREDENTIAL_STORE_PENDING_CODE, 'rejected'],
+  ] as const)('retries a %s insight when %s is %s without publishing a failure', async (_kind, code, outcome) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older insight was superseded' }
+    const failure = { code, message: 'Insight is pending' }
     if (outcome === 'returned') commands.getMessageInsights.mockResolvedValueOnce({ status: 'error', error: failure })
     else commands.getMessageInsights.mockRejectedValueOnce(failure)
     const { pinia } = composer()

@@ -161,6 +161,19 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items.filter(item => item.failure?.code === failure.code)).toHaveLength(1)
   })
 
+  it.each(refreshCommands)('keeps a changed repository identity out of Messages during refresh %s', async command => {
+    const store = ready()
+    const failure: IpcError = { code: 'repository_identity_changed', message: 'The repository changed on disk; reopen it.' }
+    commands[command].mockResolvedValueOnce({ status: 'error', error: failure })
+
+    expect(await store.refreshRepository()).toBe(false)
+    expect(store.loadState).toBe('error')
+    expect(store.error).toEqual(failure)
+    await flushPromises()
+    expect(useBackgroundTasksStore().failures.filter(entry => entry.kind === 'refresh')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+  })
+
   it('keeps a missing-path refresh failure when a concurrent status update changes its generation', async () => {
     const store = ready()
     const pending = deferred<Result<RepositoryStatus, IpcError>>()

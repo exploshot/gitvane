@@ -4,10 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import GcIndexedCommitGraph from '@/components/organisms/GcIndexedCommitGraph.vue'
 import { GRAPH_COLUMN_DEFAULTS } from '@/constants/graphWorkspace'
-import { INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import { INDEX_CACHE_LIMIT, INDEX_POLL_MS, INDEX_RANGE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, physicalScroll } from '@/composables/useIndexedHistory'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -19,6 +20,28 @@ const COMMIT_COUNT = 1_186_094
 const DEEP_ROW = 1_000_000
 const VIEWPORT_HEIGHT = 560
 const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING
+
+it('keeps a busy history index out of the commit list and message centre', async () => {
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
+    code: 'history_index_retry', message: 'history index workers are busy; retry shortly',
+  } })
+  const pinia = createPinia()
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'busy', seedFilter: null,
+      commits: [], layout: [], refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await vi.advanceTimersByTimeAsync(0)
+
+  expect(wrapper.text()).not.toContain(INDEX_COPY.indexUnavailable)
+  expect(wrapper.text()).not.toContain(INDEX_COPY.retry)
+  expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+  expect(useMessagesStore(pinia).items).toHaveLength(0)
+})
 
 it('seeks into million-commit history with bounded IPC ranges and mounted rows', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'scale', indexedCount: 0, totalCount: COMMIT_COUNT, isComplete: false } })

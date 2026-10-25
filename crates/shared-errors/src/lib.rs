@@ -176,6 +176,8 @@ pub enum HistoryIndexRetry {
     WorkersBusy,
     #[error("history index capacity is full; retry shortly")]
     CapacityFull,
+    #[error("repository references changed while capturing history; retry shortly")]
+    ReferencesChanged,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]

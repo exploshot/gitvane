@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_BUSY_ERROR_CODE, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
+import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
 import { isGraphPageRef } from '@/composables/graphPageRefs'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -193,16 +193,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     }
     return null
   }
-  function retryRange(rangeKey: string, first: number, count: number, reason: IpcError, code: string = reason.code): void {
+  function retryRange(rangeKey: string): void {
     queueProgress()
-    const attempts = (transientRangeAttempts.get(rangeKey) ?? 0) + 1
+    const attempts = Math.min((transientRangeAttempts.get(rangeKey) ?? 0) + 1,
+      INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
     transientRangeAttempts.set(rangeKey, attempts)
-    if (attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS) {
-      const terminal = { code, message: errorMessage(reason, INDEX_COPY.rangeUnavailable) }
-      failRange(rangeKey, first, count, terminal.message, terminal, terminal.code, true)
-      return
-    }
-    rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1))
+    const delay = attempts >= INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS
+      ? INDEX_RECOVERY_MS : INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1)
+    rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, delay)
   }
   function retryInterruptedRange(rangeKey: string): void {
     queueProgress()
@@ -281,7 +279,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (disposed || owned !== generation || token !== snapshot.value) return
       if (result.status === 'error') {
         if (isTransientBusy(result.error)) {
-          retryRange(rangeKey, first, count, result.error)
+          retryRange(rangeKey)
           return
         }
         if (isJobCancelled(result.error) || isJobSuperseded(result.error)) {
@@ -342,9 +340,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (owned !== generation || token !== snapshot.value) return
       const code = ipcErrorCode(reason)
       if (code !== undefined && isTransientBusy(reason)) {
-        retryRange(rangeKey, first, count, reason instanceof IpcApiError ? reason.ipcError : {
-          code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.rangeUnavailable),
-        }, code)
+        retryRange(rangeKey)
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
         retryInterruptedRange(rangeKey)
       } else {
@@ -375,19 +371,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const delay = recover ? INDEX_RECOVERY_MS : INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (statusFailures - 1)
     timer = setTimeout(() => { timer = null; void status(owned, recover) }, delay)
   }
-  function retryTransientStatus(owned: number, reason: IpcError, code: string = reason.code): void {
+  function retryTransientStatus(owned: number): void {
     if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
     queueProgress()
-    transientStatusAttempts += 1
-    if (transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) {
-      statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable)
-      statusIpcError.value = reason
-      failProgress(statusError.value, code)
-      return
-    }
+    transientStatusAttempts = Math.min(transientStatusAttempts + 1, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
     const recover = statusFailures > INDEX_STATUS_RETRIES
-    const delay = Math.max(recover ? INDEX_RECOVERY_MS : 0,
-      INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (transientStatusAttempts - 1))
+    const delay = transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS
+      ? INDEX_RECOVERY_MS : Math.max(recover ? INDEX_RECOVERY_MS : 0,
+        INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (transientStatusAttempts - 1))
     timer = setTimeout(() => { timer = null; void status(owned, recover) }, delay)
   }
   function retryCancelledStatus(owned: number): void {
@@ -406,7 +397,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (result.status === 'error') {
         if (owned !== generation || disposed) return
         if (isTransientBusy(result.error)) {
-          retryTransientStatus(owned, result.error)
+          retryTransientStatus(owned)
           return
         }
         if (isJobSuperseded(result.error) || isJobCancelled(result.error)) {
@@ -464,11 +455,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      const code = ipcErrorCode(reason)
-      if (owned === generation && code !== undefined && isTransientBusy(reason)) {
-        retryTransientStatus(owned, reason instanceof IpcApiError ? reason.ipcError : {
-          code: INDEX_BUSY_ERROR_CODE, message: errorMessage(reason, INDEX_COPY.indexUnavailable),
-        }, code)
+      if (owned === generation && isTransientBusy(reason)) {
+        retryTransientStatus(owned)
       } else if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason))) {
         retryCancelledStatus(owned)
       } else if (owned === generation) {

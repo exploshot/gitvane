@@ -18,6 +18,7 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useProvidersStore } from '@/stores/providers'
@@ -256,6 +257,36 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await wrapper.vm.$nextTick()
     expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
+  it('keeps a contended provider lookup in Background until its lease clears', async () => {
+    vi.useFakeTimers()
+    const path = '/repos/group/project'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue({ status: 'error', error: {
+      code: REPOSITORY_PROVIDER_LEASE_BUSY_CODE, message: 'worktree occupied by agent runtime',
+    } })
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, pinia } = mountPanel(path)
+    await flushPromises()
+
+    const busyReads = REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT + 2
+    for (let attempt = 0; attempt < busyReads - 1; attempt += 1) {
+      const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
+        REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
+      await vi.advanceTimersByTimeAsync(delay)
+    }
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(busyReads)
+    expect(useBackgroundTasksStore(pinia).queued.filter(task => task.subject === SAVED_PR_VIEW_COPY.accountPending)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE)).toHaveLength(0)
+
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS)
+    await flushPromises()
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(busyReads + 1)
+    expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved')
+    expect(useBackgroundTasksStore(pinia).queued.filter(task => task.subject === SAVED_PR_VIEW_COPY.accountPending)).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE)).toHaveLength(0)
   })
 
   it('resolves the open repository and scopes the reused pull request dashboard', async () => {

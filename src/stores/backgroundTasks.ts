@@ -375,13 +375,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (!isTransientBusy(reason)) return false
     const task = currentPoll(id, sequence, job)
     if (task === undefined) return true
-    const attempts = (busyPolls.get(id)?.attempts ?? 0) + 1
-    if (attempts >= BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS) {
-      failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
-    } else {
-      task.appliedPollSequence = sequence
-      busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
-    }
+    const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    task.appliedPollSequence = sequence
+    busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
     return true
   }
 
@@ -397,13 +393,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
     if (isNonFailureOperation({ code })) { remove(task.id); return }
-    const retry = isTransientBusy({ code }) ? retryAlways(() => {
-      const next = begin({ kind: task.kind, repoPath: task.repoPath, subject: task.subject,
-        identityKey: task.identityKey, detail: task.detail, job })
-      submitted(next, job)
-    }) : null
     remove(task.id)
-    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), retry, true, code)
+    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {

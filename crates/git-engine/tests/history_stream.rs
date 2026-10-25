@@ -347,9 +347,12 @@ fn capture_stops_after_bounded_ref_churn() {
         }
         Ok(())
     });
-    assert!(
-        matches!(result, Err(Error::Validation { reason }) if reason.contains("references changed"))
-    );
+    assert!(matches!(
+        result,
+        Err(Error::HistoryIndexRetry {
+            reason: shared_errors::HistoryIndexRetry::ReferencesChanged
+        })
+    ));
     assert_eq!(checkpoints.get(), 12);
 }
 

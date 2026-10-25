@@ -165,7 +165,9 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
-    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
+    await dashboard.refresh()
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
   })
 
   it('keeps a changed repository identity distinct after refresh', async () => {

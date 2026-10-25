@@ -584,7 +584,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       if (disposed || !active.value || epoch !== generation
         || !recent.repositories.some((entry) => entry.path === path)) continue
       if (exists === false) {
-        publishDashboardFailure(path, WORKSPACE_COPY.missingPath, null)
+        messages.dismissKey(`repository-status:${path}`)
         snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
         continue
       }

@@ -322,13 +322,16 @@ it.each(['status', 'range'] as const)('retries a shared-predicate busy %s withou
   scope.stop()
 })
 
-it('publishes one retryable index failure after the busy limit and stops requesting', async () => {
-  commands.getCommitIndexStatus.mockResolvedValue({ status: 'error', error: {
-    code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
+it.each([INDEX_BUSY_ERROR_CODE, 'history_index_retry'])('keeps retrying %s index workers until history becomes available', async code => {
+  const busy = { status: 'error', error: { code, message: 'workers busy' } }
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitIndexStatus.mockResolvedValueOnce(busy)
+  }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'ready', indexedCount: 0, totalCount: 0, isComplete: true,
   } })
   const scope = effectScope()
-  const context = ref('tab')
-  const history = scope.run(() => useIndexedHistory(ref('/repo'), context, ref<GraphSeedFilter | null>(null)))!
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 2) - 1))
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 1)
@@ -336,25 +339,15 @@ it('publishes one retryable index failure after the busy limit and stops request
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 2))
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(history.error.value).toBe('workers busy')
-  expect(useBackgroundTasksStore().failures).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
-  expect(useBackgroundTasksStore().failures).toHaveLength(1)
-  expect(useMessagesStore().items).toMatchObject([{ text: 'workers busy', action: { label: INDEX_COPY.retry } }])
-  expect(useMessagesStore().items).toHaveLength(1)
-  const entryId = useMessagesStore().items[0]!.id
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  expect(useMessagesStore().items).toHaveLength(1)
-  context.value = 'next-tab'
-  await nextTick()
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
+  expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
-  await useMessagesStore().items[0]!.action!.run()
-  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
-    * (INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 1) - 1))
-  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS * 2)
-  expect(useMessagesStore().items).toMatchObject([{ id: entryId, text: 'workers busy' }])
-  expect(useMessagesStore().items).toHaveLength(1)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
+  expect(history.snapshot.value).toBe('ready')
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
 
@@ -409,12 +402,16 @@ it('restarts a new view after repeated cancelled status reads', async () => {
   scope.stop()
 })
 
-it('publishes one range failure after the busy limit and stops requesting', async () => {
+it('keeps retrying busy ranges until history rows become available', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { refs: [], snapshot: 'ready',
     indexedCount: 1, totalCount: 1, isComplete: true } })
-  commands.getCommitRange.mockResolvedValue({ status: 'error', error: {
-    code: INDEX_BUSY_ERROR_CODE, message: 'workers busy',
-  } })
+  const busy = { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'workers busy' } }
+  for (let attempt = 0; attempt < INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS; attempt += 1) {
+    commands.getCommitRange.mockResolvedValueOnce(busy)
+  }
+  commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'ready', start: 0,
+    indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
+    layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
   const scope = effectScope()
   const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
@@ -424,13 +421,15 @@ it('publishes one range failure after the busy limit and stops requesting', asyn
   await vi.advanceTimersByTimeAsync(INDEX_POLL_MS
     * INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS - 2))
   expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(history.error.value).toBe('workers busy')
-  expect(useBackgroundTasksStore().failures).toHaveLength(1)
-  expect(useMessagesStore().items).toMatchObject([{ text: 'workers busy', action: { label: INDEX_COPY.retry } }])
-  expect(useMessagesStore().items).toHaveLength(1)
-  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS * INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS)
-  expect(useMessagesStore().items).toHaveLength(1)
+  expect(history.error.value).toBeNull()
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'indexing', repoPath: '/repo' }])
+  expect(useMessagesStore().items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(INDEX_RECOVERY_MS)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS + 1)
+  expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
   scope.stop()
 })
 

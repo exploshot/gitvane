@@ -7,7 +7,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
@@ -137,7 +137,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     tasks.reveal(leaseTask)
     const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
       REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
-    leaseTimer = setTimeout(() => { leaseTimer = null; void resolve(path, owner, attempt + 1) }, delay)
+    leaseTimer = setTimeout(() => { leaseTimer = null; void resolve(path, owner, Math.min(attempt + 1, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT)) }, delay)
   }
   function reportFailure(path: string, message: string, code?: string): void {
     clearLease()
@@ -148,17 +148,13 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
         await resolve(path, owner, 0)
       })
   }
-  function retryLease(path: string, owner: number, attempt: number, message: string): void {
-    if (attempt + 1 < REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS) waitForLease(path, owner, attempt)
-    else reportFailure(path, message, REPOSITORY_PROVIDER_LEASE_BUSY_CODE)
-  }
   async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
     try {
       const link = await links.resolve(path, () => resolveRepositoryProviderLink(path), () => owner === generation, 'account')
       if (owner !== generation) return
       if (link.kind === 'error' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
-        retryLease(path, owner, attempt, link.message)
+        waitForLease(path, owner, attempt)
         return
       }
       clearLease()
@@ -176,7 +172,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       if (owner === generation) {
         if (isNonFailureOperation(reason)) { clearLease(); return }
         if (ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
-          retryLease(path, owner, attempt, errorMessage(reason, SAVED_PR_VIEW_COPY.accountFailed))
+          waitForLease(path, owner, attempt)
           return
         }
         clearLease()

@@ -521,11 +521,16 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('publishes one retryable polling failure after the busy limit', async () => {
+  it('keeps polling after the busy backoff reaches its cap', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'always-busy-poll', sequence: 1 }
-    getJobProgress.mockResolvedValue({ status: 'error', error: {
-      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    for (let attempt = 0; attempt < BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS; attempt += 1) {
+      getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+        code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+      } })
+    }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 1, totalUnits: 1,
     } })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
     tasks.submitted(id, job)
@@ -533,13 +538,14 @@ describe('background tasks store', () => {
       await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempt)
     }
     expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
-    expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(1)
-    expect(tasks.failures[0]?.retry?.available()).toBe(true)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
-    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS + 1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('drops a cancelled progress poll without a failure when cancellation was not requested', async () => {

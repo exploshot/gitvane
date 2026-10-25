@@ -6,7 +6,7 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { PROVIDER_STALE_REMOTE_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
@@ -96,18 +96,23 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
       context: 'panel' | 'account', retry?: () => Promise<void>): Promise<RepositoryProviderLink> {
       const messages = useMessagesStore()
       const source = context === 'panel' ? REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading : SAVED_PR_VIEW_COPY.accountFailed
+      const tasks = useBackgroundTasksStore()
+      let leaseTask: number | null = null
       try {
         let link: RepositoryProviderLink
         if (context === 'panel') {
-          for (let attempt = 0; ; attempt += 1) {
+          for (let attempt = 0; ; attempt = Math.min(attempt + 1, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT)) {
             try {
               link = await request()
               if (link.kind !== 'error' || link.code !== REPOSITORY_PROVIDER_LEASE_BUSY_CODE
-                || attempt + 1 >= REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS || !current()) break
+                || !current()) break
             } catch (reason: unknown) {
               if (ipcErrorCode(reason) !== REPOSITORY_PROVIDER_LEASE_BUSY_CODE
-                || attempt + 1 >= REPOSITORY_PROVIDER_LEASE_MAX_ATTEMPTS || !current()) throw reason
+                || !current()) throw reason
             }
+            leaseTask ??= tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath,
+              subject: SAVED_PR_VIEW_COPY.accountPending, identityKey: repoPath })
+            tasks.reveal(leaseTask)
             const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
               REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
             await new Promise<void>(resolve => setTimeout(resolve, delay))
@@ -149,6 +154,8 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
             label: BACKGROUND_TASK_COPY.retry, disabled: () => !current(), run: retry,
           } }, { toast: false })
         throw reason
+      } finally {
+        if (leaseTask !== null) tasks.abandon(leaseTask)
       }
     },
     async revalidate(repoPath: string, request: () => Promise<ProviderMapping>, current: () => boolean): Promise<ProviderMapping> {

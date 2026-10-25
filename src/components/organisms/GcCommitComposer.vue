@@ -18,7 +18,7 @@ import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardSh
 import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COUPLING_RENAMED_FILE_KIND, COUPLING_STAGED_IGNORED } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
@@ -232,7 +232,7 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
             ? response.data.unavailableReason ?? 'readFailure' : null
           if (response.data.availability === 'indexing') timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
         } else {
-          if (isJobSuperseded(response.error)) {
+          if (isNonFailureOperation(response.error) || isTransientBusy(response.error)) {
             insightsSuperseded.value = true
             timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
             return
@@ -242,7 +242,7 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
         }
       } catch (reason: unknown) {
         if (!cancelled) {
-          if (isJobSuperseded(reason)) {
+          if (isNonFailureOperation(reason) || isTransientBusy(reason)) {
             insightsSuperseded.value = true
             timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
           } else { insightsUnavailable.value = null; insightsError.value = errorMessage(reason, copy.messageInsightsUnavailable) }

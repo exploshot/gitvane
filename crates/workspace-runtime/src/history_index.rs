@@ -1483,7 +1483,10 @@ impl HistoryIndexService {
                 Ok(FileHotspots::SnapshotReplaced)
             }
             Err(Error::HistoryIndexRetry {
-                reason: HistoryIndexRetry::WorkersBusy | HistoryIndexRetry::CapacityFull,
+                reason:
+                    HistoryIndexRetry::WorkersBusy
+                    | HistoryIndexRetry::CapacityFull
+                    | HistoryIndexRetry::ReferencesChanged,
             }) => Ok(FileHotspots::IndexBuilding),
             Err(error) => Err(error),
         }

@@ -101,6 +101,7 @@ fn history_index_retry_reasons_share_a_busy_error_code() {
     assert_busy(HistoryIndexRetry::PreviousStopping);
     assert_busy(HistoryIndexRetry::WorkersBusy);
     assert_busy(HistoryIndexRetry::CapacityFull);
+    assert_busy(HistoryIndexRetry::ReferencesChanged);
 }
 
 #[test]

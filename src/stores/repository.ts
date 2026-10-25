@@ -44,7 +44,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
@@ -1081,6 +1081,11 @@ export const useRepositoryStore = defineStore('repository', {
     settleRepositoryRefreshFailure(tabId: TabId, path: string, failure: IpcError, retry: () => void): void {
       const tab = this.resolveTab(tabId)
       if (tab === null || tab.state.repoPath !== path) return
+      if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        transitionRepositoryUnavailable(tab.state, failure)
+        useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path })
+        return
+      }
       tab.state.refreshError = failure
       tab.state.refreshState = 'error'
       useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
@@ -1691,7 +1696,10 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (isSchedulerSaturated(failure)) tasks.abandon(task)
+        if (failure?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          tasks.abandon(task)
+          tasks.resolveFailure({ kind: 'refresh', repoPath })
+        } else if (isSchedulerSaturated(failure)) tasks.abandon(task)
         else if (failure !== null) {
           const retry = remoteRefusalRetry(repoPath, failure) ?? (slice?.state.loadState === 'ready'
             ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
@@ -2895,18 +2903,16 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null || tab.state.repoPath !== repoPath) return
       tab.state.commitIndexError = null
     },
-    markRecentUnavailable(repoPath: string, scope: TabId, publishFailure = true): boolean {
+    markRecentUnavailable(repoPath: string, scope: TabId): boolean {
       const availability = useRecentRepositories().repositories.find(entry => entry.path === repoPath)?.availability
       if (availability === undefined || availability === 'available') return false
+      useBackgroundTasksStore().resolveFailure({ kind: 'repository-load', repoPath })
       const tab = this.resolveTab(scope)
       if (tab !== null) {
         tab.state.repoPath = repoPath
         tab.state.unavailableScope = 'repository'
         tab.state.loadState = 'error'
         tab.state.error = { code: REPOSITORY_SESSION_ERROR_CODE, message: REPOSITORY_COPY.unavailableDetail }
-        if (publishFailure) useBackgroundTasksStore().recordFailure({ kind: 'repository-load', repoPath },
-          tab.state.error.message, retryAlways(() => { void this.loadRepository(repoPath, scope, true) }),
-          true, tab.state.error.code, false)
       }
       return true
     },
@@ -2915,7 +2921,7 @@ export const useRepositoryStore = defineStore('repository', {
       const scope = tabId ?? this.activeTabId
       if (scope === null) return Promise.resolve({ status: 'unavailable', error: null })
       const recents = useRecentRepositories()
-      if (!reloadGranted && this.markRecentUnavailable(repoPath, scope, publishFailure)) {
+      if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
         return Promise.resolve({ status: 'unavailable', error: this.resolveTab(scope)?.state.error ?? null })
       }
       const entries = loadEntries(toRaw(this))
@@ -2927,7 +2933,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
       const result = (async () => {
         await recents.load()
-        if (!reloadGranted && this.markRecentUnavailable(repoPath, scope, publishFailure)) {
+        if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
           publication.reportedPathFailure = true
           return
         }
@@ -2985,6 +2991,7 @@ export const useRepositoryStore = defineStore('repository', {
           transitionRepositoryUnavailable(loaded.state, error)
         }
         if (error === null || sameRepositoryFailure(publication.reportedStatusFailure, error)
+          || error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else if (!publishFailure) tasks.abandon(task)
         else {
@@ -2992,6 +2999,9 @@ export const useRepositoryStore = defineStore('repository', {
             repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
+        }
+        if (error?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          tasks.resolveFailure({ kind: 'repository-load', repoPath })
         }
         return { status: 'unavailable', error }
       }).catch(async (reason: unknown): Promise<RepositoryLoadResult> => {
@@ -3017,12 +3027,16 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(loaded.state, error)
         }
         if (!publishFailure || sameRepositoryFailure(publication.reportedStatusFailure, error)
+          || error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
             repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
+        }
+        if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          tasks.resolveFailure({ kind: 'repository-load', repoPath })
         }
         return { status: 'unavailable', error }
       }).finally(() => {
@@ -3225,6 +3239,12 @@ export const useRepositoryStore = defineStore('repository', {
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const publishStatusFailure = (error: IpcError): void => {
+        if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          statusTasks.abandon(statusTask)
+          statusTasks.resolveFailure({ kind: 'repository-status', repoPath })
+          publication.reportedPathFailure = true
+          return
+        }
         if (!publishFailure) {
           statusTasks.abandon(statusTask)
           return

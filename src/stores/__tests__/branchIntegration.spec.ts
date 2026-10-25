@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const commands = vi.hoisted(() => ({ listBranchIntegrationMovedCommits: vi.fn() }))
+const commands = vi.hoisted(() => ({ listBranchIntegrationMovedCommits: vi.fn(), listBranchIntegrationSessions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
@@ -24,6 +24,50 @@ describe('branch integration moved commit task keys', () => {
     expect(branchIntegrationMovedCommitTaskKey('/repo-two', request, 256)).not.toBe(key)
     expect(branchIntegrationMovedCommitTaskKey('/repo', request, 512)).not.toBe(key)
     expect(branchIntegrationMovedCommitTaskKey('/repo', { ...request, operation: 'rebase' }, 256)).not.toBe(key)
+  })
+})
+
+describe('branch integration recovery', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.resetAllMocks()
+    useRepositoryStore().$patch({ repoPath: '/repo' })
+  })
+
+  it('retries a busy recovery scan and keeps the message centre empty', async () => {
+    commands.listBranchIntegrationSessions
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'busy', message: 'Repository is busy' } })
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+
+    await useBranchIntegrationStore().recover('/repo')
+
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['job_cancelled', 'credential_store_pending', 'repository_identity_changed'])(
+    'does not publish %s as a recovery failure', async code => {
+      commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'error',
+        error: { code, message: 'The repository changed on disk; reopen it.' } })
+
+      await useBranchIntegrationStore().recover('/repo')
+
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+  it('publishes one real failure and dismisses it after recovery', async () => {
+    commands.listBranchIntegrationSessions
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'git', message: BRANCH_INTEGRATION_COPY.recoveryFailed } })
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+    const store = useBranchIntegrationStore()
+
+    await store.recover('/repo')
+    expect(useMessagesStore().items).toMatchObject([{
+      source: BRANCH_INTEGRATION_COPY.resultTitle, text: BRANCH_INTEGRATION_COPY.recoveryFailed,
+    }])
+    expect(useMessagesStore().items[0]?.detail).toBeUndefined()
+    await store.recover('/repo')
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 })
 

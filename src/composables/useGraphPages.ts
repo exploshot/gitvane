@@ -7,7 +7,7 @@ import { graphPinFor } from '@/composables/graphPin'
 import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_PAGES } from '@/constants/graphPages'
-import { IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_GRAPH_CURSOR_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
@@ -260,7 +260,7 @@ export function useGraphPages() {
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (requestedCursor !== null && result.error.code === IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE) {
+          if (requestedCursor !== null && result.error.code === IPC_GRAPH_CURSOR_ERROR_CODE) {
             if (!restartMovedSnapshot()) return false
             continue
           }

@@ -10,7 +10,7 @@ import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraph
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
-import { IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_GRAPH_CURSOR_ERROR_CODE, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
@@ -606,7 +606,7 @@ describe('history snapshot paging', () => {
     const addMessage = vi.spyOn(messages, 'add')
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
       .mockResolvedValueOnce({ status: 'error', error: {
-        code: IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE, message: 'Repository history changed',
+        code: IPC_GRAPH_CURSOR_ERROR_CODE, message: 'Repository history changed',
       } })
       .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
     expect(await pages.loadMore()).toBe(true)

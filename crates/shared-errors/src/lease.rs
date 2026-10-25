@@ -11,7 +11,7 @@ pub enum LeaseError {
     #[error("repository lease {lease_id} at fence {fence} is closed")]
     RepositoryLeaseClosed { lease_id: String, fence: u64 },
     #[error("repository lease is occupied by {owner} on task {task_id}")]
-    RepositoryLeaseOccupied { owner: String, task_id: String },
+    RepositoryLeaseOccupied { worktree: std::path::PathBuf, owner: String, task_id: String },
     #[error("repository lease {lease_id} at fence {fence} is pending")]
     RepositoryLeasePending { lease_id: String, fence: u64 },
     #[error("repository lease {lease_id} at fence {fence} is fenced")]

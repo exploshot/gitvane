@@ -652,6 +652,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                         return Err(LeaseError::Occupied);
                     }
                     return Err(LeaseError::RepositoryLeaseOccupied {
+                        worktree: incumbent.record.worktree_path().to_path_buf(),
                         owner: incumbent.record.holder().owner().to_owned(),
                         task_id: incumbent.record.holder().task_id().to_owned(),
                     });
@@ -701,6 +702,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     return self.acquire_held(request, lock, replacement_state, coordination_guard);
                 }
                 return Err(LeaseError::RepositoryLeaseOccupied {
+                    worktree: incumbent.record.worktree_path().to_path_buf(),
                     owner: incumbent.record.holder().owner().to_owned(),
                     task_id: incumbent.record.holder().task_id().to_owned(),
                 });

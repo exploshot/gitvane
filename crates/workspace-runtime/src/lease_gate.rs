@@ -274,7 +274,7 @@ impl MutationAdmission for LeaseMutationAdmission {
 fn retry_runtime_lease(error: &LeaseError) -> bool {
     match error {
         LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => true,
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
+        LeaseError::RepositoryLeaseOccupied { owner, task_id, .. } => {
             owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
         }
         _ => false,
@@ -342,11 +342,13 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
                 task_id,
             }
         }
-        LeaseError::RepositoryLeaseOccupied { owner, task_id } => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner,
-            task_id,
-        },
+        LeaseError::RepositoryLeaseOccupied { worktree, owner, task_id } => {
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: worktree.display().to_string(),
+                owner,
+                task_id,
+            }
+        }
         LeaseError::Occupied => Error::RepositoryLeaseBusy,
         LeaseError::CheckoutCoordinationOccupied => {
             Error::RepositoryCheckoutCoordinationBusy { run_id: None }

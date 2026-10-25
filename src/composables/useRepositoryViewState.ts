@@ -171,7 +171,8 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (candidate !== undefined || worktreeLoadState !== 'ready') {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      const missingWorktree = inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)
+      const missingWorktree = inspectionPath.value !== state.inspection.path
+        || inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)
         || candidate?.error != null && WORKTREE_MISSING_ERROR_CODES.has(candidate.error.code)
       if (!missingWorktree && inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
       if (!missingWorktree && (worktreeLoadState !== 'ready' || candidate?.error !== null || inspectionError.value !== null)) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))

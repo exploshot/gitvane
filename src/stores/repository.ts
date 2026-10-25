@@ -1582,6 +1582,7 @@ export const useRepositoryStore = defineStore('repository', {
       const jobPromise = ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
       const task = tasks.begin({ kind: 'refresh', repoPath })
       const promise = (async (): Promise<boolean> => {
+        let rollbackGraphContention: (() => void) | null = null
         try {
           const job = await jobPromise
           if (current() === null) { tasks.abandon(task); return false }
@@ -1631,6 +1632,34 @@ export const useRepositoryStore = defineStore('repository', {
             }
             return refreshed.get(worktree.path) ?? { worktree, state: null, error: null }
           })
+          const previous = {
+            branches: refreshedTarget.state.branches,
+            branchesLoaded: refreshedTarget.state.branchesLoaded,
+            branchLoadError: refreshedTarget.state.branchLoadError,
+            status: refreshedTarget.state.status,
+            worktreeRows: refreshedTarget.state.worktreeRows,
+            worktreeLoadState: refreshedTarget.state.worktreeLoadState,
+            worktreeError: refreshedTarget.state.worktreeError,
+            statusGeneration,
+            worktreeGeneration,
+            graphStale: refreshedTarget.handles.graphStale,
+          }
+          rollbackGraphContention = () => {
+            const target = current()
+            if (target === null) return
+            target.state.branches = previous.branches
+            target.state.branchesLoaded = previous.branchesLoaded
+            target.state.branchLoadError = previous.branchLoadError
+            target.state.status = previous.status
+            target.state.worktreeRows = previous.worktreeRows
+            target.state.worktreeLoadState = previous.worktreeLoadState
+            target.state.worktreeError = previous.worktreeError
+            target.handles.statusGeneration = previous.statusGeneration
+            target.handles.worktreeGeneration = previous.worktreeGeneration
+            target.handles.graphStale = previous.graphStale
+            statusGeneration = previous.statusGeneration
+            worktreeGeneration = previous.worktreeGeneration
+          }
           if (!sameMetadata(refreshedTarget.state.branches, branches.data)) refreshedTarget.state.branches = branches.data
           refreshedTarget.state.branchesLoaded = true
           refreshedTarget.state.branchLoadError = null
@@ -1645,7 +1674,11 @@ export const useRepositoryStore = defineStore('repository', {
           const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
           const graphTarget = current()
           if (graphTarget === null) return false
-          if (graph?.status === 'error') { failRepositoryRefresh(graphTarget.state, graph.error); return false }
+          if (graph?.status === 'error') {
+            if (isTransientBusy(graph.error) && !isSchedulerSaturated(graph.error)) rollbackGraphContention?.()
+            failRepositoryRefresh(graphTarget.state, graph.error)
+            return false
+          }
           if (graph !== null && !isRefreshGraph(graph.data)) {
             graphTarget.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
             graphTarget.state.refreshState = 'error'
@@ -1689,6 +1722,7 @@ export const useRepositoryStore = defineStore('repository', {
           const failed = current()
           if (failed === null) return false
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+          if (isTransientBusy(error) && !isSchedulerSaturated(error)) rollbackGraphContention?.()
           failRepositoryRefresh(failed.state, error)
           return false
         } finally {

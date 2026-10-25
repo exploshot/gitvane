@@ -229,6 +229,43 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
   })
 
+  it.each(['result', 'rejection'] as const)('restores the visible snapshot when the graph read ends in metadata contention via %s', async failure => {
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    const branches = store.branches
+    const status = store.status
+    const rows = store.worktreeRows
+    const graph = store.commitGraph
+    const statusGeneration = store.statusGeneration
+    const worktreeGeneration = store.worktreeGeneration
+    if (failure === 'result') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: busy })
+    else commands.getCommitGraph.mockRejectedValue(busy)
+
+    expect(await store.refreshRepository()).toBe(false)
+    await Promise.resolve()
+
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.branches).toBe(branches)
+    expect(store.status).toBe(status)
+    expect(store.worktreeRows).toBe(rows)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.statusGeneration).toBe(statusGeneration)
+    expect(store.worktreeGeneration).toBe(worktreeGeneration)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+    expect(store.refreshRevision).toBe(0)
+    expect(store.refreshState).toBe('idle')
+    expect(store.refreshError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.status).toEqual(clean)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+    expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha])
+  })
+
   it('retries a busy worktree load without publishing a failure', async () => {
     vi.useFakeTimers()
     try {

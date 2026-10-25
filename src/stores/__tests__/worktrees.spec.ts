@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WORKTREE_COPY } from '@/constants/worktrees'
+import { REPOSITORY_REFRESH, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { worktreeError } from '@/composables/useWorktrees'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -700,6 +701,54 @@ describe('repository worktree slice', () => {
     expect(store.worktreeLoadState).toBe('error')
     expect(store.worktreeError).toEqual(unavailable)
     expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('does not report mutation success before a busy follow-up scan recovers', async () => {
+    const store = await readyStore()
+    store.loadState = 'ready'
+    const created = { ...linked, path: '/repo/created' }
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    const priorRows = store.worktreeRows
+    commands.addWorktree.mockResolvedValueOnce({ status: 'ok', data: state(created) })
+    commands.listWorktrees.mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValue({ status: 'ok', data: [...records, created] })
+    commands.getWorktreeStates.mockImplementation(async (_repo: string, paths: string[]) => ({
+      status: 'ok', data: paths.map(path => {
+        const worktree = [...records, created].find(record => record.path === path)
+        if (worktree === undefined) throw new Error('Missing test worktree')
+        return { path, state: state(worktree), error: null }
+      }),
+    }))
+    vi.useFakeTimers()
+    try {
+      const mutation = store.addWorktree('created', 'created', 'feature')
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      expect(await mutation).toBe(false)
+      expect(store.worktreeRows).toBe(priorRows)
+      expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(false)
+      expect(store.worktreeMutationPending).toBe(false)
+      expect(useMessagesStore().items.some(item => item.failure?.code === busy.code)).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(commands.listWorktrees).toHaveBeenCalledTimes(1 + TRANSIENT_READ_RETRY.attempts + 1)
+      expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not report a created worktree that a completed scan omits', async () => {
+    const store = await readyStore()
+    const created = { ...linked, path: '/repo/created' }
+    commands.addWorktree.mockResolvedValueOnce({ status: 'ok', data: state(created) })
+
+    expect(await store.addWorktree('created', 'created', 'feature')).toBe(false)
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.length).toBeGreaterThan(0)
+    expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(false)
   })
 
   it('keeps the next mutation pending when an earlier follow-up list settles', async () => {

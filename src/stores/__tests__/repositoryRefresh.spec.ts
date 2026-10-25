@@ -202,12 +202,25 @@ describe('repository refresh reconciliation', () => {
   it('keeps linked state pending when every bulk read meets metadata contention', async () => {
     const store = ready()
     const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    const branches = store.branches
+    const status = store.status
+    const rows = store.worktreeRows
+    const graph = store.commitGraph
+    const statusGeneration = store.statusGeneration
+    const worktreeGeneration = store.worktreeGeneration
     commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: busy })
 
     expect(await store.refreshRepository()).toBe(false)
     await Promise.resolve()
 
     expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(store.branches).toBe(branches)
+    expect(store.status).toBe(status)
+    expect(store.worktreeRows).toBe(rows)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.statusGeneration).toBe(statusGeneration)
+    expect(store.worktreeGeneration).toBe(worktreeGeneration)
     expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
     expect(store.refreshRevision).toBe(0)
     expect(store.refreshState).toBe('idle')

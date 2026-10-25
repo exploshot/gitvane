@@ -251,6 +251,40 @@ fn metadata_refresh_retries_then_reports_transient_contention() {
     assert_eq!(attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
 
     attempts.set(0);
+    let admission = retry_automatic_refresh(
+        || {
+            attempts.set(attempts.get() + 1);
+            if attempts.get() <= METADATA_CHANGES_BEFORE_SUCCESS {
+                Err(changed())
+            } else {
+                scope.admit(&checkout)
+            }
+        },
+        || Ok(()),
+        || Ok(()),
+    )
+    .expect("admission after metadata contention");
+    assert_eq!(attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
+    scope.validate_repository_admission(&admission).expect("admission remains valid");
+
+    attempts.set(0);
+    let validations = Cell::new(0);
+    let busy_during_validation = retry_automatic_refresh::<()>(
+        || {
+            attempts.set(attempts.get() + 1);
+            Err(changed())
+        },
+        || {
+            validations.set(validations.get() + 1);
+            Err(changed())
+        },
+        || Ok(()),
+    );
+    assert!(matches!(busy_during_validation, Err(Error::RepositoryScopeBusy)));
+    assert_eq!(attempts.get(), EXPECTED_REFRESH_ATTEMPTS);
+    assert_eq!(validations.get(), EXPECTED_REFRESH_ATTEMPTS);
+
+    attempts.set(0);
     std::fs::rename(checkout.join(".git"), root.path().join("moved.git"))
         .expect("move selected Git directory");
     let unavailable = retry_automatic_refresh::<()>(

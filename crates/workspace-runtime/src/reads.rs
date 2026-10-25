@@ -55,7 +55,10 @@ pub fn retry_automatic_refresh<T>(
     loop {
         match read() {
             Err(Error::RepositoryMetadataChanged { .. }) => {
-                validate()?;
+                match validate() {
+                    Ok(()) | Err(Error::RepositoryMetadataChanged { .. }) => {}
+                    Err(error) => return Err(error),
+                }
                 checkpoint()?;
                 if attempts >= METADATA_REFRESH_RETRIES {
                     return Err(Error::RepositoryScopeBusy);
@@ -793,8 +796,20 @@ pub async fn execute_read_in_lane(
         None => named_job_for_request(operation.command_name(), &path, &operation)?,
     });
     operation.validate_indexed_history()?;
+    let automatic_refresh = matches!(
+        &operation,
+        ReadOperation::Branches {}
+            | ReadOperation::Status {}
+            | ReadOperation::Worktrees {}
+            | ReadOperation::WorktreeState { .. }
+            | ReadOperation::WorktreeStates { .. }
+            | ReadOperation::CommitGraph { .. }
+            | ReadOperation::ChangeToken {}
+    );
     let refresh_admission = match operation.kind() {
-        GitOperationKind::Refresh => Some(scope.admit(&path)?),
+        GitOperationKind::Refresh => {
+            Some(retry_automatic_refresh(|| scope.admit(&path), || Ok(()), || Ok(()))?)
+        }
         _ => None,
     };
     let repository = match refresh_admission.as_ref() {
@@ -812,24 +827,19 @@ pub async fn execute_read_in_lane(
                 context.checkpoint()?;
                 let admission = Arc::new(match refresh_admission {
                     Some(admission) => admission,
+                    None if automatic_refresh => retry_automatic_refresh(
+                        || scope.admit(&path),
+                        || Ok(()),
+                        || context.checkpoint(),
+                    )?,
                     None => scope.admit(&path)?,
                 });
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
-                authority.scope.validate_repository_admission(&authority.admission)?;
-                context.checkpoint()?;
-                let path = authority.canonical_path()?;
-                let automatic_refresh = matches!(
-                    &operation,
-                    ReadOperation::Branches {}
-                        | ReadOperation::Status {}
-                        | ReadOperation::Worktrees {}
-                        | ReadOperation::WorktreeState { .. }
-                        | ReadOperation::WorktreeStates { .. }
-                        | ReadOperation::CommitGraph { .. }
-                        | ReadOperation::ChangeToken {}
-                );
                 let mut read = || {
-                    authority.admission.with_binding(|| {
+                    authority.scope.validate_repository_admission(&authority.admission)?;
+                    context.checkpoint()?;
+                    let path = authority.canonical_path()?;
+                    let result = authority.admission.with_binding(|| {
                         dispatch_read(
                             path,
                             operation.clone(),
@@ -839,7 +849,10 @@ pub async fn execute_read_in_lane(
                             &|| context.checkpoint(),
                             &|completed, total| context.report(completed, total),
                         )
-                    })
+                    })?;
+                    authority.scope.validate_repository_admission(&authority.admission)?;
+                    context.checkpoint()?;
+                    Ok(result)
                 };
                 let result = if automatic_refresh {
                     retry_automatic_refresh(
@@ -850,8 +863,6 @@ pub async fn execute_read_in_lane(
                 } else {
                     read()?
                 };
-                authority.scope.validate_repository_admission(&authority.admission)?;
-                context.checkpoint()?;
                 Ok(result)
             },
         )

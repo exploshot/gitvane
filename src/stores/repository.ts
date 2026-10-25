@@ -462,6 +462,7 @@ export interface RepositoryTabHandles {
   statusGeneration: number
   graphStale: boolean
   worktreeGeneration: number
+  worktreeScanGeneration: number
   checkoutWorktreeListGeneration: number | null
   worktreeMutationGeneration: number
   agentWorktreeLeaseGeneration: number
@@ -562,6 +563,7 @@ function initialTabHandles(): RepositoryTabHandles {
     statusGeneration: 0,
     graphStale: false,
     worktreeGeneration: 0,
+    worktreeScanGeneration: 0,
     checkoutWorktreeListGeneration: null,
     worktreeMutationGeneration: 0,
     agentWorktreeLeaseGeneration: 0,
@@ -640,6 +642,7 @@ function snapshotTabHandles(source: RepositoryTabHandles): RepositoryTabHandles 
     statusGeneration: source.statusGeneration,
     graphStale: source.graphStale,
     worktreeGeneration: source.worktreeGeneration,
+    worktreeScanGeneration: source.worktreeScanGeneration,
     checkoutWorktreeListGeneration: source.checkoutWorktreeListGeneration,
     worktreeMutationGeneration: source.worktreeMutationGeneration,
     agentWorktreeLeaseGeneration: source.agentWorktreeLeaseGeneration,
@@ -1613,33 +1616,6 @@ export const useRepositoryStore = defineStore('repository', {
           }
           const readGraph = !skipGraph || received.state.graphLoadError !== null || received.handles.graphStale
             || !sameMetadata(received.state.branches, branches.data)
-          const previousRows = new Map(received.state.worktreeRows.map(row => [row.worktree.path, row]))
-          const interimRows = worktrees.data.map((worktree): WorktreeRow => {
-            if (worktree.path === repoPath) {
-              return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
-            }
-            return previousRows.get(worktree.path) ?? { worktree, state: null, error: null }
-          })
-          if (!sameMetadata(received.state.branches, branches.data)) received.state.branches = branches.data
-          received.state.branchesLoaded = true
-          received.state.branchLoadError = null
-          if (!sameMetadata(received.state.status, status.data)) received.state.status = status.data
-          if (!sameMetadata(received.state.worktreeRows, interimRows)) received.state.worktreeRows = interimRows
-          received.state.worktreeLoadState = 'ready'
-          received.state.worktreeError = null
-          statusGeneration = ++received.handles.statusGeneration
-          worktreeGeneration = ++received.handles.worktreeGeneration
-          if (readGraph) received.handles.graphStale = true
-          options.onStatusApplied?.()
-          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
-          const graphTarget = current()
-          if (graphTarget === null) return false
-          if (graph?.status === 'error') { failRepositoryRefresh(graphTarget.state, graph.error); return false }
-          if (graph !== null && !isRefreshGraph(graph.data)) {
-            graphTarget.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
-            graphTarget.state.refreshState = 'error'
-            return false
-          }
           const existingPaths = new Set(received.state.worktreeRows
             .filter(row => row.state !== null).map(row => row.worktree.path))
           const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
@@ -1655,11 +1631,30 @@ export const useRepositoryStore = defineStore('repository', {
             }
             return refreshed.get(worktree.path) ?? { worktree, state: null, error: null }
           })
+          if (!sameMetadata(refreshedTarget.state.branches, branches.data)) refreshedTarget.state.branches = branches.data
+          refreshedTarget.state.branchesLoaded = true
+          refreshedTarget.state.branchLoadError = null
+          if (!sameMetadata(refreshedTarget.state.status, status.data)) refreshedTarget.state.status = status.data
+          if (!sameMetadata(refreshedTarget.state.worktreeRows, rows)) refreshedTarget.state.worktreeRows = rows
+          refreshedTarget.state.worktreeLoadState = 'ready'
+          refreshedTarget.state.worktreeError = null
+          statusGeneration = ++refreshedTarget.handles.statusGeneration
+          worktreeGeneration = ++refreshedTarget.handles.worktreeGeneration
+          if (readGraph) refreshedTarget.handles.graphStale = true
+          options.onStatusApplied?.()
+          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
+          const graphTarget = current()
+          if (graphTarget === null) return false
+          if (graph?.status === 'error') { failRepositoryRefresh(graphTarget.state, graph.error); return false }
+          if (graph !== null && !isRefreshGraph(graph.data)) {
+            graphTarget.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
+            graphTarget.state.refreshState = 'error'
+            return false
+          }
           const settled = current()
           if (settled === null) return false
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.data.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
-          const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
           if (graph !== null) {
@@ -1672,9 +1667,6 @@ export const useRepositoryStore = defineStore('repository', {
           }
           settled.state.error = null
           settled.state.stagingError = null
-          if (!sameWorktrees) settled.state.worktreeRows = rows
-          ++settled.handles.worktreeGeneration
-          ++settled.handles.statusGeneration
           abandonStatusTask(toRaw(this), entryKey)
           const confirmation = settled.state.worktreeConfirmation
           if (confirmation !== null && confirmation.kind === 'remove' && confirmation.repoPath === repoPath) {
@@ -2170,7 +2162,10 @@ export const useRepositoryStore = defineStore('repository', {
           if (row.error === null) useMessagesStore().dismissKey(JSON.stringify(['worktree-status', repoPath, row.worktree.path]))
         }
         const rowFailure = rows.data.find(row => row.error !== null)?.error ?? null
-        if (rowFailure === null) tasks.settle(task)
+        if (rowFailure === null) {
+          ++settled.handles.worktreeScanGeneration
+          tasks.settle(task)
+        }
         else tasks.fail(task, rowFailure.message, retryAlways(() => { void this.loadWorktrees(scope) }), true, rowFailure.code)
         if (confirmation !== null && settled.state.worktreeConfirmation === confirmation) {
           const [path] = confirmation.paths
@@ -2464,7 +2459,8 @@ export const useRepositoryStore = defineStore('repository', {
         this.publishWorktreeActionFailure(tab.state.worktreeError, null, path)
         return false
       }
-      const completed = await this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState, scope)
+      const completed = await this.mutateWorktree(() => commands.addWorktree(repoPath, name, path, branch), isWorktreeState,
+        scope, false, null, (rows, data) => rows.some(row => row.worktree.path === data.worktree.path))
       if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath,
         subject: WORKTREE_COPY.heading, identityKey: path })
       return completed
@@ -2475,6 +2471,7 @@ export const useRepositoryStore = defineStore('repository', {
       tabId: TabId | null = null,
       messageCentreOnly = false,
       inspect: ((data: T) => IpcError | null) | null = null,
+      confirmRows: ((rows: WorktreeRow[], data: T) => boolean) | null = null,
     ): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -2516,7 +2513,7 @@ export const useRepositoryStore = defineStore('repository', {
           return false
         }
         live.state.worktreeMutationPending = false
-        tasks.settle(task)
+        const scanGeneration = live.handles.worktreeScanGeneration
         let followUp = this.loadWorktrees(scope)
         for (;;) {
           await followUp
@@ -2529,12 +2526,16 @@ export const useRepositoryStore = defineStore('repository', {
           followUp = latest
         }
         const settled = this.resolveTab(scope)
-        if (settled === null) return false
-        if (loadGeneration !== settled.handles.loadGeneration || repoPath !== settled.state.repoPath) return false
-        if (mutationGeneration !== settled.handles.worktreeMutationGeneration) {
-          return settled.state.worktreeLoadState !== 'idle'
+        if (settled === null || loadGeneration !== settled.handles.loadGeneration || repoPath !== settled.state.repoPath) {
+          tasks.abandon(task)
+          return false
         }
-        return settled.state.worktreeLoadState === 'ready'
+        const confirmed = settled.handles.worktreeScanGeneration > scanGeneration
+          && settled.state.worktreeLoadState === 'ready'
+          && (confirmRows === null || confirmRows(settled.state.worktreeRows, result.data))
+        if (confirmed) tasks.settle(task)
+        else tasks.abandon(task)
+        return confirmed
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath

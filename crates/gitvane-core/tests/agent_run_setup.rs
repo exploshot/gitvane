@@ -576,7 +576,5 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    let fallback =
-        if agents::os_sandbox::available() { Some(IsolationClass::OsSandbox) } else { None };
-    assert_eq!(outcomes[0], (true, false, fallback));
+    assert_eq!(outcomes[0], (true, false, None));
 }

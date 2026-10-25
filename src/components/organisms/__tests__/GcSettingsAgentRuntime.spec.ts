@@ -118,4 +118,16 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).toContain('The guest image cache cannot fit the requested scratch space.')
     expect(wrapper.text()).not.toContain('[object Object]')
   })
+
+  it('shows an unreadable CLI fallback without claiming the OS sandbox is active', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { launchExecutableUnreadable: 'notADirectory' },
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The selected agent CLI cannot be read.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
 })

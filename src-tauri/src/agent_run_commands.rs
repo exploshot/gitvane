@@ -3,7 +3,9 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
-use gitvane_core::model_providers::{ModelProviderLoginStatus, ModelProviderSnapshot};
+use gitvane_core::model_providers::{
+    ModelProviderLoginStatus, ModelProviderSnapshot, tool_available,
+};
 use shared_errors::AgentRunError;
 use shared_errors::{Error, Result};
 use shared_types::AgentSettingsStatus;
@@ -18,7 +20,6 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,10 +37,6 @@ const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 pub const AGENT_HISTORY_RETENTION_TASK_LABEL: &str = "agent history retention";
-const CODEX_PROGRAM: &str = "codex";
-const CLAUDE_PROGRAM: &str = "claude";
-const PATH_ENVIRONMENT: &str = "PATH";
-const EXECUTABLE_BITS: u32 = 0o111;
 
 #[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -195,16 +192,6 @@ pub fn prune_agent_environments() -> std::result::Result<usize, IpcError> {
     cache.prune().map_err(IpcError::from)
 }
 
-fn cli_installed(program: &str) -> bool {
-    std::env::var_os(PATH_ENVIRONMENT).is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|directory| {
-            std::fs::metadata(directory.join(program)).is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_BITS != 0
-            })
-        })
-    })
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn get_agent_settings_status(
@@ -221,8 +208,8 @@ pub async fn get_agent_settings_status(
         services.micro_vm_refusal().map_err(IpcError::from)?
     };
     Ok(AgentSettingsStatus {
-        codex_installed: cli_installed(CODEX_PROGRAM),
-        claude_code_installed: cli_installed(CLAUDE_PROGRAM),
+        codex_installed: tool_available(AccountToolKind::Codex),
+        claude_code_installed: tool_available(AccountToolKind::ClaudeCode),
         effective_backend,
         fallback_reason,
         mcp_endpoint_enabled: false,

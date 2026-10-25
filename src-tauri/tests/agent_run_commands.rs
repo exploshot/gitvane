@@ -524,13 +524,29 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
             Some(reason),
         )
         .await;
-        assert_eq!(status.effective_backend, Some(IsolationClass::OsSandbox));
+        assert_eq!(status.effective_backend, None);
         assert_eq!(status.fallback_reason, Some(reason));
     }
     let status =
         agent_settings_status_with(RunLaunchConfig::default(), IsolationClass::MicroVm, None).await;
     assert_eq!(status.effective_backend, None);
     assert_eq!(status.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+}
+
+#[tokio::test]
+async fn agent_settings_reports_unreadable_launch_executable() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let invalid_path = scratch.path().join("not-a-directory");
+    std::fs::write(&invalid_path, b"file").expect("invalid search path");
+    let launch = RunLaunchConfig::default().with_search_paths(vec![invalid_path]);
+    let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(
+        status.fallback_reason,
+        Some(MicroVmRefusal::LaunchExecutableUnreadable(
+            shared_errors::GuestImageProbeFailure::NotADirectory
+        ))
+    );
 }
 
 #[tokio::test]
@@ -576,7 +592,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
         if expected_reason.is_none() {
             assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
         } else {
-            assert_ne!(status.effective_backend, Some(IsolationClass::MicroVm));
+            assert_eq!(status.effective_backend, None);
         }
     }
 }

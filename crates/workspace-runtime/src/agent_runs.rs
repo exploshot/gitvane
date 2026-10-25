@@ -1232,17 +1232,6 @@ impl RunServices {
         self
     }
 
-    pub fn with_os_sandbox_runner(mut self) -> Result<Self> {
-        let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
-            Arc::clone(&self.leases),
-            Arc::clone(&self.store),
-        )?);
-        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
-        self.runner = runner;
-        self.runner_configured = true;
-        Ok(self)
-    }
-
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
         self.mcp_host = Some(host);
         self
@@ -1677,9 +1666,7 @@ impl RunServices {
         let cli = self.cli_for_run(RunKind::Reviewer, None)?;
         match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
             Ok(()) => Ok(None),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                Ok(Some(MicroVmRefusal::MissingLaunchProfile))
-            }
+            Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
             Err(error) => Err(error),
         }
     }
@@ -1689,13 +1676,17 @@ impl RunServices {
             let cli = self.cli_for_run(RunKind::Reviewer, None)?;
             match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
                 Ok(()) => return Ok(IsolationClass::MicroVm),
-                Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::MissingLaunchProfile, ..
-                }) => {}
+                Err(Error::MicroVmRefused { .. }) => {}
                 Err(error) => return Err(error),
             }
         }
         self.select_runner(IsolationClass::OsSandbox)?;
+        let cli = self.cli_for_run(RunKind::Reviewer, None)?;
+        match self.launch.resolve_local_task(cli) {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { .. }) => return Err(isolation_unavailable()),
+            Err(error) => return Err(error),
+        }
         Ok(IsolationClass::OsSandbox)
     }
 

@@ -230,10 +230,17 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
         );
     }
     let mut unavailable = RunLaunchConfig::default();
-    assert_eq!(
+    assert!(matches!(
         unavailable.ensure_local_task_profile_with_executable(AgentCli::Codex, None),
-        Err(MicroVmRefusal::MissingLaunchProfile)
-    );
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    assert!(matches!(
+        unavailable.ensure_local_task_profile_with_executable(
+            AgentCli::Codex,
+            Some(PathBuf::from("relative/codex")),
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
     let mut overridden = trusted_profile();
     overridden
         .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
@@ -276,9 +283,25 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
     let invalid_path = scratch.path().join("not-a-directory");
     fs::write(&invalid_path, b"file").expect("invalid PATH component");
     let mut invalid = RunLaunchConfig::default();
+    assert!(matches!(
+        invalid.ensure_local_task_profile_in_paths(AgentCli::Codex, vec![invalid_path.clone()]),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchExecutableUnreadable(
+                GuestImageProbeFailure::NotADirectory
+            ),
+            ..
+        })
+    ));
+    let recovered = RunLaunchConfig::default()
+        .with_search_paths(vec![invalid_path, scratch.path().join("bin")]);
     assert_eq!(
-        invalid.ensure_local_task_profile_in_paths(AgentCli::Codex, vec![invalid_path]),
-        Err(MicroVmRefusal::LaunchExecutableUnreadable(GuestImageProbeFailure::NotADirectory))
+        recovered
+            .resolve_local_task(AgentCli::Codex)
+            .expect("later executable")
+            .profile
+            .executable()
+            .to_path_buf(),
+        scratch.path().join("bin/codex")
     );
 }
 

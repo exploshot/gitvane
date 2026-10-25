@@ -7,13 +7,22 @@ use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, PathBuf};
-use std::sync::Arc;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const PATH_ENVIRONMENT: &str = "PATH";
+const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
+const HOME_ENVIRONMENT: &str = "HOME";
+const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
+const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
+const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
+const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+const HOME_CLI_DIRECTORIES: [&str; 5] =
+    [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
@@ -27,6 +36,7 @@ const WORKER_OUTPUT_UPDATES: usize = MAX_WORKER_OUTPUT_UPDATES;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const THIRD_PARTY_TASK_PREFIXES: &[&str] =
     &["provider", "pr", "review", "github", "gitlab", "thirdparty"];
+static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 #[derive(Clone, Default)]
 pub struct RunLaunchConfig {
@@ -132,17 +142,11 @@ impl RunLaunchConfig {
         Ok(config)
     }
 
-    pub fn ensure_local_task_profile(
-        &mut self,
-        cli: AgentCli,
-    ) -> std::result::Result<(), MicroVmRefusal> {
+    pub fn ensure_local_task_profile(&mut self, cli: AgentCli) -> Result<()> {
         if let Some(paths) = self.search_paths.clone() {
             return self.ensure_local_task_profile_in_paths(cli, paths);
         }
-        let Some(paths) = std::env::var_os(PATH_ENVIRONMENT) else {
-            return self.ensure_local_task_profile_with_executable(cli, None);
-        };
-        self.ensure_local_task_profile_in_paths(cli, std::env::split_paths(&paths))
+        self.ensure_local_task_profile_in_paths(cli, cli_search_paths())
     }
 
     pub fn with_search_paths(mut self, paths: Vec<PathBuf>) -> Self {
@@ -154,12 +158,13 @@ impl RunLaunchConfig {
         &mut self,
         cli: AgentCli,
         paths: impl IntoIterator<Item = PathBuf>,
-    ) -> std::result::Result<(), MicroVmRefusal> {
+    ) -> Result<()> {
         let program = match cli {
             AgentCli::Codex => GUEST_PROGRAM_CODEX,
             AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
         };
         let mut executable = None;
+        let mut probe_failure = None;
         for directory in paths.into_iter().filter(|directory| directory.is_absolute()) {
             let candidate = directory.join(program);
             match std::fs::metadata(&candidate) {
@@ -173,22 +178,29 @@ impl RunLaunchConfig {
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
-                    return Err(MicroVmRefusal::LaunchExecutableUnreadable(error.kind().into()));
+                    if probe_failure.is_none() {
+                        probe_failure = Some(error.kind().into());
+                    }
                 }
             }
+        }
+        if executable.is_none()
+            && let Some(failure) = probe_failure
+        {
+            return Err(local_task_error(MicroVmRefusal::LaunchExecutableUnreadable(failure)));
         }
         self.ensure_local_task_profile_with_executable(cli, executable)
     }
 
     pub fn resolve_local_task(&self, cli: AgentCli) -> Result<WorkerProcessLaunch> {
         if self.invalid {
-            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
+            return Err(invalid_profile());
         }
         if self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             return self.resolve(LOCAL_TASK_PROFILE);
         }
         let mut derived = Self { search_paths: self.search_paths.clone(), ..Self::default() };
-        derived.ensure_local_task_profile(cli).map_err(local_task_error)?;
+        derived.ensure_local_task_profile(cli)?;
         derived.resolve(LOCAL_TASK_PROFILE)
     }
 
@@ -212,21 +224,18 @@ impl RunLaunchConfig {
         &mut self,
         cli: AgentCli,
         executable: Option<PathBuf>,
-    ) -> std::result::Result<(), MicroVmRefusal> {
+    ) -> Result<()> {
         if self.invalid {
-            return Err(MicroVmRefusal::MissingLaunchProfile);
+            return Err(invalid_profile());
         }
         let program = match cli {
             AgentCli::Codex => GUEST_PROGRAM_CODEX,
             AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
         };
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
-            let executable = executable.ok_or(MicroVmRefusal::MissingLaunchProfile)?;
-            self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())
-                .map_err(|error| match error {
-                    Error::MicroVmRefused { reason, .. } => reason,
-                    _ => MicroVmRefusal::MissingLaunchProfile,
-                })?;
+            let executable =
+                executable.ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?;
+            self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())?;
         }
         if !self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             self.insert_guest(
@@ -234,8 +243,7 @@ impl RunLaunchConfig {
                 program.to_owned(),
                 Vec::new(),
                 Vec::new(),
-            )
-            .map_err(|_| MicroVmRefusal::MissingLaunchProfile)?;
+            )?;
         }
         Ok(())
     }
@@ -354,6 +362,90 @@ impl RunLaunchConfig {
     pub fn timing(&self) -> WorkerTiming {
         WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT }
     }
+}
+
+fn executable_file(path: &Path) -> bool {
+    path.is_absolute()
+        && std::fs::metadata(path).is_ok_and(|metadata| {
+            metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
+        })
+}
+
+fn path_directories(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    path.map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .filter(|directory| directory.is_absolute())
+        .collect()
+}
+
+fn login_shell_directories() -> Vec<PathBuf> {
+    let Some(shell) = std::env::var_os(LOGIN_SHELL_ENVIRONMENT).map(PathBuf::from) else {
+        return Vec::new();
+    };
+    if !executable_file(&shell) {
+        return Vec::new();
+    }
+    let Some(directory) = std::env::current_dir().ok() else { return Vec::new() };
+    let environment = std::env::vars_os().collect();
+    let Some(output) = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        runtime.block_on(async move {
+            tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
+                let process = agents::start_bounded_host_process(
+                    &shell,
+                    &["-l", "-c", LOGIN_SHELL_PATH_COMMAND],
+                    &directory,
+                    environment,
+                )
+                .ok()?;
+                let mut child = process.child;
+                let mut output = process.output;
+                let mut captured = Vec::new();
+                let mut status = None;
+                let mut output_open = true;
+                while status.is_none() || output_open {
+                    tokio::select! {
+                        exit = child.wait(), if status.is_none() => status = Some(exit.ok()?),
+                        chunk = output.recv(), if output_open => match chunk {
+                            Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
+                            Some(Ok(_)) | Some(Err(_)) => return None,
+                            None => output_open = false,
+                        },
+                    }
+                }
+                status.filter(|exit| exit.success())?;
+                Some(captured)
+            })
+            .await
+            .ok()
+            .flatten()
+        })
+    })
+    .join()
+    .ok()
+    .flatten() else { return Vec::new() };
+    path_directories(Some(std::ffi::OsStr::from_bytes(&output)))
+}
+
+pub fn cli_search_paths_in(
+    process_path: Option<&std::ffi::OsStr>,
+    shell: &[PathBuf],
+    home: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut directories = path_directories(process_path);
+    directories.extend_from_slice(shell);
+    directories.extend(WELL_KNOWN_CLI_DIRECTORIES.map(PathBuf::from));
+    if let Some(home) = home.filter(|path| path.is_absolute()) {
+        directories.extend(HOME_CLI_DIRECTORIES.map(|directory| home.join(directory)));
+    }
+    directories
+}
+
+pub fn cli_search_paths() -> Vec<PathBuf> {
+    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
+    let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
+    cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref())
 }
 
 fn invalid_profile() -> Error {

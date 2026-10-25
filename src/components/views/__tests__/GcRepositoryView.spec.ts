@@ -2766,6 +2766,8 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   } })
   repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
     loadChangeToken: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+    branches: [{ ...makeBranch('main', childCommit.sha), isHead: true }],
+    status: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] },
     selectedSha: childCommit.sha, selectedPath: 'retained.ts',
     commitDiffFileSummaries: summaries([retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
@@ -2786,18 +2788,26 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const initialViewMessageCalls = viewMessageCalls().length
   const initialRefreshCalls = refresh.mock.calls.length
   const revisions: number[] = []
+  const linkedCommits = [childCommit, rootCommit]
+  let linkedHead = childCommit
   for (const sha of ['c', 'd', 'e']) {
-    const head = { ...childCommit, sha: sha.repeat(40), parents: [childCommit.sha] }
-    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head, childCommit, rootCommit]) })
-    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('linked', head.sha)] })
+    const head = { ...childCommit, sha: sha.repeat(40), parents: [linkedHead.sha] }
+    linkedCommits.unshift(head)
+    linkedHead = head
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([...linkedCommits]) })
+    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [
+      { ...makeBranch('main', childCommit.sha), isHead: true }, makeBranch('linked', head.sha),
+    ] })
     commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {
-      head: 'linked', headSha: head.sha, detached: false, entries: [],
+      head: 'main', headSha: childCommit.sha, detached: false, entries: [],
     } })
     invalidate()
     await flushPromises()
     revisions.push(repository.refreshRevision)
     expect(repository.commitGraph[0]?.sha).toBe(head.sha)
     expect(repository.commitGraph.some(commit => commit.sha === childCommit.sha)).toBe(true)
+    expect(repository.status?.headSha).toBe(childCommit.sha)
+    expect(repository.branches.some(branch => branch.name === 'linked' && branch.targetSha === head.sha)).toBe(true)
     expect(repository.selectedSha).toBe(childCommit.sha)
     expect(repository.selectedCommit?.sha).toBe(childCommit.sha)
     expect(repository.selectedPath).toBe('retained.ts')

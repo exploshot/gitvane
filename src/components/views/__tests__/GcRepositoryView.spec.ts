@@ -67,6 +67,7 @@ const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 
 const commands = vi.hoisted(() => ({
   getGuiBusPrincipal: vi.fn().mockResolvedValue({ status: 'ok', data: 'gui-human' }),
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
+  stackRevision: vi.fn(), listStacksForRepository: vi.fn(), getWorktreeOverlaps: vi.fn(),
   getCommitIndexStatus: vi.fn(), getCommitIdentity: vi.fn(), canonicalizeRepositoryPath: vi.fn(),
   resolveRepositoryProviderLink: vi.fn(),
   listBranchIntegrationSessions: vi.fn(),
@@ -2663,11 +2664,17 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const begin = vi.spyOn(tasks, 'begin')
   const addMessage = vi.spyOn(messages, 'add')
   readyRepositoryReads()
+  commands.stackRevision.mockResolvedValue({ status: 'ok', data: 0 })
+  commands.listStacksForRepository.mockResolvedValue({ status: 'ok', data: {
+    stacks: [], candidates: [], rejected: [], discoveryState: 'available',
+  } })
+  commands.getWorktreeOverlaps.mockResolvedValue({ status: 'ok', data: {
+    generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
+  } })
   repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
     loadChangeToken: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
     selectedSha: childCommit.sha, selectedPath: 'retained.ts',
     commitDiffFileSummaries: summaries([retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
-  vi.spyOn(repository, 'refreshAutomaticStacks').mockResolvedValue(undefined)
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   const controller = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }),
     { global: { plugins: [pinia] } })

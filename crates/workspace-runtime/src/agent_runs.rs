@@ -505,6 +505,7 @@ pub struct RunServices {
     capacity: usize,
     account_pool: Option<Arc<agents::AccountPool>>,
     lane_dispatcher: Option<Arc<LaneDispatcher>>,
+    lane_profile_root: Option<PathBuf>,
     durable_account_pool: bool,
     require_account_pool: bool,
     pool_family: Option<String>,
@@ -586,19 +587,20 @@ enum ReconcileScope {
 }
 
 impl RunServices {
-    pub fn conflict_available(&self) -> bool {
-        self.reconciled.load(Ordering::Acquire)
+    pub fn conflict_available(&self) -> Result<bool> {
+        let account_pool_available = self.current_account_pool()?.is_some();
+        Ok(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
             && self.runner_configured
             && self.runner.isolation() == IsolationClass::MicroVm
-            && self.account_pool.is_some()
-            && self.lane_dispatcher.is_some()
+            && account_pool_available
+            && self.account_lanes_configured()
             && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
-            && self.launch.resolve_guest(LOCAL_TASK_PROFILE).is_ok()
+            && self.launch.resolve_guest(LOCAL_TASK_PROFILE).is_ok())
     }
 
     pub fn conflict_model_family(&self) -> Result<Option<String>> {
-        if !self.conflict_available() {
+        if !self.conflict_available()? {
             return Ok(None);
         }
         Ok(Some(self.launch.resolve_guest(LOCAL_TASK_PROFILE)?.program))
@@ -691,6 +693,7 @@ impl RunServices {
             capacity,
             account_pool,
             lane_dispatcher: None,
+            lane_profile_root: None,
             durable_account_pool: load_existing_pool,
             require_account_pool: false,
             pool_family: None,
@@ -771,9 +774,15 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        if self.account_pool.is_none() {
+        if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_launch_for_test(mut self, launch: RunLaunchConfig) -> Self {
+        self.launch = launch;
         self
     }
 
@@ -1603,12 +1612,27 @@ impl RunServices {
 
     pub fn with_lane_dispatcher(mut self, dispatcher: Arc<LaneDispatcher>) -> Self {
         self.lane_dispatcher = Some(dispatcher);
+        self.lane_profile_root = None;
+        self
+    }
+
+    pub fn with_durable_account_lanes(mut self, profile_root: PathBuf) -> Self {
+        self.account_pool = None;
+        self.lane_dispatcher = None;
+        self.lane_profile_root = Some(profile_root);
+        self.durable_account_pool = true;
+        self.require_account_pool = true;
         self
     }
 
     #[cfg(feature = "test-support")]
     pub fn lane_dispatcher_for_test(&self) -> Option<&LaneDispatcher> {
         self.lane_dispatcher.as_deref()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn lane_profile_root_for_test(&self) -> Option<&Path> {
+        self.lane_profile_root.as_deref()
     }
 
     pub fn with_no_accounts(mut self) -> Self {
@@ -1643,6 +1667,32 @@ impl RunServices {
         Ok(self.account_pool.clone())
     }
 
+    fn account_lanes_configured(&self) -> bool {
+        self.lane_dispatcher.is_some() || self.lane_profile_root.is_some()
+    }
+
+    fn account_lanes_active(&self) -> Result<bool> {
+        if self.lane_dispatcher.is_some() {
+            return Ok(true);
+        }
+        if self.lane_profile_root.is_none() {
+            return Ok(false);
+        }
+        Ok(self.current_account_pool()?.is_some())
+    }
+
+    fn current_lane_dispatcher(
+        &self,
+        pool: Arc<agents::AccountPool>,
+    ) -> Result<Option<Arc<LaneDispatcher>>> {
+        if let Some(profile_root) = &self.lane_profile_root {
+            let registry = self.store.load_configured_account_registry()?;
+            return crate::agent_run_accounts::model_lane_dispatcher(pool, registry, profile_root)
+                .map(Some);
+        }
+        Ok(self.lane_dispatcher.clone())
+    }
+
     fn account_package(&self, record: &AgentRunRecord) -> Result<Option<PoolPackage>> {
         if record.run.required_isolation == IsolationClass::OsSandbox {
             return Ok(None);
@@ -1663,7 +1713,7 @@ impl RunServices {
                     record.input.as_ref().and_then(AgentRunInput::selected_cli)
                 {
                     cli
-                } else if self.lane_dispatcher.is_some() {
+                } else if self.account_lanes_configured() {
                     let input = record.input.as_ref().ok_or_else(|| {
                         run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
                     })?;
@@ -1705,7 +1755,7 @@ impl RunServices {
             PoolAdmission::Queued => Ok(None),
             PoolAdmission::Leased(lease) => {
                 let lease = AccountLeaseGuard::new(Arc::clone(&pool), lease);
-                self.prepare_account_dispatch(record, &package, lease).map(Some)
+                self.prepare_account_dispatch(record, &package, pool, lease).map(Some)
             }
         }
     }
@@ -1714,9 +1764,10 @@ impl RunServices {
         &self,
         record: &AgentRunRecord,
         package: &PoolPackage,
+        pool: Arc<agents::AccountPool>,
         lease: AccountLeaseGuard,
     ) -> Result<(Option<AccountLeaseGuard>, Option<LaneLaunch>)> {
-        let Some(dispatcher) = &self.lane_dispatcher else {
+        let Some(dispatcher) = self.current_lane_dispatcher(pool)? else {
             return Ok((Some(lease), None));
         };
         let input = record.input.clone().ok_or_else(|| {
@@ -1805,11 +1856,13 @@ impl RunServices {
         Ok(IsolationClass::OsSandbox)
     }
 
-    pub fn local_reviewer_available(&self) -> bool {
-        self.effective_isolation().is_ok()
+    pub fn local_reviewer_available(&self) -> Result<bool> {
+        let account_pool_available =
+            !self.require_account_pool || self.current_account_pool()?.is_some();
+        Ok(self.effective_isolation().is_ok()
             && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
             && self.mcp_host.is_some()
-            && (!self.require_account_pool || self.account_pool.is_some())
+            && account_pool_available)
     }
 
     fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
@@ -1839,29 +1892,38 @@ impl RunServices {
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
             }
-        } else if self.lane_dispatcher.is_some()
-            || request.required_isolation == IsolationClass::MicroVm
-        {
-            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
-            let cli = match request.kind {
-                RunKind::Author | RunKind::Reviewer | RunKind::Conflict | RunKind::LocalTask => {
-                    crate::operational_settings::cli_for_role(&settings, request.kind)?
+        } else {
+            let account_lanes_active = self.account_lanes_active()?;
+            if account_lanes_active || request.required_isolation == IsolationClass::MicroVm {
+                let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+                let cli = match request.kind {
+                    RunKind::Author
+                    | RunKind::Reviewer
+                    | RunKind::Conflict
+                    | RunKind::LocalTask => {
+                        crate::operational_settings::cli_for_role(&settings, request.kind)?
+                    }
+                    RunKind::UserLayerBuild => {
+                        return Err(run_error(AgentRunError::InvalidRequest));
+                    }
+                };
+                if account_lanes_active && request.input.provider_model().is_none() {
+                    let model = crate::operational_settings::model_for_cli(&settings, cli)
+                        .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+                    request.input = request.input.with_provider_model(model);
                 }
-                RunKind::UserLayerBuild => return Err(run_error(AgentRunError::InvalidRequest)),
-            };
-            if self.lane_dispatcher.is_some() && request.input.provider_model().is_none() {
-                let model = crate::operational_settings::model_for_cli(&settings, cli)
-                    .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
-                request.input = request.input.with_provider_model(model);
+                request.input = request.input.with_selected_cli(cli);
             }
-            request.input = request.input.with_selected_cli(cli);
         }
         self.select_runner(request.required_isolation)?;
         self.validate_guest_launch(request.required_isolation)?;
         self.launch
             .resolve(LOCAL_TASK_PROFILE)
             .map_err(|_| launch_unavailable(request.required_isolation))?;
-        if self.require_account_pool && request.required_isolation == IsolationClass::MicroVm {
+        if self.require_account_pool
+            && request.required_isolation == IsolationClass::MicroVm
+            && self.current_account_pool()?.is_none()
+        {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
         let _dispatch = self.dispatch_lock.lock().await;

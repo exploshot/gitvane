@@ -23,6 +23,14 @@ const file = { ...diffFile, context: { id: 'a'.repeat(40), target: { kind: 'work
 const props = { file, path: 'after.ts', repoPath: '/inspected-worktree', comparison: 'Working tree to index', contextKey: 'repo-a', focused: false }
 
 describe('repository diff context', () => {
+  it.each(['notes.png', 'notes.svg'])('keeps text hunks visible for %s', async path => {
+    const namedImage = { ...file, oldPath: path, newPath: path }
+    expect(namedImage.hunks.length).toBeGreaterThan(0)
+    const wrapper = mount(GcRepositoryDiffPanel, { props: { ...props, file: namedImage, path } })
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(0)
+  })
   it('reads the shared split layout', () => {
     expect(file.hunks.length).toBeGreaterThan(0)
     useSettingsStore().settings.diffLayout = 'split'

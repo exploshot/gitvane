@@ -25,11 +25,13 @@ const activeSides = computed(() => (['before', 'after'] as const).filter(side =>
 let generation = 0
 
 function reportUnsupported(): void {
-  if (props.file.hunks.length === 0 || activeSides.value.length === 0) return
+  if (props.file.hunks.length === 0) return
+  if (activeSides.value.length === 0) { emit('unsupported'); return }
   if (activeSides.value.every(side => {
     const preview = sides[side]
-    return !preview.loading && (preview.read?.kind === 'unsupported'
-      || preview.read?.kind === 'ready' && (preview.src === null || preview.failed))
+    return !preview.loading && preview.blob !== null && preview.blob.bytes <= IMAGE_PREVIEW_MAX_BYTES
+      && (preview.read?.kind === 'unsupported' || preview.read?.kind === 'ready' && (preview.src === null || preview.failed)
+        || preview.failed || props.source === null || preview.blob.oid === null)
   })) emit('unsupported')
 }
 
@@ -84,6 +86,7 @@ watch([() => props.file, () => props.source], ([file, source]) => {
     preview.height = null
     if (image.value) void load(side, preview.blob, source, current)
   }
+  if (image.value) reportUnsupported()
 }, { immediate: true })
 
 const both = computed(() => sides.before.blob !== null && sides.after.blob !== null)

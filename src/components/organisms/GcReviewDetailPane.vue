@@ -331,7 +331,7 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
               {{ statusNote }}
             </p>
             <GcImageComparison v-if="(diff.binary || isPreviewableImageDiff(diff)) && unsupportedImageFile !== diff"
-              :file="diff" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid"
+              :file="diff" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid" prefer-review
               @unsupported="unsupportedImageFile = diff" />
             <GcEmptyState v-else-if="!hasHunks" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcReviewCommentableDiff

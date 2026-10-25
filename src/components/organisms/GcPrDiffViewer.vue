@@ -139,7 +139,7 @@ const effectiveDiffLayout = computed(() => {
   const kind = selectedFile.value?.kind
   return kind === 'added' || kind === 'deleted' || kind === 'removed' ? 'unified' : settings.diffLayout
 })
-const localDiff = ref<{ path: string; file: DiffFile } | null>(null)
+const localDiff = ref<{ path: string; file: DiffFile; source: 'local' | 'review' } | null>(null)
 const localDiffFailedPath = ref<string | null>(null)
 const localDiffLoading = ref(false)
 const unsupportedImageFile = ref<DiffFile | null>(null)
@@ -149,6 +149,7 @@ const selectedNeedsImageView = computed(() => {
   const recovered = localDiff.value
   if (recovered?.path === file.path) return recovered.file !== unsupportedImageFile.value
     && (recovered.file.binary || isPreviewableImageDiff(recovered.file))
+  if (file.patch !== null && file.binary !== true && !localDiffLoading.value) return false
   return file.binary === true || providerImageCandidate.value
 })
 let localDiffGeneration = 0
@@ -167,14 +168,24 @@ watch(
     }
     localDiffLoading.value = true
     try {
-      let result
-      if (repoPath != null) result = await reviews.getLinkedRepositoryDiff(repoPath, mergeBaseOid, headOid, file.path)
-      else if (review != null && baseOid != null) {
-        result = await reviews.getReviewImageDiff(review, baseOid, headOid, file.path, file.previousPath)
-      } else return
-      if (generation === localDiffGeneration && result.status === 'ok' && result.data !== null) {
-        localDiff.value = { path: file.path, file: result.data }
-      } else if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
+      if (repoPath != null) {
+        const linked = await reviews.getLinkedRepositoryDiff(repoPath, mergeBaseOid, headOid, file.path)
+          .catch(() => null)
+        if (generation !== localDiffGeneration) return
+        if (linked?.status === 'ok' && linked.data !== null) {
+          localDiff.value = { path: file.path, file: linked.data, source: 'local' }
+          return
+        }
+      }
+      if (review != null && baseOid != null) {
+        const managed = await reviews.getReviewImageDiff(review, baseOid, headOid, file.path, file.previousPath)
+        if (generation !== localDiffGeneration) return
+        if (managed.status === 'ok' && managed.data !== null) {
+          localDiff.value = { path: file.path, file: managed.data, source: 'review' }
+          return
+        }
+      }
+      if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
     } catch {
       if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
     } finally {
@@ -389,7 +400,7 @@ function downloadPatch(): void {
           <GcImageComparison
             v-if="selectedNeedsImageView && localDiff?.path === selectedFile.path"
             :file="localDiff.file" :repo-path="linkedRepositoryPath ?? null" :review="review"
-            :base-oid="baseOid" :head-oid="headOid" :binary-message="REVIEW_DIFF_COPY.binary"
+            :base-oid="baseOid" :head-oid="headOid" :prefer-review="localDiff.source === 'review'" :binary-message="REVIEW_DIFF_COPY.binary"
             @unsupported="unsupportedImageFile = localDiff.file" />
           <p v-else-if="selectedNeedsImageView" class="p-gc-12 text-gc-13 text-tx3">
             {{ localDiffLoading ? IMAGE_DIFF_COPY.loading : selectedFile.binary === true && !isImagePath(selectedFile.path) && !isImagePath(selectedFile.previousPath)

@@ -7,10 +7,13 @@ import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; repoPath: string | null; review?: WorkspaceReview | null;
-  baseOid?: string | null; headOid?: string | null; binaryMessage?: string }>()
+  baseOid?: string | null; headOid?: string | null; binaryMessage?: string; preferReview?: boolean }>()
 const emit = defineEmits<{ unsupported: [] }>()
 const settings = useSettingsStore()
 const source = computed<ImageReadSource | null>(() => {
+  if (props.preferReview && props.review && props.baseOid && props.headOid) return {
+    kind: 'review', review: props.review, baseOid: props.baseOid, headOid: props.headOid,
+  }
   if (props.repoPath !== null) return { kind: 'local', repoPath: props.repoPath }
   if (props.review && props.baseOid && props.headOid) return {
     kind: 'review', review: props.review, baseOid: props.baseOid, headOid: props.headOid,

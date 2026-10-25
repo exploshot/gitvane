@@ -1,5 +1,5 @@
 import type { ReviewAnalysisRecovery, ReviewPageRecovery, ReviewFileDiffState } from '@/stores/reviewAnalysis'
-import type { ProviderReviewComment, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnchor, ReviewDensity, ReviewNodeId, ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest } from '@/types/generated/bindings'
+import type { ProviderReviewComment, ReviewAnalysis, ReviewAnalysisManifest, ReviewAnchor, ReviewDensity, ReviewNodeId, ReviewStack, SetReviewDensityRequest, SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest, WorkspaceReview } from '@/types/generated/bindings'
 
 export interface ReviewConstellationProps {
   analysis: ReviewAnalysis | null
@@ -19,6 +19,7 @@ export interface ReviewConstellationProps {
   repositoryUnavailable?: boolean
   fileDiffs?: Readonly<Record<string, ReviewFileDiffState>>
   repoPath?: string | null
+  review?: WorkspaceReview | null
   reviewTabId?: string | null
   baseOid?: string | null
   headOid?: string | null

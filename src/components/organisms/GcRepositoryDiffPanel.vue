@@ -19,7 +19,7 @@ import { DIFF_CONTEXT_COPY, expandedContextLines } from '@/constants/diffContext
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { DIFF_COPY } from '@/constants/diff'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
@@ -47,6 +47,7 @@ defineSlots<{ actions(props: { hunk: DiffHunk; selection: HunkSelection | null; 
 const editorId = useId()
 const editorRef = ref<InstanceType<typeof GcTextarea> | null>(null)
 const editButtonRef = ref<InstanceType<typeof GcButton> | null>(null)
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const editableFile = computed<boolean>(previous => props.file === undefined
   ? previous === true : !props.file.binary)
 const canEdit = computed(() => props.editable === true && props.save !== undefined && editableFile.value)
@@ -255,7 +256,8 @@ function onInput(event: Event): void {
       v-else
       class="code-scroll"
     >
-      <GcImageComparison v-if="file.binary || isImagePath(file.newPath) || isImagePath(file.oldPath)" :file="file" :repo-path="repoPath ?? null" />
+      <GcImageComparison v-if="(file.binary || isPreviewableImageDiff(file)) && unsupportedImageFile !== file"
+        :file="file" :repo-path="repoPath ?? null" @unsupported="unsupportedImageFile = file" />
       <GcEmptyState
         v-else-if="file.hunks.length === 0"
         icon="fileDiff"

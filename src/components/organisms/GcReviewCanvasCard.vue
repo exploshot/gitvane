@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import GcButton from '@/components/atoms/GcButton.vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_CARD_COPY } from '@/constants/reviewCanvas'
@@ -15,13 +15,16 @@ import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY, REVIEW_CANVAS_
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useSettingsStore } from '@/stores/settings'
-import type { DiffFile, ReviewDensity, ReviewSection } from '@/types/generated/bindings'
+import type { DiffFile, ReviewDensity, ReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   density?: ReviewDensity
   stepNumber?: number
   diff?: DiffFile | null
   repoPath?: string | null
+  review?: WorkspaceReview | null
+  baseOid?: string | null
+  headOid?: string | null
   diffLoading?: boolean
   diffError?: string | null
   section: ReviewSection
@@ -55,6 +58,7 @@ const emit = defineEmits<{
 
 const marks = useReviewMarksStore()
 const settings = useSettingsStore()
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const nodeId = computed(() => ({ kind: 'section' as const, fileId: props.fileId, sectionId: props.section.id }))
 const markStatus = computed(() => marks.status(nodeId.value))
 const markLabel = computed(() => markStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
@@ -120,7 +124,9 @@ function openFullDetail(event: MouseEvent): void {
       </div>
     </div>
     <div v-if="density === '10x' && !expanded && !diffError" class="review-canvas-preview" data-review-canvas-no-pan>
-      <GcImageComparison v-if="!diffLoading && diff !== null && (diff.binary || isImagePath(diff.newPath) || isImagePath(diff.oldPath))" :file="diff" :repo-path="repoPath ?? null" />
+      <GcImageComparison v-if="!diffLoading && diff !== null && (diff.binary || isPreviewableImageDiff(diff)) && unsupportedImageFile !== diff"
+        :file="diff" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid" prefer-review
+        @unsupported="unsupportedImageFile = diff" />
       <GcVirtualDiff v-else-if="!diffLoading && diff !== null && previewHunks.length > 0" :hunks="previewHunks" :mode="settings.diffLayout" :context-key="`${fileId}:${section.id}`" :file-path="path" />
       <GcEmptyState v-else-if="!diffLoading && diff !== null" icon="fileDiff" :line="REVIEW_CANVAS_NODE_COPY.diffEmpty" />
     </div>

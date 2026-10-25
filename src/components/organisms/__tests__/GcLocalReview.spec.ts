@@ -104,6 +104,17 @@ function mountReview(activeReview: LocalReviewState) {
 }
 
 describe('local pull request head advance', () => {
+  it.each(['notes.png', 'notes.svg'])('keeps text hunks visible for %s', async path => {
+    const activeReview = review()
+    activeReview.files = [{ ...diffFile, oldPath: path, newPath: path }]
+    activeReview.selectedPath = path
+    expect(activeReview.files.length).toBeGreaterThan(0)
+    expect(activeReview.files[0]?.hunks.length).toBeGreaterThan(0)
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(0)
+  })
   it('advances from the review action and refreshes the record', async () => {
     const activeReview = review()
     const store = useLocalPullRequestsStore()

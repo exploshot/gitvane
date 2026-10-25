@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
@@ -28,10 +29,11 @@ import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import GcWorkspaceSidebarHeader from '@/components/organisms/GcWorkspaceSidebarHeader.vue'
 import { useWorkspaceSidebar } from '@/composables/useWorkspaceSidebar'
 import type { WorkspaceSidebarProps, WorkspaceSidebarEvents } from '@/composables/useWorkspaceSidebar'
+import type { DiffFile } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<WorkspaceSidebarProps>(), {
   collapsed: false, managingWorktrees: false, query: '',
@@ -43,6 +45,7 @@ const props = withDefaults(defineProps<WorkspaceSidebarProps>(), {
   isStashActionPending: () => false, stashActionError: null, isSaveStashPending: false, stashSaveDialogOpen: false,
 })
 const emit = defineEmits<WorkspaceSidebarEvents>()
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const {
   releaseOpen, SECTION_LABELS, SECTIONS_WITH_ACTIONS, NOTE_ROLES, NOTE_TONES, STICKY_TREE_ITEM, NOTE_ACTIONS,
   store, integration, shell, agentRunOwners, openOwnerRun, scrollBody, subtreeDialogs,
@@ -316,7 +319,8 @@ const {
             <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
               <GcDiffLayoutSetting />
               <GcDiffFileHeader :file="comparisonSelectedFile" />
-              <GcImageComparison v-if="comparisonSelectedFile.binary || isImagePath(comparisonSelectedFile.newPath) || isImagePath(comparisonSelectedFile.oldPath)" :file="comparisonSelectedFile" :repo-path="comparisonPath" />
+              <GcImageComparison v-if="(comparisonSelectedFile.binary || isPreviewableImageDiff(comparisonSelectedFile)) && unsupportedImageFile !== comparisonSelectedFile"
+                :file="comparisonSelectedFile" :repo-path="comparisonPath" @unsupported="unsupportedImageFile = comparisonSelectedFile" />
               <GcEmptyState v-else-if="comparisonSelectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
               <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
             </article>

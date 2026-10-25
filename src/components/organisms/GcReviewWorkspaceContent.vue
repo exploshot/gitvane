@@ -219,6 +219,7 @@ defineExpose({
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
                 :repo-path="record.linkedRepositoryPath"
+                :review="providerTab.review"
                 :review-tab-id="providerTab.id"
                 :base-oid="record.detail.request.baseOid"
                 :head-oid="record.detail.request.headOid"

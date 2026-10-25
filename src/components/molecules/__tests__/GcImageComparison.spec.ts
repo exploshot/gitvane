@@ -95,6 +95,19 @@ describe('GcImageComparison', () => {
     expect(readReviewImageBlob).toHaveBeenCalledWith(review, 'a'.repeat(40), 'b'.repeat(40), after.oid)
   })
 
+  it('reads managed Review blobs when a linked checkout is also available', async () => {
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const diff = file()
+    const wrapper = mount(GcImageComparison, { props: { file: diff, repoPath: '/linked',
+      review, baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), preferReview: true },
+    global: { plugins: [createPinia()] } })
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(readImageBlob).not.toHaveBeenCalled()
+    expect(readReviewImageBlob).toHaveBeenCalledTimes(2)
+  })
+
   it.each([
     { name: 'added', oldBlob: null, newBlob: after, side: 'after' },
     { name: 'deleted', oldBlob: before, newBlob: null, side: 'before' },
@@ -149,6 +162,16 @@ describe('GcImageComparison', () => {
     expect(diff.hunks.length).toBeGreaterThan(0)
     assertPopulation(wrapper, diff)
     expect(wrapper.emitted('unsupported')).toHaveLength(1)
+  })
+
+  it('requests text fallback when an SVG diff has hunks but no image blobs', () => {
+    const diff = { ...file(null, null, 'notes.svg'), oldPath: 'notes.svg', newPath: 'notes.svg', binary: false,
+      hunks: [{ header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1, newStart: 1, newLines: 1,
+        selection: null, lines: [] }] } as DiffFile
+    const wrapper = render(diff, 'split')
+    expect(diff.hunks.length).toBeGreaterThan(0)
+    expect(wrapper.emitted('unsupported')).toHaveLength(1)
+    expect(readImageBlob).not.toHaveBeenCalled()
   })
 
   it('keeps the binary text message and shows byte sizes', () => {

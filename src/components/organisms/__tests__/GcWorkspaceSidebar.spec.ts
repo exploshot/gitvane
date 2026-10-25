@@ -1669,6 +1669,22 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     expect(comparison().find('article').exists()).toBe(true)
   })
 
+  it.each(['notes.png', 'notes.svg'])('keeps worktree comparison text hunks visible for %s', async path => {
+    const { wrapper, store } = await mountLoaded()
+    const files = [{ ...diffFile, oldPath: path, newPath: path }]
+    expect(files.length).toBeGreaterThan(0)
+    expect(files[0]?.hunks.length).toBeGreaterThan(0)
+    vi.spyOn(store, 'getWorktreeWipDiff').mockResolvedValue({ status: 'ok', data: files })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
+    const comparison = wrapper.get(ui('worktree-wip-comparison'))
+    await comparison.get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison.get('form').trigger('submit')
+    await flushPromises()
+    expect(comparison.findAll('.diff-viewport')).toHaveLength(1)
+    expect(comparison.findAll('[data-diff-binary]')).toHaveLength(0)
+  })
+
   it('publishes one failed worktree comparison with the sidebar and manager mounted', async () => {
     const { pinia, wrapper } = await mountLoaded()
     mount(GcWorktreeManager, { global: { plugins: [pinia] } })

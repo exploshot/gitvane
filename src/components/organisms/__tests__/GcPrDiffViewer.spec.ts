@@ -563,11 +563,37 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
-  it('renders provider text hunks for a text file named png', async () => {
-    const namedImage: ProviderChangedFile[] = [{ path: 'notes.png', previousPath: null,
+  it('loads a PR image from the managed repository when the linked checkout lacks the head', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const getLinkedRepositoryDiff = vi.spyOn(useReviewTabsStore(), 'getLinkedRepositoryDiff')
+      .mockRejectedValue(new Error('head unavailable'))
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles,
+      selectedPath: 'image.png', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'e'.repeat(40),
+      review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(getLinkedRepositoryDiff).toHaveBeenCalledTimes(1)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it.each(['png', 'svg'])('renders provider text hunks for a text file named %s', async extension => {
+    const namedImage: ProviderChangedFile[] = [{ path: `notes.${extension}`, previousPath: null,
       kind: 'modified', additions: 1, deletions: 1, binary: false,
       patch: '@@ -1 +1 @@\n-before\n+after\n' }]
-    const wrapper = mount(GcPrDiffViewer, { props: { files: namedImage, selectedPath: 'notes.png' } })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: namedImage, selectedPath: `notes.${extension}` } })
     await flushPromises()
     expect(namedImage.length).toBeGreaterThan(0)
     expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(1)

@@ -22,7 +22,7 @@ import { HISTORY_PURGE_COPY } from '@/constants/historyPurge'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { DIFF_COPY } from '@/constants/diff'
-import { isImagePath } from '@/constants/imageDiff'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import { useShellStore } from '@/stores/shell'
 import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
 import {
@@ -31,13 +31,14 @@ import {
 } from '@/constants/localPullRequests'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalReviewState } from '@/stores/localPullRequests'
-import type { DiffLine, LocalMergeStrategy } from '@/types/generated/bindings'
+import type { DiffFile, DiffLine, LocalMergeStrategy } from '@/types/generated/bindings'
 
 const props = defineProps<{ review: LocalReviewState; tabId: string }>()
 const localPullRequests = useLocalPullRequestsStore()
 const shell = useShellStore()
 const revisionPending = ref<string | null>(null)
 const revisionNotice = ref<string | null>(null)
+const unsupportedImageFile = ref<DiffFile | null>(null)
 const historyPurge = useHistoryPurgeStore()
 const replies = reactive<Record<string, string>>({})
 const targetBranch = ref('')
@@ -246,7 +247,8 @@ watch(() => [props.tabId, props.review.identity.repoPath, props.review.identity.
           <GcContextMenu :label="selectedPath" :actions="[menuItem('purge-history', HISTORY_PURGE_COPY.action, true)]" @select="selectedPath !== null && historyPurge.open(review.identity.repoPath, [selectedPath])">
             <GcDiffFileHeader :file="selectedFile" />
           </GcContextMenu>
-          <GcImageComparison v-if="selectedFile.binary || isImagePath(selectedFile.newPath) || isImagePath(selectedFile.oldPath)" :file="selectedFile" :repo-path="review.identity.repoPath" />
+          <GcImageComparison v-if="(selectedFile.binary || isPreviewableImageDiff(selectedFile)) && unsupportedImageFile !== selectedFile"
+            :file="selectedFile" :repo-path="review.identity.repoPath" @unsupported="unsupportedImageFile = selectedFile" />
           <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
           <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded>
             <template #line-affordance="{ line }">

@@ -74,6 +74,7 @@ describe('GcReviewWorkspaceContent', () => {
     })
     const child = mode === 'files' ? wrapper.getComponent(GcReviewAnalysisPanel) : wrapper.getComponent(GcReviewConstellation)
     expect(child.props().pageWaiting).toEqual({ 1: true })
+    if (mode === 'constellation') expect(wrapper.getComponent(GcReviewConstellation).props('review')).toEqual(tab.review)
   })
 
   it.each(['files', 'constellation'] as const)('renders no analysis empty state for pending credentials in %s mode', mode => {

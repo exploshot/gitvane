@@ -485,7 +485,11 @@ async fn create_race_reopens_matching_result_and_refuses_conflict() {
         AuthorPublishOutcome::Published { record } if record.head_oid.as_str() == head.to_string()
     ));
     let conflicting = RacingGit { create_head: Some(revised.to_string()), ..RacingGit::default() };
-    let conflicting_artifact = AuthorArtifact::New { id: RACE_ID.to_owned(), ..artifact };
+    let AuthorArtifact::New { title, base_oid, head_oid, .. } = artifact else {
+        panic!("expected new artifact");
+    };
+    let conflicting_artifact =
+        AuthorArtifact::New { id: RACE_ID.to_owned(), title, base_oid, head_oid };
     assert_eq!(
         publish_author_artifact_with_git(
             repository_path,

@@ -17,7 +17,7 @@ use gitvane_core::agent_run_setup::{
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 #[cfg(target_os = "linux")]
-use shared_errors::{MicroVmStage, Result};
+use shared_errors::{GuestImageProbeFailure, MicroVmStage, Result};
 use shared_types::AgentCli;
 #[cfg(target_os = "linux")]
 use shared_types::account_registry::{

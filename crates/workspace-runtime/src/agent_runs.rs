@@ -6,7 +6,7 @@ use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
 use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
-use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use crate::agent_run_launch::RunLaunchConfig;
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;

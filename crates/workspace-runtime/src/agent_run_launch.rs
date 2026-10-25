@@ -187,8 +187,7 @@ impl RunLaunchConfig {
         if self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             return self.resolve(LOCAL_TASK_PROFILE);
         }
-        let mut derived = Self::default();
-        derived.search_paths = self.search_paths.clone();
+        let mut derived = Self { search_paths: self.search_paths.clone(), ..Self::default() };
         derived.ensure_local_task_profile(cli).map_err(local_task_error)?;
         derived.resolve(LOCAL_TASK_PROFILE)
     }

@@ -111,8 +111,8 @@ describe('GcCommitComposer', () => {
   it.each([
     ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'returned'],
     ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'rejected'],
-    ['busy', 'history_index_busy', 'returned'],
-    ['busy', 'history_index_busy', 'rejected'],
+    ['busy', 'history_index_retry', 'returned'],
+    ['busy', 'history_index_retry', 'rejected'],
     ['pending', CREDENTIAL_STORE_PENDING_CODE, 'returned'],
     ['pending', CREDENTIAL_STORE_PENDING_CODE, 'rejected'],
   ] as const)('retries a %s insight when %s is %s without publishing a failure', async (_kind, code, outcome) => {

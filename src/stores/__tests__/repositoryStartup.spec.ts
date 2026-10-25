@@ -100,7 +100,7 @@ it('publishes one graph-only scheduler rejection from the repository task', asyn
   expect(messages.items[0]?.failure?.code).toBe(saturated.code)
 })
 
-it.each(['cached', 'loaded'] as const)('publishes one %s unavailable recent repository', async phase => {
+it.each(['cached', 'loaded'] as const)('keeps one %s unavailable recent repository out of Messages', async phase => {
   setActivePinia(createPinia())
   const store = useRepositoryStore()
   store.registerTab(TEST_TAB_ID)
@@ -116,11 +116,9 @@ it.each(['cached', 'loaded'] as const)('publishes one %s unavailable recent repo
   } })
   expect(store.loadState).toBe('error')
   expect(store.unavailableScope).toBe('repository')
-  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   const messages = useMessagesStore()
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(1)
-  expect(messages.items[0]?.failure?.code).toBe(REPOSITORY_SESSION_ERROR_CODE)
+  expect(messages.items).toHaveLength(0)
   expect(commands.getCommitGraph).not.toHaveBeenCalled()
 })
 

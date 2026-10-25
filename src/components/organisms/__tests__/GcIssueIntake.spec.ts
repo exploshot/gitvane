@@ -343,6 +343,8 @@ it('queues keychain approval without an inline state', async () => {
 
 it('waits for keychain approval before publishing simultaneous tracker results', async () => {
   const path = '/repos/next-git-gui'
+  let resolveLink!: (value: unknown) => void
+  ipc.resolveRepositoryProviderLink.mockImplementationOnce(() => new Promise(resolve => { resolveLink = resolve }))
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
     { connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' },
   ] })
@@ -353,10 +355,19 @@ it('waits for keychain approval before publishing simultaneous tracker results',
     ({ status: 'error', error: { code: prefix === 'NGG' ? CREDENTIAL_STORE_PENDING_CODE : 'provider',
       message: prefix === 'NGG' ? CREDENTIAL_STORE_COPY.unavailable : copy.connectionUnavailable } }))
 
-  mount(GcIssueIntake, { props: { repoPath: path } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await vi.waitFor(() => expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(2))
   await flushPromises()
 
-  expect(ipc.listOpenIssueTrackerIssues).toHaveBeenCalledTimes(2)
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
+  expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
+  resolveLink({ status: 'ok', data: {
+    resolution: { kind: 'resolved', repository: linked }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
+  await flushPromises()
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
   expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
 })
@@ -1073,7 +1084,7 @@ it('retries only an automatic tracker lookup from its message action', async () 
     await flushPromises()
     expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
     expect(useMessagesStore().items.filter(item => item.id === failure?.id)).toHaveLength(1)
-    expect(useMessagesStore().items.find(item => item.id === failure?.id)?.count).toBe(2)
+    expect(useMessagesStore().items.find(item => item.id === failure?.id)?.count).toBe(1)
     expect(useBackgroundTasksStore().failures.filter(item => item.identityKey === unit && item.id === jobFailure?.id)).toHaveLength(1)
     await wrapper.get('[aria-label="Issue filter"]').setValue('open')
     const attempts = ipc.getIssueTrackerPreview.mock.calls.length

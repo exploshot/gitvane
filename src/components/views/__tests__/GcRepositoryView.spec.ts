@@ -534,8 +534,8 @@ describe('GcRepositoryView', () => {
       commands.getCommitIdentity, commands.listSubmodules, commands.listSubtrees]
     expect(scopedCommands.length).toBeGreaterThanOrEqual(6)
     expect(scopedCommands.filter(command => command.mock.calls.length > 0)).toHaveLength(0)
-    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
-    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   })
 
   it('keeps the session grant for an available recent repository', async () => {

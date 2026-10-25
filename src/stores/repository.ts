@@ -1083,7 +1083,7 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null || tab.state.repoPath !== path) return
       if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
         transitionRepositoryUnavailable(tab.state, failure)
-        useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path })
+        useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path, subject: null, identityKey: null })
         return
       }
       tab.state.refreshError = failure
@@ -1698,7 +1698,7 @@ export const useRepositoryStore = defineStore('repository', {
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
         if (failure?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
           tasks.abandon(task)
-          tasks.resolveFailure({ kind: 'refresh', repoPath })
+          tasks.resolveFailure({ kind: 'refresh', repoPath, subject: null, identityKey: null })
         } else if (isSchedulerSaturated(failure)) tasks.abandon(task)
         else if (failure !== null) {
           const retry = remoteRefusalRetry(repoPath, failure) ?? (slice?.state.loadState === 'ready'
@@ -2906,7 +2906,7 @@ export const useRepositoryStore = defineStore('repository', {
     markRecentUnavailable(repoPath: string, scope: TabId): boolean {
       const availability = useRecentRepositories().repositories.find(entry => entry.path === repoPath)?.availability
       if (availability === undefined || availability === 'available') return false
-      useBackgroundTasksStore().resolveFailure({ kind: 'repository-load', repoPath })
+      useBackgroundTasksStore().resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
       const tab = this.resolveTab(scope)
       if (tab !== null) {
         tab.state.repoPath = repoPath
@@ -3001,7 +3001,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
         if (error?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
-          tasks.resolveFailure({ kind: 'repository-load', repoPath })
+          tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
       }).catch(async (reason: unknown): Promise<RepositoryLoadResult> => {
@@ -3036,7 +3036,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
         if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
-          tasks.resolveFailure({ kind: 'repository-load', repoPath })
+          tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
       }).finally(() => {
@@ -3241,7 +3241,7 @@ export const useRepositoryStore = defineStore('repository', {
       const publishStatusFailure = (error: IpcError): void => {
         if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
           statusTasks.abandon(statusTask)
-          statusTasks.resolveFailure({ kind: 'repository-status', repoPath })
+          statusTasks.resolveFailure({ kind: 'repository-status', repoPath, subject: null, identityKey: null })
           publication.reportedPathFailure = true
           return
         }

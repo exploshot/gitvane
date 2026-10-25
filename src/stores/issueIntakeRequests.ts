@@ -243,6 +243,10 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   function credentialStoreUnavailable(): void {
+    generation.value += 1
+    clearSyncTimer()
+    loading.value = false
+    trackerLoading.value = false
     if (props.repoPath !== null) {
       messages.dismissIdentity({ kind: 'issues',
         subject: JSON.stringify([props.repoPath, 'tracker-list', null, '']) })
@@ -346,8 +350,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (owner !== generation.value) return
       if (link.kind !== 'connected') {
         if (link.kind === 'credentialStoreUnavailable') {
-          if (link.publishedBy === 'providers') state.value = link
-          else credentialStoreUnavailable()
+          credentialStoreUnavailable()
           return
         }
         if (link.kind === 'unavailable') {

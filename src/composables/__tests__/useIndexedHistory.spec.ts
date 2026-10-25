@@ -74,7 +74,7 @@ it('keeps the earlier genuine status failure while busy workers remain in Backgr
   expect(tasks.failures).toHaveLength(1)
   const messageId = messages.items[0]!.id
   const failureId = tasks.failures[0]!.id
-  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS)
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS - 1))
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS + 1)
   expect(messages.items).toMatchObject([
     { id: messageId, count: 1, text: 'First failure', failure: { code: 'git' } },
@@ -100,7 +100,7 @@ it('keeps a thrown status retry pending in Background after the fast retry limit
   scope.stop()
 })
 
-it.each([INDEX_BUSY_ERROR_CODE, 'job_cancelled', 'job_superseded'])(
+it.each([INDEX_BUSY_ERROR_CODE, 'job_cancelled', 'job_superseded'] as const)(
   'keeps a %s startup response in Background without publishing an error', code => {
     const scope = effectScope()
     const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!

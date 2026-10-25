@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -17,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[3]
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 INBOX_HEADER = ROOT / 'nix/guest-inbox.h'
 MCP_CHANNEL = 5
+RELAY_FD_ENV = 'GITVANE_MCP_CHANNEL_FD'
+STDIN_CHANNEL = 3
+TASK_REQUEST_BYTES = 20
 SOCKET_TIMEOUT_SECONDS = 5
 
 
@@ -76,15 +80,13 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
-            mcp_name = f'gitvane-mcp-{root.name}'
             inbox_name = f'gitvane-inbox-{root.name}'
             mcp_header = profile.MCP_HEADER.read_text()
             inbox_header = INBOX_HEADER.read_text()
-            self.assertEqual(mcp_header.count('gitvane-mcp-channel'), 1)
             self.assertEqual(inbox_header.count('gitvane-inbox-doorbell'), 1)
             mcp_include = root / 'mcp.h'
             inbox_include = root / 'inbox.h'
-            mcp_include.write_text(mcp_header.replace('gitvane-mcp-channel', mcp_name))
+            mcp_include.write_text(mcp_header)
             inbox_include.write_text(inbox_header.replace('gitvane-inbox-doorbell', inbox_name))
             built = subprocess.run(
                 [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
@@ -93,25 +95,23 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
-                    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as mcp_listener:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
                 listener.bind(str(root / 'task.sock'))
                 listener.listen(4)
-                mcp_listener.bind('\0' + mcp_name)
-                mcp_listener.listen(1)
                 with subprocess.Popen(
-                    [str(service), str(listener.fileno()), str(mcp_listener.fileno())],
-                    pass_fds=(listener.fileno(), mcp_listener.fileno()),
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    [str(service), str(listener.fileno())],
+                    pass_fds=(listener.fileno(),),
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE, start_new_session=True,
                 ) as guest:
                     try:
-                        self.exercise_protocol(root, relay_program)
+                        self.exercise_protocol(root, relay_program, guest)
                     finally:
                         if guest.poll() is None:
-                            guest.terminate()
+                            os.killpg(guest.pid, signal.SIGTERM)
                         guest.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
 
-    def exercise_protocol(self, root, relay_program):
+    def exercise_protocol(self, root, relay_program, guest):
         hello = {
             'runId': '11223344-5566-7788-9900-aabbccddeeff',
             'fence': 9,
@@ -137,35 +137,36 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 stale[2] ^= 1
                 invalid.sendall(profile.record(stale))
                 self.assertEqual(invalid.recv(1), b'')
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as host:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as task, \
+                    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as host:
+                task.settimeout(SOCKET_TIMEOUT_SECONDS)
+                task.connect(str(root / 'task.sock'))
+                task.sendall(profile.record(b'T' + bytes(TASK_REQUEST_BYTES - 1)))
+                self.assertEqual(task.recv(1), b'R')
                 host.settimeout(SOCKET_TIMEOUT_SECONDS)
                 host.connect(str(root / 'task.sock'))
                 host.sendall(profile.record(profile.frame(hello_bytes, 4, MCP_CHANNEL)))
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as rogue:
-                    rogue.settimeout(SOCKET_TIMEOUT_SECONDS)
-                    rogue.connect('\0' + f'gitvane-mcp-{root.name}')
-                    self.assertEqual(rogue.recv(1), b'')
                 with subprocess.Popen(
                     [str(relay_program)], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                ) as relay:
-                    try:
-                        received = read_socket_line(host)
-                        self.assertEqual(json.loads(received), hello)
-                        self.assertEqual(received, hello_bytes + b'\n')
-                        request = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
-                        relay.stdin.write(request)
-                        relay.stdin.flush()
-                        self.assertEqual(read_socket_line(host), request)
-                        response = (b'{"jsonrpc":"2.0","id":1,"result":{"tools":'
-                                    b'[{"name":"gitvane_repo_status"}]}}\n')
-                        host.sendall(response)
-                        self.assertEqual(read_pipe_line(relay.stdout), response)
-                        self.assertIsNone(relay.poll())
-                    finally:
-                        if relay.poll() is None:
-                            relay.terminate()
-                        relay.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+                    env={**os.environ, RELAY_FD_ENV: '0'},
+                ) as rogue:
+                    rogue_output, _ = rogue.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
+                    self.assertEqual(rogue.returncode, 1)
+                    self.assertEqual(rogue_output, b'')
+                control.sendall(profile.record(profile.frame(b'\x01', 5, STDIN_CHANNEL)))
+                received = read_socket_line(host)
+                self.assertEqual(json.loads(received), hello)
+                self.assertEqual(received, hello_bytes + b'\n')
+                request = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+                guest.stdin.write(request)
+                guest.stdin.flush()
+                self.assertEqual(read_socket_line(host), request)
+                response = (b'{"jsonrpc":"2.0","id":1,"result":{"tools":'
+                            b'[{"name":"gitvane_repo_status"}]}}\n')
+                host.sendall(response)
+                self.assertEqual(read_pipe_line(guest.stdout), response)
+                self.assertIsNone(guest.poll())
 
 
 if __name__ == '__main__':

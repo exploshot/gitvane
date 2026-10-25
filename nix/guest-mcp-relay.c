@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <poll.h>
 #include <stdint.h>
@@ -111,18 +112,17 @@ int main(int argc, char **argv)
         close(doorbell);
         return 1;
     }
-    int channel = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (channel < 0) {
-        close(doorbell);
-        return 1;
-    }
-    struct sockaddr_un address = { .sun_family = AF_UNIX };
-    address.sun_path[0] = '\0';
-    memcpy(address.sun_path + 1, MCP_SOCKET_NAME, sizeof(MCP_SOCKET_NAME) - 1);
-    socklen_t address_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
-        + sizeof(MCP_SOCKET_NAME));
-    if (connect(channel, (struct sockaddr *)&address, address_length) != 0
-        || send_hello(channel) != 0) {
+    const char *channel_text = getenv(MCP_RELAY_FD_ENV);
+    char *end = NULL;
+    errno = 0;
+    long number = channel_text != NULL ? strtol(channel_text, &end, 10) : -1;
+    int channel = number >= 0 && number <= INT_MAX && errno == 0
+        && end != NULL && *end == '\0' ? (int)number : -1;
+    int type = 0;
+    socklen_t type_length = sizeof(type);
+    if (channel < 0 || getsockopt(channel, SOL_SOCKET, SO_TYPE,
+            &type, &type_length) != 0 || type_length != sizeof(type)
+        || type != SOCK_STREAM || send_hello(channel) != 0) {
         close(channel);
         close(doorbell);
         return 1;

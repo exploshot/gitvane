@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[3]
 RELAY = ROOT / 'nix/guest-mcp-relay.c'
 INBOX_HEADER = ROOT / 'nix/guest-inbox.h'
 MCP_CHANNEL = 5
-RELAY_FD_ENV = 'GITVANE_MCP_CHANNEL_FD'
 STDIN_CHANNEL = 3
 TASK_REQUEST_BYTES = 20
 SOCKET_TIMEOUT_SECONDS = 5
@@ -81,7 +80,8 @@ class GuestMcpProtocolTests(unittest.TestCase):
             )
             self.assertEqual(built.returncode, 0, built.stderr)
             inbox_name = f'gitvane-inbox-{root.name}'
-            mcp_header = profile.MCP_HEADER.read_text()
+            mcp_header = profile.MCP_HEADER.read_text().replace(
+                'gitvane-mcp-channel', f'gitvane-mcp-{root.name}')
             inbox_header = INBOX_HEADER.read_text()
             self.assertEqual(inbox_header.count('gitvane-inbox-doorbell'), 1)
             mcp_include = root / 'mcp.h'
@@ -149,7 +149,6 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 with subprocess.Popen(
                     [str(relay_program)], stdin=subprocess.PIPE,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    env={**os.environ, RELAY_FD_ENV: '0'},
                 ) as rogue:
                     rogue_output, _ = rogue.communicate(timeout=SOCKET_TIMEOUT_SECONDS)
                     self.assertEqual(rogue.returncode, 1)

@@ -1906,8 +1906,7 @@ static int task_memory_ceiling(uint64_t totalram, uint64_t unit, uint64_t *ceili
     return 0;
 }
 
-static int execute(int channel, const struct task *task, int input_channel,
-    int relay_channel)
+static int execute(int channel, const struct task *task, int input_channel)
 {
     report_step("execute");
     char cgroup[TASK_CGROUP_PATH_BYTES];
@@ -2060,15 +2059,6 @@ static int execute(int channel, const struct task *task, int input_channel,
             && setenv("GITVANE_SETUP_OUTPUT", TASK_ROOT, 1) != 0) {
             _exit(126);
         }
-        if (relay_channel >= 0) {
-            int flags = fcntl(relay_channel, F_GETFD);
-            char number[32];
-            int length = snprintf(number, sizeof(number), "%d", relay_channel);
-            if (flags < 0 || fcntl(relay_channel, F_SETFD,
-                    flags & ~FD_CLOEXEC) != 0
-                || length < 0 || (size_t)length >= sizeof(number)
-                || setenv(MCP_RELAY_FD_ENV, number, 1) != 0) { _exit(126); }
-        }
         if (setenv("PATH", GUEST_COMMAND_PATH, 1) != 0) { _exit(126); }
         if (signal(SIGPIPE, SIG_DFL) == SIG_ERR) { _exit(126); }
         if (task->agent_overlay) {
@@ -2084,7 +2074,6 @@ static int execute(int channel, const struct task *task, int input_channel,
         _exit(127);
     }
     close(input[0]); close(standard[1]); close(error[1]);
-    if (relay_channel >= 0) { close(relay_channel); }
     if (child < 0) {
         close(input[1]); close(standard[0]); close(error[0]);
         return -1;
@@ -2359,7 +2348,7 @@ static int send_busy(int channel)
 }
 
 static int serve_task(int listener, int channel, int input_channel,
-    int relay_channel, uint8_t *bytes, struct task *task)
+    uint8_t *bytes, struct task *task)
 {
     close(listener);
     report_step("serving request");
@@ -2382,7 +2371,7 @@ static int serve_task(int listener, int channel, int input_channel,
             ? send_frame(channel, UNAVAILABLE_FRAME, UNAVAILABLE_FRAME_BYTES,
                 started_ms + task->runtime_ms) : -1;
     } else {
-        result = execute(channel, task, input_channel, relay_channel);
+        result = execute(channel, task, input_channel);
     }
     if (result != 0) { report_step("exchange failed"); }
     close(input_channel);
@@ -2543,9 +2532,85 @@ static int copy_mcp_bytes(int source, int destination)
     return 1;
 }
 
-static int bridge_mcp(int host, int relay,
+static int relay_descends_from(pid_t peer, pid_t task)
+{
+    for (size_t depth = 0; depth < MCP_MAX_ANCESTORS; depth++) {
+        if (peer == task) { return 1; }
+        if (peer <= 1) { return 0; }
+        char path[64];
+        int length = snprintf(path, sizeof(path), "/proc/%ld/status", (long)peer);
+        if (length < 0 || (size_t)length >= sizeof(path)) { return 0; }
+        FILE *status = fopen(path, "r");
+        if (status == NULL) { return 0; }
+        char line[256];
+        long parent = -1;
+        while (fgets(line, sizeof(line), status) != NULL) {
+            if (strncmp(line, "PPid:", sizeof("PPid:") - 1) == 0) {
+                if (sscanf(line + sizeof("PPid:") - 1, "%ld", &parent) != 1) {
+                    parent = -1;
+                }
+                break;
+            }
+        }
+        int closed = fclose(status);
+        if (closed != 0 || parent <= 1 || parent == peer
+            || parent > INT32_MAX) { return 0; }
+        peer = (pid_t)parent;
+    }
+    return 0;
+}
+
+static int authenticated_mcp_relay(int channel, pid_t task)
+{
+    struct ucred peer;
+    socklen_t peer_length = sizeof(peer);
+    if (getsockopt(channel, SOL_SOCKET, SO_PEERCRED, &peer, &peer_length) != 0
+        || peer_length != sizeof(peer) || peer.pid <= 0
+        || peer.uid != geteuid() || peer.gid != getegid()
+        || !relay_descends_from(peer.pid, task)) { return 0; }
+    char executable[64];
+    int length = snprintf(executable, sizeof(executable),
+        "/proc/%ld/exe", (long)peer.pid);
+    if (length < 0 || (size_t)length >= sizeof(executable)) { return 0; }
+    struct stat expected;
+    struct stat connected;
+    return stat(MCP_RELAY_PROGRAM, &expected) == 0
+        && stat(executable, &connected) == 0
+        && S_ISREG(expected.st_mode)
+        && expected.st_dev == connected.st_dev
+        && expected.st_ino == connected.st_ino;
+}
+
+static int bridge_mcp(int host, int listener, pid_t task,
     const uint8_t *hello, size_t length)
 {
+    uint64_t started_ms;
+    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    uint64_t deadline_ms = started_ms + MCP_ATTACH_TIMEOUT_MS;
+    int relay = -1;
+    while (relay < 0) {
+        uint64_t now_ms;
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        int wait_ms = (int)(deadline_ms - now_ms);
+        struct pollfd pending[2] = {
+            { .fd = host, .events = POLLIN },
+            { .fd = listener, .events = POLLIN }
+        };
+        int ready = poll(pending, 2, wait_ms);
+        if (ready < 0 && errno == EINTR) { continue; }
+        if (ready < 0 || pending[0].revents
+                & (POLLIN | POLLERR | POLLHUP | POLLNVAL)
+            || pending[1].revents & (POLLERR | POLLHUP | POLLNVAL)) { return -1; }
+        if (pending[1].revents & POLLIN) {
+            relay = accept(listener, NULL, NULL);
+            if (relay < 0 && errno != EINTR) { return -1; }
+            if (relay >= 0 && !authenticated_mcp_relay(relay, task)) {
+                close(relay);
+                relay = -1;
+            }
+        }
+    }
+    close(listener);
     if (send_mcp_hello(relay, hello, length) != 0) {
         close(relay); return -1;
     }
@@ -2582,34 +2647,32 @@ static int bridge_mcp(int host, int relay,
     return 0;
 }
 
-static int create_mcp_pair(int pair[2])
+static int create_mcp_listener(void)
 {
-    if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) { return -1; }
-    if (pair[0] <= STDERR_FILENO || pair[1] <= STDERR_FILENO) {
-        close(pair[0]); close(pair[1]);
-        return -1;
+    int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (listener < 0) { return -1; }
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    address.sun_path[0] = '\0';
+    memcpy(address.sun_path + 1, MCP_SOCKET_NAME, sizeof(MCP_SOCKET_NAME) - 1);
+    socklen_t length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
+        + sizeof(MCP_SOCKET_NAME));
+    if (bind(listener, (struct sockaddr *)&address, length) != 0
+        || listen(listener, MCP_LISTEN_BACKLOG) != 0) {
+        close(listener); return -1;
     }
-    for (size_t index = 0; index < 2; index++) {
-        int flags = fcntl(pair[index], F_GETFD);
-        if (flags < 0 || fcntl(pair[index], F_SETFD,
-                flags | FD_CLOEXEC) != 0) {
-            close(pair[0]); close(pair[1]);
-            return -1;
-        }
-    }
-    return 0;
+    return listener;
 }
 
-static int serve_listener(int listener)
+static int serve_listener(int listener, int mcp_listener)
 {
     report_step("listening");
     pid_t active = 0;
     pid_t mcp_bridge = 0;
+    int active_mcp = 0;
     int active_channel = -1;
     int control_channel = -1;
     int output_channel = -1;
     int input_channel = -1;
-    int mcp_channel = -1;
     uint8_t pending_input[MAX_INPUT_BYTES];
     size_t pending_length = 0;
     int pending_closed = 0;
@@ -2624,9 +2687,8 @@ static int serve_listener(int listener)
             int status;
             pid_t reaped = waitpid(active, &status, WNOHANG);
             if (reaped == active) {
-                active = 0; expire_profile(&profile);
+                active = 0; active_mcp = 0; expire_profile(&profile);
                 if (input_channel >= 0) { close(input_channel); input_channel = -1; }
-                if (mcp_channel >= 0) { close(mcp_channel); mcp_channel = -1; }
                 pending_length = 0; pending_closed = 0;
                 int recovered = recover_agent_overlays();
                 int completed = WIFEXITED(status) && WEXITSTATUS(status) == 0
@@ -2751,7 +2813,7 @@ static int serve_listener(int listener)
                 report_step("session output registered");
             }
         } else if (is_mcp) {
-            result = mcp_bridge == 0 && active > 0 && mcp_channel >= 0
+            result = mcp_bridge == 0 && active > 0 && active_mcp
                 && valid_mcp_frame(bytes, length, &profile) ? 0 : -1;
             if (result == 0) {
                 pid_t child = fork();
@@ -2761,7 +2823,7 @@ static int serve_listener(int listener)
                     if (output_channel >= 0) { close(output_channel); }
                     if (active_channel >= 0) { close(active_channel); }
                     if (input_channel >= 0) { close(input_channel); }
-                    _exit(bridge_mcp(channel, mcp_channel,
+                    _exit(bridge_mcp(channel, mcp_listener, active,
                         bytes + PROFILE_PAYLOAD_OFFSET,
                         length - PROFILE_PAYLOAD_OFFSET) == 0 ? 0 : 1);
                 }
@@ -2796,30 +2858,24 @@ static int serve_listener(int listener)
                         result = send_dispatch_failure(channel);
                         break;
                     }
-                    int relay_pair[2] = { -1, -1 };
-                    if (create_mcp_pair(relay_pair) != 0) {
-                        close(input_pair[0]); close(input_pair[1]);
-                        result = send_dispatch_failure(channel);
-                        break;
-                    }
                     pid_t child = fork();
                     int fork_failure = errno;
                     if (child == 0) {
                         close(input_pair[0]);
-                        close(relay_pair[0]);
+                        close(mcp_listener);
                         if (control_channel >= 0) { close(control_channel); }
                         if (output_channel >= 0) { close(output_channel); }
-                        _exit(serve_task(listener, channel, input_pair[1],
-                            relay_pair[1], bytes, &task));
+                        _exit(serve_task(listener, channel, input_pair[1], bytes, &task));
                     }
                     close(input_pair[1]);
-                    close(relay_pair[1]);
                     if (child > 0) {
                         active = child;
+                        active_mcp = !task.preview && !task.setup
+                            && (strcmp(task.program, CLI_CLAUDE_PROGRAM) == 0
+                                || strcmp(task.program, CLI_CODEX_PROGRAM) == 0);
                         active_channel = channel;
                         channel = -1;
                         input_channel = input_pair[0];
-                        mcp_channel = relay_pair[0];
                         for (size_t offset = 0; offset < pending_length
                             && result == 0; offset += PROFILE_FRAME_MAX_PAYLOAD_BYTES) {
                             size_t chunk = pending_length - offset;
@@ -2836,7 +2892,6 @@ static int serve_listener(int listener)
                         break;
                     } else {
                         close(input_pair[0]);
-                        close(relay_pair[0]);
                         uint64_t now_ms;
                         if ((fork_failure == EINTR || fork_failure == EAGAIN
                                 || fork_failure == ENOMEM)
@@ -2881,5 +2936,7 @@ int main(int argc, char **argv)
         || listen(listener, 1) != 0) {
         close(listener); return 1;
     }
-    return serve_listener(listener);
+    int mcp_listener = create_mcp_listener();
+    if (mcp_listener < 0) { close(listener); return 1; }
+    return serve_listener(listener, mcp_listener);
 }

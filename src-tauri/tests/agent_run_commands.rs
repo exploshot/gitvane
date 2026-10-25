@@ -602,6 +602,65 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn reviewer_capability_reads_account_added_after_startup() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, true, false);
+    assert_eq!(fixture.services.effective_isolation().expect("microVM"), IsolationClass::MicroVm);
+    assert!(!fixture.services.local_reviewer_available().expect("initial capability"));
+    let account = AccountProfile {
+        id: AccountId::try_from(CODEX_ACCOUNT_ID.to_owned()).expect("account ID"),
+        tool: AccountToolKind::Codex,
+        label: CODEX_ACCOUNT_ID.to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: AGENT_WORKERS,
+        created_at_unix_seconds: FIXTURE_ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: FIXTURE_ACCOUNT_TIMESTAMP,
+    };
+    let (_, revision) =
+        fixture.store.load_configured_account_registry_revision().expect("registry");
+    fixture
+        .store
+        .mutate_configured_account_registry(revision, store::AccountRegistryMutation::Add(account))
+        .expect("account");
+    let profile_root = gitvane_core::model_providers::model_provider_profile_root(
+        &fixture._scratch.path().join("app-data"),
+    );
+    let (registry, pool, _) =
+        workspace_runtime::agent_run_accounts::initialize_model_pool(&fixture.store, &profile_root)
+            .expect("current pool");
+    assert_eq!(registry.accounts().len(), 1);
+    assert!(pool.is_some());
+    assert!(fixture.services.local_reviewer_available().expect("updated capability"));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn os_sandbox_accepts_cli_installed_after_startup() {
+    let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&fixture.services)));
+    let before =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("status before CLI install");
+    assert_eq!(before.effective_backend, None);
+    let codex = fixture.binaries.join("codex");
+    fs::write(&codex, FIXTURE_SIDECAR).expect("codex executable");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o555)).expect("codex permissions");
+    let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+        .await
+        .expect("status after CLI install");
+    if agents::os_sandbox::available() {
+        assert!(fixture.services.select_runner(IsolationClass::OsSandbox).is_ok());
+        assert_eq!(after.effective_backend, Some(IsolationClass::OsSandbox));
+    } else {
+        assert_eq!(after.effective_backend, None);
+    }
+    assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn installed_micro_vm_uses_current_reviewer_cli_after_settings_change() {
     let fixture = initialized_fixture(FixtureBundle::Installed, None, true, true);
     fixture.services.reconcile().await.expect("reconcile");

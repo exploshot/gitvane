@@ -343,11 +343,7 @@ pub fn initialize_run_services(
         && agents::os_sandbox::available()
         && services.select_runner(IsolationClass::DirectProcess).is_err()
     {
-        match services.local_task_host_profile_available() {
-            Ok(true) => services = services.with_os_sandbox_runner()?,
-            Ok(false) => {}
-            Err(error) => eprintln!("{ISOLATION_UNAVAILABLE}: {error}"),
-        }
+        services = services.with_os_sandbox_runner()?;
     }
     Ok((Arc::new(services), local_check_vm))
 }

@@ -1704,17 +1704,6 @@ impl RunServices {
         Ok(IsolationClass::OsSandbox)
     }
 
-    pub fn local_task_host_profile_available(&self) -> Result<bool> {
-        let cli = self.cli_for_run(RunKind::Reviewer, None)?;
-        match self.launch.resolve_local_task(cli) {
-            Ok(_) => Ok(true),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                Ok(false)
-            }
-            Err(error) => Err(error),
-        }
-    }
-
     pub fn local_reviewer_available(&self) -> Result<bool> {
         match self.effective_isolation() {
             Ok(_) => {}
@@ -1731,7 +1720,8 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         }
-        Ok(self.mcp_host.is_some() && (!self.require_account_pool || self.account_pool.is_some()))
+        Ok(self.mcp_host.is_some()
+            && (!self.require_account_pool || self.current_account_pool()?.is_some()))
     }
 
     fn cli_for_run(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<AgentCli> {
@@ -1801,7 +1791,10 @@ impl RunServices {
             }
             other => other,
         })?;
-        if self.require_account_pool && request.required_isolation == IsolationClass::MicroVm {
+        if self.require_account_pool
+            && request.required_isolation == IsolationClass::MicroVm
+            && self.current_account_pool()?.is_none()
+        {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
         let _dispatch = self.dispatch_lock.lock().await;

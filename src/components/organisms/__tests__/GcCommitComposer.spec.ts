@@ -126,9 +126,15 @@ describe('GcCommitComposer', () => {
     expect(commands.getMessageInsights).toHaveBeenCalledOnce()
     expect(useMessagesStore(pinia).items).toHaveLength(0)
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    const waiting = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingMessageInsights)
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]?.outcome).toBeNull()
     await vi.advanceTimersByTimeAsync(MESSAGE_INSIGHTS_RETRY_MS)
     await flushPromises()
     expect(commands.getMessageInsights).toHaveBeenCalledTimes(2)
+    const settled = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingMessageInsights)
+    expect(settled).toHaveLength(1)
+    expect(settled[0]?.outcome).toBe('finished')
   })
 
   it('keeps the clean-tree composer compact and restores the description when staging', async () => {

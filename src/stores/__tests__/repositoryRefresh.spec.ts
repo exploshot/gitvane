@@ -2,7 +2,7 @@ import { graphData } from '@/tests/support/graphData'
 import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { effectScope, markRaw } from 'vue'
 
@@ -11,7 +11,7 @@ import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
-import { READ_LANE } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
@@ -73,6 +73,7 @@ beforeEach(() => {
   }))
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
 })
+afterEach(() => { vi.useRealTimers() })
 
 function ready() {
   const store = useRepositoryStore()
@@ -161,17 +162,67 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items.filter(item => item.failure?.code === failure.code)).toHaveLength(1)
   })
 
-  it.each(refreshCommands)('keeps a changed repository identity out of Messages during refresh %s', async command => {
+  it.each(refreshCommands)('waits for refresh %s after repeated identity changes without losing the repository', async command => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()
     const failure: IpcError = { code: 'repository_identity_changed', message: 'The repository changed on disk; reopen it.' }
-    commands[command].mockResolvedValueOnce({ status: 'error', error: failure })
+    commands[command]
+      .mockResolvedValueOnce({ status: 'error', error: failure })
+      .mockResolvedValueOnce({ status: 'error', error: failure })
 
-    expect(await store.refreshRepository()).toBe(false)
-    expect(store.loadState).toBe('error')
-    expect(store.error).toEqual(failure)
-    await flushPromises()
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands[command]).toHaveBeenCalledTimes(1)
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshState).toBe('loading')
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'refresh' && task.outcome === null)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(commands[command]).toHaveBeenCalledTimes(2)
+    expect(store.loadState).toBe('ready')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(await refresh).toBe(true)
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
     expect(useBackgroundTasksStore().failures.filter(entry => entry.kind === 'refresh')).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.text === failure.message)).toHaveLength(0)
+  })
+
+  it('stops identity retries after refresh cancellation without disabling the repository', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const failure: IpcError = { code: 'repository_identity_changed', message: 'Repository changed.' }
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: failure })
+
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    store.cancelRepositoryRefresh()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+
+    expect(await refresh).toBe(false)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(store.error).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a rejected identity change within the same refresh job', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    commands.getRepositoryStatus.mockRejectedValueOnce({ code: 'repository_identity_changed', message: 'Repository changed.' })
+
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+
+    expect(await refresh).toBe(true)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('ready')
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('keeps a missing-path refresh failure when a concurrent status update changes its generation', async () => {

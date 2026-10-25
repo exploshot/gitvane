@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -44,7 +44,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REFRESH_COPY, REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
@@ -208,6 +208,24 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
     return { code: reason.code, message: reason.message }
   }
   return toIpcError(reason, fallback)
+}
+
+async function retryRefreshIdentity<T>(read: () => Promise<Result<T, IpcError>>,
+  current: () => boolean): Promise<Result<T, IpcError>> {
+  let identityFailure: IpcError | null = null
+  for (;;) {
+    if (identityFailure !== null && !current()) return { status: 'error', error: identityFailure }
+    try {
+      const result = await read()
+      if (result.status !== 'error' || result.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+        || !current()) return result
+      identityFailure = result.error
+    } catch (reason: unknown) {
+      if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE || !current()) throw reason
+      identityFailure = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
+  }
 }
 
 function markBindingsOutOfDate(state: RepositoryTabState, error: IpcError): boolean {
@@ -1568,8 +1586,11 @@ export const useRepositoryStore = defineStore('repository', {
           if (current() === null) { tasks.abandon(task); return false }
           tasks.setJob(task, job)
           const [branches, status, worktrees] = await Promise.all([
-            fetchBranches(repoPath), retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this))),
-            retryTransientRead(() => commands.listWorktrees(repoPath)),
+            retryRefreshIdentity(() => fetchBranches(repoPath), () => current() !== null),
+            retryRefreshIdentity(() => retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this))),
+              () => current() !== null),
+            retryRefreshIdentity(() => retryTransientRead(() => commands.listWorktrees(repoPath)),
+              () => current() !== null),
           ])
           const received = current()
           if (received === null) {
@@ -1579,7 +1600,8 @@ export const useRepositoryStore = defineStore('repository', {
                 : worktrees.status === 'error' ? worktrees.error : null
             if (owner !== null && generation === owner.handles.refreshGeneration
               && loadGeneration === owner.handles.loadGeneration && repoPath === owner.state.repoPath
-              && failure !== null && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
+              && failure !== null && failure.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+              && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(failure.code)) {
               failRepositoryRefresh(owner.state, failure)
             } else tasks.abandon(task)
             return false
@@ -1615,7 +1637,9 @@ export const useRepositoryStore = defineStore('repository', {
           worktreeGeneration = ++received.handles.worktreeGeneration
           if (readGraph) received.handles.graphStale = true
           options.onStatusApplied?.()
-          const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
+          const graph = readGraph ? await retryRefreshIdentity(
+            () => fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane),
+            () => current() !== null) : null
           const graphTarget = current()
           if (graphTarget === null) return false
           if (graph?.status === 'error') { failRepositoryRefresh(graphTarget.state, graph.error); return false }
@@ -1628,7 +1652,8 @@ export const useRepositoryStore = defineStore('repository', {
             .filter(row => row.state !== null).map(row => row.worktree.path))
           const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
             && existingPaths.has(worktree.path))
-          const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
+          const refreshedRows = await retryRefreshIdentity(() => fetchWorktreeRows(repoPath, refreshTargets, lane),
+            () => current() !== null)
           const refreshedTarget = current()
           if (refreshedTarget === null) return false
           if (refreshedRows.status === 'error') { failRepositoryRefresh(refreshedTarget.state, refreshedRows.error); return false }

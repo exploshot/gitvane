@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
 
 import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
-import { isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
-import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
+import { REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
+import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_RECOVERY_RETRY_MS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -122,6 +122,13 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     },
     async recover(repoPath: string | null): Promise<void> {
       const generation = ++this.recoveryGeneration
+      const retry = (): void => {
+        setTimeout(() => {
+          if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
+            void this.recover(repoPath)
+          }
+        }, BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+      }
       this.recoveryUnavailable = null
       if (this.repositoryPath !== repoPath) {
         clearMovedCommitTasks(this.movedTaskIdentityKeys)
@@ -158,6 +165,8 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           if (isNonFailureOperation(result.error) || isTransientBusy(result.error)
             || isRepositoryUnavailableCode(result.error.code)) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
+            if (isNonFailureOperation(result.error) || isTransientBusy(result.error)
+              || result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
             return
           }
           useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error',
@@ -174,6 +183,8 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           if (isNonFailureOperation(reason) || isTransientBusy(reason)
             || isRepositoryUnavailableCode(ipcErrorCode(reason) ?? '')) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
+            if (isNonFailureOperation(reason) || isTransientBusy(reason)
+              || ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
             return
           }
           const detail = errorMessage(reason, String(reason))

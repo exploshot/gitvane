@@ -1,10 +1,11 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const commands = vi.hoisted(() => ({ listBranchIntegrationMovedCommits: vi.fn(), listBranchIntegrationSessions: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
-import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
+import { BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_RECOVERY_RETRY_MS } from '@/constants/branchIntegration'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useBranchIntegrationStore, branchIntegrationMovedCommitTaskKey } from '@/stores/branchIntegration'
 import { useMessagesStore } from '@/stores/messages'
@@ -28,6 +29,7 @@ describe('branch integration moved commit task keys', () => {
 })
 
 describe('branch integration recovery', () => {
+  afterEach(() => { vi.useRealTimers() })
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.resetAllMocks()
@@ -45,15 +47,56 @@ describe('branch integration recovery', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('schedules another scan after all immediate busy attempts are exhausted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const busy = { status: 'error', error: { code: 'busy', message: 'Repository is busy' } }
+    const sessions = [{ unavailableReason: 'missing' }]
+    commands.listBranchIntegrationSessions
+      .mockResolvedValueOnce(busy).mockResolvedValueOnce(busy).mockResolvedValueOnce(busy)
+      .mockResolvedValueOnce({ status: 'ok', data: sessions })
+
+    const store = useBranchIntegrationStore()
+    const recovery = store.recover('/repo')
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * (1 + TRANSIENT_READ_RETRY.multiplier))
+    await recovery
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.sessions).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.sessions).toEqual(sessions)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it.each(['job_cancelled', 'credential_store_pending', 'repository_identity_changed'])(
-    'does not publish %s as a recovery failure', async code => {
-      commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'error',
-        error: { code, message: 'The repository changed on disk; reopen it.' } })
+    'retries %s without publishing a recovery failure', async code => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      commands.listBranchIntegrationSessions
+        .mockResolvedValueOnce({ status: 'error', error: { code, message: 'The repository changed on disk; reopen it.' } })
+        .mockResolvedValueOnce({ status: 'ok', data: [] })
 
       await useBranchIntegrationStore().recover('/repo')
 
       expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+      expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
     })
+
+  it('retries a thrown cancellation after the repository remains active', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    commands.listBranchIntegrationSessions
+      .mockRejectedValueOnce({ code: 'job_cancelled', message: 'Scan was cancelled' })
+      .mockResolvedValueOnce({ status: 'ok', data: [] })
+
+    await useBranchIntegrationStore().recover('/repo')
+    await vi.advanceTimersByTimeAsync(BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
 
   it('publishes one real failure and dismisses it after recovery', async () => {
     commands.listBranchIntegrationSessions

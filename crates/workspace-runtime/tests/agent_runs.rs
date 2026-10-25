@@ -107,6 +107,7 @@ const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
 const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_RELAY_TEST_BIND_DELAY: Duration = Duration::from_secs(29);
 const INBOX_RELAY_TEST_DELIVERY_DEADLINE: Duration = Duration::from_secs(35);
+const CORRUPT_OUTPUT_SEQUENCE: u64 = 1;
 const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const ACTIVATED_SERVER_ID: &str = "activated-server";
@@ -795,7 +796,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     events
                         .send(SessionEvent::OutputTruncated {
-                            sequence: FIRST_SEQUENCE,
+                            sequence: CORRUPT_OUTPUT_SEQUENCE,
                             dropped_bytes: CORRUPT_OUTPUT_DROPPED_BYTES,
                         })
                         .await

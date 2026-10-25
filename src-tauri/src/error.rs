@@ -500,6 +500,7 @@ define_ipc_error_codes! {
     shared_errors::Error::ProviderAccountInUse { .. } => AccountRegistry,
     shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent,
     shared_errors::Error::RepositoryCheckoutCoordinationBusy { .. } => RepositoryCheckoutCoordinationBusy,
+    shared_errors::Error::RepositoryLeaseBusy => Busy,
     shared_errors::Error::AgentLeaseNotFound { .. } => AgentLeaseNotFound,
     shared_errors::Error::AgentLeaseAdvisoryBusy => AgentLeaseAdvisoryBusy,
     shared_errors::Error::AgentLeaseAdvisoryInvalidFile => AgentLeaseAdvisoryInvalidFile,

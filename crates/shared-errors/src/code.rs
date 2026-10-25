@@ -335,6 +335,7 @@ define_error_codes! {
     Error::ProviderAccountMismatch { .. } => "provider_account_mismatch", Credential,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
     Error::RepositoryCheckoutCoordinationBusy { .. } => "repository_checkout_coordination_busy", Busy,
+    Error::RepositoryLeaseBusy => "repository_lease_busy", Busy,
     Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::RepositoryScopeBusy => "repository_scope_busy", Busy,
     Error::AgentLeaseAdvisoryBusy => "agent_lease_advisory_busy", Busy,

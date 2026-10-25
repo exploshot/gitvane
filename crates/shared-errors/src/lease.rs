@@ -20,8 +20,10 @@ pub enum LeaseError {
     RepositoryLeaseMalformedControlRecord { reason: &'static str },
     #[error("repository lease control record belongs to another repository")]
     RepositoryLeaseForeignControlRecord,
-    #[error("worktree is occupied by an agent")]
+    #[error("repository lease is occupied")]
     Occupied,
+    #[error("repository checkout coordination is occupied")]
+    CheckoutCoordinationOccupied,
     #[error("worktree is occupied by agent {owner} on task {task_id}")]
     OccupiedByAgent { worktree: std::path::PathBuf, owner: String, task_id: String },
     #[error("agent worker capacity is exhausted")]

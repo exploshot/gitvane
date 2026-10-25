@@ -487,7 +487,7 @@ impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcqu
 
 #[cfg(feature = "lease-test-support")]
 #[test]
-fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
+fn first_acquisition_contention_reports_repository_lease_busy() {
     use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
 
     let root = tempfile::tempdir().unwrap();
@@ -529,8 +529,10 @@ fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
         Err(error) => error,
     };
     drop(first.unwrap());
-    assert!(matches!(&error, Error::RepositoryCheckoutCoordinationBusy { run_id: None }));
+    assert!(matches!(&error, Error::RepositoryLeaseBusy));
+    assert_eq!(error.code(), "repository_lease_busy");
     assert!(error.to_string().contains("holder: unknown"));
+    assert!(!error.to_string().contains("checkout coordination"));
     assert!(!error.to_string().contains("establishing"));
 }
 

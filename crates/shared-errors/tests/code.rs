@@ -50,6 +50,11 @@ fn repository_checkout_coordination_reports_known_or_unknown_holder() {
         assert!(error.to_string().contains(holder));
         assert!(!error.to_string().contains("task"));
     }
+    let generic = Error::RepositoryLeaseBusy;
+    assert_eq!(generic.code(), "repository_lease_busy");
+    assert_eq!(generic.class(), ErrorClass::Busy);
+    assert!(generic.to_string().contains("holder: unknown"));
+    assert!(!generic.to_string().contains("checkout coordination"));
 }
 
 #[test]

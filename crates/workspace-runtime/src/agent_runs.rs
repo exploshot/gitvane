@@ -4507,7 +4507,9 @@ impl RunServices {
                     }
                     continue;
                 }
-                Err(Error::RepositoryCheckoutCoordinationBusy { .. }) => {
+                Err(
+                    Error::RepositoryCheckoutCoordinationBusy { .. } | Error::RepositoryLeaseBusy,
+                ) => {
                     pending = true;
                     continue;
                 }

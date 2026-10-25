@@ -721,7 +721,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             None
         } else {
             Some(coordinate_checkout(self, false).map_err(|error| match error {
-                LeaseError::Occupied => pending(grant),
+                LeaseError::CheckoutCoordinationOccupied => pending(grant),
                 error => error,
             })?)
         };
@@ -1237,7 +1237,7 @@ fn coordinate_checkout(backend: &RepositoryLocalLeaseBackend, run: bool) -> Leas
     };
     match flock(&file, operation) {
         Ok(()) => Ok(file),
-        Err(error) if error == Errno::WOULDBLOCK => Err(LeaseError::Occupied),
+        Err(error) if error == Errno::WOULDBLOCK => Err(LeaseError::CheckoutCoordinationOccupied),
         Err(error) => Err(io(error)),
     }
 }

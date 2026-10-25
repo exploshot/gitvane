@@ -273,7 +273,7 @@ impl MutationAdmission for LeaseMutationAdmission {
 }
 fn retry_runtime_lease(error: &LeaseError) -> bool {
     match error {
-        LeaseError::Occupied => true,
+        LeaseError::Occupied | LeaseError::CheckoutCoordinationOccupied => true,
         LeaseError::RepositoryLeaseOccupied { owner, task_id } => {
             owner == RUNTIME_LEASE_OWNER && task_id == RUNTIME_LEASE_TASK
         }
@@ -347,7 +347,10 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             owner,
             task_id,
         },
-        LeaseError::Occupied => Error::RepositoryCheckoutCoordinationBusy { run_id: None },
+        LeaseError::Occupied => Error::RepositoryLeaseBusy,
+        LeaseError::CheckoutCoordinationOccupied => {
+            Error::RepositoryCheckoutCoordinationBusy { run_id: None }
+        }
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }

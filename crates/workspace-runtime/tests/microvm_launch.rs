@@ -32,7 +32,9 @@ use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
-use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use workspace_runtime::agent_run_launch::{
+    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in,
+};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -224,6 +226,10 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
             .ensure_local_task_profile_with_executable(cli, Some(PathBuf::from(HOST_PROGRAM)))
             .expect("derived profile");
         assert!(config.resolve(LOCAL_TASK_PROFILE).is_ok());
+        assert!(matches!(
+            config.resolve_host_local_task(),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        ));
         assert_eq!(
             config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile").program,
             expected_guest
@@ -242,6 +248,7 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
     let mut overridden = trusted_profile();
+    assert!(overridden.resolve_host_local_task().is_ok());
     overridden
         .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
         .expect("developer guest override");
@@ -269,6 +276,10 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
     }
     let config = RunLaunchConfig::default().with_search_paths(vec![binaries]);
     for (cli, program) in cases {
+        assert!(matches!(
+            config.resolve_host_local_task(),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        ));
         assert_eq!(
             config
                 .resolve_local_task(cli)
@@ -302,6 +313,26 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
             .executable()
             .to_path_buf(),
         scratch.path().join("bin/codex")
+    );
+}
+
+#[test]
+fn login_shell_discovery_propagates_spawn_and_timeout_failures() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let shell = scratch.path().join("shell");
+    assert_eq!(
+        login_shell_directories_in(shell.clone(), scratch.path().to_path_buf(), Vec::new()),
+        Err(GuestImageProbeFailure::InvalidInput)
+    );
+    fs::write(&shell, b"#!/bin/sh\n/bin/sleep 3\n").expect("shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o555)).expect("shell permissions");
+    assert_eq!(
+        login_shell_directories_in(shell.clone(), scratch.path().join("missing"), Vec::new()),
+        Err(GuestImageProbeFailure::Other)
+    );
+    assert_eq!(
+        login_shell_directories_in(shell, scratch.path().to_path_buf(), Vec::new()),
+        Err(GuestImageProbeFailure::TimedOut)
     );
 }
 

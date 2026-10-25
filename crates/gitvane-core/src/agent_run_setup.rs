@@ -280,6 +280,16 @@ pub fn initialize_run_services(
             .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
         selected_cli_profile_for_account(&registry, &selected_profile_data_dir, account_id)
     });
+    let resource_dir = resource_dir.map_err(|error| match error {
+        error @ Error::MicroVmRefused { .. } => error,
+        other => {
+            eprintln!("{ISOLATION_UNAVAILABLE}: {other}");
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestImageUnreadable(std::io::ErrorKind::Other.into()),
+            }
+        }
+    });
     let isolated = resource_dir
         .and_then(|directory| {
             directory

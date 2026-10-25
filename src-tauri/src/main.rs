@@ -487,29 +487,25 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     register_oauth_deep_link(app, registry)?;
     seed_scope_and_recover_stacks(&sql_store)?;
     #[cfg(not(target_os = "linux"))]
-    let agent_resource_dir = match gitvane_core::agent_run_setup::resolve_gui_resource_directory(
+    let agent_resource_dir = gitvane_core::agent_run_setup::resolve_gui_resource_directory(
         app.path().resource_dir(),
         gitvane_core::agent_run_setup::discover_daemon_resource_directory,
-    ) {
-        Ok(path) => Some(path),
+    )
+    .map(Some);
+    #[cfg(target_os = "linux")]
+    let agent_resource_dir =
+        gitvane_core::agent_run_setup::discover_packaged_gui_resource_directory();
+    let available_resource_dir = match &agent_resource_dir {
+        Ok(directory) => directory.clone(),
         Err(error) => {
             eprintln!("agent run isolation unavailable: {error}");
             None
         }
     };
-    #[cfg(target_os = "linux")]
-    let agent_resource_dir =
-        match gitvane_core::agent_run_setup::discover_packaged_gui_resource_directory() {
-            Ok(directory) => directory,
-            Err(error) => {
-                eprintln!("agent run isolation unavailable: {error}");
-                None
-            }
-        };
     let preview_service = workspace_runtime::preview::PreviewService::from_resources(
         Arc::clone(&sql_store),
         &app_data_dir,
-        agent_resource_dir.as_deref(),
+        available_resource_dir.as_deref(),
     )
     .with_repository_scope(ngg::ipc::dispatch::repository_scope_handle());
     #[cfg(feature = "wdio-webdriver")]
@@ -545,7 +541,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
-        agent_resource_dir.as_deref(),
+        agent_resource_dir,
         mcp_host,
         bus_service.clone(),
     )?;
@@ -556,7 +552,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     match gitvane_core::conflict_host::start(
         tauri::async_runtime::handle().inner(),
         &app_data_dir,
-        agent_resource_dir,
+        available_resource_dir,
         gitvane_core::conflict_host::HostServices {
             store: Arc::clone(&sql_store),
             services: Arc::clone(&run_services),

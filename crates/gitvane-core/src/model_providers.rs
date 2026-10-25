@@ -21,7 +21,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
-pub use workspace_runtime::agent_run_launch::{cli_search_paths, cli_search_paths_in};
+pub use workspace_runtime::agent_run_launch::{
+    cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+};
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
@@ -168,8 +170,8 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
-                claude_available: tool_available(AccountToolKind::ClaudeCode),
-                codex_available: tool_available(AccountToolKind::Codex),
+                claude_available: tool_available(AccountToolKind::ClaudeCode)?,
+                codex_available: tool_available(AccountToolKind::Codex)?,
             },
             probes: Vec::new(),
         });
@@ -208,8 +210,8 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
-            claude_available: tool_available(AccountToolKind::ClaudeCode),
-            codex_available: tool_available(AccountToolKind::Codex),
+            claude_available: tool_available(AccountToolKind::ClaudeCode)?,
+            codex_available: tool_available(AccountToolKind::Codex)?,
         },
         probes,
     })
@@ -492,11 +494,11 @@ fn login_program(tool: AccountToolKind) -> (&'static str, &'static [&'static str
     }
 }
 
-pub fn tool_available(tool: AccountToolKind) -> bool {
-    tool_executable(tool).is_some()
+pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
+    Ok(tool_executable(tool)?.is_some())
 }
 
-fn tool_executable(tool: AccountToolKind) -> Option<PathBuf> {
+fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
     let (program, _, _) = login_program(tool);
     resolve_cli(program)
 }
@@ -518,8 +520,11 @@ pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf>
         .find(|candidate| executable_file(candidate))
 }
 
-fn resolve_cli(program: &str) -> Option<PathBuf> {
-    resolve_cli_in(program, &cli_search_paths())
+fn resolve_cli(program: &str) -> Result<Option<PathBuf>> {
+    if let Some(executable) = resolve_cli_in(program, &cli_search_paths_without_shell()) {
+        return Ok(Some(executable));
+    }
+    Ok(resolve_cli_in(program, &cli_search_paths()?))
 }
 
 pub fn login_environment(
@@ -535,7 +540,7 @@ pub fn login_environment(
     }
     let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
     let mut directories = vec![directory.to_path_buf()];
-    directories.extend(cli_search_paths());
+    directories.extend(cli_search_paths()?);
     let path =
         std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();
@@ -721,7 +726,7 @@ pub async fn begin_login(
     tool: AccountToolKind,
     existing_id: Option<String>,
 ) -> Result<ModelProviderLoginStatus> {
-    if !tool_available(tool) {
+    if !tool_available(tool)? {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
@@ -893,7 +898,7 @@ async fn run_login(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<LoginExit> {
     let (_, args, _) = login_program(tool);
-    let program = tool_executable(tool).ok_or(Error::ModelProviderLoginUnavailable)?;
+    let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
     let browser = LoginBrowserHandoff::new(profile)?;
     let process = agents::start_bounded_host_process(
         &program,

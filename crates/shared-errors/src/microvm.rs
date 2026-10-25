@@ -158,6 +158,7 @@ pub enum MicroVmRefusal {
     GuestLayerUnavailable,
     RunnerUnavailable,
     MissingLaunchProfile,
+    LaunchPathDiscoveryFailed(GuestImageProbeFailure),
     LaunchExecutableUnreadable(GuestImageProbeFailure),
     UserLayerBaseIncompatible,
     GuestLayerInUse,
@@ -242,6 +243,9 @@ impl fmt::Display for MicroVmRefusal {
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
             Self::RunnerUnavailable => formatter.write_str("microVM runner unavailable"),
             Self::MissingLaunchProfile => formatter.write_str("agent launch profile unavailable"),
+            Self::LaunchPathDiscoveryFailed(failure) => {
+                write!(formatter, "agent launch path discovery failed: {failure}")
+            }
             Self::LaunchExecutableUnreadable(failure) => {
                 write!(formatter, "agent launch executable unreadable: {failure}")
             }

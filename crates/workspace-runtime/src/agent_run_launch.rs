@@ -44,6 +44,7 @@ pub struct RunLaunchConfig {
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
     search_paths: Option<Vec<PathBuf>>,
+    derived_local_task: bool,
     invalid: bool,
 }
 
@@ -79,6 +80,7 @@ impl RunLaunchConfig {
                     guest_profiles: BTreeMap::new(),
                     local_task_refs: BTreeSet::new(),
                     search_paths: None,
+                    derived_local_task: false,
                     invalid: true,
                 }
             }
@@ -146,7 +148,15 @@ impl RunLaunchConfig {
         if let Some(paths) = self.search_paths.clone() {
             return self.ensure_local_task_profile_in_paths(cli, paths);
         }
-        self.ensure_local_task_profile_in_paths(cli, cli_search_paths())
+        match self.ensure_local_task_profile_in_paths(cli, cli_search_paths_without_shell()) {
+            Ok(()) => Ok(()),
+            Err(Error::MicroVmRefused {
+                reason:
+                    MicroVmRefusal::MissingLaunchProfile | MicroVmRefusal::LaunchExecutableUnreadable(_),
+                ..
+            }) => self.ensure_local_task_profile_in_paths(cli, cli_search_paths()?),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn with_search_paths(mut self, paths: Vec<PathBuf>) -> Self {
@@ -204,6 +214,16 @@ impl RunLaunchConfig {
         derived.resolve(LOCAL_TASK_PROFILE)
     }
 
+    pub fn resolve_host_local_task(&self) -> Result<WorkerProcessLaunch> {
+        if self.invalid {
+            return Err(invalid_profile());
+        }
+        if self.derived_local_task || !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
+            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
+        }
+        self.resolve(LOCAL_TASK_PROFILE)
+    }
+
     pub fn resolve_guest_local_task(&self, cli: AgentCli) -> Result<GuestLaunchProfile> {
         if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             return self.resolve_guest(LOCAL_TASK_PROFILE);
@@ -236,6 +256,7 @@ impl RunLaunchConfig {
             let executable =
                 executable.ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?;
             self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())?;
+            self.derived_local_task = true;
         }
         if !self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             self.insert_guest(
@@ -379,17 +400,28 @@ fn path_directories(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
         .collect()
 }
 
-fn login_shell_directories() -> Vec<PathBuf> {
+fn login_shell_directories()
+-> std::result::Result<Vec<PathBuf>, shared_errors::GuestImageProbeFailure> {
     let Some(shell) = std::env::var_os(LOGIN_SHELL_ENVIRONMENT).map(PathBuf::from) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
+    let directory = std::env::current_dir().map_err(|error| error.kind())?;
+    login_shell_directories_in(shell, directory, std::env::vars_os().collect())
+}
+
+pub fn login_shell_directories_in(
+    shell: PathBuf,
+    directory: PathBuf,
+    environment: Vec<(OsString, OsString)>,
+) -> std::result::Result<Vec<PathBuf>, shared_errors::GuestImageProbeFailure> {
     if !executable_file(&shell) {
-        return Vec::new();
+        return Err(shared_errors::GuestImageProbeFailure::InvalidInput);
     }
-    let Some(directory) = std::env::current_dir().ok() else { return Vec::new() };
-    let environment = std::env::vars_os().collect();
-    let Some(output) = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    let output = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.kind())?;
         runtime.block_on(async move {
             tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
                 let process = agents::start_bounded_host_process(
@@ -398,7 +430,7 @@ fn login_shell_directories() -> Vec<PathBuf> {
                     &directory,
                     environment,
                 )
-                .ok()?;
+                .map_err(|_| std::io::ErrorKind::Other)?;
                 let mut child = process.child;
                 let mut output = process.output;
                 let mut captured = Vec::new();
@@ -406,26 +438,27 @@ fn login_shell_directories() -> Vec<PathBuf> {
                 let mut output_open = true;
                 while status.is_none() || output_open {
                     tokio::select! {
-                        exit = child.wait(), if status.is_none() => status = Some(exit.ok()?),
+                        exit = child.wait(), if status.is_none() => status = Some(exit.map_err(|error| error.kind())?),
                         chunk = output.recv(), if output_open => match chunk {
                             Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
-                            Some(Ok(_)) | Some(Err(_)) => return None,
+                            Some(Ok(_)) => return Err(std::io::ErrorKind::InvalidData),
+                            Some(Err(_)) => return Err(std::io::ErrorKind::Other),
                             None => output_open = false,
                         },
                     }
                 }
-                status.filter(|exit| exit.success())?;
-                Some(captured)
+                if !status.is_some_and(|exit| exit.success()) {
+                    return Err(std::io::ErrorKind::Other);
+                }
+                Ok(captured)
             })
             .await
-            .ok()
-            .flatten()
+            .map_err(|_| std::io::ErrorKind::TimedOut)?
         })
     })
     .join()
-    .ok()
-    .flatten() else { return Vec::new() };
-    path_directories(Some(std::ffi::OsStr::from_bytes(&output)))
+    .map_err(|_| std::io::ErrorKind::Other)??;
+    Ok(path_directories(Some(std::ffi::OsStr::from_bytes(&output))))
 }
 
 pub fn cli_search_paths_in(
@@ -442,10 +475,23 @@ pub fn cli_search_paths_in(
     directories
 }
 
-pub fn cli_search_paths() -> Vec<PathBuf> {
-    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
+pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
+    let shell = match LOGIN_SHELL_PATH.get() {
+        Some(shell) => shell,
+        None => {
+            let discovered = login_shell_directories().map_err(|failure| {
+                local_task_error(MicroVmRefusal::LaunchPathDiscoveryFailed(failure))
+            })?;
+            LOGIN_SHELL_PATH.get_or_init(|| discovered)
+        }
+    };
     let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
-    cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref())
+    Ok(cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), shell, home.as_deref()))
+}
+
+pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {
+    let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
+    cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), &[], home.as_deref())
 }
 
 fn invalid_profile() -> Error {

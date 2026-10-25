@@ -208,8 +208,9 @@ pub async fn get_agent_settings_status(
         services.micro_vm_refusal().map_err(IpcError::from)?
     };
     Ok(AgentSettingsStatus {
-        codex_installed: tool_available(AccountToolKind::Codex),
-        claude_code_installed: tool_available(AccountToolKind::ClaudeCode),
+        codex_installed: tool_available(AccountToolKind::Codex).map_err(IpcError::from)?,
+        claude_code_installed: tool_available(AccountToolKind::ClaudeCode)
+            .map_err(IpcError::from)?,
         effective_backend,
         fallback_reason,
         mcp_endpoint_enabled: false,
@@ -237,7 +238,7 @@ pub struct AgentRunLifecycleEvent {
 pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
-    resource_dir: Option<&std::path::Path>,
+    resource_dir: Result<Option<PathBuf>>,
     mcp_host: Arc<dyn RunMcpHost>,
     bus: BusService,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
@@ -247,7 +248,7 @@ pub fn initialize(
     gitvane_core::agent_run_setup::initialize_run_services(
         store,
         app_data_dir,
-        Ok(resource_dir.map(std::path::Path::to_path_buf)),
+        resource_dir,
         scope,
         scheduler,
         leases,

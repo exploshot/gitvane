@@ -248,6 +248,23 @@ fn initialized_fixture(
     install_cli: bool,
     install_accounts: bool,
 ) -> InitializedFixture {
+    initialized_fixture_with_resource_failure(
+        bundle,
+        virtualization,
+        install_cli,
+        install_accounts,
+        None,
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn initialized_fixture_with_resource_failure(
+    bundle: FixtureBundle,
+    virtualization: Option<MicroVmRefusal>,
+    install_cli: bool,
+    install_accounts: bool,
+    resource_failure: Option<Error>,
+) -> InitializedFixture {
     let scratch = tempfile::tempdir().expect("scratch");
     let resources = scratch.path().join("resources");
     let app_data = scratch.path().join("app-data");
@@ -294,10 +311,14 @@ fn initialized_fixture(
                 .expect("account");
         }
     }
+    let resource_dir = match resource_failure {
+        Some(error) => Err(error),
+        None => Ok(Some(resources)),
+    };
     let (services, _) = initialize_run_services(
         Arc::clone(&store),
         &app_data,
-        Ok(Some(resources)),
+        resource_dir,
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
@@ -589,14 +610,43 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend = if expected_reason.is_none() {
-            Some(IsolationClass::MicroVm)
-        } else if install_cli && agents::os_sandbox::available() {
-            Some(IsolationClass::OsSandbox)
-        } else {
-            None
-        };
+        let expected_backend =
+            if expected_reason.is_none() { Some(IsolationClass::MicroVm) } else { None };
         assert_eq!(status.effective_backend, expected_backend);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn startup_preserves_resource_directory_read_failure() {
+    let cases = [
+        (
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory),
+            },
+            GuestImageProbeFailure::NotADirectory,
+        ),
+        (Error::Ipc { detail: "resource lookup failed".to_owned() }, GuestImageProbeFailure::Other),
+    ];
+    let population = cases.len();
+    assert!(population > 0);
+    for (error, failure) in cases {
+        let fixture = initialized_fixture_with_resource_failure(
+            FixtureBundle::Installed,
+            None,
+            true,
+            false,
+            Some(error),
+        );
+        let app = tauri::test::mock_app();
+        assert!(app.manage(fixture.services));
+        let status =
+            ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+                .await
+                .expect("agent settings status");
+        assert_eq!(status.effective_backend, None);
+        assert_eq!(status.fallback_reason, Some(MicroVmRefusal::GuestImageUnreadable(failure)));
     }
 }
 
@@ -635,7 +685,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn os_sandbox_accepts_cli_installed_after_startup() {
+async fn os_sandbox_requires_worker_profile_after_cli_install() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -650,12 +700,7 @@ async fn os_sandbox_accepts_cli_installed_after_startup() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    if agents::os_sandbox::available() {
-        assert!(fixture.services.select_runner(IsolationClass::OsSandbox).is_ok());
-        assert_eq!(after.effective_backend, Some(IsolationClass::OsSandbox));
-    } else {
-        assert_eq!(after.effective_backend, None);
-    }
+    assert_eq!(after.effective_backend, None);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

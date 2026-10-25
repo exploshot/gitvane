@@ -827,6 +827,7 @@ const LEGACY_READ_ONLY: &str = "legacy repository dispatch accepts only read ope
 fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {
     match kind {
         GitOperationKind::Read
+        | GitOperationKind::FileRead
         | GitOperationKind::IndexedRead
         | GitOperationKind::Refresh
         | GitOperationKind::HeavyRead

@@ -6,6 +6,7 @@ pub mod agent_leases;
 pub mod agent_run_accounts;
 pub mod agent_run_launch;
 pub mod agent_run_microvm;
+pub mod agent_run_ownership;
 pub mod agent_run_remote;
 pub mod agent_runs;
 pub mod agent_stats;

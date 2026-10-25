@@ -2683,12 +2683,14 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const invalidate = watchInvalidations.get(tabId)
   if (invalidate === undefined) throw new Error('Missing repository invalidation listener')
   const initialRestores = begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore').length
-  const initialMessages = messages.items.length
   const viewMessageCalls = () => addMessage.mock.calls.filter(([item]) => item.key.startsWith('workspace-view:'))
-  const initialViewMessageCalls = viewMessageCalls().length
   expect(initialRestores).toBe(1)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   await wrapper.get('.repo-viewbar input').setValue('current session')
+  await flushPromises()
+  const initialMessages = messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))
+  const initialMessageCalls = addMessage.mock.calls.length
+  const initialViewMessageCalls = viewMessageCalls().length
   const revisions: number[] = []
   for (const head of [rootCommit, childCommit, { ...childCommit, sha: 'c'.repeat(40) }]) {
     commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head]) })
@@ -2705,7 +2707,8 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     expect(repository.selectedPath).toBe('retained.ts')
     expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
     expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
-    expect(messages.items).toHaveLength(initialMessages)
+    expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
+    expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
     expect(viewMessageCalls()).toHaveLength(initialViewMessageCalls)
   }
   expect(new Set(revisions).size).toBeGreaterThanOrEqual(3)

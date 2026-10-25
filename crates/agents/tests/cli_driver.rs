@@ -1,4 +1,3 @@
-use agents::microvm::backend::RELAY_PORT;
 use agents::microvm::task_protocol::GuestTaskProtocol;
 use agents::{
     AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
@@ -737,7 +736,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
         "mcpServers": {
             "gitvane": {
                 "command": "/bin/gitvane-mcp-relay",
-                "args": [RELAY_PORT.to_string()],
+                "args": [],
             }
         }
     })
@@ -777,7 +776,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
-            format!("mcp_servers.gitvane.args=[\"{RELAY_PORT}\"]"),
+            "mcp_servers.gitvane.args=[]".to_owned(),
             "exec".to_owned(),
             "--json".to_owned(),
             "--model".to_owned(),

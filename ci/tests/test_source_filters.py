@@ -64,6 +64,7 @@ class SourceFilters(unittest.TestCase):
         self.assertNotIn('.claude/hooks/git/pre-push', includes)
         self.assertIn('tools/e2e/**', includes)
         self.assertIn('nix/guest-inbox.h', includes)
+        self.assertIn('nix/guest-mcp-channel.h', includes)
         self.assertIn('nix/guest-profile-control.h', includes)
         self.assertIn('nix/guest-mcp-relay.c', includes)
 

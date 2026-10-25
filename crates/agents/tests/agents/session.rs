@@ -2639,6 +2639,7 @@ struct FakeTransport {
     frames_available: Arc<Notify>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
     mounted_root: Arc<Mutex<Option<MountReport>>>,
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
@@ -2961,7 +2962,8 @@ impl GuestTransport for FakeTransport {
         Ok(())
     }
 
-    fn open_mcp(&self, _backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+    fn open_mcp(&self, _backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.mcp_hellos.lock().expect("mcp hellos").push(hello.to_vec());
         if self.failure == Some(Failure::BlockingMcp) {
             return Ok(Box::new(BlockingMcpStream {
                 signal: Arc::new((Mutex::new(false), std::sync::Condvar::new())),
@@ -3082,6 +3084,7 @@ struct Fixture {
     unsettled_result: Arc<Mutex<Option<UnsettledResult>>>,
     record_result: Arc<Mutex<Option<UnsettledResult>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
     egress_replies: EgressReplies,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
@@ -3321,6 +3324,7 @@ impl Fixture {
         let unsettled_result = Arc::new(Mutex::new(None));
         let record_result = Arc::new(Mutex::new(None));
         let profile_frames = Arc::new(Mutex::new(Vec::new()));
+        let mcp_hellos = Arc::new(Mutex::new(Vec::new()));
         let egress_replies = Arc::new(Mutex::new(Vec::new()));
         let doorbell_requests = Arc::new(Mutex::new(Vec::new()));
         let doorbell_reply = Arc::new(Mutex::new(DOORBELL_REPLY.to_vec()));
@@ -3393,6 +3397,7 @@ impl Fixture {
             frames_available: Arc::clone(&frames_available),
             guest_nonce: Arc::clone(&guest_nonce),
             profile_frames: Arc::clone(&profile_frames),
+            mcp_hellos: Arc::clone(&mcp_hellos),
             mounted_root,
             mounted_path,
             exchange_active: Arc::clone(&exchange_active),
@@ -3415,6 +3420,7 @@ impl Fixture {
             unsettled_result,
             record_result,
             profile_frames,
+            mcp_hellos,
             egress_replies,
             doorbell_requests,
             doorbell_reply,
@@ -5975,6 +5981,38 @@ async fn guest_mcp_exchange_times_out_and_closes_session() {
             )
             .is_err()
     );
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn host_mcp_open_sends_relay_hello_to_guest() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let mcp_hellos = Arc::clone(&fixture.mcp_hellos);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let channel = session
+        .open_host_mcp_channel(
+            run_id,
+            RepositoryLeaseFence::new(FENCE).expect("fence"),
+            agents::microvm::backend::RELAY_PORT,
+        )
+        .await
+        .expect("mcp channel");
+    {
+        let hello = mcp_hellos.lock().expect("mcp hellos");
+        assert_eq!(hello.len(), 1);
+        let actual: serde_json::Value = serde_json::from_slice(&hello[0]).expect("relay hello");
+        assert_eq!(
+            actual,
+            serde_json::json!({
+                "runId": run_id,
+                "fence": FENCE,
+                "vmId": channel.peer_session_id(),
+                "nonce": channel.peer_nonce(),
+            })
+        );
+    }
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -9688,8 +9726,8 @@ impl GuestTransport for LiveEgressProbeTransport {
         self.inner.close(id)
     }
 
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
-        self.inner.open_mcp(backend)
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.inner.open_mcp(backend, hello)
     }
 
     fn start_egress(

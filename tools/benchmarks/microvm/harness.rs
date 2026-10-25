@@ -1203,8 +1203,8 @@ impl GuestTransport for MeasuredTransport {
     fn close(&self, id: &MicroVmSessionId) -> Result<()> {
         self.inner.close(id)
     }
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
-        self.inner.open_mcp(backend)
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
+        self.inner.open_mcp(backend, hello)
     }
     fn start_egress(
         &self,

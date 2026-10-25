@@ -14,13 +14,14 @@ def function_body(source, signature):
 
 def listener_precedes_recovery(source):
     main = function_body(source, 'int main(int argc, char **argv)\n{')
-    listener = function_body(source, 'static int serve_listener(int listener)\n{')
+    listener = function_body(source,
+                             'static int serve_listener(int listener, int mcp_listener)\n{')
     task = function_body(
         source,
-        'static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,\n'
-        '    struct task *task)\n{',
+        'static int serve_task(int listener, int channel, int input_channel,\n'
+        '    uint8_t *bytes, struct task *task)\n{',
     )
-    boot = main[:main.index('return serve_listener(listener);')]
+    boot = main[:main.index('return serve_listener(listener, mcp_listener);')]
     return (
         'recover_agent_overlays()' not in boot
         and 'poll(' not in boot
@@ -68,8 +69,8 @@ class GuestBootOrderTests(unittest.TestCase):
         source = SERVICE.read_text()
         task = function_body(
             source,
-            'static int serve_task(int listener, int channel, int input_channel, uint8_t *bytes,\n'
-            '    struct task *task)\n{',
+            'static int serve_task(int listener, int channel, int input_channel,\n'
+            '    uint8_t *bytes, struct task *task)\n{',
         )
         recovery_call = 'recover_agent_overlays()'
         self.assertEqual(task.count(recovery_call), 1)

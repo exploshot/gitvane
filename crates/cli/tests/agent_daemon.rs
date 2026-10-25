@@ -157,33 +157,33 @@ impl AgentRunner for FakeMicroVmRunner {
                     .commit(Some("HEAD"), &signature, &signature, AUTHOR_TITLE, &tree, &[&parent])
                     .unwrap();
             }
-            let liveness = if author {
-                RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-                    code: MICROVM_SUCCESS_CODE,
-                }))
-            } else {
-                RunnerLiveness::Alive
-            };
-            let (status, _) = watch::channel(liveness);
+            let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, receiver) = mpsc::channel(MICROVM_EVENT_CAPACITY);
-            if author {
-                sender
-                    .try_send(SessionEvent::Exited {
-                        sequence: MICROVM_EXIT_SEQUENCE,
-                        outcome: GuestExit::Code { code: MICROVM_SUCCESS_CODE },
-                    })
-                    .unwrap();
-            }
-            RunHandle::micro_vm(
+            let handle = RunHandle::micro_vm(
                 context.run_id,
                 context.attempt,
                 Box::new(FakeMicroVmHandle {
                     session_id: MicroVmSessionId::try_from(context.run_id.to_hex())?,
-                    status,
+                    status: status.clone(),
                     events: Mutex::new(Some(receiver)),
-                    _sender: sender,
+                    _sender: sender.clone(),
                 }),
-            )
+            )?;
+            if author {
+                tokio::spawn(async move {
+                    sender
+                        .send(SessionEvent::Exited {
+                            sequence: MICROVM_EXIT_SEQUENCE,
+                            outcome: GuestExit::Code { code: MICROVM_SUCCESS_CODE },
+                        })
+                        .await
+                        .unwrap();
+                    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::Code { code: MICROVM_SUCCESS_CODE },
+                    )));
+                });
+            }
+            Ok(handle)
         })
     }
 

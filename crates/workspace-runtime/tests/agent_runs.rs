@@ -73,7 +73,7 @@ use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
     RunProvenance, RunServices, classify_run_replay, inbox_doorbell_retry_interval_for_test,
-    require_isolation, validate_active_server_definitions,
+    inbox_relay_max_attempts_for_test, require_isolation, validate_active_server_definitions,
 };
 use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
@@ -105,8 +105,8 @@ const INBOX_RETRY_MIN_DELAYS: [Duration; 4] = [
 ];
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
 const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
-const INBOX_RELAY_TEST_BIND_DELAY: Duration = Duration::from_secs(29);
-const INBOX_RELAY_TEST_DELIVERY_DEADLINE: Duration = Duration::from_secs(35);
+const INBOX_RELAY_TEST_BIND_ATTEMPT: usize = 7;
+const INBOX_RELAY_TEST_MAX_ATTEMPTS: usize = 8;
 const CORRUPT_OUTPUT_SEQUENCE: u64 = 1;
 const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
@@ -607,7 +607,8 @@ struct DoorbellGuest {
 
 #[derive(Clone)]
 enum DoorbellFailure {
-    BindsAfter(Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>, Duration),
+    BindsAfter(Arc<AtomicUsize>, usize),
+    RelayNeverBinds(Arc<AtomicUsize>),
     RelayExits(Arc<AtomicUsize>),
     ChannelFails(Arc<AtomicUsize>, Arc<Notify>),
     Transient(Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>),
@@ -709,19 +710,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
             }
             match failure {
-                Some(DoorbellFailure::BindsAfter(attempts, times, delay)) => {
-                    attempts.fetch_add(1, Ordering::AcqRel);
-                    let pending = {
-                        let mut times = times.lock().expect("doorbell times");
-                        let now = Instant::now();
-                        let first = match times.first() {
-                            Some(first) => *first,
-                            None => now,
-                        };
-                        times.push(now);
-                        now.duration_since(first) < delay
-                    };
-                    if pending {
+                Some(DoorbellFailure::BindsAfter(attempts, bind_attempt)) => {
+                    let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+                    if attempt < bind_attempt {
                         return Err(Error::MicroVmRefused {
                             stage: MicroVmStage::Stream,
                             reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
@@ -729,6 +720,15 @@ impl MicroVmBackendHandle for DoorbellGuest {
                             },
                         });
                     }
+                }
+                Some(DoorbellFailure::RelayNeverBinds(attempts)) => {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    return Err(Error::MicroVmRefused {
+                        stage: MicroVmStage::Stream,
+                        reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                            exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
+                        },
+                    });
                 }
                 Some(DoorbellFailure::RelayExits(attempts)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
@@ -4134,27 +4134,27 @@ async fn queued_guest_mail_wakes_after_subscription_starts() {
 #[tokio::test]
 async fn queued_guest_mail_retries_until_relay_binds_and_run_proceeds() {
     let attempts = Arc::new(AtomicUsize::new(0));
-    let times = Arc::new(Mutex::new(Vec::new()));
     queued_guest_mail_reaches_guest(
-        Some(DoorbellFailure::BindsAfter(
-            Arc::clone(&attempts),
-            Arc::clone(&times),
-            INBOX_RELAY_TEST_BIND_DELAY,
-        )),
+        Some(DoorbellFailure::BindsAfter(Arc::clone(&attempts), INBOX_RELAY_TEST_BIND_ATTEMPT)),
         None,
         None,
     )
     .await;
+    assert_eq!(attempts.load(Ordering::Acquire), INBOX_RELAY_TEST_BIND_ATTEMPT);
     assert!(attempts.load(Ordering::Acquire) > INBOX_DOORBELL_RETRY_LIMIT);
-    let times = times.lock().expect("doorbell times");
-    assert!(times.len() > INBOX_DOORBELL_RETRY_LIMIT);
-    assert!(
-        times
-            .last()
-            .expect("last doorbell")
-            .duration_since(*times.first().expect("first doorbell"))
-            >= INBOX_RELAY_TEST_BIND_DELAY
-    );
+    let relay_attempts = inbox_relay_max_attempts_for_test();
+    assert!(relay_attempts > 1);
+    let retry_window: Duration =
+        (1..relay_attempts).map(inbox_doorbell_retry_interval_for_test).sum();
+    assert!(retry_window >= Duration::from_secs(30));
+    let refused = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayNeverBinds(Arc::clone(&refused))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(refused.load(Ordering::Acquire), INBOX_RELAY_TEST_MAX_ATTEMPTS);
 }
 
 #[tokio::test]
@@ -4496,17 +4496,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     output_before_finish: Option<Arc<RunGate>>,
 ) {
     let failure_injection = transition_failures.clone();
-    let expect_no_output = matches!(send_failure.as_ref(), Some(DoorbellFailure::Permanent(_)));
+    let expect_no_output = matches!(
+        send_failure.as_ref(),
+        Some(DoorbellFailure::Permanent(_) | DoorbellFailure::RelayNeverBinds(_))
+    );
     let expect_corrupt_output =
         matches!(send_failure.as_ref(), Some(DoorbellFailure::CorruptOutput(_)));
     let artifact_blocked =
         matches!(send_failure.as_ref(), Some(DoorbellFailure::ArtifactBlocked(_)));
-    let delivery_deadline =
-        if matches!(send_failure.as_ref(), Some(DoorbellFailure::BindsAfter(..))) {
-            INBOX_RELAY_TEST_DELIVERY_DEADLINE
-        } else {
-            LIVE_STATE_DEADLINE
-        };
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(
@@ -4518,6 +4515,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
         Some(DoorbellFailure::RelayExits(_)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::RelayNeverBinds(_)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         _ => None,
     };
@@ -4546,6 +4544,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         .with_history_root(fixture._scratch.path().to_path_buf())
         .with_mcp_host(host)
         .with_bus(bus.clone())
+        .with_inbox_relay_max_attempts_for_test(INBOX_RELAY_TEST_MAX_ATTEMPTS)
         .with_runner_for_test(Arc::new(DoorbellRunner { revisions, send_failure, control: None }));
     let services = if let Some(failures) = transition_failures {
         services.with_terminal_transition_failures_for_test(failures)
@@ -4708,7 +4707,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
         return;
     }
-    let revision = tokio::time::timeout(delivery_deadline, received.recv())
+    let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
         .await
         .expect("initial delivery deadline")
         .expect("initial delivery doorbell");

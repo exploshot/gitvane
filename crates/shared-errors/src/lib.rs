@@ -115,7 +115,15 @@ fn remote_oid_display(oid: &Option<String>) -> &str {
     }
 }
 
+fn checkout_coordination_holder(run_id: &Option<String>) -> &str {
+    match run_id {
+        Some(run_id) => run_id,
+        None => UNKNOWN_CHECKOUT_HOLDER,
+    }
+}
+
 const REJECTION_SEPARATOR: &str = "; ";
+const UNKNOWN_CHECKOUT_HOLDER: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportCause {
@@ -244,6 +252,13 @@ pub enum Error {
     },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
+    #[error(
+        "repository checkout coordination is busy; holder: {}",
+        checkout_coordination_holder(run_id)
+    )]
+    RepositoryCheckoutCoordinationBusy { run_id: Option<String> },
+    #[error("repository lease is busy; holder: unknown")]
+    RepositoryLeaseBusy,
     #[error("repository lease handoff refused")]
     RepositoryLeaseHandoffRefused,
     #[error("repository scope is busy")]

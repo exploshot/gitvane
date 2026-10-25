@@ -1125,9 +1125,9 @@ impl AgentRunner for DirectProcessRunner {
             .map_err(|_| runner_lost(run_id))?
             .map_err(|error| match error {
                 WorkerError::Lease(LeaseError::OccupiedByAgent { owner, task_id, .. })
-                | WorkerError::Lease(LeaseError::RepositoryLeaseOccupied { owner, task_id }) => {
-                    run_error(AgentRunError::LeaseOccupied { owner, task_id })
-                }
+                | WorkerError::Lease(LeaseError::RepositoryLeaseOccupied {
+                    owner, task_id, ..
+                }) => run_error(AgentRunError::LeaseOccupied { owner, task_id }),
                 WorkerError::Lease(LeaseError::Capacity) => run_error(AgentRunError::Capacity),
                 WorkerError::Lease(
                     LeaseError::Fenced | LeaseError::RepositoryLeaseFenced { .. },

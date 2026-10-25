@@ -2156,6 +2156,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("provider_account_in_use", IpcErrorCode::AccountRegistry),
         ("provider", IpcErrorCode::Provider),
         ("worktree_occupied_by_agent", IpcErrorCode::WorktreeOccupiedByAgent),
+        ("repository_checkout_coordination_busy", IpcErrorCode::RepositoryCheckoutCoordinationBusy),
+        ("repository_lease_busy", IpcErrorCode::Busy),
         ("repository_lease_handoff_refused", IpcErrorCode::RepositoryLeaseHandoffRefused),
         ("agent_lease_not_found", IpcErrorCode::AgentLeaseNotFound),
         ("agent_lease_advisory_busy", IpcErrorCode::AgentLeaseAdvisoryBusy),

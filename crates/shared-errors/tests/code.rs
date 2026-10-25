@@ -33,6 +33,31 @@ fn repository_unavailability_uses_typed_error_codes() {
 }
 
 #[test]
+fn repository_checkout_coordination_reports_known_or_unknown_holder() {
+    let errors = [
+        (Error::RepositoryCheckoutCoordinationBusy { run_id: None }, "unknown"),
+        (
+            Error::RepositoryCheckoutCoordinationBusy {
+                run_id: Some("6ef373e45beb43f08f7e7ba706f0b03a".to_owned()),
+            },
+            "6ef373e45beb43f08f7e7ba706f0b03a",
+        ),
+    ];
+    assert_eq!(errors.len(), 2);
+    for (error, holder) in errors {
+        assert_eq!(error.code(), "repository_checkout_coordination_busy");
+        assert_eq!(error.class(), ErrorClass::Busy);
+        assert!(error.to_string().contains(holder));
+        assert!(!error.to_string().contains("task"));
+    }
+    let generic = Error::RepositoryLeaseBusy;
+    assert_eq!(generic.code(), "repository_lease_busy");
+    assert_eq!(generic.class(), ErrorClass::Busy);
+    assert!(generic.to_string().contains("holder: unknown"));
+    assert!(!generic.to_string().contains("checkout coordination"));
+}
+
+#[test]
 fn error_codes_are_unique_and_cover_every_variant() {
     assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
     assert!(!ERROR_CODES.is_empty());

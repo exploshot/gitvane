@@ -6798,6 +6798,29 @@ async fn trusted_profile_dispatches_and_live_handle_pauses_resumes_and_cancels()
 }
 
 #[tokio::test]
+async fn active_run_releases_repository_checkout_coordination() {
+    let fixture = live_fixture().await;
+    let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");
+    assert_eq!(started.state, RunState::Running);
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let checkout =
+        hold_repository_lease(Arc::clone(&fixture.scope), Arc::clone(&admission), OWNER, TASK_REF)
+            .expect("checkout during active run");
+    checkout.release().expect("release checkout");
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("lease service"),
+    );
+    let gate = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases);
+    let guard = workspace_runtime::mutations::MutationAdmission::acquire(&gate, admission)
+        .expect("mutation during active run");
+    guard.execute_with_publication(&mut |_| Ok(())).expect("publish during active run");
+    let cancelled =
+        fixture.services.cancel(started.run_id, started.revision).await.expect("cancel run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+}
+
+#[tokio::test]
 async fn clean_process_exit_settles_the_live_run() {
     let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
     let started = fixture.services.submit(request(&fixture.path)).await.expect("start process");

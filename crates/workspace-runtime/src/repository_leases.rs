@@ -417,6 +417,14 @@ pub struct RepositoryLocalLeasePermit {
     record_closed: bool,
 }
 impl RepositoryLocalLeasePermit {
+    pub fn release_checkout_coordination(&mut self) -> LeaseResult<()> {
+        if let Some(guard) = &self.coordination_guard {
+            flock(guard, FlockOperation::Unlock).map_err(io)?;
+        }
+        self.coordination_guard = None;
+        Ok(())
+    }
+
     fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
         flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
         if lock_rotated(&self.control, &self.instance, self.lock_id)? {
@@ -630,10 +638,25 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                 report_reinitialization(backup);
             }
             ensure_healthy(&checkout)?;
-            let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
+            let (lock, state) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
             match flock(&lock, FlockOperation::NonBlockingLockShared) {
                 Ok(()) => Some(coordination),
-                Err(error) if error == Errno::WOULDBLOCK => return Err(LeaseError::Occupied),
+                Err(error) if error == Errno::WOULDBLOCK => {
+                    if !matches!(&state.stage, Stage::Established(_)) {
+                        return Err(LeaseError::Occupied);
+                    }
+                    let control = existing_control(&checkout)?;
+                    established(&lock, &state, &control)?;
+                    let incumbent = frame(&control, &state.instance, state.lock)?;
+                    if incumbent.record.status() != RepositoryLeaseStatus::Active {
+                        return Err(LeaseError::Occupied);
+                    }
+                    return Err(LeaseError::RepositoryLeaseOccupied {
+                        worktree: incumbent.record.worktree_path().to_path_buf(),
+                        owner: incumbent.record.holder().owner().to_owned(),
+                        task_id: incumbent.record.holder().task_id().to_owned(),
+                    });
+                }
                 Err(error) => return Err(io(error)),
             }
         } else {
@@ -679,6 +702,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     return self.acquire_held(request, lock, replacement_state, coordination_guard);
                 }
                 return Err(LeaseError::RepositoryLeaseOccupied {
+                    worktree: incumbent.record.worktree_path().to_path_buf(),
                     owner: incumbent.record.holder().owner().to_owned(),
                     task_id: incumbent.record.holder().task_id().to_owned(),
                 });
@@ -713,7 +737,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             None
         } else {
             Some(coordinate_checkout(self, false).map_err(|error| match error {
-                LeaseError::Occupied => pending(grant),
+                LeaseError::CheckoutCoordinationOccupied => pending(grant),
                 error => error,
             })?)
         };
@@ -1229,7 +1253,7 @@ fn coordinate_checkout(backend: &RepositoryLocalLeaseBackend, run: bool) -> Leas
     };
     match flock(&file, operation) {
         Ok(()) => Ok(file),
-        Err(error) if error == Errno::WOULDBLOCK => Err(LeaseError::Occupied),
+        Err(error) if error == Errno::WOULDBLOCK => Err(LeaseError::CheckoutCoordinationOccupied),
         Err(error) => Err(io(error)),
     }
 }

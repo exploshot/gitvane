@@ -78,6 +78,28 @@ async function mountInbox(attachTo?: Element, openFilters = false) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('shows first-load status then cached rows before account restoration completes', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = false
+    providers.accountsLoading = true
+    let release!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementation(() => new Promise(resolve => { release = resolve }))
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+
+    const wrapper = mount(GcPullRequestInbox)
+    await flushPromises()
+    expect(wrapper.text()).toContain(PR_INBOX_COPY.loading)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.noAccounts)
+
+    release(ok(inboxPage('authored', rows, statuses)))
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.loading)
+    expect(providers.accountsLoaded).toBe(false)
+    expect(providers.accountsLoading).toBe(true)
+  })
   it('renders cached pull requests while account approval remains unresolved', async () => {
     const providers = useProvidersStore()
     providers.accounts = []

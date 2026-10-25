@@ -253,8 +253,8 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <p v-if="store.initialLoadPending || (loading && rows.length === 0) || (!providerStore.accountsLoaded && rows.length === 0)" role="status">{{ copy.loading }}</p>
-    <GcEmptyState v-else-if="accounts.length === 0 && providerStore.unavailable.length === 0 && rows.length === 0 && providerStore.accountsLoaded" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <p v-if="rows.length === 0 && (store.initialLoadPending || (accounts.length === 0 && providerStore.unavailable.length === 0 && !providerStore.accountsLoaded))" role="status">{{ copy.loading }}</p>
+    <GcEmptyState v-else-if="accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0 || providerStore.unavailable.length > 0 || rows.length > 0">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
@@ -273,8 +273,7 @@ async function saveFilter(): Promise<void> {
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
 
-    <p v-if="rows.length === 0 && credentialStoreWaiting" role="status">{{ copy.loading }}</p>
-    <p v-else-if="rows.length === 0 && loading" role="status">{{ copy.loading }}</p>
+    <div v-if="rows.length === 0 && (credentialStoreWaiting || loading)" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />

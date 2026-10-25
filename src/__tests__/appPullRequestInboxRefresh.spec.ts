@@ -6,6 +6,7 @@ import App from '@/App.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { PROVIDER_ACCOUNTS_RESTORED_EVENT } from '@/constants/providers'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -17,7 +18,7 @@ import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 
 const event = vi.hoisted(() => ({ listen: vi.fn(), unlisten: vi.fn(), changed: null as null | ((value: { payload: unknown }) => void) }))
 const savedViewApi = vi.hoisted(() => ({ listSavedPrViewMatches: vi.fn(), previewSavedPrViewMatches: vi.fn() }))
-const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT]
+const APP_EVENT_NAMES = [PR_INBOX_CHANGED_EVENT, ADVISORY_CORPUS_STATUS_EVENT, ADVISORY_CORPUS_ERROR_EVENT, PROVIDER_ACCOUNTS_RESTORED_EVENT]
 
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
@@ -72,6 +73,7 @@ it('reloads a selected repository PR view while the inbox is unmounted', async (
     expect(shell.repositorySurface).toBe('pullRequests')
     expect(wrapper.find('[data-ui="pr-inbox"]').exists()).toBe(false)
     expect(event.listen).toHaveBeenCalledWith(PR_INBOX_CHANGED_EVENT, expect.any(Function))
+    expect(event.listen).toHaveBeenCalledWith(PROVIDER_ACCOUNTS_RESTORED_EVENT, expect.any(Function))
     expect(event.changed).not.toBeNull()
 
     event.changed?.({ payload: { connectionIds: [row.connectionId], repositories: [] } })

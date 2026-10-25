@@ -216,6 +216,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             AgentRunError::OutputTerminalMissing { run_id: "run".into() },
             IpcErrorCode::AgentRunOutputTerminalMissing,
         ),
+        (AgentRunError::NoOutput { run_id: "run".into() }, IpcErrorCode::AgentRunNoOutput),
         (
             AgentRunError::OutputInvalid { run_id: "run".into() },
             IpcErrorCode::AgentRunOutputInvalid,

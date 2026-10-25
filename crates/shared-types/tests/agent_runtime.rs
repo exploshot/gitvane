@@ -411,6 +411,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::InputUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
         AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },
+        AgentRunError::NoOutput { run_id: RUN_HEX.into() },
         AgentRunError::OutputInvalid { run_id: RUN_HEX.into() },
         AgentRunError::OutputUnread { run_id: RUN_HEX.into() },
         AgentRunError::OutputRetentionCapacity,

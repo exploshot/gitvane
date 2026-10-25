@@ -363,6 +363,9 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn probe_liveness(&self) -> AgentRunFuture<bool>;
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
@@ -412,6 +415,10 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
+    pub fn current_liveness(&self) -> RunnerLiveness {
+        self.runner.observed_liveness(*self.status.borrow())
+    }
+
     #[cfg(feature = "test-support")]
     pub fn cached_liveness_for_test(&self) -> RunnerLiveness {
         *self.status.borrow()
@@ -528,6 +535,13 @@ impl RunHandle {
                     required: format!("{:?}", IsolationClass::MicroVm),
                 }))
             }
+        }
+    }
+
+    pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => backend.console_tail(),
+            RunHandleKind::DirectProcess(_, _) => Ok(None),
         }
     }
 

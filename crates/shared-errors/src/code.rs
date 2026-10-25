@@ -217,6 +217,7 @@ define_error_codes! {
     Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } } => "agent_run_input_unavailable", Refused,
     Error::AgentRun { reason: AgentRunError::ArtifactReferenceRequired { .. } } => "agent_run_artifact_reference_required", Refused,
     Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } } => "agent_run_output_terminal_missing", Refused,
+    Error::AgentRun { reason: AgentRunError::NoOutput { .. } } => "agent_run_no_output", NotFound,
     Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } } => "agent_run_output_invalid", Refused,
     Error::AgentRun { reason: AgentRunError::OutputUnread { .. } } => "agent_run_output_unread", Refused,
     Error::AgentRun { reason: AgentRunError::OutputRetentionCapacity } => "agent_run_output_retention_capacity", Refused,

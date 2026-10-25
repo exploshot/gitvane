@@ -103,7 +103,9 @@ const INBOX_RETRY_MIN_DELAYS: [Duration; 4] = [
     Duration::from_millis(320),
     Duration::from_millis(320),
 ];
-const DOORBELL_FAILURE_EXIT_CODE: i32 = 1;
+const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
+const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
+const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ACTIVATION_TIMESTAMP_MS: i64 = 1;
@@ -602,6 +604,7 @@ struct DoorbellGuest {
 #[derive(Clone)]
 enum DoorbellFailure {
     Once(Arc<AtomicUsize>),
+    RelayExits(Arc<AtomicUsize>),
     Transient(Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>),
     Permanent(Arc<AtomicUsize>),
     PermanentAndExit(Arc<AtomicUsize>),
@@ -610,6 +613,10 @@ enum DoorbellFailure {
 }
 
 impl MicroVmBackendHandle for DoorbellGuest {
+    fn console_tail(&self) -> shared_errors::Result<Option<Vec<u8>>> {
+        Ok(Some(GUEST_SERIAL_TEST_TAIL.to_vec()))
+    }
+
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         Box::pin(async { Ok(true) })
     }
@@ -680,10 +687,24 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 Some(DoorbellFailure::Once(attempts)) => {
                     if attempts.fetch_add(1, Ordering::AcqRel) == 0 {
                         return Err(Error::MicroVmRefused {
-                            stage: MicroVmStage::Handshake,
-                            reason: MicroVmRefusal::GuestTaskBusy,
+                            stage: MicroVmStage::Stream,
+                            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                                exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
+                            },
                         });
                     }
+                }
+                Some(DoorbellFailure::RelayExits(attempts)) => {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::Code { code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE },
+                    )));
+                    return Err(Error::MicroVmRefused {
+                        stage: MicroVmStage::Stream,
+                        reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                            exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
+                        },
+                    });
                 }
                 Some(DoorbellFailure::Transient(attempts, times)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
@@ -4016,7 +4037,7 @@ async fn queued_guest_mail_wakes_after_subscription_starts() {
 }
 
 #[tokio::test]
-async fn queued_guest_mail_retries_first_doorbell_and_delivers() {
+async fn queued_guest_mail_retries_until_relay_binds_and_run_proceeds() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(Some(DoorbellFailure::Once(Arc::clone(&attempts))), None, None)
         .await;
@@ -4076,6 +4097,18 @@ async fn queued_guest_mail_refusal_wins_concurrent_terminal_exit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::PermanentAndExit(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn queued_guest_mail_reports_relay_exit_before_binding() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayExits(Arc::clone(&attempts))),
         None,
         None,
     )
@@ -4296,6 +4329,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     fail_subscription_finish_once: bool,
 ) {
     let failure_injection = transition_failures.clone();
+    let expect_no_output = matches!(send_failure.as_ref(), Some(DoorbellFailure::Permanent(_)));
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(
@@ -4304,6 +4338,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
+        Some(DoorbellFailure::RelayExits(_)) => Some(RunFailure::InboxRelayExited),
         _ => None,
     };
     let mut launch = process_config(PROCESS_ARGUMENT);
@@ -4322,10 +4357,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     }
     let (revisions, mut received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
-    let services =
-        fixture.services.with_mcp_host(host).with_bus(bus.clone()).with_runner_for_test(Arc::new(
-            DoorbellRunner { revisions, send_failure, control: None },
-        ));
+    let services = fixture
+        .services
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_runner_for_test(Arc::new(DoorbellRunner { revisions, send_failure, control: None }));
     let services = if let Some(failures) = transition_failures {
         services.with_terminal_transition_failures_for_test(failures)
     } else {
@@ -4371,6 +4408,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         idempotency_key: INBOX_TEST_KEY.to_owned(),
         parent_message_id: None,
     };
+    let recipient_population = outbound.recipients.len();
+    assert!(recipient_population > 0);
     bus.send(BusPrincipalId(INBOX_TEST_SENDER.to_owned()), outbound)
         .await
         .expect("queue inbox message");
@@ -4392,6 +4431,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     if let Some(expected_failure) = expected_failure {
         let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
         assert_eq!(failed.failure, Some(expected_failure));
+        if expect_no_output {
+            assert!(matches!(
+                services.read_validated_output(running.run_id).await,
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            ));
+        }
         assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
         let page = bus
             .page(
@@ -4401,6 +4446,27 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .await
             .expect("durable inbox page");
         assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+        assert!(page.rows.len() >= recipient_population);
+        let history = AgentHistoryService::new(
+            Arc::clone(&fixture.store),
+            fixture._scratch.path().to_path_buf(),
+        );
+        let detail = history
+            .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+            .await
+            .expect("failed run detail");
+        let serial_artifacts: Vec<_> = detail
+            .artifacts
+            .iter()
+            .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
+            .collect();
+        assert!(!serial_artifacts.is_empty());
+        assert_eq!(serial_artifacts.len(), 1);
+        let chunk = history
+            .artifact_chunk(serial_artifacts[0].id.clone(), 0, GUEST_SERIAL_TEST_TAIL.len() as u32)
+            .await
+            .expect("guest serial artifact");
+        assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
         return;
     }
     let revision = tokio::time::timeout(LIVE_STATE_DEADLINE, received.recv())
@@ -4417,6 +4483,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         .await
         .expect("durable inbox page");
     assert_eq!(page.rows.len(), INBOX_TEST_EXPECTED_ROWS);
+    assert!(page.rows.len() >= recipient_population);
 }
 
 #[tokio::test]

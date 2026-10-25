@@ -155,6 +155,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Refused,
         ),
         (
+            AgentRunError::NoOutput { run_id: "run".into() },
+            "agent_run_no_output",
+            ErrorClass::NotFound,
+        ),
+        (
             AgentRunError::OutputInvalid { run_id: "run".into() },
             "agent_run_output_invalid",
             ErrorClass::Refused,

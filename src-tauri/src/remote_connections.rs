@@ -1664,6 +1664,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
             Ok(IpcErrorCode::AgentRunArtifactReferenceRequired)
         }
         "agent_run_output_terminal_missing" => Ok(IpcErrorCode::AgentRunOutputTerminalMissing),
+        "agent_run_no_output" => Ok(IpcErrorCode::AgentRunNoOutput),
         "agent_run_output_invalid" => Ok(IpcErrorCode::AgentRunOutputInvalid),
         "agent_run_output_unread" => Ok(IpcErrorCode::AgentRunOutputUnread),
         "agent_run_output_retention_capacity" => Ok(IpcErrorCode::AgentRunOutputRetentionCapacity),

@@ -2084,6 +2084,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_input_unavailable", IpcErrorCode::AgentRunInputUnavailable),
         ("agent_run_artifact_reference_required", IpcErrorCode::AgentRunArtifactReferenceRequired),
         ("agent_run_output_terminal_missing", IpcErrorCode::AgentRunOutputTerminalMissing),
+        ("agent_run_no_output", IpcErrorCode::AgentRunNoOutput),
         ("agent_run_output_invalid", IpcErrorCode::AgentRunOutputInvalid),
         ("agent_run_output_unread", IpcErrorCode::AgentRunOutputUnread),
         ("agent_run_output_retention_capacity", IpcErrorCode::AgentRunOutputRetentionCapacity),

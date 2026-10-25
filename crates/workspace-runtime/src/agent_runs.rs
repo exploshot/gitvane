@@ -90,6 +90,7 @@ const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
+const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
@@ -102,6 +103,8 @@ const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::
 const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(400);
 const INBOX_DOORBELL_MAX_ATTEMPTS: usize = 5;
+const INBOX_RELAY_ATTACH_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
@@ -123,6 +126,11 @@ enum DoorbellOutcome {
     Failed(RunFailure),
 }
 
+struct RelayExitSignal {
+    exited: AtomicBool,
+    notify: Notify,
+}
+
 enum InboxWorkerOutcome {
     Finished,
     Failed(RunFailure),
@@ -131,11 +139,20 @@ enum InboxWorkerOutcome {
 
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
+    relay_exit: &RelayExitSignal,
     fence: RepositoryLeaseFence,
     revision: u64,
 ) -> Result<DoorbellOutcome> {
     let mut attempts = 0;
+    let mut relay_deadline = None;
+    let mut relay_unbound_seen = false;
     loop {
+        let notified = relay_exit.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if relay_unbound_seen && relay_exit.exited.load(Ordering::Acquire) {
+            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+        }
         tokio::select! {
             biased;
             result = handle.send_inbox_doorbell(fence, revision) => {
@@ -143,11 +160,30 @@ async fn send_inbox_doorbell_live(
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
+                        let relay_pending = relay_not_bound(&error);
+                        if relay_pending {
+                            relay_unbound_seen = true;
+                            relay_deadline.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + INBOX_RELAY_ATTACH_WINDOW
+                            });
+                            if relay_exit.exited.load(Ordering::Acquire) {
+                                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+                            }
+                        }
+                        let relay_window_expired = relay_deadline.is_some_and(|deadline| {
+                            tokio::time::Instant::now() >= deadline
+                        });
                         if !transient_inbox_doorbell_error(&error)
-                            || attempts >= INBOX_DOORBELL_MAX_ATTEMPTS
+                            || (relay_unbound_seen && relay_window_expired)
+                            || (!relay_unbound_seen && attempts >= INBOX_DOORBELL_MAX_ATTEMPTS)
                         {
                             eprintln!("agent inbox doorbell stopped: {error}");
-                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
+                            let failure = if relay_unbound_seen && relay_window_expired {
+                                RunFailure::InboxRelayUnavailable
+                            } else {
+                                inbox_run_failure(&error)
+                            };
+                            return Ok(DoorbellOutcome::Failed(failure));
                         }
                         eprintln!("agent inbox doorbell retry: {error}");
                     }
@@ -155,16 +191,30 @@ async fn send_inbox_doorbell_live(
             }
             result = handle.terminal_waiter() => {
                 result?;
-                return Ok(DoorbellOutcome::RunEnded);
+                return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
+            }
+            _ = &mut notified, if relay_unbound_seen => {
+                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
             }
         }
         tokio::select! {
             _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
             result = handle.terminal_waiter() => {
                 result?;
-                return Ok(DoorbellOutcome::RunEnded);
+                return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
+            }
+            _ = &mut notified, if relay_unbound_seen => {
+                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
             }
         }
+    }
+}
+
+fn relay_terminal_outcome(handle: &RunHandle, relay_unbound_seen: bool) -> DoorbellOutcome {
+    if relay_unbound_seen && matches!(handle.current_liveness(), RunnerLiveness::Exited(_)) {
+        DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
+    } else {
+        DoorbellOutcome::RunEnded
     }
 }
 
@@ -201,6 +251,13 @@ fn finish_inbox_subscription(
 
 fn inbox_run_failure(error: &Error) -> RunFailure {
     match error.root_cause() {
+        Error::MicroVmRefused {
+            reason:
+                MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                    exit_code: INBOX_RELAY_NOT_BOUND_EXIT_CODE,
+                },
+            ..
+        } => RunFailure::InboxRelayUnavailable,
         Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. } => {
             RunFailure::InboxProtocolRejected
         }
@@ -208,16 +265,29 @@ fn inbox_run_failure(error: &Error) -> RunFailure {
     }
 }
 
-fn transient_inbox_doorbell_error(error: &Error) -> bool {
+fn relay_not_bound(error: &Error) -> bool {
     matches!(
         error.root_cause(),
         Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestTaskBusy
-                | MicroVmRefusal::GuestTaskTimedOut
-                | MicroVmRefusal::GuestStreamClosed,
+            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                exit_code: INBOX_RELAY_NOT_BOUND_EXIT_CODE,
+            },
             ..
-        } | Error::MicroVmFailed { .. }
+        }
     )
+}
+
+fn transient_inbox_doorbell_error(error: &Error) -> bool {
+    relay_not_bound(error)
+        || matches!(
+            error.root_cause(),
+            Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestTaskBusy
+                    | MicroVmRefusal::GuestTaskTimedOut
+                    | MicroVmRefusal::GuestStreamClosed,
+                ..
+            } | Error::MicroVmFailed { .. }
+        )
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -291,10 +361,38 @@ struct OutputSlot {
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
     artifact_id: AsyncMutex<Option<String>>,
+    serial_artifact_kind: String,
+    serial_artifact_id: AsyncMutex<Option<String>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
+}
+
+async fn persist_guest_serial_tail(
+    store: Arc<SqlStore>,
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+) -> Result<()> {
+    let Some(root) = &slot.artifact_root else {
+        return Ok(());
+    };
+    let Some(bytes) = handle.console_tail()? else {
+        return Ok(());
+    };
+    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
+        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+    }
+    let mut artifact_id = slot.serial_artifact_id.lock().await;
+    if artifact_id.is_some() {
+        return Ok(());
+    }
+    let artifact = crate::agent_history::AgentHistoryService::new(store, root.clone())
+        .record_artifact(run_id, None, slot.serial_artifact_kind.clone(), bytes, now_ms()?)
+        .await?;
+    *artifact_id = Some(artifact.id);
+    Ok(())
 }
 
 #[cfg(feature = "test-support")]
@@ -844,6 +942,15 @@ impl RunServices {
                 .await?;
             self.store.get_agent_run(current.run.run_id).await?
         };
+        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned() {
+            persist_guest_serial_tail(
+                Arc::clone(&self.store),
+                &slot,
+                entry.handle.as_ref(),
+                intent.run.run_id,
+            )
+            .await?;
+        }
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.before_inbox_stop
             && let Some(gate) = gate.lock().await.take()
@@ -945,7 +1052,10 @@ impl RunServices {
                 continue;
             }
             if let Some(
-                failure @ (RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected),
+                failure @ (RunFailure::InboxDeliveryFailed
+                | RunFailure::InboxRelayUnavailable
+                | RunFailure::InboxRelayExited
+                | RunFailure::InboxProtocolRejected),
             ) = current.run.failure
                 && current.run.state == RunState::RecoveryBlocked
             {
@@ -997,7 +1107,10 @@ impl RunServices {
             }
             if matches!(
                 failure,
-                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                RunFailure::InboxDeliveryFailed
+                    | RunFailure::InboxRelayUnavailable
+                    | RunFailure::InboxRelayExited
+                    | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
@@ -2285,6 +2398,10 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
+                let relay_exit = Arc::new(RelayExitSignal {
+                    exited: AtomicBool::new(false),
+                    notify: Notify::new(),
+                });
                 let cli_session_context = subscription_cli.then(|| {
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
                     let tool = lease.leased_account()?.tool;
@@ -2299,6 +2416,7 @@ impl RunServices {
                 let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
+                    let inbox_relay_exit = Arc::clone(&relay_exit);
                     let fence_value = mcp_grant.fence();
                     #[cfg(feature = "test-support")]
                     let before_inbox_observe = self.before_inbox_observe.clone();
@@ -2326,7 +2444,7 @@ impl RunServices {
                                 poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0 {
-                                    match send_inbox_doorbell_live(&inbox_handle, fence, initial_revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_relay_exit, fence, initial_revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
@@ -2355,7 +2473,7 @@ impl RunServices {
                                         }
                                         result = inbox_handle.terminal_waiter() => return result.map(|()| None),
                                     };
-                                    match send_inbox_doorbell_live(&inbox_handle, fence, revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_relay_exit, fence, revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
@@ -2405,6 +2523,7 @@ impl RunServices {
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let mcp_handle = Arc::clone(&handle);
+                    let mcp_relay_exit = Arc::clone(&relay_exit);
                     tokio::spawn(async move {
                         let result = async {
                             let fence =
@@ -2418,7 +2537,11 @@ impl RunServices {
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
                             tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective) => result,
+                                result = host.serve(channel, mcp_grant, effective) => {
+                                    mcp_relay_exit.exited.store(true, Ordering::Release);
+                                    mcp_relay_exit.notify.notify_waiters();
+                                    result
+                                },
                                 result = mcp_handle.terminal_waiter() => result,
                             }
                         }
@@ -2437,6 +2560,11 @@ impl RunServices {
                         running.run.attempt.value()
                     ),
                     artifact_id: AsyncMutex::new(None),
+                    serial_artifact_kind: format!(
+                        "{GUEST_SERIAL_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    serial_artifact_id: AsyncMutex::new(None),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -2461,6 +2589,22 @@ impl RunServices {
                         .await
                     }
                     .await;
+                    let failed = match &result {
+                        Err(_) | Ok((Err(_), _, _, _)) => true,
+                        Ok((Ok(output), _, _, _)) => output.terminal() == RunTerminal::Failed,
+                    };
+                    if failed
+                        && output_handle.isolation() == IsolationClass::MicroVm
+                        && let Err(error) = persist_guest_serial_tail(
+                            Arc::clone(&artifact_store),
+                            &slot,
+                            output_handle.as_ref(),
+                            run_id,
+                        )
+                        .await
+                    {
+                        eprintln!("agent guest serial artifact failed: {error}");
+                    }
                     #[cfg(feature = "test-support")]
                     if let Some(gate) = output_before_finish {
                         gate.reached.notify_one();
@@ -3853,7 +3997,13 @@ impl RunServices {
             match retained {
                 Some(slot) => slot,
                 None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
-                    run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
+                    if record.run.state == RunState::Failed {
+                        run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() })
+                    } else {
+                        run_error(AgentRunError::ArtifactReferenceRequired {
+                            run_id: run_id.to_hex(),
+                        })
+                    }
                 })?,
             }
         };
@@ -3868,6 +4018,9 @@ impl RunServices {
             notified.as_mut().enable();
             let value = slot.value.lock().await;
             if value.is_none() {
+                if record.run.state == RunState::Failed {
+                    return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+                }
                 if slot.consumed.load(Ordering::Acquire) {
                     return Err(run_error(AgentRunError::ArtifactReferenceRequired {
                         run_id: run_id.to_hex(),
@@ -3940,6 +4093,7 @@ impl RunServices {
                 self.store.consume_agent_run_unread_output(run_id).await?;
             }
             let result = value.take().ok_or_else(persistence)?;
+            drop(value);
             slot.consumed.store(true, Ordering::Release);
             if retained {
                 let mut outputs = self.retained_outputs.lock().await;
@@ -3958,7 +4112,12 @@ impl RunServices {
                 }
             }
             self.queue_notify.notify_one();
-            return result;
+            return match result {
+                Err(_) if self.store.get_agent_run(run_id).await?.run.state == RunState::Failed => {
+                    Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }))
+                }
+                result => result,
+            };
         }
     }
 
@@ -4440,7 +4599,10 @@ impl RunServices {
                         && matches!(
                             record.run.failure,
                             Some(
-                                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                                RunFailure::InboxDeliveryFailed
+                                    | RunFailure::InboxRelayUnavailable
+                                    | RunFailure::InboxRelayExited
+                                    | RunFailure::InboxProtocolRejected
                             )
                         ))
                 {
@@ -4488,6 +4650,8 @@ impl RunServices {
                                 RunTransition::Cancelled
                             } else if let Some(
                                 failure @ (RunFailure::InboxDeliveryFailed
+                                | RunFailure::InboxRelayUnavailable
+                                | RunFailure::InboxRelayExited
                                 | RunFailure::InboxProtocolRejected),
                             ) = record.run.failure
                             {
@@ -4506,6 +4670,8 @@ impl RunServices {
                                 record.run.failure,
                                 Some(
                                     RunFailure::InboxDeliveryFailed
+                                        | RunFailure::InboxRelayUnavailable
+                                        | RunFailure::InboxRelayExited
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>

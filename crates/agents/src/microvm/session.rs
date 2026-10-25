@@ -4637,6 +4637,10 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.session.inner.backend.console_tail()
+    }
+
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         let inner = Arc::clone(&self.session.inner);
         Box::pin(async move {

@@ -61,7 +61,7 @@ use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
@@ -91,6 +91,13 @@ use workspace_runtime::repository_scope::{
 
 const AGENT_WORKERS: usize = 4;
 const INBOX_DOORBELL_RETRY_LIMIT: usize = 5;
+const INBOX_RETRY_MIN_DELAYS: [Duration; 4] = [
+    Duration::from_millis(80),
+    Duration::from_millis(160),
+    Duration::from_millis(320),
+    Duration::from_millis(320),
+];
+const INBOX_RETRY_CAP_DEADLINE: Duration = Duration::from_millis(750);
 const DOORBELL_FAILURE_EXIT_CODE: i32 = 1;
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -590,7 +597,7 @@ struct DoorbellGuest {
 #[derive(Clone)]
 enum DoorbellFailure {
     Once(Arc<AtomicUsize>),
-    Transient(Arc<AtomicUsize>),
+    Transient(Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>),
     Permanent(Arc<AtomicUsize>),
     PermanentAndExit(Arc<AtomicUsize>),
     PermanentStopOnce(Arc<AtomicUsize>, Arc<AtomicUsize>),
@@ -673,8 +680,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         });
                     }
                 }
-                Some(DoorbellFailure::Transient(attempts)) => {
+                Some(DoorbellFailure::Transient(attempts, times)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
+                    times.lock().expect("doorbell times").push(Instant::now());
                     return Err(Error::MicroVmRefused {
                         stage: MicroVmStage::Handshake,
                         reason: MicroVmRefusal::GuestTaskBusy,
@@ -4025,13 +4033,22 @@ async fn queued_guest_mail_permanent_doorbell_refusal_fails_run_without_retry() 
 #[tokio::test]
 async fn queued_guest_mail_transient_doorbell_failure_stops_after_retry_limit() {
     let attempts = Arc::new(AtomicUsize::new(0));
+    let times = Arc::new(Mutex::new(Vec::new()));
     queued_guest_mail_reaches_guest(
-        Some(DoorbellFailure::Transient(Arc::clone(&attempts))),
+        Some(DoorbellFailure::Transient(Arc::clone(&attempts), Arc::clone(&times))),
         None,
         None,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), INBOX_DOORBELL_RETRY_LIMIT);
+    let times = times.lock().expect("doorbell times");
+    assert_eq!(times.len(), INBOX_DOORBELL_RETRY_LIMIT);
+    let delays: Vec<_> = times.windows(2).map(|pair| pair[1].duration_since(pair[0])).collect();
+    assert_eq!(delays.len(), INBOX_RETRY_MIN_DELAYS.len());
+    for (delay, minimum) in delays.iter().zip(INBOX_RETRY_MIN_DELAYS) {
+        assert!(*delay >= minimum);
+    }
+    assert!(*delays.last().expect("last retry delay") < INBOX_RETRY_CAP_DEADLINE);
 }
 
 #[tokio::test]
@@ -4141,6 +4158,101 @@ async fn inbox_poll_failure_fails_running_guest() {
     assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
 }
 
+#[tokio::test]
+async fn runner_liveness_error_keeps_terminal_observation_failure() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus)
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: Some(DoorbellFailure::Permanent(Arc::clone(&attempts))),
+            control: Some(control),
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let (_, status) = tokio::time::timeout(LIVE_STATE_DEADLINE, controls.recv())
+        .await
+        .expect("runner control deadline")
+        .expect("runner control");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    status.send_replace(RunnerLiveness::Unknown);
+    gate.release.notify_one();
+    let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
+    assert_eq!(blocked.failure, Some(RunFailure::StopUnconfirmed));
+    assert_eq!(attempts.load(Ordering::Acquire), 0);
+}
+
+#[tokio::test]
+async fn subscription_cleanup_failure_fails_running_guest() {
+    let mut launch = process_config(PROCESS_ARGUMENT);
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let fixture = fixture_with_launch(launch).await;
+    let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let (revisions, _received) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let host: Arc<dyn RunMcpHost> = Arc::new(RecordingMcpHost::default());
+    let services = fixture
+        .services
+        .with_mcp_host(host)
+        .with_bus(bus.clone())
+        .with_before_inbox_observe_for_test(Arc::clone(&gate))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: Some(control),
+        }));
+    let mut reviewer = request(&fixture.path);
+    reviewer.kind = RunKind::Reviewer;
+    reviewer.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(reviewer).await.expect("running guest");
+    assert_eq!(running.state, RunState::Running);
+    let (_, status) = tokio::time::timeout(LIVE_STATE_DEADLINE, controls.recv())
+        .await
+        .expect("runner control deadline")
+        .expect("runner control");
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("inbox observer startup");
+    bus.fail_next_subscription_finish_for_test();
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: i32::from(SUCCESS_EXIT_CODE),
+    })));
+    gate.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::InboxDeliveryFailed));
+}
+
 async fn queued_guest_mail_reaches_guest(
     send_failure: Option<DoorbellFailure>,
     transition_failures: Option<Arc<AtomicUsize>>,
@@ -4150,7 +4262,7 @@ async fn queued_guest_mail_reaches_guest(
     let expected_failure = match send_failure.as_ref() {
         Some(DoorbellFailure::Malformed(_)) => Some(RunFailure::InboxProtocolRejected),
         Some(
-            DoorbellFailure::Transient(_)
+            DoorbellFailure::Transient(_, _)
             | DoorbellFailure::Permanent(_)
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),

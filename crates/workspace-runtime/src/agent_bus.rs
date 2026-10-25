@@ -76,6 +76,8 @@ pub struct BusService {
     gui_receipt_changes: watch::Sender<u64>,
     #[cfg(feature = "test-support")]
     pending_delivery_read_failure: Arc<AtomicBool>,
+    #[cfg(feature = "test-support")]
+    subscription_finish_failure: Arc<AtomicBool>,
 }
 
 impl BusService {
@@ -104,12 +106,19 @@ impl BusService {
             gui_receipt_changes,
             #[cfg(feature = "test-support")]
             pending_delivery_read_failure: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "test-support")]
+            subscription_finish_failure: Arc::new(AtomicBool::new(false)),
         }
     }
 
     #[cfg(feature = "test-support")]
     pub fn fail_next_pending_delivery_read_for_test(&self) {
         self.pending_delivery_read_failure.store(true, Ordering::Release);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_subscription_finish_for_test(&self) {
+        self.subscription_finish_failure.store(true, Ordering::Release);
     }
 
     pub async fn register_gui_human(&self) -> Result<BusPrincipalId> {
@@ -687,6 +696,10 @@ impl BusService {
     }
 
     pub fn finish_subscription(&self, subscription_id: u64) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        if self.subscription_finish_failure.swap(false, Ordering::AcqRel) {
+            return Err(storage_error());
+        }
         let mut signals = self.signals.lock().map_err(|_| storage_error())?;
         if let Some(subscription) = signals.subscriptions.remove(&subscription_id) {
             signals.release_recipient(&subscription.recipient)?;

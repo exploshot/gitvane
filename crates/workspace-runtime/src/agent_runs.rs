@@ -122,6 +122,12 @@ enum DoorbellOutcome {
     Failed(RunFailure),
 }
 
+enum InboxWorkerOutcome {
+    Finished,
+    Failed(RunFailure),
+    TerminalError(Error),
+}
+
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
     fence: RepositoryLeaseFence,
@@ -2326,17 +2332,30 @@ impl RunServices {
                                 }
                             }
                             .await;
-                            if let Err(error) = bus.finish_subscription(subscription.subscription_id) {
-                                eprintln!("agent inbox subscription cleanup failed: {error}");
+                            match (delivery, bus.finish_subscription(subscription.subscription_id)) {
+                                (Err(error), _) => Err(error),
+                                (Ok(Some(failure)), _) => Ok(Some(failure)),
+                                (Ok(None), cleanup) => cleanup.map(|()| None),
                             }
-                            delivery
                         }
                         .await;
                         match result {
-                            Ok(failure) => failure,
+                            Ok(Some(failure)) => InboxWorkerOutcome::Failed(failure),
+                            Ok(None) => InboxWorkerOutcome::Finished,
+                            Err(error)
+                                if matches!(
+                                    error.root_cause(),
+                                    Error::AgentRun {
+                                        reason: AgentRunError::RunnerLost { .. }
+                                            | AgentRunError::StopUnconfirmed { .. },
+                                    }
+                                ) =>
+                            {
+                                InboxWorkerOutcome::TerminalError(error)
+                            }
                             Err(error) => {
                                 eprintln!("agent inbox worker stopped: {error}");
-                                Some(inbox_run_failure(&error))
+                                InboxWorkerOutcome::Failed(inbox_run_failure(&error))
                             }
                         }
                     }))
@@ -2504,11 +2523,13 @@ impl RunServices {
                 let terminal = handle.terminal_waiter();
                 tokio::spawn(async move {
                     tokio::pin!(terminal);
-                    let (terminal_result, task_result) = if let Some(mut inbox_task) = inbox_task {
+                    let (mut terminal_result, task_result) = if let Some(mut inbox_task) =
+                        inbox_task
+                    {
                         tokio::select! {
                             biased;
                             result = &mut inbox_task => {
-                                if matches!(&result, Ok(Some(_)) | Err(_)) {
+                                if matches!(&result, Ok(InboxWorkerOutcome::Failed(_) | InboxWorkerOutcome::TerminalError(_)) | Err(_)) {
                                     (Ok(()), result)
                                 } else {
                                     (terminal.await, result)
@@ -2517,10 +2538,15 @@ impl RunServices {
                             result = &mut terminal => (result, inbox_task.await),
                         }
                     } else {
-                        (terminal.await, Ok(None))
+                        (terminal.await, Ok(InboxWorkerOutcome::Finished))
                     };
                     let inbox_failure = match task_result {
-                        Ok(failure) => failure,
+                        Ok(InboxWorkerOutcome::Finished) => None,
+                        Ok(InboxWorkerOutcome::Failed(failure)) => Some(failure),
+                        Ok(InboxWorkerOutcome::TerminalError(error)) => {
+                            terminal_result = Err(error);
+                            None
+                        }
                         Err(error) => {
                             eprintln!("agent inbox worker failed: {error}");
                             Some(RunFailure::Persistence)

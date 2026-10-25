@@ -506,6 +506,9 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     assert_eq!(session["command"], "agent.run.session");
     let returned: SessionDescription = serde_json::from_value(session["result"].clone()).unwrap();
     assert_eq!(returned, description.with_scratch_used_bytes(Some(MICROVM_SCRATCH_USED_BYTES)));
+    let current = fixture.services.get(run_id).await.unwrap();
+    let cancelled = fixture.services.cancel(run_id, current.revision).await.unwrap();
+    assert_eq!(cancelled.state, RunState::Cancelled);
 
     let author_id = AgentRunId::from_bytes([AUTHOR_RUN_SEED; 16]);
     let base = fixture.repository.head.to_string();
@@ -548,8 +551,6 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     assert!(matches!(artifact, AuthorArtifact::New { title, base_oid, head_oid, .. }
         if title == AUTHOR_TITLE && base_oid == base && head_oid != base));
 
-    let current = fixture.services.get(run_id).await.unwrap();
-    fixture.services.cancel(run_id, current.revision).await.unwrap();
     fixture.server.abort();
 }
 

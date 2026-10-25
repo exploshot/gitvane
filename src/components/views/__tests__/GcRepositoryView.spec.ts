@@ -2385,6 +2385,8 @@ describe('repository view tab round trips', () => {
     const pinia = createPinia()
     const workspace = useWorkspaceStore(pinia)
     const toasts = useToastStore(pinia)
+    const tasks = useBackgroundTasksStore(pinia)
+    const begin = vi.spyOn(tasks, 'begin')
     workspace.openRepositoryTab('/repo-a')
     const store = useRepositoryStore(pinia)
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
@@ -2399,9 +2401,12 @@ describe('repository view tab round trips', () => {
     }
     commands.getWorktreeViewState.mockResolvedValueOnce({ status: 'ok', data: { state: saved, recovery: null } })
     commands.getWorktreeState.mockResolvedValueOnce({ status: 'error', error: { code, message: 'inspection failed' } })
+    if (dropsSelection) commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
     const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
     await flushPromises()
     expect(commands.getWorktreeState).toHaveBeenCalledWith('/repo-a', '/linked')
+    expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(1)
+    await vi.waitFor(() => expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0))
     await vi.waitFor(() => {
       if (dropsSelection) expect(viewNotices(toasts)).toHaveLength(0)
       else expect(viewNotices(toasts).map(item => item.message)).toEqual([
@@ -2583,7 +2588,8 @@ it('waits for reloaded worktree rows before applying a pending inspection restor
   expect(commands.getWorktreeState).not.toHaveBeenCalled()
   expect(abandon).not.toHaveBeenCalledWith(taskId)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
-  expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/restore-repo')
+  expect(wrapper.find('[data-ui="empty-state"]').exists()).toBe(true)
+  expect(repository.repoPath).toBe('/restore-repo')
 
   commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
     status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
@@ -2670,7 +2676,9 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const invalidate = watchInvalidations.get(tabId)
   if (invalidate === undefined) throw new Error('Missing repository invalidation listener')
   const initialRestores = begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore').length
-  const initialMessages = addMessage.mock.calls.length
+  const initialMessages = messages.items.length
+  const viewMessageCalls = () => addMessage.mock.calls.filter(([item]) => item.key.startsWith('workspace-view:'))
+  const initialViewMessageCalls = viewMessageCalls().length
   expect(initialRestores).toBe(1)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   await wrapper.get('.repo-viewbar input').setValue('current session')
@@ -2690,7 +2698,8 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     expect(repository.selectedPath).toBe('retained.ts')
     expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
     expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
-    expect(addMessage.mock.calls.length).toBe(initialMessages)
+    expect(messages.items).toHaveLength(initialMessages)
+    expect(viewMessageCalls()).toHaveLength(initialViewMessageCalls)
   }
   expect(new Set(revisions).size).toBeGreaterThanOrEqual(3)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)

@@ -293,7 +293,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         recovered = result.data.recovery !== null
         state = result.data.state
       }
-      if (!await waitForReady(current)) return
+      if (!adapter.ready.value && !(await waitForReady(current))) return
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { failRestore(path, copy.invalid); return }
@@ -306,7 +306,7 @@ function createSession(adapter: WorktreeViewAdapter) {
           seedGraphPin(path, restored.pinnedRef ?? null)
           seedGraphFilter(path, restored.graphSeedFilter ?? null)
           while (current()) {
-            if (!await waitForReady(current)) return
+            if (!adapter.ready.value && !(await waitForReady(current))) return
             const attemptRevision = readinessRevision
             const readyCurrent = () => current() && adapter.ready.value && readinessRevision === attemptRevision
             const restoredNotice = await adapter.restore(restored, readyCurrent)

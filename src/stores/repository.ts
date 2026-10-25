@@ -1466,6 +1466,7 @@ export const useRepositoryStore = defineStore('repository', {
           this.publishBranchCheckoutFailure(scope, { code: 'validation', message: SHELL_COPY.invalidDto })
           return false
         }
+        this.selectUncommitted(scope)
         const reloadGeneration = live.handles.loadGeneration + 1
         await this.loadRepository(repoPath, scope)
         const reloaded = this.resolveTab(scope)

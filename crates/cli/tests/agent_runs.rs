@@ -321,8 +321,9 @@ async fn publish_command_creates_a_review_from_a_completed_author_run() {
     let output = run_command(&fixture, RunCommand::Publish { run_id: run_id.to_hex() }).await;
     assert_bounded(&output);
     let outcome: AuthorPublishOutcome = serde_json::from_value(output.result).expect("outcome");
-    let AuthorPublishOutcome::Published { record } = outcome else {
-        panic!("expected published review");
+    let record = match outcome {
+        AuthorPublishOutcome::Published { record } => record,
+        other => panic!("expected published review, got {other:?}"),
     };
     assert_eq!(record.head_oid.as_str(), head.to_string());
     assert_eq!(record.id.as_str(), format!("local-{run_id}"));

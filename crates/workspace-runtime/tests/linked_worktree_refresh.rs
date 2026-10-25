@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -11,7 +12,8 @@ use shared_errors::Error;
 use shared_types::DiffTarget;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{
-    ReadOperation, ReadServices, execute_read, retry_automatic_refresh,
+    ReadOperation, ReadServices, execute_read, execute_read_with_retry_hook,
+    retry_automatic_refresh,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -94,17 +96,69 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         .subscribe("main", request, checkout.to_str().expect("checkout path"), 1)
         .expect("watch subscription");
 
-    let linked_repository = Repository::open(&linked).expect("linked repository");
-    std::fs::write(linked.join(LINKED_FILE), b"linked content\n").expect("linked file");
-    let mut index = linked_repository.index().expect("linked index");
-    index.add_path(Path::new(LINKED_FILE)).expect("stage linked file");
-    index.write().expect("write linked index");
-    let linked_tree_id = index.write_tree().expect("linked tree id");
-    let tree = linked_repository.find_tree(linked_tree_id).expect("linked tree");
-    let parent = linked_repository.find_commit(initial).expect("linked parent");
-    let updated = linked_repository
-        .commit(Some("HEAD"), &signature, &signature, "linked update", &tree, &[&parent])
-        .expect("linked commit");
+    let (updated_sender, updated_receiver) = mpsc::channel();
+    let read_attempts = Arc::new(AtomicUsize::new(0));
+    let linked_during_read = linked.clone();
+    let parked_during_read = root.path().join("parked-during-read");
+    let attempts_during_read = Arc::clone(&read_attempts);
+    let before_read_attempt = Arc::new(move || {
+        if attempts_during_read.fetch_add(1, Ordering::SeqCst) != 0 {
+            return Ok(());
+        }
+        let writer_path = linked_during_read.clone();
+        let updated = std::thread::spawn(move || {
+            let repository = Repository::open(&writer_path).expect("linked repository");
+            let signature = Signature::now("Fixture", "fixture@example.test").expect("signature");
+            std::fs::write(writer_path.join(LINKED_FILE), b"linked content\n")
+                .expect("linked file");
+            let mut index = repository.index().expect("linked index");
+            index.add_path(Path::new(LINKED_FILE)).expect("stage linked file");
+            index.write().expect("write linked index");
+            let tree_id = index.write_tree().expect("linked tree id");
+            let tree = repository.find_tree(tree_id).expect("linked tree");
+            let parent = repository.find_commit(initial).expect("linked parent");
+            repository
+                .commit(Some("HEAD"), &signature, &signature, "linked update", &tree, &[&parent])
+                .expect("linked commit")
+        })
+        .join()
+        .expect("linked writer");
+        updated_sender.send(updated).expect("updated commit channel");
+        let metadata =
+            git_engine::repository_metadata(linked_during_read.to_str().expect("linked path"))
+                .expect("linked metadata");
+        std::fs::rename(&linked_during_read, &parked_during_read)
+            .expect("park linked checkout during read");
+        std::fs::create_dir(&linked_during_read).expect("replace linked checkout during read");
+        let failure =
+            git_engine::with_repository_binding(&linked_during_read, &metadata, || Ok(()));
+        std::fs::remove_dir(&linked_during_read).expect("remove replacement checkout");
+        std::fs::rename(&parked_during_read, &linked_during_read)
+            .expect("restore linked checkout after read");
+        failure
+    });
+    execute_read_with_retry_hook(
+        Arc::clone(&scope),
+        &scheduler,
+        ReadServices::default(),
+        checkout.clone(),
+        ReadOperation::DiffFiles {
+            target: DiffTarget::TreeToTree {
+                old_sha: initial.to_string(),
+                new_sha: initial.to_string(),
+            },
+            tracked_only: true,
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        before_read_attempt,
+    )
+    .await
+    .expect("linked metadata retry in execute_read")
+    .into_diff_files()
+    .expect("concurrent diff result");
+    assert_eq!(read_attempts.load(Ordering::SeqCst), 2);
+    let updated = updated_receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("linked commit");
+    let updated_sha = updated.to_string();
     let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("watch invalidation");
     assert!(event.error.is_none());
     assert!(event.unavailable_reason.is_none());
@@ -170,7 +224,6 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
         .iter()
         .find(|record| record.path == linked.to_str().expect("linked path"))
         .expect("linked record");
-    let updated_sha = updated.to_string();
     assert_eq!(linked_record.head_oid.as_deref(), Some(updated_sha.as_str()));
     let files = execute_read(
         Arc::clone(&scope),

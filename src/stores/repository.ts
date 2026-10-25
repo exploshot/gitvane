@@ -1305,13 +1305,14 @@ export const useRepositoryStore = defineStore('repository', {
         const pending = retryTransientRead(() => commandsForOwner(this).listDiffFiles(repoPath, target, job))
         tasks.submitted(task, job)
         const result = await pending
-        if (result.status === 'error' && isJobSuperseded(result.error)) tasks.abandon(task)
+        if (result.status === 'error' && (isJobSuperseded(result.error)
+          || isTransientBusy(result.error) && !isSchedulerSaturated(result.error))) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else tasks.settle(task)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        if (isJobSuperseded(error)) tasks.abandon(task)
+        if (isJobSuperseded(error) || isTransientBusy(error) && !isSchedulerSaturated(error)) tasks.abandon(task)
         else tasks.fail(task, error.message, null, true, error.code)
         return { status: 'error', error }
       }
@@ -1563,8 +1564,8 @@ export const useRepositoryStore = defineStore('repository', {
         && pending.refreshGeneration === tab.handles.refreshGeneration
         && (!pending.skipGraph || skipGraph)) return pending.result
       const generation = ++tab.handles.refreshGeneration
-      let statusGeneration = tab.handles.statusGeneration
-      let worktreeGeneration = tab.handles.worktreeGeneration
+      const statusGeneration = tab.handles.statusGeneration
+      const worktreeGeneration = tab.handles.worktreeGeneration
       const current = (): RepositoryTabSlice | null => {
         const slice = this.resolveTab(scope)
         if (slice === null) return null
@@ -1582,7 +1583,6 @@ export const useRepositoryStore = defineStore('repository', {
       const jobPromise = ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
       const task = tasks.begin({ kind: 'refresh', repoPath })
       const promise = (async (): Promise<boolean> => {
-        let rollbackGraphContention: (() => void) | null = null
         try {
           const job = await jobPromise
           if (current() === null) { tasks.abandon(task); return false }
@@ -1632,50 +1632,11 @@ export const useRepositoryStore = defineStore('repository', {
             }
             return refreshed.get(worktree.path) ?? { worktree, state: null, error: null }
           })
-          const previous = {
-            branches: refreshedTarget.state.branches,
-            branchesLoaded: refreshedTarget.state.branchesLoaded,
-            branchLoadError: refreshedTarget.state.branchLoadError,
-            status: refreshedTarget.state.status,
-            worktreeRows: refreshedTarget.state.worktreeRows,
-            worktreeLoadState: refreshedTarget.state.worktreeLoadState,
-            worktreeError: refreshedTarget.state.worktreeError,
-            statusGeneration,
-            worktreeGeneration,
-            graphStale: refreshedTarget.handles.graphStale,
-          }
-          rollbackGraphContention = () => {
-            const target = current()
-            if (target === null) return
-            target.state.branches = previous.branches
-            target.state.branchesLoaded = previous.branchesLoaded
-            target.state.branchLoadError = previous.branchLoadError
-            target.state.status = previous.status
-            target.state.worktreeRows = previous.worktreeRows
-            target.state.worktreeLoadState = previous.worktreeLoadState
-            target.state.worktreeError = previous.worktreeError
-            target.handles.statusGeneration = previous.statusGeneration
-            target.handles.worktreeGeneration = previous.worktreeGeneration
-            target.handles.graphStale = previous.graphStale
-            statusGeneration = previous.statusGeneration
-            worktreeGeneration = previous.worktreeGeneration
-          }
-          if (!sameMetadata(refreshedTarget.state.branches, branches.data)) refreshedTarget.state.branches = branches.data
-          refreshedTarget.state.branchesLoaded = true
-          refreshedTarget.state.branchLoadError = null
-          if (!sameMetadata(refreshedTarget.state.status, status.data)) refreshedTarget.state.status = status.data
-          if (!sameMetadata(refreshedTarget.state.worktreeRows, rows)) refreshedTarget.state.worktreeRows = rows
-          refreshedTarget.state.worktreeLoadState = 'ready'
-          refreshedTarget.state.worktreeError = null
-          statusGeneration = ++refreshedTarget.handles.statusGeneration
-          worktreeGeneration = ++refreshedTarget.handles.worktreeGeneration
           if (readGraph) refreshedTarget.handles.graphStale = true
-          options.onStatusApplied?.()
           const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
           const graphTarget = current()
           if (graphTarget === null) return false
           if (graph?.status === 'error') {
-            if (isTransientBusy(graph.error) && !isSchedulerSaturated(graph.error)) rollbackGraphContention?.()
             failRepositoryRefresh(graphTarget.state, graph.error)
             return false
           }
@@ -1686,6 +1647,15 @@ export const useRepositoryStore = defineStore('repository', {
           }
           const settled = current()
           if (settled === null) return false
+          if (!sameMetadata(settled.state.branches, branches.data)) settled.state.branches = branches.data
+          settled.state.branchesLoaded = true
+          settled.state.branchLoadError = null
+          if (!sameMetadata(settled.state.status, status.data)) settled.state.status = status.data
+          if (!sameMetadata(settled.state.worktreeRows, rows)) settled.state.worktreeRows = rows
+          settled.state.worktreeLoadState = 'ready'
+          settled.state.worktreeError = null
+          ++settled.handles.statusGeneration
+          ++settled.handles.worktreeGeneration
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.data.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
           const selectedCommit = selectedCommitOf(settled.state)
@@ -1717,12 +1687,12 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision
           if (graph !== null) ++settled.state.graphRefreshRevision
+          options.onStatusApplied?.()
           return true
         } catch (reason: unknown) {
           const failed = current()
           if (failed === null) return false
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-          if (isTransientBusy(error) && !isSchedulerSaturated(error)) rollbackGraphContention?.()
           failRepositoryRefresh(failed.state, error)
           return false
         } finally {
@@ -2700,6 +2670,16 @@ export const useRepositoryStore = defineStore('repository', {
           && live.handles.loadGeneration === loadGeneration && live.state.repoPath === repoPath
           && live.state[pathKey] === path ? live : null
       }
+      const retryBusy = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        const live = current()
+        if (live !== null) {
+          live.state[loadStateKey] = 'idle'
+          setTimeout(() => { if (current() !== null) void this.hydrateDiffFile(kind, scope, preserve) },
+            REPOSITORY_REFRESH.watchRetryInitialMs)
+        }
+        return true
+      }
       tab.state[loadStateKey] = 'loading'
       const read = async (): Promise<void> => {
         try {
@@ -2712,6 +2692,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (isSuperseded(result)) { live.state[loadStateKey] = 'idle'; return }
           if (result.status === 'error') {
             if (isJobSuperseded(result.error)) { live.state[loadStateKey] = 'idle'; return }
+            if (retryBusy(result.error)) return
             const error: IpcError = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
             live.state[errorKey] = error
             live.state[loadStateKey] = 'error'
@@ -2735,7 +2716,8 @@ export const useRepositoryStore = defineStore('repository', {
           const live = current()
           if (live === null) return
           if (isJobSuperseded(reason)) { live.state[loadStateKey] = 'idle'; return }
-          const ipcError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const ipcError = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+          if (retryBusy(ipcError)) return
           const error: IpcError = { ...ipcError, message: WORKBENCH_COPY.fileDiffError(path, ipcError.message) }
           live.state[errorKey] = error
           live.state[loadStateKey] = 'error'
@@ -2774,6 +2756,15 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
           && live.state.selectedSha === commit.sha ? live : null
       }
+      const retryBusy = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        const live = current()
+        if (live !== null) {
+          live.state.commitDiffLoadState = 'idle'
+          setTimeout(() => { if (current() !== null) void this.loadCommitDiff(scope) }, REPOSITORY_REFRESH.watchRetryInitialMs)
+        }
+        return true
+      }
       tab.state.commitDiffLoadState = 'loading'
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'diff', repoPath, detail: commit.sha })
@@ -2789,6 +2780,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'error' && isJobSuperseded(result.error)) {
           live.state.commitDiffLoadState = 'idle'; return
         }
+        if (result.status === 'error' && retryBusy(result.error)) return
         if (result.status === 'error') {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
         }
@@ -2809,7 +2801,10 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live !== null && isJobSuperseded(reason)) live.state.commitDiffLoadState = 'idle'
         else if (live !== null) {
-          live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+          if (!retryBusy(error)) {
+            live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = error
+          }
         }
       } finally {
         const settled = current()
@@ -2875,6 +2870,16 @@ export const useRepositoryStore = defineStore('repository', {
         return live !== null && live.handles.diffReadOwner.working === owner && generation === live.handles.diffGeneration
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
+      const retryBusy = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        const live = current()
+        if (live !== null) {
+          live.state.diffLoadState = 'idle'
+          setTimeout(() => { if (current() !== null) void this.loadDiff(true, scope) },
+            REPOSITORY_REFRESH.watchRetryInitialMs)
+        }
+        return true
+      }
       const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
       if (current() === null) return
       const loadedFor = workingListScope(repoPath, target)
@@ -2890,6 +2895,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (result.status === 'error' && isJobSuperseded(result.error)) {
             live.state.diffLoadState = 'idle'; return
           }
+          if (result.status === 'error' && retryBusy(result.error)) return
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
@@ -2917,8 +2923,9 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const live = current()
           if (live === null) return
-          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
+          const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
+          if (retryBusy(error)) return
           live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))

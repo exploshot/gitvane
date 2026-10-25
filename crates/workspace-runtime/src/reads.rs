@@ -726,6 +726,8 @@ pub struct ReadServices {
     pub history_index: Option<Arc<HistoryIndexService>>,
 }
 
+pub type ReadAttemptHook = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+
 pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -788,6 +790,39 @@ pub async fn execute_read_in_lane(
     path: PathBuf,
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    execute_read_in_lane_with_hook(scope, scheduler, services, path, request, None).await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn execute_read_with_retry_hook(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    operation: ReadOperation,
+    environment: GitEnvironmentPolicy,
+    hook: ReadAttemptHook,
+) -> Result<ReadResult, Error> {
+    let lane = operation.kind().lane();
+    execute_read_in_lane_with_hook(
+        scope,
+        scheduler,
+        services,
+        path,
+        LaneReadRequest { operation, job: None, environment, lane },
+        Some(hook),
+    )
+    .await
+}
+
+async fn execute_read_in_lane_with_hook(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    request: LaneReadRequest,
+    before_read_attempt: Option<ReadAttemptHook>,
+) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
     let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
@@ -805,6 +840,8 @@ pub async fn execute_read_in_lane(
             | ReadOperation::WorktreeStates { .. }
             | ReadOperation::CommitGraph { .. }
             | ReadOperation::ChangeToken {}
+            | ReadOperation::DiffFiles { .. }
+            | ReadOperation::DiffFile { .. }
     );
     let refresh_admission = match operation.kind() {
         GitOperationKind::Refresh => {
@@ -838,6 +875,9 @@ pub async fn execute_read_in_lane(
                 let mut read = || {
                     authority.scope.validate_repository_admission(&authority.admission)?;
                     context.checkpoint()?;
+                    if let Some(before_read_attempt) = &before_read_attempt {
+                        before_read_attempt()?;
+                    }
                     let path = authority.canonical_path()?;
                     let result = authority.admission.with_binding(|| {
                         dispatch_read(

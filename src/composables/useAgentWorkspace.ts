@@ -504,6 +504,14 @@ async function publishAuthor(runId: AgentRunId): Promise<void> {
         subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishUnavailable)
       return
     }
+    if (result.data.kind === 'ProjectionPending') {
+      backgroundTasks.recordFailure({ kind: 'agentRuns', repoPath: path,
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: `publish:${runId}` }, AGENT_RUN_COPY.publishProjectionPending, {
+        available: () => repository.repoPath === path && publishPending.value === null,
+        run: () => { void publishAuthor(runId) },
+      })
+      return
+    }
     const record = result.data.data.record
     await localPullRequests.load(path)
     if (repository.repoPath !== path) return

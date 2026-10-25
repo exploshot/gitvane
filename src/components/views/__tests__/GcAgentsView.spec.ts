@@ -1568,6 +1568,21 @@ describe('GcAgentsView', () => {
     expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishFailed)).toBe(true)
   })
 
+  it('offers a repair after the pull request publishes without its projection', async () => {
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
+    commands.publishAgentAuthor.mockResolvedValue({ status: 'ok', data: { kind: 'ProjectionPending', data: {
+      record: { id: 'local-run', title: 'Agent change' },
+      failure: { operation: 'store_upsert_local_pull_request_projection', table: 'local_pull_request_projection', detail: 'unavailable' },
+    } } })
+    const { wrapper, pinia } = mountView()
+    const open = vi.spyOn(useWorkspaceStore(pinia), 'openLocalReviewTab')
+    await flushPromises()
+    await wrapper.get(`[data-ui="agent-author.publish.${agentRun().runId}"]`).trigger('click')
+    await flushPromises()
+    expect(open).not.toHaveBeenCalled()
+    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.publishProjectionPending)).toBe(true)
+  })
+
   it('renders an unavailable Author result without opening review', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ kind: 'author', state: 'completed' })], nextCursor: null })
     commands.publishAgentAuthor.mockResolvedValue({ status: 'ok', data: { kind: 'Unavailable', data: { reason: 'WorktreeMissing' } } })

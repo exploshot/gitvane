@@ -465,6 +465,64 @@ pub fn open_local_pull_request_revision(
     }
 }
 
+pub fn matches_local_pull_request_head_advance(
+    repo_path: &str,
+    id: &LocalPullRequestId,
+    expected_revision_oid: &str,
+    observed_revision_oid: &str,
+) -> Result<bool, Error> {
+    let repository = open_repository(repo_path)?;
+    let expected_oid = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let observed_oid = canonical_oid(observed_revision_oid, NON_CANONICAL_REVISION_OID)?;
+    let previous = match read_metadata_revision(&repository, expected_oid, id, true) {
+        Ok(value) => value,
+        Err(ReadFailure::Corrupt(_)) => return Ok(false),
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    let observed = match read_metadata_revision(&repository, observed_oid, id, true) {
+        Ok(value) => value,
+        Err(ReadFailure::Corrupt(_)) => return Ok(false),
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+    };
+    if previous.manifest.state != STATE_OPEN
+        || observed.manifest.state != STATE_OPEN
+        || previous.manifest.head_oid == observed.manifest.head_oid
+    {
+        return Ok(false);
+    }
+    let commit = repository
+        .find_commit(observed_oid)
+        .map_err(|error| git_err("find_local_pull_request_revision", error))?;
+    if commit.parent_id(0).map_err(|error| git_err("read_local_pull_request_predecessor", error))?
+        != expected_oid
+    {
+        return Ok(false);
+    }
+    let revision = match previous.manifest.revision.checked_add(1) {
+        Some(value) => value,
+        None => return Ok(false),
+    };
+    let threads = reconcile_threads(
+        repo_path,
+        &previous.manifest.base_oid,
+        &previous.manifest.head_oid,
+        &observed.manifest.head_oid,
+        previous.manifest.threads.clone(),
+    )?;
+    let expected_manifest = Manifest {
+        schema_version: SCHEMA_VERSION,
+        id: previous.manifest.id,
+        title: previous.manifest.title,
+        state: previous.manifest.state,
+        base_oid: previous.manifest.base_oid,
+        head_oid: observed.manifest.head_oid.clone(),
+        revision,
+        threads,
+        merge_oid: previous.manifest.merge_oid,
+    };
+    Ok(observed.manifest == expected_manifest)
+}
+
 pub fn list_local_pull_requests(repo_path: &str) -> Result<ListLocalPullRequestsOutcome, Error> {
     let repository = open_repository(repo_path)?;
     let references =

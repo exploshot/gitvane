@@ -1,6 +1,7 @@
 export const GRAPH_PAGES = {
   tokenLimit: 128,
   maxRefs: 10_000,
+  snapshotRestarts: 4,
   yieldDelayMs: 0,
   errorSource: 'History',
   retry: 'Retry history page',

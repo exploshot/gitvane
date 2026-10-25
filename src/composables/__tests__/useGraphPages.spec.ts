@@ -10,7 +10,7 @@ import { graphDisplayRows, graphFilterDisplayRows } from '@/composables/useGraph
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
-import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
@@ -577,15 +577,103 @@ describe('history snapshot paging', () => {
     expect(pages.more.value).toBe(false)
     expect(pages.error.value).toBe(GRAPH_PAGES.missing)
   })
-  it('rejects an inconsistent snapshot without appending its nodes', async () => {
+  it('restarts a moved snapshot silently without clearing rendered rows', async () => {
     const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    let finish!: (value: unknown) => void
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
       .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
-    await pages.loadMore()
-    expect(await pages.loadMore()).toBe(false)
-    expect(pages.error.value).toBe(GRAPH_PAGES.invalid)
-    expect(useMessagesStore().items.some(item => item.text === GRAPH_PAGES.invalid)).toBe(true)
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    expect(await pages.loadMore()).toBe(true)
+    const loading = pages.loadMore()
+    await vi.waitFor(() => expect(getCommitGraphPage).toHaveBeenCalledTimes(3))
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(messages.items).toHaveLength(0)
+    finish(respond(page([node(3)], null, 'snapshot-b')))
+    expect(await loading).toBe(true)
+    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(getCommitGraphPage.mock.calls.map(call => call[1].cursor)).toEqual([
+      null, { snapshotId: 'snapshot-a', position: 'page-2' }, null,
+    ])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(3).sha])
+    expect(pages.error.value).toBeNull()
+    expect(addMessage).not.toHaveBeenCalled()
+  })
+  it('restarts a rejected cursor silently when refs move', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+      .mockResolvedValueOnce({ status: 'error', error: {
+        code: IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE, message: 'Repository history changed',
+      } })
+      .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(getCommitGraphPage.mock.calls.map(call => call[1].cursor)).toEqual([
+      null, { snapshotId: 'snapshot-a', position: 'page-2' }, null,
+    ])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha])
+    expect(pages.error.value).toBeNull()
+    expect(addMessage).not.toHaveBeenCalled()
+  })
+  it('bounds snapshot restarts without clearing the last rendered page', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+    for (let move = 1; move <= GRAPH_PAGES.snapshotRestarts; move += 1) {
+      getCommitGraphPage.mockResolvedValueOnce(respond(page([node(move + 1)], null, `snapshot-${move}`)))
+        .mockResolvedValueOnce(respond(page([node(move + 10)], 'page-2', `snapshot-${move}`)))
+    }
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(99)], null, 'snapshot-overflow')))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(GRAPH_PAGES.snapshotRestarts + 2)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestarts + 2)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestarts + 10).sha])
+    expect(pages.error.value).toBeNull()
+    expect(addMessage).not.toHaveBeenCalled()
+  })
+  it('restarts when a refs page belongs to a moved snapshot', async () => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+      .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
+    getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'ok', data: {
+      snapshotId: 'snapshot-b', refs: [], totalRefs: 0, nextOffset: null,
+    } })
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(getCommitGraphPage.mock.calls.map(call => call[1].cursor)).toEqual([null, null])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha])
+    expect(pages.error.value).toBeNull()
+    expect(addMessage).not.toHaveBeenCalled()
+  })
+  const malformedPages: { kind: string; response: GraphPage; limited: boolean }[] = [
+    { kind: 'cursor mismatch', response: { ...page([node(1)], 'page-2'), nextCursor: { snapshotId: 'other', position: 'page-2' } }, limited: false },
+    { kind: 'duplicate refs', response: { ...page([node(1)], null), refs: [
+      { fullName: 'refs/heads/main', targetSha: node(1).sha, isHead: true },
+      { fullName: 'refs/heads/main', targetSha: node(1).sha, isHead: false },
+    ] }, limited: false },
+    { kind: 'node limit', response: page([node(1), node(2)], null), limited: true },
+  ]
+  it.each(malformedPages)('reports one failure for a malformed $kind page', async ({ response, limited }) => {
+    if (limited) useSettingsStore().settings.performance.graphNodeLimit = 1
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    getCommitGraphPage.mockResolvedValueOnce(respond(response))
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(repository.commitGraph).toHaveLength(0)
+    expect(pages.error.value).toBe(GRAPH_PAGES.invalid)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]).toMatchObject({ text: GRAPH_PAGES.invalid, count: 1 })
+    expect(addMessage).toHaveBeenCalledOnce()
   })
   it('rejects repeated commits and non-advancing cursors', async () => {
     const { repository, pages } = setup()

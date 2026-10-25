@@ -8,6 +8,7 @@ export const IPC_JOB_SUPERSEDED_ERROR_CODE = 'job_superseded'
 export const IPC_CANCELLED_ERROR_CODE = 'cancelled'
 export const IPC_SUPERSEDED_ERROR_CODE = 'superseded'
 export const IPC_SCHEDULER_SATURATED_ERROR_CODE = 'scheduler_saturated'
+export const IPC_GRAPH_CURSOR_REJECTED_ERROR_CODE = 'graph_cursor_rejected'
 
 export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'busy',

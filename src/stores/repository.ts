@@ -306,6 +306,7 @@ function stagingBlocked(state: RepositoryTabState, holdsCommandLock: boolean): b
 
 const repositoryRefreshes = new WeakMap<object, Map<string, RepositoryRefreshEntry>>()
 const worktreeLoads = new WeakMap<object, Map<string, Promise<Result<Worktree[], IpcError>>>>()
+const worktreeLoadCompletions = new WeakMap<object, Map<TabId | null, Promise<void>>>()
 const stagingStatusTasks = new WeakMap<object, Map<string, BackgroundTaskId>>()
 
 function statusTaskEntries(store: object): Map<string, BackgroundTaskId> {
@@ -329,6 +330,14 @@ function worktreeLoadEntries(store: object): Map<string, Promise<Result<Worktree
   if (existing !== undefined) return existing
   const created = new Map<string, Promise<Result<Worktree[], IpcError>>>()
   worktreeLoads.set(store, created)
+  return created
+}
+
+function worktreeCompletionEntries(store: object): Map<TabId | null, Promise<void>> {
+  const existing = worktreeLoadCompletions.get(store)
+  if (existing !== undefined) return existing
+  const created = new Map<TabId | null, Promise<void>>()
+  worktreeLoadCompletions.set(store, created)
   return created
 }
 
@@ -2054,15 +2063,24 @@ export const useRepositoryStore = defineStore('repository', {
       const repoPath = tab.state.repoPath
       const entries = worktreeLoadEntries(toRaw(this))
       const pending = entries.get(repoPath)
-      if (pending !== undefined) return this.performWorktreeLoad(scope, lazy, pending)
-      const result = retryTransientRead(() => commands.listWorktrees(repoPath))
-      entries.set(repoPath, result)
-      void result.then(() => {
-        if (entries.get(repoPath) === result) entries.delete(repoPath)
+      const listing = pending ?? retryTransientRead(() => commands.listWorktrees(repoPath))
+      if (pending === undefined) {
+        entries.set(repoPath, listing)
+        void listing.then(() => {
+          if (entries.get(repoPath) === listing) entries.delete(repoPath)
+        }, () => {
+          if (entries.get(repoPath) === listing) entries.delete(repoPath)
+        })
+      }
+      const load = this.performWorktreeLoad(scope, lazy, listing)
+      const completions = worktreeCompletionEntries(toRaw(this))
+      completions.set(scope, load)
+      void load.then(() => {
+        if (completions.get(scope) === load) completions.delete(scope)
       }, () => {
-        if (entries.get(repoPath) === result) entries.delete(repoPath)
+        if (completions.get(scope) === load) completions.delete(scope)
       })
-      return this.performWorktreeLoad(scope, lazy, result)
+      return load
     },
     async performWorktreeLoad(scope: TabId | null, lazy: boolean, listing: Promise<Result<Worktree[], IpcError>>): Promise<void> {
       const tab = this.resolveTab(scope)
@@ -2499,7 +2517,17 @@ export const useRepositoryStore = defineStore('repository', {
         }
         live.state.worktreeMutationPending = false
         tasks.settle(task)
-        await this.loadWorktrees(scope)
+        let followUp = this.loadWorktrees(scope)
+        for (;;) {
+          await followUp
+          const active = this.resolveTab(scope)
+          if (active === null || loadGeneration !== active.handles.loadGeneration
+            || repoPath !== active.state.repoPath || mutationGeneration !== active.handles.worktreeMutationGeneration
+            || active.state.worktreeLoadState !== 'loading') break
+          const latest = worktreeCompletionEntries(toRaw(this)).get(scope)
+          if (latest === undefined || latest === followUp) break
+          followUp = latest
+        }
         const settled = this.resolveTab(scope)
         if (settled === null) return false
         if (loadGeneration !== settled.handles.loadGeneration || repoPath !== settled.state.repoPath) return false

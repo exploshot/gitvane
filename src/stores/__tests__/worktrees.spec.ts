@@ -657,17 +657,48 @@ describe('repository worktree slice', () => {
   it('reports a created worktree when a refresh supersedes the follow-up list', async () => {
     const store = await readyStore()
     const pending = deferred<Result<Worktree[], IpcError>>()
+    const pendingScan = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()
     commands.listWorktrees.mockReturnValueOnce(pending.promise)
+    commands.getWorktreeStates.mockReturnValueOnce(pendingScan.promise)
     const mutation = store.addWorktree('linked', 'linked', 'feature')
     await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledTimes(2))
     const refresh = store.loadWorktrees()
     expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
     pending.resolve({ status: 'ok', data: records })
+    await vi.waitFor(() => expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2))
+    let mutationSettled = false
+    void mutation.then(() => { mutationSettled = true })
+    await Promise.resolve()
+    expect(mutationSettled).toBe(false)
+    pendingScan.resolve({ status: 'ok', data: records.map(worktree => ({
+      path: worktree.path, state: state(worktree), error: null,
+    })) })
     await refresh
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
     expect(await mutation).toBe(true)
     expect(store.worktreeRows.map(row => row.worktree)).toEqual(records)
+    expect(store.worktreeMutationPending).toBe(false)
+  })
+
+  it('does not report a created worktree when the superseding scan fails', async () => {
+    const store = await readyStore()
+    const pendingList = deferred<Result<Worktree[], IpcError>>()
+    const pendingScan = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()
+    commands.listWorktrees.mockReturnValueOnce(pendingList.promise)
+    commands.getWorktreeStates.mockReturnValueOnce(pendingScan.promise)
+    const mutation = store.addWorktree('linked', 'linked', 'feature')
+    await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledTimes(2))
+    const refresh = store.loadWorktrees()
+    expect(commands.listWorktrees).toHaveBeenCalledTimes(2)
+    pendingList.resolve({ status: 'ok', data: records })
+    await vi.waitFor(() => expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2))
+    const unavailable: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
+    pendingScan.resolve({ status: 'error', error: unavailable })
+    await refresh
+    expect(await mutation).toBe(false)
+    expect(store.worktreeLoadState).toBe('error')
+    expect(store.worktreeError).toEqual(unavailable)
     expect(store.worktreeMutationPending).toBe(false)
   })
 

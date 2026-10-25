@@ -306,6 +306,7 @@ pub enum RunFailure {
     SourceUnavailable,
     SessionUnavailable,
     InboxDeliveryFailed,
+    InboxProtocolRejected,
     UserLayerBaseIncompatible,
     RunnerLost,
     RunnerFailed,

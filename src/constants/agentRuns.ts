@@ -264,6 +264,7 @@ export const AGENT_RUN_COPY = {
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
+  inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
   environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
   environmentRepositoryUnavailable: 'Agent environment repository is unavailable.',
@@ -391,6 +392,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
     case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed
+    case 'inboxProtocolRejected': return AGENT_RUN_COPY.inboxProtocolRejected
     default: return AGENT_RUN_COPY.runFailed
   }
 }

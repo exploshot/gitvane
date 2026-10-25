@@ -602,5 +602,5 @@ fn reviewer_capability_is_false_without_microvm_or_mcp() {
         RunLaunchConfig::default(),
     )
     .expect("services");
-    assert!(!services.local_reviewer_available());
+    assert!(!services.local_reviewer_available().expect("reviewer availability"));
 }

@@ -218,7 +218,7 @@ pub async fn get_agent_settings_status(
     let fallback_reason = if effective_backend == Some(IsolationClass::MicroVm) {
         None
     } else {
-        services.micro_vm_refusal()
+        services.micro_vm_refusal().map_err(IpcError::from)?
     };
     Ok(AgentSettingsStatus {
         codex_installed: cli_installed(CODEX_PROGRAM),
@@ -264,7 +264,11 @@ pub fn initialize(
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: Some(bus) },
+        gitvane_core::agent_run_setup::RunServiceIntegrations {
+            mcp_host,
+            bus: Some(bus),
+            isolation_probe: None,
+        },
     )
 }
 

@@ -399,7 +399,11 @@ fn subscription_dispatch_uses_model_provider_profile_root() {
             LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
                 .expect("leases"),
         ),
-        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: None },
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: None,
+            isolation_probe: None,
+        },
     )
     .expect("run services");
     assert!(runner.is_none());
@@ -477,11 +481,15 @@ async fn desktop_setup_keeps_runs_available_without_vm_and_refuses_conflict_subm
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).unwrap(),
         leases,
-        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: Some(bus),
+            isolation_probe: None,
+        },
     )
     .expect("run services");
     assert!(runner.is_none());
-    assert!(!services.conflict_available());
+    assert!(!services.conflict_available().expect("conflict availability"));
     let run_id = AgentRunId::from_bytes(RUN_ID_BYTES);
     let request = AgentRunRequest::new(
         run_id,
@@ -553,12 +561,16 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
             Arc::new(RepositoryScope::default()),
             GitScheduler::new(Default::default()).unwrap(),
             leases,
-            RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: Some(bus) },
+            RunServiceIntegrations {
+                mcp_host: Arc::new(TestMcpHost),
+                bus: Some(bus),
+                isolation_probe: None,
+            },
         )
         .expect("run services survive an unreadable guest image");
         outcomes.push((
             runner.is_none(),
-            services.conflict_available(),
+            services.conflict_available().expect("conflict availability"),
             services.effective_isolation().ok(),
         ));
     }

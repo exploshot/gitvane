@@ -377,7 +377,11 @@ async fn initialize_agent_runs(
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host: host, bus: Some(bus) },
+        gitvane_core::agent_run_setup::RunServiceIntegrations {
+            mcp_host: host,
+            bus: Some(bus),
+            isolation_probe: None,
+        },
     )?;
     let services = Arc::new(services.as_ref().clone().with_granted_scope());
     services.reconcile().await?;

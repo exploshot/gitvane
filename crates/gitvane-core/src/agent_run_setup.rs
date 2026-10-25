@@ -186,6 +186,17 @@ fn resource_directory_available(directory: &Path) -> Result<bool> {
 pub struct RunServiceIntegrations {
     pub mcp_host: Arc<dyn RunMcpHost>,
     pub bus: Option<BusService>,
+    pub isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
+}
+
+pub trait RunServiceIsolationProbe: Send + Sync {
+    fn virtualization_available(&self) -> Result<()>;
+    fn locate_bundle(
+        &self,
+        resource_dir: &Path,
+        app_data_dir: &Path,
+    ) -> Result<Option<MicroVmBundle>>;
+    fn launch_search_paths(&self) -> Option<Vec<PathBuf>>;
 }
 
 pub fn selected_cli_profile_for_account(
@@ -223,12 +234,13 @@ pub fn initialize_run_services(
     leases: Arc<LeaseService>,
     integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
-    let RunServiceIntegrations { mcp_host, bus } = integrations;
+    let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let (registry, pool, dispatcher) =
         initialize_model_pool(&store, &model_provider_profile_root(app_data_dir))?;
-    let settings = workspace_runtime::operational_settings::app_settings(store.as_ref())?;
-    let mut launch = RunLaunchConfig::from_host_environment();
-    let launch_refusal = launch.ensure_local_task_profile(settings.agents.reviewer_cli).err();
+    let launch = match isolation_probe.as_ref().and_then(|probe| probe.launch_search_paths()) {
+        Some(paths) => RunLaunchConfig::from_host_environment().with_search_paths(paths),
+        None => RunLaunchConfig::from_host_environment(),
+    };
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             scope,
@@ -269,7 +281,10 @@ pub fn initialize_run_services(
     let isolated = resource_dir
         .and_then(|directory| {
             directory
-                .map(|directory| locate_installed_bundle(&directory, app_data_dir))
+                .map(|directory| match isolation_probe.as_ref() {
+                    Some(probe) => probe.locate_bundle(&directory, app_data_dir),
+                    None => locate_installed_bundle(&directory, app_data_dir),
+                })
                 .transpose()
                 .map(Option::flatten)
         })
@@ -305,7 +320,11 @@ pub fn initialize_run_services(
                 .transpose()
         });
     let mut local_check_vm = None;
-    let refusal = match (agents::microvm::session::native_virtualization_available(), isolated) {
+    let virtualization = match isolation_probe.as_ref() {
+        Some(probe) => probe.virtualization_available(),
+        None => agents::microvm::session::native_virtualization_available(),
+    };
+    let refusal = match (virtualization, isolated) {
         (Ok(()), Ok(Some(runner))) => {
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
@@ -319,9 +338,8 @@ pub fn initialize_run_services(
             Some(MicroVmRefusal::RunnerUnavailable)
         }
     };
-    let refusal = refusal.or(launch_refusal).or_else(|| services.micro_vm_refusal());
     services.set_micro_vm_refusal(refusal);
-    if services.effective_isolation().is_err()
+    if services.select_runner(IsolationClass::MicroVm).is_err()
         && agents::os_sandbox::available()
         && services.select_runner(IsolationClass::DirectProcess).is_err()
     {

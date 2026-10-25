@@ -7,7 +7,9 @@ use agents::{
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId};
+use shared_errors::{
+    AgentRunError, Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId,
+};
 use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -242,6 +244,41 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
     assert_eq!(
         overridden.resolve_guest(LOCAL_TASK_PROFILE).expect("guest override").program,
         "claude"
+    );
+}
+
+#[test]
+fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failure() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let binaries = scratch.path().join("bin");
+    fs::create_dir(&binaries).expect("binaries");
+    let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+    let population = cases.len();
+    assert!(population > 0);
+    for (_, program) in cases {
+        let executable = binaries.join(program);
+        fs::write(&executable, b"#!/bin/sh\nexit 0\n").expect("executable");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o555)).expect("permissions");
+    }
+    let config = RunLaunchConfig::default().with_search_paths(vec![binaries]);
+    for (cli, program) in cases {
+        assert_eq!(
+            config
+                .resolve_local_task(cli)
+                .expect("host profile")
+                .profile
+                .executable()
+                .to_path_buf(),
+            scratch.path().join("bin").join(program)
+        );
+        assert_eq!(config.resolve_guest_local_task(cli).expect("guest profile").program, program);
+    }
+    let invalid_path = scratch.path().join("not-a-directory");
+    fs::write(&invalid_path, b"file").expect("invalid PATH component");
+    let mut invalid = RunLaunchConfig::default();
+    assert_eq!(
+        invalid.ensure_local_task_profile_in_paths(AgentCli::Codex, vec![invalid_path]),
+        Err(MicroVmRefusal::LaunchExecutableUnreadable(GuestImageProbeFailure::NotADirectory))
     );
 }
 

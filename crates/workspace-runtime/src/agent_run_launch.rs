@@ -3,7 +3,7 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, Result};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -33,6 +33,7 @@ pub struct RunLaunchConfig {
     profiles: BTreeMap<String, Arc<WorkerProcessProfile>>,
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
+    search_paths: Option<Vec<PathBuf>>,
     invalid: bool,
 }
 
@@ -67,6 +68,7 @@ impl RunLaunchConfig {
                     profiles: BTreeMap::new(),
                     guest_profiles: BTreeMap::new(),
                     local_task_refs: BTreeSet::new(),
+                    search_paths: None,
                     invalid: true,
                 }
             }
@@ -134,22 +136,77 @@ impl RunLaunchConfig {
         &mut self,
         cli: AgentCli,
     ) -> std::result::Result<(), MicroVmRefusal> {
+        if let Some(paths) = self.search_paths.clone() {
+            return self.ensure_local_task_profile_in_paths(cli, paths);
+        }
+        let Some(paths) = std::env::var_os(PATH_ENVIRONMENT) else {
+            return self.ensure_local_task_profile_with_executable(cli, None);
+        };
+        self.ensure_local_task_profile_in_paths(cli, std::env::split_paths(&paths))
+    }
+
+    pub fn with_search_paths(mut self, paths: Vec<PathBuf>) -> Self {
+        self.search_paths = Some(paths);
+        self
+    }
+
+    pub fn ensure_local_task_profile_in_paths(
+        &mut self,
+        cli: AgentCli,
+        paths: impl IntoIterator<Item = PathBuf>,
+    ) -> std::result::Result<(), MicroVmRefusal> {
         let program = match cli {
             AgentCli::Codex => GUEST_PROGRAM_CODEX,
             AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
         };
-        let executable = std::env::var_os(PATH_ENVIRONMENT).and_then(|paths| {
-            std::env::split_paths(&paths)
-                .filter(|directory| directory.is_absolute())
-                .map(|directory| directory.join(program))
-                .find(|candidate| {
-                    std::fs::metadata(candidate).is_ok_and(|metadata| {
-                        metadata.is_file()
-                            && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
-                    })
-                })
-        });
+        let mut executable = None;
+        for directory in paths.into_iter().filter(|directory| directory.is_absolute()) {
+            let candidate = directory.join(program);
+            match std::fs::metadata(&candidate) {
+                Ok(metadata)
+                    if metadata.is_file()
+                        && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0 =>
+                {
+                    executable = Some(candidate);
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(MicroVmRefusal::LaunchExecutableUnreadable(error.kind().into()));
+                }
+            }
+        }
         self.ensure_local_task_profile_with_executable(cli, executable)
+    }
+
+    pub fn resolve_local_task(&self, cli: AgentCli) -> Result<WorkerProcessLaunch> {
+        if self.invalid {
+            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
+        }
+        if self.profiles.contains_key(LOCAL_TASK_PROFILE) {
+            return self.resolve(LOCAL_TASK_PROFILE);
+        }
+        let mut derived = Self::default();
+        derived.search_paths = self.search_paths.clone();
+        derived.ensure_local_task_profile(cli).map_err(local_task_error)?;
+        derived.resolve(LOCAL_TASK_PROFILE)
+    }
+
+    pub fn resolve_guest_local_task(&self, cli: AgentCli) -> Result<GuestLaunchProfile> {
+        if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
+            return self.resolve_guest(LOCAL_TASK_PROFILE);
+        }
+        self.resolve_local_task(cli)?;
+        let program = match cli {
+            AgentCli::Codex => GUEST_PROGRAM_CODEX,
+            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
+        };
+        Ok(GuestLaunchProfile {
+            program: program.to_owned(),
+            arguments: Vec::new(),
+            environment_names: Vec::new(),
+        })
     }
 
     pub fn ensure_local_task_profile_with_executable(
@@ -167,7 +224,10 @@ impl RunLaunchConfig {
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             let executable = executable.ok_or(MicroVmRefusal::MissingLaunchProfile)?;
             self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())
-                .map_err(|_| MicroVmRefusal::MissingLaunchProfile)?;
+                .map_err(|error| match error {
+                    Error::MicroVmRefused { reason, .. } => reason,
+                    _ => MicroVmRefusal::MissingLaunchProfile,
+                })?;
         }
         if !self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             self.insert_guest(
@@ -216,7 +276,17 @@ impl RunLaunchConfig {
         {
             return Err(invalid_profile());
         }
-        let metadata = std::fs::metadata(&program).map_err(|_| invalid_profile())?;
+        let metadata = match std::fs::metadata(&program) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(invalid_profile());
+            }
+            Err(error) => {
+                return Err(local_task_error(MicroVmRefusal::LaunchExecutableUnreadable(
+                    error.kind().into(),
+                )));
+            }
+        };
         if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
             return Err(invalid_profile());
         }
@@ -289,4 +359,8 @@ impl RunLaunchConfig {
 
 fn invalid_profile() -> Error {
     Error::AgentRun { reason: AgentRunError::InvalidRequest }
+}
+
+fn local_task_error(reason: MicroVmRefusal) -> Error {
+    Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason }
 }

@@ -229,7 +229,11 @@ pub(crate) fn services(
         scope,
         scheduler,
         Arc::new(leases),
-        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: None },
+        gitvane_core::agent_run_setup::RunServiceIntegrations {
+            mcp_host,
+            bus: None,
+            isolation_probe: None,
+        },
     )?;
     Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
 }
@@ -549,7 +553,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
         }
         LocalCommand::Agent { command: AgentReviewCommand::Capability { resource_dir } } => {
             let sql = sql()?;
-            let result = services(local, sql, resource_dir)?.local_reviewer_available();
+            let result = services(local, sql, resource_dir)?.local_reviewer_available()?;
             output(AGENT_CAPABILITY_COMMAND, "agentCapability", &result)
         }
         LocalCommand::Agent { command: AgentReviewCommand::Start { request, resource_dir } } => {
@@ -564,7 +568,7 @@ pub async fn run(command: LocalCommand, target: &Target) -> Result<Output, Failu
             } else {
                 let sql = sql()?;
                 let services = services(local, Arc::clone(&sql), resource_dir)?;
-                if services.local_reviewer_available() {
+                if services.local_reviewer_available()? {
                     services.reconcile().await?;
                     start_admitted_local_agent_review(local, services.as_ref(), sql, request)
                         .await?

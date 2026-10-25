@@ -192,7 +192,13 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
             INCUMBENT_TASK,
             &first_path
         ),
-        Err(Error::RepositoryCheckoutCoordinationBusy { run_id: None })
+        Err(Error::WorktreeOccupiedByAgent {
+            worktree_path,
+            owner,
+            task_id,
+        }) if worktree_path == path.display().to_string()
+            && owner == REQUESTER_OWNER
+            && task_id == INCUMBENT_TASK
     ));
     checkout.release().expect("release checkout");
 

@@ -638,10 +638,24 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                 report_reinitialization(backup);
             }
             ensure_healthy(&checkout)?;
-            let (lock, _) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
+            let (lock, state) = lock_state(&checkout, request.holder().lease_id().to_hex())?;
             match flock(&lock, FlockOperation::NonBlockingLockShared) {
                 Ok(()) => Some(coordination),
-                Err(error) if error == Errno::WOULDBLOCK => return Err(LeaseError::Occupied),
+                Err(error) if error == Errno::WOULDBLOCK => {
+                    if !matches!(&state.stage, Stage::Established(_)) {
+                        return Err(LeaseError::Occupied);
+                    }
+                    let control = existing_control(&checkout)?;
+                    established(&lock, &state, &control)?;
+                    let incumbent = frame(&control, &state.instance, state.lock)?;
+                    if incumbent.record.status() != RepositoryLeaseStatus::Active {
+                        return Err(LeaseError::Occupied);
+                    }
+                    return Err(LeaseError::RepositoryLeaseOccupied {
+                        owner: incumbent.record.holder().owner().to_owned(),
+                        task_id: incumbent.record.holder().task_id().to_owned(),
+                    });
+                }
                 Err(error) => return Err(io(error)),
             }
         } else {

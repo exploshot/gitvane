@@ -78,6 +78,14 @@ let stopCloseRequest: (() => void) | null = null
 let stopAccountRestoration: (() => void) | null = null
 let mounted = false
 
+async function refreshRestoredAccounts(): Promise<void> {
+  try {
+    await bootstrapProviderAccounts(true)
+  } finally {
+    if (mounted) providers.accountRestorationRevision += 1
+  }
+}
+
 function onKeydown(event: KeyboardEvent): void {
   if (matchesKeyboardShortcut(event, ZOOM_IN_SHORTCUT)) {
     event.preventDefault()
@@ -136,13 +144,13 @@ onMounted(async () => {
   if (isTauri()) {
     void getGuiBusPrincipal().then(id => { busPrincipalId.value = id }).catch(reason => { console.error(reason) })
     try {
-      const stop = await listen(PROVIDER_ACCOUNTS_RESTORED_EVENT, () => { void bootstrapProviderAccounts(true) })
+      const stop = await listen(PROVIDER_ACCOUNTS_RESTORED_EVENT, () => { void refreshRestoredAccounts() })
       if (mounted) stopAccountRestoration = stop
       else stop()
     } catch (reason) { console.error(reason) }
   }
   await factRefreshReady
-  void bootstrapProviderAccounts(true)
+  void refreshRestoredAccounts()
 })
 
 onMounted(async () => {

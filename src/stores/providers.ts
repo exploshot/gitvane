@@ -43,6 +43,7 @@ interface ProviderState {
   accountLoadGeneration: number
   accountMutationGeneration: number
   accountChangeRevision: number
+  accountRestorationRevision: number
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
@@ -116,7 +117,7 @@ function publishStartPullRequestFailure(repoPath: string | null, failure: string
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accountStates: [], pendingCredentialTasks: {}, accountLoadPendingTask: null,
-    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
+    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0, accountRestorationRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInScope: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,

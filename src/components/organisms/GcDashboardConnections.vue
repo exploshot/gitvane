@@ -73,7 +73,9 @@ function updatedLabel(timestamp: number | null): string | null {
   return copy.updated(relativeShort(timestamp, Date.now()))
 }
 
-watch(accountKey, key => { void store.initializeDashboard(key) }, { immediate: true })
+watch([accountKey, () => providers.accountRestorationRevision], ([key]) => {
+  void store.initializeDashboard(key)
+}, { immediate: true })
 watch(() => props.bucket, async bucket => {
   if (bucket === null) return
   await nextTick()

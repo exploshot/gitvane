@@ -108,13 +108,17 @@ watch([filter, filterFields], () => {
 }, { immediate: true })
 
 let initialized = false
-watch(() => accounts.value.map((account) => account.connectionId).join(), () => {
+let reloadAfterInitialization = false
+watch([() => accounts.value.map(account => account.connectionId).join(),
+  () => providerStore.accountRestorationRevision], () => {
   if (initialized) void store.load()
+  else reloadAfterInitialization = true
 })
 
 onMounted(async () => {
   await store.initialize()
   initialized = true
+  if (reloadAfterInitialization) void store.load()
 })
 
 const inboxRows = computed(() => rows.value)

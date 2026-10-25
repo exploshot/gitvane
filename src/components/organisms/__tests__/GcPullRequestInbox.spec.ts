@@ -115,6 +115,31 @@ describe('GcPullRequestInbox', () => {
     expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
     expect(providers.accountsLoading).toBe(true)
   })
+  it('reloads cached status after a denied restoration with no connected accounts', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = true
+    const pending = inboxAccountStatus({ state: { kind: 'credentialPending' } })
+    const denied = inboxAccountStatus({ state: { kind: 'reconnectRequired' } })
+    let restored = false
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, rows, [restored ? denied : pending])))
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(store.accountStatuses.some(status => status.state.kind === 'credentialPending')).toBe(true)
+    const previousCalls = mockCommands.listPullRequestInbox.mock.calls.length
+    restored = true
+    providers.accountRestorationRevision += 1
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox.mock.calls.length).toBeGreaterThan(previousCalls)
+    expect(store.accountStatuses.some(status => status.state.kind === 'credentialPending')).toBe(false)
+    expect(store.accountStatuses.some(status => status.state.kind === 'reconnectRequired')).toBe(true)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(providers.accounts).toHaveLength(0)
+  })
   it('reports denied keychain access with a retry action in Messages', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,

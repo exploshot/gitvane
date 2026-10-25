@@ -19,7 +19,11 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
 };
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler, named_job_for_scope};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
+};
 
 const SQL_APP_DIRECTORY: &str = "app";
 const GITHUB_HOST: &str = "github.com";
@@ -37,6 +41,10 @@ const LOCAL_REPOSITORY_POPULATION_FLOOR: usize = 2;
 const RESTORED_SEARCH: &str = "saved workspace search";
 const WORKSPACE_RESTORE_JOB: &str = "workspace-restore";
 const MISSING_RESTORED_WORKSPACE: &str = "saved workspace view is missing";
+const HISTORY_FIXTURE_COMMITS: usize = 3;
+const HISTORY_INDEX_POPULATION_FLOOR: usize = 2;
+const HISTORY_INDEX_DEADLINE: Duration = Duration::from_secs(5);
+const HISTORY_INDEX_POLL: Duration = Duration::from_millis(20);
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
     Arc::new(store::open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
@@ -151,7 +159,7 @@ async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
 }
 
 #[tokio::test]
-async fn stalled_keychain_does_not_queue_recent_repository_or_workspace_restore_reads() {
+async fn stalled_keychain_does_not_queue_recent_repository_workspace_or_history_reads() {
     let directory = tempfile::tempdir().unwrap();
     let database = sql_store(&directory);
     let recent_profile = RecentRepositoryProfile::Development;
@@ -174,7 +182,34 @@ async fn stalled_keychain_does_not_queue_recent_repository_or_workspace_restore_
     let population = stored.len();
     assert!(population >= LOCAL_REPOSITORY_POPULATION_FLOOR);
     let worktree = directory.path().join("workspace-checkout");
-    std::fs::create_dir(&worktree).unwrap();
+    let history_population = {
+        let repository = git2::Repository::init(&worktree).unwrap();
+        let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
+        let tree = repository.find_tree(tree_id).unwrap();
+        let signature = git2::Signature::now("history fixture", "history@example.test").unwrap();
+        let mut parent = None;
+        for index in 0..HISTORY_FIXTURE_COMMITS {
+            let parents =
+                parent.iter().map(|id| repository.find_commit(*id).unwrap()).collect::<Vec<_>>();
+            let references = parents.iter().collect::<Vec<_>>();
+            parent = Some(
+                repository
+                    .commit(
+                        Some("HEAD"),
+                        &signature,
+                        &signature,
+                        &format!("history commit {index}"),
+                        &tree,
+                        &references,
+                    )
+                    .unwrap(),
+            );
+        }
+        let mut revisions = repository.revwalk().unwrap();
+        revisions.push_head().unwrap();
+        revisions.collect::<std::result::Result<Vec<_>, _>>().unwrap().len()
+    };
+    assert!(history_population >= HISTORY_INDEX_POPULATION_FLOOR);
     store::patch_worktree_view_state(
         &database,
         &WorktreeViewPatch {
@@ -209,7 +244,31 @@ async fn stalled_keychain_does_not_queue_recent_repository_or_workspace_restore_
     let restore_job = named_job_for_scope(WORKSPACE_RESTORE_JOB, &worktree).unwrap();
     let restore_scope = worktree.clone();
     let view_store = Arc::clone(&database);
-    let (recent, view) = tokio::join!(
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree).unwrap(),
+            &worktree,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&worktree).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let history = Arc::new(HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        scope,
+        scheduler.clone(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
+    let index_history = Arc::clone(&history);
+    let index_admission = admission.clone();
+    let index_repo = worktree.to_string_lossy().into_owned();
+    let (recent, view, indexed) = tokio::join!(
         tokio::time::timeout(
             LOCAL_READ_DEADLINE,
             workspace_runtime::recent_repositories::load(&database, recent_profile, Vec::new()),
@@ -229,7 +288,27 @@ async fn stalled_keychain_does_not_queue_recent_repository_or_workspace_restore_
                 },
             ),
         ),
+        tokio::time::timeout(
+            HISTORY_INDEX_DEADLINE,
+            tokio::task::spawn_blocking(move || {
+                index_history.start_admitted_history(index_repo, None, index_admission, false)
+            }),
+        ),
     );
+    let started_history = indexed.unwrap().unwrap().unwrap();
+    let completed_history = tokio::time::timeout(HISTORY_INDEX_DEADLINE, async {
+        loop {
+            let status = history.progress(&admission, &started_history.snapshot)?;
+            if status.is_complete {
+                break Ok::<_, Error>(status);
+            }
+            tokio::time::sleep(HISTORY_INDEX_POLL).await;
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(completed_history.indexed_count as usize, history_population);
     let recent = recent.unwrap().unwrap();
     assert_eq!(recent.len(), population);
     assert_eq!(recent, stored);

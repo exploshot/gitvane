@@ -32,7 +32,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
@@ -448,10 +448,28 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         self.serve_channel(channel, grant).await
     }
 
+    pub async fn serve_with_attachment(
+        &self,
+        channel: McpHostChannel,
+        grant: RunToolGrant,
+        attached: Arc<AtomicBool>,
+    ) -> Result<()> {
+        self.serve_channel_inner(channel, grant, Some(attached.as_ref())).await
+    }
+
     pub async fn serve_channel<C: RelayChannel + 'static>(
         &self,
         channel: C,
         grant: RunToolGrant,
+    ) -> Result<()> {
+        self.serve_channel_inner(channel, grant, None).await
+    }
+
+    async fn serve_channel_inner<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+        attached: Option<&AtomicBool>,
     ) -> Result<()> {
         let fence = RepositoryLeaseFence::new(grant.fence())
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
@@ -475,6 +493,9 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
                 handler.audit_malformed(Some(HELLO_LINE_REJECTED), &evidence, false).await?;
             }
             return Err(error);
+        }
+        if let Some(attached) = attached {
+            attached.store(true, Ordering::Release);
         }
         let doorbell = self.executor.bus_doorbell(&handler.grant).await?;
         let doorbell_sender = reader.sender();

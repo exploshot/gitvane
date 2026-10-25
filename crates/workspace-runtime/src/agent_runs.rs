@@ -322,6 +322,7 @@ pub trait RunMcpHost: Send + Sync {
         channel: McpHostChannel,
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
+        relay_attached: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -363,6 +364,7 @@ pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<Iso
 
 struct LiveRun {
     handle: Arc<RunHandle>,
+    output_slot: Arc<OutputSlot>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
     kind: RunKind,
@@ -1000,21 +1002,18 @@ impl RunServices {
                 run_id: intent.run.run_id.to_hex(),
             }));
         }
-        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned()
-            && let Err(error) = persist_guest_serial_tail(
-                Arc::clone(&self.store),
-                &slot,
-                entry.handle.as_ref(),
-                intent.run.run_id,
-            )
-            .await
+        if let Err(error) = persist_guest_serial_tail(
+            Arc::clone(&self.store),
+            &entry.output_slot,
+            entry.handle.as_ref(),
+            intent.run.run_id,
+        )
+        .await
         {
             eprintln!("agent guest serial artifact failed: {error}");
         }
-        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned() {
-            slot.stop_output.store(true, Ordering::Release);
-            slot.stop_output_notify.notify_waiters();
-        }
+        entry.output_slot.stop_output.store(true, Ordering::Release);
+        entry.output_slot.stop_output_notify.notify_waiters();
         self.retry_terminal_transition(&intent, RunTransition::Failed(failure)).await?;
         self.store.get_agent_run(intent.run.run_id).await
     }
@@ -2652,9 +2651,23 @@ impl RunServices {
                                 },
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
+                            let relay_attached = Arc::new(AtomicBool::new(false));
                             tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective) => {
-                                    mcp_host_exit.mark(true);
+                                result = host.serve(channel, mcp_grant, effective, Arc::clone(&relay_attached)) => {
+                                    if result.is_err() {
+                                        if !relay_attached.load(Ordering::Acquire) {
+                                            mcp_host_exit.mark(false);
+                                        } else {
+                                            match mcp_handle.inspect_micro_vm().await {
+                                                Ok(RunnerLiveness::Alive) => mcp_host_exit.mark(true),
+                                                Ok(_) => {},
+                                                Err(error) => {
+                                                    eprintln!("agent MCP host liveness failed: {error}");
+                                                    mcp_host_exit.mark(false);
+                                                }
+                                            }
+                                        }
+                                    }
                                     result
                                 },
                                 result = mcp_handle.terminal_waiter() => result,
@@ -2694,28 +2707,19 @@ impl RunServices {
                 #[cfg(feature = "test-support")]
                 let output_before_finish = self.output_before_finish.clone();
                 tokio::spawn(async move {
-                    let stopped = slot.stop_output_notify.notified();
-                    tokio::pin!(stopped);
-                    stopped.as_mut().enable();
-                    let result = tokio::select! {
-                        biased;
-                        result = async {
-                            let mut stream = output_handle.take_output().await?;
-                            validate_runner_output_with_limit(
-                                run_id,
-                                &mut stream,
-                                observe_cli_limits,
-                                strict_cli_records,
-                                slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
-                            )
-                            .await
-                        } => result,
-                        _ = async {
-                            if !slot.stop_output.load(Ordering::Acquire) {
-                                stopped.await;
-                            }
-                        } => Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() })),
-                    };
+                    let result = async {
+                        let mut stream = output_handle.take_output().await?;
+                        validate_runner_output_until_stop(
+                            run_id,
+                            &mut stream,
+                            observe_cli_limits,
+                            strict_cli_records,
+                            slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
+                            Some(slot.as_ref()),
+                        )
+                        .await
+                    }
+                    .await;
                     #[cfg(feature = "test-support")]
                     if let Some(gate) = output_before_finish {
                         gate.reached.notify_one();
@@ -2800,6 +2804,7 @@ impl RunServices {
                     run_id,
                     LiveRun {
                         handle: Arc::clone(&handle),
+                        output_slot: Arc::clone(&terminal_slot),
                         permit,
                         repository_id: running.run.repository_id.clone(),
                         kind: running.run.kind,
@@ -5845,18 +5850,60 @@ pub async fn validate_runner_output_with_limit(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
+    validate_runner_output_until_stop(
+        run_id,
+        stream,
+        observe_cli_limits,
+        strict_cli_records,
+        egress,
+        None,
+    )
+    .await
+}
+
+async fn validate_runner_output_until_stop(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+    observe_cli_limits: bool,
+    strict_cli_records: bool,
+    egress: Option<Arc<SqlStore>>,
+    stop_slot: Option<&OutputSlot>,
+) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut invalid = false;
     let terminal = loop {
-        let frame = match stream.recv().await {
-            Ok(Some(frame)) => frame,
-            Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+        let next = if let Some(slot) = stop_slot {
+            let stopped = slot.stop_output_notify.notified();
+            tokio::pin!(stopped);
+            stopped.as_mut().enable();
+            tokio::select! {
+                biased;
+                result = stream.recv() => Some(result),
+                _ = async {
+                    if !slot.stop_output.load(Ordering::Acquire) {
+                        stopped.await;
+                    }
+                } => None,
+            }
+        } else {
+            Some(stream.recv().await)
+        };
+        let frame = match next {
+            None if invalid => {
+                return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+            }
+            None if stdout.is_empty() && stderr.is_empty() => {
+                return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+            }
+            None => break RunTerminal::Failed,
+            Some(Ok(Some(frame))) => frame,
+            Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
                 return Err(run_error(AgentRunError::OutputTerminalMissing {
                     run_id: run_id.to_hex(),
                 }));
             }
-            Err(error) => return Err(error),
+            Some(Err(error)) => return Err(error),
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
@@ -5894,7 +5941,24 @@ pub async fn validate_runner_output_with_limit(
                 invalid = true;
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
-            RunnerOutputFrame::Terminal(status) => break status,
+            RunnerOutputFrame::Terminal(status) => {
+                break match status {
+                    RunnerLiveness::Exited(RunnerExitEvidence::Process(
+                        WorkerOutcome::Exited { code: SUCCESS_PROCESS_EXIT_CODE },
+                    ))
+                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                        code: SUCCESS_GUEST_EXIT_CODE,
+                    })) => RunTerminal::Completed,
+                    RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
+                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
+                    RunnerLiveness::Fenced => RunTerminal::Cancelled,
+                    RunnerLiveness::Alive | RunnerLiveness::Unknown => {
+                        return Err(run_error(AgentRunError::OutputTerminalMissing {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                };
+            }
         }
     };
     if invalid {
@@ -5905,22 +5969,6 @@ pub async fn validate_runner_output_with_limit(
             None,
         ));
     }
-    let terminal = match terminal {
-        RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
-            code: SUCCESS_PROCESS_EXIT_CODE,
-        }))
-        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-            code: SUCCESS_GUEST_EXIT_CODE,
-        })) => RunTerminal::Completed,
-        RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
-        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
-        RunnerLiveness::Fenced => RunTerminal::Cancelled,
-        RunnerLiveness::Alive | RunnerLiveness::Unknown => {
-            return Err(run_error(AgentRunError::OutputTerminalMissing {
-                run_id: run_id.to_hex(),
-            }));
-        }
-    };
     let stdout = String::from_utf8(stdout)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let stderr = String::from_utf8(stderr)

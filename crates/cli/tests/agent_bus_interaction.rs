@@ -217,6 +217,7 @@ impl RunMcpHost for InProcessMcpHost {
         _channel: agents::microvm::session::McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
+        _relay_attached: Arc<std::sync::atomic::AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
         Box::pin(async {
             Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })

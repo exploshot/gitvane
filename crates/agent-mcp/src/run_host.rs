@@ -10,6 +10,7 @@ use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_tooling::{RunTooling, WorkspaceToolingSource};
@@ -54,6 +55,7 @@ impl RunMcpHost for SharedMcpHost {
         channel: McpHostChannel,
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
+        relay_attached: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let source = WorkspaceToolReadSource::new(
@@ -74,7 +76,7 @@ impl RunMcpHost for SharedMcpHost {
                 executor,
                 Arc::clone(&self.store),
             );
-            server.serve(channel, grant).await
+            server.serve_with_attachment(channel, grant, relay_attached).await
         })
     }
 }

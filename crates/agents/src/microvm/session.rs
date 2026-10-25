@@ -1554,6 +1554,22 @@ pub struct McpHostChannel {
 }
 
 impl McpHostChannel {
+    #[cfg(feature = "test-support")]
+    pub fn for_test(run_id: AgentRunId) -> Result<Self> {
+        let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
+        let stream = Box::new(io::Cursor::new(Vec::<u8>::new())) as Box<dyn VmStream>;
+        let writer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
+        Ok(Self {
+            peer_session_id,
+            peer_run_id: run_id,
+            peer_nonce: [0; HOST_NONCE_BYTES],
+            reader: Arc::new(Mutex::new(stream)),
+            writer: Arc::new(Mutex::new(writer)),
+        })
+    }
+
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
         &self.peer_session_id
     }

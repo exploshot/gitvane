@@ -131,7 +131,16 @@ enum DoorbellOutcome {
 
 struct McpHostExitSignal {
     ended: AtomicBool,
+    relay_exited: AtomicBool,
     notify: Notify,
+}
+
+impl McpHostExitSignal {
+    fn mark(&self, relay_exited: bool) {
+        self.relay_exited.store(relay_exited, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
 }
 
 enum InboxWorkerOutcome {
@@ -153,8 +162,8 @@ async fn send_inbox_doorbell_live(
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if relay_unbound_seen && mcp_host_exit.ended.load(Ordering::Acquire) {
-            return Ok(mcp_host_terminal_outcome(handle));
+        if mcp_host_exit.ended.load(Ordering::Acquire) {
+            return Ok(mcp_host_terminal_outcome(mcp_host_exit));
         }
         tokio::select! {
             biased;
@@ -167,7 +176,7 @@ async fn send_inbox_doorbell_live(
                         if relay_pending {
                             relay_unbound_seen = true;
                             if mcp_host_exit.ended.load(Ordering::Acquire) {
-                                return Ok(mcp_host_terminal_outcome(handle));
+                                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
                             }
                         }
                         if !transient_inbox_doorbell_error(&error)
@@ -191,38 +200,34 @@ async fn send_inbox_doorbell_live(
             }
             result = handle.terminal_waiter() => {
                 result?;
-                return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
+                return Ok(DoorbellOutcome::RunEnded);
             }
-            _ = &mut notified, if relay_unbound_seen => {
-                return Ok(mcp_host_terminal_outcome(handle));
+            _ = &mut notified => {
+                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
             }
         }
         tokio::select! {
             _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
             result = handle.terminal_waiter() => {
                 result?;
-                return Ok(relay_terminal_outcome(handle, relay_unbound_seen));
+                return Ok(DoorbellOutcome::RunEnded);
             }
-            _ = &mut notified, if relay_unbound_seen => {
-                return Ok(mcp_host_terminal_outcome(handle));
+            _ = &mut notified => {
+                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
             }
         }
     }
 }
 
-fn relay_terminal_outcome(handle: &RunHandle, relay_unbound_seen: bool) -> DoorbellOutcome {
-    if relay_unbound_seen && matches!(handle.current_liveness(), RunnerLiveness::Exited(_)) {
-        DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
-    } else {
-        DoorbellOutcome::RunEnded
-    }
+fn mcp_host_terminal_outcome(signal: &McpHostExitSignal) -> DoorbellOutcome {
+    DoorbellOutcome::Failed(mcp_host_failure(signal))
 }
 
-fn mcp_host_terminal_outcome(handle: &RunHandle) -> DoorbellOutcome {
-    if matches!(handle.current_liveness(), RunnerLiveness::Exited(_)) {
-        DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
+fn mcp_host_failure(signal: &McpHostExitSignal) -> RunFailure {
+    if signal.relay_exited.load(Ordering::Acquire) {
+        RunFailure::InboxRelayExited
     } else {
-        DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable)
+        RunFailure::InboxRelayUnavailable
     }
 }
 
@@ -974,17 +979,6 @@ impl RunServices {
                 .await?;
             self.store.get_agent_run(current.run.run_id).await?
         };
-        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned()
-            && let Err(error) = persist_guest_serial_tail(
-                Arc::clone(&self.store),
-                &slot,
-                entry.handle.as_ref(),
-                intent.run.run_id,
-            )
-            .await
-        {
-            eprintln!("agent guest serial artifact failed: {error}");
-        }
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.before_inbox_stop
             && let Some(gate) = gate.lock().await.take()
@@ -1005,6 +999,17 @@ impl RunServices {
             return Err(run_error(AgentRunError::StopUnconfirmed {
                 run_id: intent.run.run_id.to_hex(),
             }));
+        }
+        if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned()
+            && let Err(error) = persist_guest_serial_tail(
+                Arc::clone(&self.store),
+                &slot,
+                entry.handle.as_ref(),
+                intent.run.run_id,
+            )
+            .await
+        {
+            eprintln!("agent guest serial artifact failed: {error}");
         }
         if let Some(slot) = self.outputs.lock().await.get(&intent.run.run_id).cloned() {
             slot.stop_output.store(true, Ordering::Release);
@@ -2492,6 +2497,7 @@ impl RunServices {
                 let inbox_relay_max_attempts = self.inbox_relay_max_attempts;
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
+                    relay_exited: AtomicBool::new(false),
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
@@ -2543,6 +2549,12 @@ impl RunServices {
                                     }
                                 }
                                 loop {
+                                    let notified = inbox_mcp_host_exit.notify.notified();
+                                    tokio::pin!(notified);
+                                    notified.as_mut().enable();
+                                    if inbox_mcp_host_exit.ended.load(Ordering::Acquire) {
+                                        return Ok(Some(mcp_host_failure(&inbox_mcp_host_exit)));
+                                    }
                                     let revision = tokio::select! {
                                         changed = changes.changed() => {
                                             changed.map_err(|_| Error::AgentTooling {
@@ -2564,6 +2576,9 @@ impl RunServices {
                                             return Ok(None);
                                         }
                                         result = inbox_handle.terminal_waiter() => return result.map(|()| None),
+                                        _ = &mut notified => {
+                                            return Ok(Some(mcp_host_failure(&inbox_mcp_host_exit)));
+                                        }
                                     };
                                     match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, revision, inbox_relay_max_attempts).await? {
                                         DoorbellOutcome::Delivered => {}
@@ -2618,24 +2633,34 @@ impl RunServices {
                     let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
                         let result = async {
-                            let fence =
-                                RepositoryLeaseFence::new(mcp_grant.fence()).map_err(|_| {
-                                    Error::AgentTooling {
+                            let fence = match RepositoryLeaseFence::new(mcp_grant.fence()) {
+                                Ok(fence) => fence,
+                                Err(_) => {
+                                    mcp_host_exit.mark(false);
+                                    return Err(Error::AgentTooling {
                                         reason: AgentToolingRejection::StaleGrant,
-                                    }
-                                })?;
+                                    });
+                                }
+                            };
                             let channel = tokio::select! {
-                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
+                                result = mcp_handle.open_host_mcp_channel(fence) => match result {
+                                    Ok(channel) => channel,
+                                    Err(error) => {
+                                        mcp_host_exit.mark(false);
+                                        return Err(error);
+                                    }
+                                },
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
                             tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective) => result,
+                                result = host.serve(channel, mcp_grant, effective) => {
+                                    mcp_host_exit.mark(true);
+                                    result
+                                },
                                 result = mcp_handle.terminal_waiter() => result,
                             }
                         }
                         .await;
-                        mcp_host_exit.ended.store(true, Ordering::Release);
-                        mcp_host_exit.notify.notify_waiters();
                         if let Err(error) = result {
                             eprintln!("agent MCP host stopped: {error}");
                         }
@@ -2691,22 +2716,6 @@ impl RunServices {
                             }
                         } => Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() })),
                     };
-                    let failed = match &result {
-                        Err(_) | Ok((Err(_), _, _, _)) => true,
-                        Ok((Ok(output), _, _, _)) => output.terminal() == RunTerminal::Failed,
-                    };
-                    if failed
-                        && output_handle.isolation() == IsolationClass::MicroVm
-                        && let Err(error) = persist_guest_serial_tail(
-                            Arc::clone(&artifact_store),
-                            &slot,
-                            output_handle.as_ref(),
-                            run_id,
-                        )
-                        .await
-                    {
-                        eprintln!("agent guest serial artifact failed: {error}");
-                    }
                     #[cfg(feature = "test-support")]
                     if let Some(gate) = output_before_finish {
                         gate.reached.notify_one();
@@ -4217,6 +4226,7 @@ impl RunServices {
                 && !matches!(
                     error.root_cause(),
                     Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. }
+                        | Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } }
                 )
             {
                 return Err(error.clone());
@@ -4281,6 +4291,8 @@ impl RunServices {
                             Error::MicroVmRefused {
                                 reason: MicroVmRefusal::InvalidGuestProtocol,
                                 ..
+                            } | Error::AgentRun {
+                                reason: AgentRunError::OutputTerminalMissing { .. }
                             }
                         ) =>
                 {

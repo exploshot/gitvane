@@ -31,6 +31,7 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcFilePath from '@/components/molecules/GcFilePath.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
+import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
@@ -85,6 +86,14 @@ const commands = vi.hoisted(() => ({
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 }, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 
+const watchInvalidations = vi.hoisted(() => new Map<string, () => void>())
+vi.mock('@/composables/useRepositoryWatch', () => ({
+  useRepositoryWatch: (tabId: string, _path: unknown, _revision: unknown, onInvalidation: () => void) => {
+    watchInvalidations.set(tabId, onInvalidation)
+    return { rebuild: vi.fn().mockResolvedValue(undefined), stop: vi.fn() }
+  },
+}))
+
 const { useRepositoryStore } = await import('@/stores/repository')
 const REMOTE_ENDPOINT = 'remote://17-session_a_1234567-incarnation_12345/grant_12345678901'
 const repositorySurfaceCases = REPOSITORY_SURFACES.flatMap(({ id }): { surface: RepositorySurface; tab: 'history' | 'changes' | 'panel' }[] => id === 'graph'
@@ -97,6 +106,7 @@ enableAutoUnmount(afterEach)
 let jobSequence = 0
 beforeEach(() => {
   vi.resetAllMocks()
+  watchInvalidations.clear()
   jobSequence = 0
   resetProviderAccountsBootstrap()
   commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
@@ -2541,29 +2551,50 @@ it('keeps one workspace restore task for the full request and settles it on succ
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(0)
 })
 
-it('keeps a pending restore through a reload of the same repository', async () => {
+it('waits for reloaded worktree rows before applying a pending inspection restore', async () => {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
   const tasks = useBackgroundTasksStore(pinia)
+  const toasts = useToastStore(pinia)
   const abandon = vi.spyOn(tasks, 'abandon')
   const settle = vi.spyOn(tasks, 'settle')
-  let finish!: (value: { status: 'ok'; data: { state: null; recovery: null } }) => void
+  const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha,
+    locked: false, lockReason: null, prunable: false }
+  const row = { worktree: tree, state: null, error: null }
+  const saved: WorktreeViewState = {
+    worktreePath: '/restore-repo', surface: 'history', search: 'saved query', explorerQuery: '',
+    graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
+    workingComparison: 'workdirToIndex', inspection: { path: '/linked', comparison: 'workdirToIndex', selectedPath: null },
+    graphScrollAnchor: null, diffScrollTop: 0, diffScrollLeft: 0, explorerSections: {},
+    layout: { explorerWidth: 280, inspectorWidth: 380, diffHeight: 240,
+      explorerCollapsed: false, inspectorCollapsed: false, diffClosed: false },
+  }
+  let finish!: (value: { status: 'ok'; data: { state: WorktreeViewState; recovery: null } }) => void
   commands.getWorktreeViewState.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
-  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [row] })
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   await nextTick()
   const taskId = tasks.tasks.find(task => task.kind === 'workspace-restore')?.id
   expect(taskId).toBeDefined()
 
-  repository.worktreeLoadState = 'loading'
-  await nextTick()
+  repository.$patch({ loadState: 'loading', worktreeLoadState: 'loading', worktreeRows: [] })
+  finish({ status: 'ok', data: { state: saved, recovery: null } })
+  await flushPromises()
+  expect(commands.getWorktreeState).not.toHaveBeenCalled()
   expect(abandon).not.toHaveBeenCalledWith(taskId)
   expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
-  repository.worktreeLoadState = 'ready'
-  await nextTick()
-  expect(tasks.tasks.filter(task => task.kind === 'workspace-restore')).toHaveLength(1)
-  finish({ status: 'ok', data: { state: null, recovery: null } })
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/restore-repo')
+
+  commands.getWorktreeState.mockResolvedValueOnce({ status: 'ok', data: { worktree: tree, isCurrent: false,
+    status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] } } })
+  commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+  repository.$patch({ loadState: 'ready', worktreeLoadState: 'ready', worktreeRows: [row] })
   await flushPromises()
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  expect(commands.getWorktreeState).toHaveBeenCalledWith('/restore-repo', '/linked')
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('selectedWorktree')).toBe('/linked')
+  expect(wrapper.getComponent(GcCommitGraphPanel).props('query')).toBe('saved query')
+  expect(viewNotices(toasts)).toHaveLength(0)
   expect(settle).toHaveBeenCalledWith(taskId)
   wrapper.unmount()
 })
@@ -2576,7 +2607,10 @@ it('does not restore again after three linked-worktree commits reload an open re
   const tasks = useBackgroundTasksStore(pinia)
   const messages = useMessagesStore(pinia)
   const begin = vi.spyOn(tasks, 'begin')
-  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready' })
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
+    commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+    selectedSha: childCommit.sha, selectedPath: 'retained.ts',
+    commitDiffFileSummaries: summaries([retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
   await flushPromises()
   const restores = () => begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')
@@ -2597,12 +2631,70 @@ it('does not restore again after three linked-worktree commits reload an open re
     generations.push(repository.loadGeneration)
     await flushPromises()
     expect(repository.commitGraph[0]?.sha).toBe(head.sha)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedCommit?.sha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe('retained.ts')
     expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
   }
   expect(new Set(generations).size).toBeGreaterThanOrEqual(3)
   expect(restores()).toHaveLength(1)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   expect(viewMessages()).toHaveLength(0)
+  wrapper.unmount()
+  await flushPromises()
+  expect(commands.patchWorktreeViewState).toHaveBeenCalled()
+  const savedSelections = commands.patchWorktreeViewState.mock.calls.map(([patch]) => patch.changes.selectedSha)
+  expect(savedSelections).not.toContain(null)
+})
+
+it('keeps the current view and adds no restore jobs or messages through linked-worktree invalidations', async () => {
+  const pinia = createPinia()
+  const workspace = useWorkspaceStore(pinia)
+  const tabId = workspace.openRepositoryTab('/restore-repo')
+  const repository = useRepositoryStore(pinia)
+  const tasks = useBackgroundTasksStore(pinia)
+  const messages = useMessagesStore(pinia)
+  const begin = vi.spyOn(tasks, 'begin')
+  const addMessage = vi.spyOn(messages, 'add')
+  readyRepositoryReads()
+  repository.$patch({ repoPath: '/restore-repo', loadState: 'ready', worktreeLoadState: 'ready',
+    loadChangeToken: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
+    selectedSha: childCommit.sha, selectedPath: 'retained.ts',
+    commitDiffFileSummaries: summaries([retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
+  vi.spyOn(repository, 'refreshAutomaticStacks').mockResolvedValue(undefined)
+  const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
+  const controller = mount(defineComponent({ setup() { useRepositoryAutoRefresh(); return () => null } }),
+    { global: { plugins: [pinia] } })
+  repository.setTabWatchStatus(tabId, { kind: 'active', message: '' })
+  await flushPromises()
+  const invalidate = watchInvalidations.get(tabId)
+  if (invalidate === undefined) throw new Error('Missing repository invalidation listener')
+  const initialRestores = begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore').length
+  const initialMessages = addMessage.mock.calls.length
+  expect(initialRestores).toBe(1)
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  await wrapper.get('.repo-viewbar input').setValue('current session')
+  const revisions: number[] = []
+  for (const head of [rootCommit, childCommit, { ...childCommit, sha: 'c'.repeat(40) }]) {
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head]) })
+    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('linked', head.sha)] })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      head: 'linked', headSha: head.sha, detached: false, entries: [],
+    } })
+    invalidate()
+    await flushPromises()
+    revisions.push(repository.refreshRevision)
+    expect(repository.commitGraph[0]?.sha).toBe(head.sha)
+    expect(repository.selectedSha).toBe(childCommit.sha)
+    expect(repository.selectedCommit?.sha).toBe(childCommit.sha)
+    expect(repository.selectedPath).toBe('retained.ts')
+    expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
+    expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
+    expect(addMessage.mock.calls.length).toBe(initialMessages)
+  }
+  expect(new Set(revisions).size).toBeGreaterThanOrEqual(3)
+  expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+  controller.unmount()
   wrapper.unmount()
 })
 

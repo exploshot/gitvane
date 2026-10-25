@@ -202,6 +202,9 @@ function createSession(adapter: WorktreeViewAdapter) {
   let interactionArmed = false
   let restoringRequest: number | null = null
   let disposed = false
+  let releaseReadyWait: (() => void) | null = null
+  let readinessRevision = 0
+  watch(adapter.ready, ready => { if (!ready) readinessRevision += 1 }, { flush: 'sync' })
   const snapshot = computed(() => {
     const state = withGraphSeedFilter(withGraphPin(adapter.capture()))
     return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections) }
@@ -215,6 +218,19 @@ function createSession(adapter: WorktreeViewAdapter) {
     clearTimer()
     if (activePath === null || isRemoteRepository(activePath) || !queued.value.has(activePath)) return pendingWrites
     return drain([activePath])
+  }
+  function waitForReady(current: () => boolean): Promise<boolean> {
+    if (!current()) return Promise.resolve(false)
+    if (adapter.ready.value) return Promise.resolve(true)
+    return new Promise(resolve => {
+      const stop = watch([adapter.key, adapter.path, adapter.ready], () => {
+        if (current() && !adapter.ready.value) return
+        stop()
+        releaseReadyWait = null
+        resolve(current() && adapter.ready.value)
+      }, { flush: 'sync' })
+      releaseReadyWait = () => { stop(); releaseReadyWait = null; resolve(false) }
+    })
   }
   function capture(): void {
     if (disposed || activePath === null || activeKey === null || adapter.path.value !== activePath || adapter.key.value !== activeKey) return
@@ -240,6 +256,7 @@ function createSession(adapter: WorktreeViewAdapter) {
       restoring.value = false
     }
     const previousPath = activePath
+    releaseReadyWait?.()
     clearTimer()
     if (previousPath !== null && !isRemoteRepository(previousPath) && queued.value.has(previousPath)) void drain([previousPath])
     const request = ++generation
@@ -276,6 +293,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         recovered = result.data.recovery !== null
         state = result.data.state
       }
+      if (!await waitForReady(current)) return
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { failRestore(path, copy.invalid); return }
@@ -287,10 +305,20 @@ function createSession(adapter: WorktreeViewAdapter) {
         try {
           seedGraphPin(path, restored.pinnedRef ?? null)
           seedGraphFilter(path, restored.graphSeedFilter ?? null)
-          const restoredNotice = await adapter.restore(restored, current)
-          if (current()) notice.value = restoredNotice
-          if (current() && editsSinceRead !== appliedEdits) {
-            await adapter.restore(applyChanges(snapshot.value, editsSinceRead) as NormalizedWorktreeViewState, current)
+          while (current()) {
+            if (!await waitForReady(current)) return
+            const attemptRevision = readinessRevision
+            const readyCurrent = () => current() && adapter.ready.value && readinessRevision === attemptRevision
+            const restoredNotice = await adapter.restore(restored, readyCurrent)
+            if (!current()) return
+            if (!readyCurrent()) continue
+            if (editsSinceRead !== appliedEdits) {
+              await adapter.restore(applyChanges(snapshot.value, editsSinceRead) as NormalizedWorktreeViewState, readyCurrent)
+              if (!current()) return
+              if (!readyCurrent()) continue
+            }
+            notice.value = restoredNotice
+            break
           }
         } finally { if (restoringRequest === request) restoringRequest = null }
       } else {
@@ -340,7 +368,7 @@ function createSession(adapter: WorktreeViewAdapter) {
     await drain([...queued.value.keys()])
     if (restoreError.value !== null) { activeKey = null; await activate() }
   }
-  onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer();
+  onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; releaseReadyWait?.(); clearTimer();
     toasts.remove(noticeKey); messages.dismissKey(noticeKey) })
   return { restoring, restoreTask, restoreOutcome, error, restoreFailure, notice, capture, flush, interact, retry, clearNotice }
 }

@@ -1498,7 +1498,7 @@ pub trait GuestTransport: Send + Sync {
     fn next(&self) -> Pin<Box<dyn Future<Output = Result<GuestFrame>> + Send + '_>>;
     fn close_stdin(&self, sequence: u64) -> Result<()>;
     fn close(&self, id: &MicroVmSessionId) -> Result<()>;
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>>;
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>>;
     fn start_egress(
         &self,
         backend: &BackendHandle,
@@ -2665,12 +2665,19 @@ impl MicroVmSession {
         }
         let inner = Arc::clone(&self.inner);
         let id = inner.description.session_id.clone();
+        let hello = serde_json::to_vec(&serde_json::json!({
+            "runId": run_id,
+            "fence": fence.get(),
+            "vmId": id.as_str(),
+            "nonce": inner.nonce,
+        }))
+        .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
         let stream = tokio::task::spawn_blocking(move || {
             lock(&inner.share, &id)?
                 .as_ref()
                 .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?
                 .revalidate()?;
-            inner.services.transport.open_mcp(&inner.backend)
+            inner.services.transport.open_mcp(&inner.backend, &hello)
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
@@ -5584,7 +5591,7 @@ impl GuestTransport for NativeGuestTransport {
         Ok(())
     }
 
-    fn open_mcp(&self, backend: &BackendHandle) -> Result<Box<dyn VmStream>> {
+    fn open_mcp(&self, backend: &BackendHandle, hello: &[u8]) -> Result<Box<dyn VmStream>> {
         let (id, nonce) = self.peer()?;
         let mut stream = backend.connect_vsock(RELAY_PORT)?;
         let sequence = self
@@ -5597,7 +5604,7 @@ impl GuestTransport for NativeGuestTransport {
             id.clone(),
             nonce,
             sequence,
-            Vec::new(),
+            hello.to_vec(),
             FrameLimits::default(),
         )?;
         stream

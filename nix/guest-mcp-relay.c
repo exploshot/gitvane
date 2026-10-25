@@ -8,9 +8,48 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
-#include <linux/vm_sockets.h>
 
 #define RELAY_BUFFER_SIZE 16384
+
+static int read_all(int channel, void *buffer, size_t length)
+{
+    uint8_t *bytes = buffer;
+    for (size_t offset = 0; offset < length;) {
+        ssize_t received = read(channel, bytes + offset, length - offset);
+        if (received < 0 && errno == EINTR) { continue; }
+        if (received <= 0) { return -1; }
+        offset += (size_t)received;
+    }
+    return 0;
+}
+
+static int send_all(int channel, const void *buffer, size_t length)
+{
+    const uint8_t *bytes = buffer;
+    for (size_t offset = 0; offset < length;) {
+        ssize_t sent = write(channel, bytes + offset, length - offset);
+        if (sent < 0 && errno == EINTR) { continue; }
+        if (sent <= 0) { return -1; }
+        offset += (size_t)sent;
+    }
+    return 0;
+}
+
+static int send_hello(int channel)
+{
+    uint8_t prefix[4];
+    if (read_all(channel, prefix, sizeof(prefix)) != 0) { return -1; }
+    uint32_t length = ((uint32_t)prefix[0] << 24)
+        | ((uint32_t)prefix[1] << 16) | ((uint32_t)prefix[2] << 8) | prefix[3];
+    if (length == 0 || length > MCP_HELLO_MAX_BYTES) { return -1; }
+    char hello[MCP_HELLO_MAX_BYTES + 1];
+    if (read_all(channel, hello, length) != 0
+        || hello[0] != '{' || hello[length - 1] != '}'
+        || memchr(hello, '\n', length) != NULL
+        || memchr(hello, '\0', length) != NULL) { return -1; }
+    hello[length] = '\n';
+    return send_all(channel, hello, length + 1);
+}
 
 static int copy_bytes(int source, int destination)
 {
@@ -58,15 +97,8 @@ static int send_inbox_notice(int doorbell)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 || argv[1][0] == '-' || argv[1][0] == '\0') {
-        return 2;
-    }
-    char *end;
-    errno = 0;
-    unsigned long port = strtoul(argv[1], &end, 10);
-    if (errno != 0 || *end != '\0' || port == 0 || port > UINT32_MAX) {
-        return 2;
-    }
+    (void)argv;
+    if (argc != 1) { return 2; }
     int doorbell = socket(AF_UNIX, SOCK_DGRAM, 0);
     if (doorbell < 0) { return 1; }
     struct sockaddr_un inbox_address = { .sun_family = AF_UNIX };
@@ -79,17 +111,18 @@ int main(int argc, char **argv)
         close(doorbell);
         return 1;
     }
-    int channel = socket(AF_VSOCK, SOCK_STREAM, 0);
+    int channel = socket(AF_UNIX, SOCK_STREAM, 0);
     if (channel < 0) {
         close(doorbell);
         return 1;
     }
-    struct sockaddr_vm address = {
-        .svm_family = AF_VSOCK,
-        .svm_cid = VMADDR_CID_HOST,
-        .svm_port = (uint32_t)port,
-    };
-    if (connect(channel, (struct sockaddr *)&address, sizeof(address)) != 0) {
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    address.sun_path[0] = '\0';
+    memcpy(address.sun_path + 1, MCP_SOCKET_NAME, sizeof(MCP_SOCKET_NAME) - 1);
+    socklen_t address_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
+        + sizeof(MCP_SOCKET_NAME));
+    if (connect(channel, (struct sockaddr *)&address, address_length) != 0
+        || send_hello(channel) != 0) {
         close(channel);
         close(doorbell);
         return 1;

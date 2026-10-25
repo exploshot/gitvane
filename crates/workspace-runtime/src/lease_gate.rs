@@ -19,8 +19,6 @@ use std::time::{Duration, Instant};
 
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
-const UNKNOWN_LEASE_OWNER: &str = "unknown";
-const ESTABLISHING_LEASE_TASK: &str = "establishing";
 const MUTATION_LEASE_WAIT: Duration = Duration::from_secs(5);
 const MUTATION_LEASE_RETRY: Duration = Duration::from_millis(25);
 
@@ -349,11 +347,7 @@ pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError
             owner,
             task_id,
         },
-        LeaseError::Occupied => Error::WorktreeOccupiedByAgent {
-            worktree_path: admission.canonical().display().to_string(),
-            owner: UNKNOWN_LEASE_OWNER.to_owned(),
-            task_id: ESTABLISHING_LEASE_TASK.to_owned(),
-        },
+        LeaseError::Occupied => Error::RepositoryCheckoutCoordinationBusy { run_id: None },
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }

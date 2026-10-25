@@ -417,6 +417,14 @@ pub struct RepositoryLocalLeasePermit {
     record_closed: bool,
 }
 impl RepositoryLocalLeasePermit {
+    pub fn release_checkout_coordination(&mut self) -> LeaseResult<()> {
+        if let Some(guard) = &self.coordination_guard {
+            flock(guard, FlockOperation::Unlock).map_err(io)?;
+        }
+        self.coordination_guard = None;
+        Ok(())
+    }
+
     fn close_record(&mut self, notify: bool) -> LeaseResult<()> {
         flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
         if lock_rotated(&self.control, &self.instance, self.lock_id)? {

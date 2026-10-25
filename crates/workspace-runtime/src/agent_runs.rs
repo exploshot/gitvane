@@ -2105,6 +2105,7 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
+        drop(permit);
         let started = Box::pin(self.start_prepared(
             prepared.clone(),
             grant,
@@ -2114,7 +2115,7 @@ impl RunServices {
         ))
         .await;
         match started {
-            Ok((running, handle, host_mcp)) => {
+            Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
                 let cli_session_context = subscription_cli.then(|| {
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
@@ -3076,8 +3077,13 @@ impl RunServices {
         mut launch: agents::WorkerProcessLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
-    ) -> Result<(AgentRunRecord, RunHandle, Option<(RunToolGrant, EffectiveConfiguration)>)> {
-        let RunGrant { permit, admission, repository_path, owner } = grant;
+    ) -> Result<(
+        AgentRunRecord,
+        RunHandle,
+        Option<(RunToolGrant, EffectiveConfiguration)>,
+        Arc<RepositoryLocalLeasePermit>,
+    )> {
+        let RunGrant { mut permit, admission, repository_path, owner } = grant;
         let run_id = prepared.run.run_id;
         let egress_account_id = match account_lease.as_ref() {
             Some(lease) => {
@@ -3099,6 +3105,10 @@ impl RunServices {
             ))
             .await?
         };
+        Arc::get_mut(&mut permit)
+            .ok_or(Error::RepositoryLeaseStateUnavailable)?
+            .release_checkout_coordination()
+            .map_err(|error| map_lease_error(&admission, error))?;
         let identity = AgentWorktreeIdentity {
             repository_id: prepared.run.repository_id.clone(),
             worktree_id: prepared.run.worktree_id.ok_or_else(persistence)?,
@@ -3265,7 +3275,7 @@ impl RunServices {
             now_ms()?.max(prepared.run.updated_at_ms),
         ))
         .await?;
-        Ok((record, handle, host_mcp))
+        Ok((record, handle, host_mcp, permit))
     }
 
     pub async fn get(&self, run_id: AgentRunId) -> Result<AgentRun> {

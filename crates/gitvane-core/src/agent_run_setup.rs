@@ -224,8 +224,8 @@ pub fn initialize_run_services(
     integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
     let RunServiceIntegrations { mcp_host, bus } = integrations;
-    let (registry, pool, dispatcher) =
-        initialize_model_pool(&store, &model_provider_profile_root(app_data_dir))?;
+    let profile_root = model_provider_profile_root(app_data_dir);
+    let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
     let launch = RunLaunchConfig::from_host_environment();
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
@@ -253,6 +253,8 @@ pub fn initialize_run_services(
     }
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
+    } else {
+        services = services.with_durable_account_lanes(profile_root);
     }
 
     let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));

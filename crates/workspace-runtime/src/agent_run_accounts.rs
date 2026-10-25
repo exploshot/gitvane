@@ -59,6 +59,23 @@ pub fn configured_pool(
 
 pub type ModelPool = (AccountRegistry, Option<Arc<AccountPool>>, Option<Arc<LaneDispatcher>>);
 
+pub fn model_lane_dispatcher(
+    pool: Arc<AccountPool>,
+    registry: AccountRegistry,
+    model_provider_profile_root: &Path,
+) -> Result<Arc<LaneDispatcher>> {
+    Ok(Arc::new(LaneDispatcher::new(
+        pool,
+        registry,
+        vec![
+            Box::new(SubscriptionLane),
+            Box::new(ApiKeyLane::for_account_tools()?),
+            Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
+        ],
+        model_provider_profile_root.to_path_buf(),
+    )?))
+}
+
 pub fn initialize_model_pool(
     store: &Arc<SqlStore>,
     model_provider_profile_root: &Path,
@@ -73,16 +90,11 @@ pub fn initialize_model_pool(
         )
     })?;
     let dispatcher = match &pool {
-        Some(pool) => Some(Arc::new(LaneDispatcher::new(
+        Some(pool) => Some(model_lane_dispatcher(
             Arc::clone(pool),
             registry.clone(),
-            vec![
-                Box::new(SubscriptionLane),
-                Box::new(ApiKeyLane::for_account_tools()?),
-                Box::new(LocalInferenceLane::new(CodexLocalProvider::Ollama)),
-            ],
-            model_provider_profile_root.to_path_buf(),
-        )?)),
+            model_provider_profile_root,
+        )?),
         None => None,
     };
     Ok((registry, pool, dispatcher))

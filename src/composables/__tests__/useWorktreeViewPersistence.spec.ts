@@ -25,11 +25,12 @@ function setup(initiallyReady = true) {
   const key = ref<string | null>('repo-1')
   const path = ref<string | null>('/repo')
   const ready = ref(initiallyReady)
+  const failed = ref(false)
   const state = ref(fixture())
   const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
-  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
-  return { key, path, ready, state, restore, persistence, scope }
+  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, failed, capture: () => state.value, restore }))!
+  return { key, path, ready, failed, state, restore, persistence, scope }
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {

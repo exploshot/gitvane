@@ -268,8 +268,8 @@ watch(() => [repository.activeTabId, repoPath.value, repository.loadGeneration, 
         reloadScroll = null
         return
       }
-      const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
-      const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
+      const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph) ?? null
+      const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff) ?? null
       reloadScroll = {
         tabId, path, generation,
         state: {

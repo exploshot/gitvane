@@ -2786,8 +2786,9 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const initialViewMessageCalls = viewMessageCalls().length
   const initialRefreshCalls = refresh.mock.calls.length
   const revisions: number[] = []
-  for (const head of [rootCommit, childCommit, { ...childCommit, sha: 'c'.repeat(40) }]) {
-    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head]) })
+  for (const sha of ['c', 'd', 'e']) {
+    const head = { ...childCommit, sha: sha.repeat(40), parents: [childCommit.sha] }
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([head, childCommit, rootCommit]) })
     commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('linked', head.sha)] })
     commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {
       head: 'linked', headSha: head.sha, detached: false, entries: [],
@@ -2796,11 +2797,13 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     await flushPromises()
     revisions.push(repository.refreshRevision)
     expect(repository.commitGraph[0]?.sha).toBe(head.sha)
+    expect(repository.commitGraph.some(commit => commit.sha === childCommit.sha)).toBe(true)
     expect(repository.selectedSha).toBe(childCommit.sha)
     expect(repository.selectedCommit?.sha).toBe(childCommit.sha)
     expect(repository.selectedPath).toBe('retained.ts')
     expect(wrapper.get<HTMLInputElement>('.repo-viewbar input').element.value).toBe('current session')
     expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
+    expect(addMessage.mock.calls.slice(initialMessageCalls).map(([item]) => item.key)).toEqual([])
     expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
     expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
     expect(viewMessageCalls()).toHaveLength(initialViewMessageCalls)

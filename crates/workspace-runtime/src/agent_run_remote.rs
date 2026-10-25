@@ -43,15 +43,20 @@ pub enum AgentRunOperation {
         since_sequence: u64,
     },
     Artifact {
+        #[serde(rename = "runId")]
         run_id: AgentRunId,
+        #[serde(rename = "artifactId")]
         artifact_id: String,
         offset: u64,
+        #[serde(rename = "maxBytes")]
         max_bytes: u32,
     },
     Author {
+        #[serde(rename = "runId")]
         run_id: AgentRunId,
     },
     Session {
+        #[serde(rename = "runId")]
         run_id: AgentRunId,
     },
     Owners {

@@ -5,6 +5,7 @@ use crate::reply::{Failure, Output};
 use crate::target::{Local, Remote, Target};
 use crate::views;
 use clap::Subcommand;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use gitvane_core::model_providers::{self, ModelProviderSnapshot};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -125,6 +126,15 @@ pub(crate) const OWNERS_COMMAND: &str = "agent.run.owners";
 const OWNER_FIELD_COMMAND: &str = "agent.run.owner-field";
 const OWNER_FIELD_UNAVAILABLE: &str = "unavailable";
 const OWNER_FIELD_ABSENT: &str = "field unavailable";
+const OWNER_FIELD_INVALID: &str = "invalid owner field";
+const OWNERSHIP_FIELDS: [(&str, OwnershipField); 6] = [
+    ("path", OwnershipField::Path),
+    ("branch-name", OwnershipField::BranchName),
+    ("head-oid", OwnershipField::HeadOid),
+    ("lock-reason", OwnershipField::LockReason),
+    ("owner-repository-id", OwnershipField::OwnerRepositoryId),
+    ("owner-worktree-path", OwnershipField::OwnerWorktreePath),
+];
 const CANCEL_COMMAND: &str = "agent.run.cancel";
 const PAUSE_COMMAND: &str = "agent.run.pause";
 const RESUME_COMMAND: &str = "agent.run.resume";
@@ -396,7 +406,7 @@ pub enum RunCommand {
     OwnerField {
         #[arg(long, value_parser = crate::parse_text, help = "Continuation cursor from the previous page")]
         cursor: String,
-        #[arg(long, value_parser = parse_ownership_field, help = "Owner field to read")]
+        #[arg(long, value_parser = ownership_field_parser(), help = "Owner field to read")]
         field: OwnershipField,
         #[arg(long, default_value_t = 0, help = "Number of entries to skip")]
         offset: usize,
@@ -1237,16 +1247,17 @@ fn owner_field_result_output(result: OwnershipFieldResult) -> Result<Output, Fai
     bounded_output(OWNER_FIELD_COMMAND, &result, text)
 }
 
+fn ownership_field_parser() -> impl TypedValueParser<Value = OwnershipField> {
+    PossibleValuesParser::new(OWNERSHIP_FIELDS.map(|(name, _)| name))
+        .try_map(|value| parse_ownership_field(&value))
+}
+
 fn parse_ownership_field(value: &str) -> Result<OwnershipField, String> {
-    match value {
-        "path" => Ok(OwnershipField::Path),
-        "branch-name" => Ok(OwnershipField::BranchName),
-        "head-oid" => Ok(OwnershipField::HeadOid),
-        "lock-reason" => Ok(OwnershipField::LockReason),
-        "owner-repository-id" => Ok(OwnershipField::OwnerRepositoryId),
-        "owner-worktree-path" => Ok(OwnershipField::OwnerWorktreePath),
-        _ => Err("invalid owner field".to_owned()),
-    }
+    OWNERSHIP_FIELDS
+        .iter()
+        .find(|(name, _)| *name == value)
+        .map(|(_, field)| *field)
+        .ok_or_else(|| OWNER_FIELD_INVALID.to_owned())
 }
 
 fn paged_text(text: String, next_cursor: Option<&str>) -> String {

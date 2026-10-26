@@ -3955,7 +3955,7 @@ impl RunServices {
                 context.checkpoint()?;
                 let repository_path = path
                     .to_str()
-                    .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
+                    .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
                 let runtime = tokio::runtime::Handle::try_current()
                     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
                 runtime.block_on(publish_author_run(

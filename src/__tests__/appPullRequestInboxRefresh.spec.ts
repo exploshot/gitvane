@@ -1,20 +1,27 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 
 import App from '@/App.vue'
+import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
+import GcRecentRepositories from '@/components/organisms/GcRecentRepositories.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { ADVISORY_CORPUS_ERROR_EVENT, ADVISORY_CORPUS_STATUS_EVENT } from '@/constants/dependencyInsights'
 import { PR_INBOX_CHANGED_EVENT, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
 import { PROVIDER_ACCOUNTS_RESTORED_EVENT } from '@/constants/providers'
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
+import { restoreSession } from '@/composables/useSessionPersistence'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
+import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_COPY } from '@/constants/copy'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
 import { useShellStore } from '@/stores/shell'
 import { useMessagesStore } from '@/stores/messages'
+import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useSettingsStore } from '@/stores/settings'
 import { inboxRow } from '@/tests/support/pullRequestInboxFixtures'
 import { customView, matchPreview } from '@/tests/support/savedPrViewFixtures'
 
@@ -33,7 +40,10 @@ vi.mock('@/types/generated/bindings', () => ({
 }))
 vi.mock('@tauri-apps/api/core', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/core')>()), isTauri: () => true }))
 vi.mock('@tauri-apps/api/event', async importOriginal => ({ ...(await importOriginal<typeof import('@tauri-apps/api/event')>()), listen: event.listen }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ onCloseRequested: vi.fn().mockResolvedValue(() => undefined) }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({
+  onCloseRequested: vi.fn().mockResolvedValue(() => undefined),
+  onFocusChanged: vi.fn().mockResolvedValue(() => undefined),
+}) }))
 vi.mock('@/api/savedPrViews', () => savedViewApi)
 vi.mock('@/composables/useRepositoryAutoRefresh', () => ({ useRepositoryAutoRefresh: vi.fn() }))
 vi.mock('@/composables/useRemoteConnectionsWindow', () => ({ useRemoteConnectionsWindow: vi.fn() }))
@@ -169,5 +179,51 @@ it('offers a resize retry through the message centre and clears it on success', 
     expect(messages.items.filter(item => item.key === 'window:resize:North')).toHaveLength(0)
   } finally {
     wrapper.unmount()
+  }
+})
+
+it('renders recent repositories and starts session restoration while account approval is unresolved', async () => {
+  const pinia = createPinia()
+  const recent = useRecentRepositories(pinia)
+  const settings = useSettingsStore(pinia)
+  const providers = useProvidersStore(pinia)
+  providers.accountsLoading = true
+  const entries = Array.from({ length: 3 }, (_, index) => ({
+    path: `/repos/cached-${index}`, openedAt: index + 1,
+  }))
+  const population = entries.length
+  expect(population).toBeGreaterThan(2)
+  let completeRead: (() => void) | undefined
+  const load = vi.spyOn(recent, 'load').mockImplementation(() => new Promise<void>(resolve => {
+    completeRead = () => {
+      recent.repositories = entries
+      recent.initialLoadPending = false
+      resolve()
+    }
+  }))
+  const loadSettings = vi.spyOn(settings, 'load').mockResolvedValue(true)
+  const restore = vi.mocked(restoreSession).mockClear().mockResolvedValue(true)
+  vi.mocked(bootstrapProviderAccounts).mockClear().mockImplementationOnce(() => new Promise<void>(() => {}))
+  event.listen.mockReset().mockResolvedValue(event.unlisten)
+  const app = shallowMount(App, { global: { plugins: [pinia] } })
+  const list = mount(GcRecentRepositories, { global: { plugins: [pinia] } })
+  try {
+    await flushPromises()
+    expect(bootstrapProviderAccounts).toHaveBeenCalledWith(true)
+    expect(load).toHaveBeenCalledOnce()
+    expect(list.get('[role="status"]').text()).toContain(WORKSPACE_COPY.checking)
+    expect(list.text()).not.toContain(DASHBOARD_COPY.noRecent)
+    if (completeRead === undefined) throw new Error('App did not start the recent repository read')
+    completeRead()
+    await flushPromises()
+    expect(loadSettings).toHaveBeenCalledOnce()
+    expect(restore).toHaveBeenCalledOnce()
+    expect(providers.accountsLoading).toBe(true)
+    expect(recent.repositories).toHaveLength(population)
+    expect(list.findAllComponents(GcRepoCard)).toHaveLength(population)
+  } finally {
+    list.unmount()
+    app.unmount()
+    vi.restoreAllMocks()
   }
 })

@@ -17,7 +17,7 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
-import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -58,15 +58,15 @@ const providerStore = useProvidersStore()
 const { accounts, accountsLoading } = storeToRefs(providerStore)
 const providerCredentialUnavailable = computed(() => providerStore.accountStates.some(state => state.kind === 'credentialPending'))
 const inboxCredentialPending = computed(() => accountStatuses.value.some(status => status.state.kind === 'credentialPending'))
-const credentialStoreWaiting = computed(() => !accountsLoading.value && (
+const credentialStoreWaiting = computed(() => (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
   || store.errorCode === CREDENTIAL_STORE_PENDING_CODE
 ))
-useCredentialApprovalTask(() => credentialStoreWaiting.value && !providerCredentialUnavailable.value
+useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading.value && !providerCredentialUnavailable.value
   && providerStore.accountLoadCode !== CREDENTIAL_STORE_PENDING_CODE, () => null,
   () => 'pull-request-inbox')
-useCredentialStoreFocusRetry(() => credentialStoreWaiting.value, () => store.retryLoad())
+useCredentialStoreFocusRetry(() => credentialStoreWaiting.value && !accountsLoading.value, () => store.retryLoad())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')
 const allCount = computed(() => {
   if (bucket.value === null) return rows.value.length
@@ -258,8 +258,8 @@ async function saveFilter(): Promise<void> {
     </template>
     <template v-else>
     <p v-if="rows.length === 0 && (store.initialLoadPending || (accounts.length === 0 && providerStore.unavailable.length === 0 && !providerStore.accountsLoaded))" role="status">{{ copy.loading }}</p>
-    <GcEmptyState v-else-if="rows.length === 0 && accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
-    <template v-else-if="accounts.length > 0 || providerStore.unavailable.length > 0 || rows.length > 0">
+    <GcEmptyState v-else-if="rows.length === 0 && accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded && !credentialStoreWaiting" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <template v-else-if="accounts.length > 0 || providerStore.unavailable.length > 0 || rows.length > 0 || credentialStoreWaiting">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
 
@@ -277,7 +277,8 @@ async function saveFilter(): Promise<void> {
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
 
-    <div v-if="rows.length === 0 && (credentialStoreWaiting || loading)" />
+    <p v-if="rows.length === 0 && credentialStoreWaiting" role="status" data-ui="pr-inbox.approval-pending">{{ CREDENTIAL_STORE_COPY.unavailable }}</p>
+    <div v-else-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />

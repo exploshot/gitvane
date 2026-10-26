@@ -2741,8 +2741,19 @@ impl RunServices {
                                     let notified = inbox_mcp_host_exit.notify.notified();
                                     tokio::pin!(notified);
                                     notified.as_mut().enable();
-                                    if inbox_mcp_host_exit.ended.load(Ordering::Acquire) {
-                                        return Ok(Some(mcp_host_failure(&inbox_mcp_host_exit)));
+                                    match await_mcp_host_resolution(
+                                        &inbox_handle,
+                                        &inbox_mcp_host_exit,
+                                        false,
+                                    )
+                                    .await?
+                                    {
+                                        Some(DoorbellOutcome::Failed(failure)) => {
+                                            return Ok(Some(failure));
+                                        }
+                                        Some(DoorbellOutcome::RunEnded) => return Ok(None),
+                                        Some(DoorbellOutcome::Delivered) => return Err(persistence()),
+                                        None => {}
                                     }
                                     let revision = tokio::select! {
                                         changed = changes.changed() => {
@@ -2766,7 +2777,22 @@ impl RunServices {
                                         }
                                         result = inbox_handle.terminal_waiter() => return result.map(|()| None),
                                         _ = &mut notified => {
-                                            return Ok(Some(mcp_host_failure(&inbox_mcp_host_exit)));
+                                            match await_mcp_host_resolution(
+                                                &inbox_handle,
+                                                &inbox_mcp_host_exit,
+                                                false,
+                                            )
+                                            .await?
+                                            {
+                                                Some(DoorbellOutcome::Failed(failure)) => {
+                                                    return Ok(Some(failure));
+                                                }
+                                                Some(DoorbellOutcome::RunEnded) => return Ok(None),
+                                                Some(DoorbellOutcome::Delivered) => {
+                                                    return Err(persistence());
+                                                }
+                                                None => continue,
+                                            }
                                         }
                                     };
                                     match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, revision, inbox_relay_max_attempts).await? {

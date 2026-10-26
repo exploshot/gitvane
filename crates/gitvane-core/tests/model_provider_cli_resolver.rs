@@ -57,18 +57,12 @@ fn launch_search_paths_include_login_shell_and_standard_directories() {
 }
 
 #[test]
-fn availability_propagates_shell_path_failure() {
+fn availability_treats_shell_path_failure_as_uninstalled() {
     let failure = Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
     };
-    assert!(matches!(
-        tool_available_from_resolution(Err(failure)),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-            ..
-        })
-    ));
+    assert!(!tool_available_from_resolution(Err(failure)).expect("uninstalled CLI"));
     assert!(
         tool_available_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
             .expect("installed CLI")

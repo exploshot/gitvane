@@ -200,6 +200,7 @@ pub async fn get_agent_settings_status(
     let effective_backend = match services.effective_isolation_for(RunKind::Author, None) {
         Ok(backend) => Some(backend),
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
+        Err(Error::MicroVmRefused { .. }) => None,
         Err(error) => return Err(IpcError::from(error)),
     };
     let fallback_reason = if effective_backend == Some(IsolationClass::MicroVm) {

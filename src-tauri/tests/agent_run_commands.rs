@@ -165,6 +165,13 @@ enum FixtureBundle {
 }
 
 #[cfg(target_os = "linux")]
+enum FixtureResources {
+    Present,
+    Missing,
+    Failure(Error),
+}
+
+#[cfg(target_os = "linux")]
 struct FixtureIsolationProbe {
     digest: String,
     virtualization: Option<MicroVmRefusal>,
@@ -248,22 +255,22 @@ fn initialized_fixture(
     install_cli: bool,
     install_accounts: bool,
 ) -> InitializedFixture {
-    initialized_fixture_with_resource_failure(
+    initialized_fixture_with_resource_resolution(
         bundle,
         virtualization,
         install_cli,
         install_accounts,
-        None,
+        FixtureResources::Present,
     )
 }
 
 #[cfg(target_os = "linux")]
-fn initialized_fixture_with_resource_failure(
+fn initialized_fixture_with_resource_resolution(
     bundle: FixtureBundle,
     virtualization: Option<MicroVmRefusal>,
     install_cli: bool,
     install_accounts: bool,
-    resource_failure: Option<Error>,
+    resource_resolution: FixtureResources,
 ) -> InitializedFixture {
     let scratch = tempfile::tempdir().expect("scratch");
     let resources = scratch.path().join("resources");
@@ -311,9 +318,10 @@ fn initialized_fixture_with_resource_failure(
                 .expect("account");
         }
     }
-    let resource_dir = match resource_failure {
-        Some(error) => Err(error),
-        None => Ok(Some(resources)),
+    let resource_dir = match resource_resolution {
+        FixtureResources::Present => Ok(Some(resources)),
+        FixtureResources::Missing => Ok(None),
+        FixtureResources::Failure(error) => Err(error),
     };
     let (services, _) = initialize_run_services(
         Arc::clone(&store),
@@ -568,6 +576,23 @@ async fn agent_settings_reports_unreadable_launch_executable() {
             shared_errors::GuestImageProbeFailure::NotADirectory
         ))
     );
+    let launch =
+        RunLaunchConfig::default().with_search_paths(vec![scratch.path().join("not-a-directory")]);
+    let status = agent_settings_status_with(
+        launch,
+        IsolationClass::OsSandbox,
+        Some(MicroVmRefusal::LaunchExecutableUnreadable(
+            shared_errors::GuestImageProbeFailure::NotADirectory,
+        )),
+    )
+    .await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(
+        status.fallback_reason,
+        Some(MicroVmRefusal::LaunchExecutableUnreadable(
+            shared_errors::GuestImageProbeFailure::NotADirectory
+        ))
+    );
 }
 
 #[tokio::test]
@@ -623,26 +648,30 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn startup_preserves_resource_directory_read_failure() {
+async fn startup_reports_missing_resources_and_preserves_read_failure() {
     let cases = [
         (
-            Error::MicroVmRefused {
+            FixtureResources::Failure(Error::MicroVmRefused {
                 stage: MicroVmStage::Artifact,
                 reason: MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory),
-            },
-            GuestImageProbeFailure::NotADirectory,
+            }),
+            MicroVmRefusal::GuestImageUnreadable(GuestImageProbeFailure::NotADirectory),
         ),
-        (Error::Ipc { detail: "resource lookup failed".to_owned() }, GuestImageProbeFailure::Other),
+        (
+            FixtureResources::Failure(Error::Ipc { detail: "resource lookup failed".to_owned() }),
+            MicroVmRefusal::RunnerUnavailable,
+        ),
+        (FixtureResources::Missing, MicroVmRefusal::RunnerUnavailable),
     ];
     let population = cases.len();
     assert!(population > 0);
-    for (error, failure) in cases {
-        let fixture = initialized_fixture_with_resource_failure(
+    for (resolution, reason) in cases {
+        let fixture = initialized_fixture_with_resource_resolution(
             FixtureBundle::Installed,
             None,
             true,
             false,
-            Some(error),
+            resolution,
         );
         let app = tauri::test::mock_app();
         assert!(app.manage(fixture.services));
@@ -654,7 +683,7 @@ async fn startup_preserves_resource_directory_read_failure() {
             status.effective_backend,
             agents::os_sandbox::available().then_some(IsolationClass::OsSandbox)
         );
-        assert_eq!(status.fallback_reason, Some(MicroVmRefusal::GuestImageUnreadable(failure)));
+        assert_eq!(status.fallback_reason, Some(reason));
     }
 }
 

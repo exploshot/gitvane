@@ -286,19 +286,20 @@ pub fn initialize_run_services(
             eprintln!("{ISOLATION_UNAVAILABLE}: {other}");
             Error::MicroVmRefused {
                 stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::GuestImageUnreadable(std::io::ErrorKind::Other.into()),
+                reason: MicroVmRefusal::RunnerUnavailable,
             }
         }
     });
     let isolated = resource_dir
         .and_then(|directory| {
-            directory
-                .map(|directory| match isolation_probe.as_ref() {
-                    Some(probe) => probe.locate_bundle(&directory, app_data_dir),
-                    None => locate_installed_bundle(&directory, app_data_dir),
-                })
-                .transpose()
-                .map(Option::flatten)
+            let directory = directory.ok_or(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::RunnerUnavailable,
+            })?;
+            match isolation_probe.as_ref() {
+                Some(probe) => probe.locate_bundle(&directory, app_data_dir),
+                None => locate_installed_bundle(&directory, app_data_dir),
+            }
         })
         .and_then(|bundle| {
             bundle

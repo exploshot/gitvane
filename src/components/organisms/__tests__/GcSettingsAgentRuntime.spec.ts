@@ -142,4 +142,16 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).toContain('The selected agent CLI path could not be discovered.')
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
+
+  it('shows the missing Linux sidecar reason', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox',
+      fallbackReason: 'missingSidecar',
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The packaged Linux microVM sidecar is unavailable.')
+    expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
+  })
 })

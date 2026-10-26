@@ -500,7 +500,7 @@ impl ReadOperation {
             Self::WorktreeWipDiff { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFiles { .. } => GitOperationKind::DiffFiles,
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
-            Self::DiffFile { .. } => GitOperationKind::FileRead,
+            Self::DiffFile { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,

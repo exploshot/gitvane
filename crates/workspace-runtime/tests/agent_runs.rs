@@ -1748,9 +1748,17 @@ async fn os_sandbox_uses_derived_cli_profile_for_admission() {
     let mut run_request = request(&fixture.path);
     run_request.required_isolation = IsolationClass::OsSandbox;
     let run_id = run_request.run_id;
-    let _submitted = services.submit(run_request).await;
+    let submitted = services.submit(run_request).await;
+    assert!(matches!(
+        submitted,
+        Err(Error::AgentRun {
+            reason: AgentRunError::RunnerLost { run_id: rejected_run }
+        }) if rejected_run == run_id.to_hex()
+    ));
     let stored = fixture.store.get_agent_run(run_id).await.expect("run admitted");
     assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
+    assert_eq!(stored.run.state, RunState::Failed);
+    assert_eq!(stored.run.failure, Some(RunFailure::RunnerLost));
 }
 
 #[tokio::test]

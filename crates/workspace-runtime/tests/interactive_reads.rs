@@ -17,7 +17,6 @@ const BRANCH_COUNT: usize = 64;
 const TRACKED_FILE_COUNT: usize = 5_000;
 const NESTED_DIRECTORY_COUNT: usize = 50;
 const FIXTURE_FILE: &str = "dirty.txt";
-const SECOND_DIRTY_FILE: &str = "nested-0/tracked-0.txt";
 const ADDED_FILE: &str = "added.txt";
 const REMOTE_URL: &str = "https://example.test/fixture";
 const READ_DEADLINE: Duration = Duration::from_secs(10);
@@ -270,7 +269,7 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("repository");
     fixture(&path);
-    std::fs::write(path.join(SECOND_DIRTY_FILE), "changed\n").unwrap();
+    std::fs::write(path.join("nested-0/tracked-0.txt"), "changed\n").unwrap();
     let scope = scope(&path);
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let target = DiffTarget::WorkdirToIndex;
@@ -444,9 +443,9 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
     let deleted = tokio::time::timeout(
         READ_DEADLINE,
         read(
-            Arc::clone(&scope),
+            scope,
             &scheduler,
-            path.clone(),
+            path,
             ReadOperation::DiffFile {
                 target: DiffTarget::WorkdirToIndex,
                 path: FIXTURE_FILE.to_owned(),
@@ -461,42 +460,6 @@ async fn interactive_status_and_diff_reads_meet_budget_with_saturated_background
         deleted_elapsed <= INTERACTIVE_READ_BUDGET,
         "deleted-file diff took {deleted_elapsed:?}"
     );
-    let (entered, started) = tokio::sync::oneshot::channel();
-    let (release, waiting) = mpsc::channel();
-    let held_scheduler = scheduler.clone();
-    let held_path = path.clone();
-    let held = tokio::spawn(async move {
-        held_scheduler
-            .run(
-                GitOperationKind::Read,
-                Some(held_path),
-                Some(workspace_runtime::jobs::named_job("held-status-read").expect("test job")),
-                move |_| {
-                    entered.send(()).unwrap();
-                    waiting.recv_timeout(BACKGROUND_HOLD_DEADLINE).unwrap();
-                    Ok(())
-                },
-            )
-            .await
-    });
-    tokio::time::timeout(READ_DEADLINE, started).await.unwrap().unwrap();
-    let file = tokio::time::timeout(
-        READ_DEADLINE,
-        read(
-            scope,
-            &scheduler,
-            path,
-            ReadOperation::DiffFile {
-                target: DiffTarget::WorkdirToIndex,
-                path: SECOND_DIRTY_FILE.to_owned(),
-            },
-        ),
-    )
-    .await
-    .unwrap();
-    assert!(matches!(file, ReadResult::DiffFile(_)));
-    release.send(()).unwrap();
-    held.await.unwrap().unwrap();
     for release in releases {
         release.send(()).unwrap();
     }

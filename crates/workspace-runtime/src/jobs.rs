@@ -20,7 +20,6 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,
-    FileRead,
     IndexedRead,
     Refresh,
     HeavyRead,
@@ -133,7 +132,6 @@ impl Default for SchedulerLimits {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ReadClass {
     General,
-    File,
     Refresh,
     InitialGraph,
 }
@@ -1059,7 +1057,7 @@ impl GitScheduler {
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
             (JobLane::Background, _) => &self.inner.background,
-            (_, GitOperationKind::Read | GitOperationKind::FileRead) => &self.inner.reads,
+            (_, GitOperationKind::Read) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
@@ -1427,7 +1425,6 @@ impl GitScheduler {
             (JobLane::Interactive, GitOperationKind::Read | GitOperationKind::HeavyRead) => {
                 Some(ReadClass::General)
             }
-            (JobLane::Interactive, GitOperationKind::FileRead) => Some(ReadClass::File),
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
             (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
@@ -2109,10 +2106,7 @@ fn report_slow_job(
 ) {
     let total = record.submitted_at.elapsed();
     if record.lane != JobLane::Interactive
-        || !matches!(
-            record.kind,
-            GitOperationKind::Read | GitOperationKind::FileRead | GitOperationKind::Refresh
-        )
+        || !matches!(record.kind, GitOperationKind::Read | GitOperationKind::Refresh)
         || total <= INTERACTIVE_READ_BUDGET
     {
         return;

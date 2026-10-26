@@ -7,6 +7,7 @@ import { graphPinFor } from '@/composables/graphPin'
 import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_PAGES } from '@/constants/graphPages'
+import { IPC_GRAPH_CURSOR_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
@@ -233,10 +234,20 @@ export function useGraphPages() {
     const requiredPage = Math.max(minimumPage ?? loadedPages + 1, failedPage)
     const run = ++generation
     const current = () => !disposed && run === generation && context === scope() && repository.loadState === 'ready'
+    let snapshotRestarts = 0
+    const restartMovedSnapshot = () => {
+      snapshotRestarts += 1
+      initialized.value = false; more.value = true; truncated.value = false
+      cursor.value = null; snapshot = null; snapshotRefs = null
+      loadedPages = 0; pendingEdges = new Map()
+      if (snapshotRestarts <= GRAPH_PAGES.snapshotRestarts) return true
+      reportFailure(GRAPH_PAGES.moved, context)
+      return false
+    }
     busy.value = true; error.value = null
     try {
       const performance = useSettingsStore().settings.performance
-      while (current()) {
+      paging: while (current()) {
         const previous = initialized.value ? repository.commitGraph : []
         if (previous.length >= performance.graphNodeLimit) {
           more.value = false
@@ -251,12 +262,20 @@ export function useGraphPages() {
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
+          if (requestedCursor !== null && result.error.code === IPC_GRAPH_CURSOR_ERROR_CODE) {
+            if (!restartMovedSnapshot()) return false
+            continue
+          }
           if (!isNonFailureOperation(result.error)) reportFailure(result.error.message, context)
           return false
         }
         const page = result.data
-        if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
+        if (!isGraphPage(page) || page.nodes.length > performance.graphNodeLimit
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
+        if (snapshot !== null && snapshot !== page.snapshotId) {
+          if (!restartMovedSnapshot()) return false
+          continue
+        }
         let pageRefs = snapshotRefs
         if (isRemoteRepository(path)) {
           if (pageRefs !== null && JSON.stringify(pageRefs) !== JSON.stringify(page.refs)) throw new Error(GRAPH_PAGES.invalid)
@@ -280,8 +299,12 @@ export function useGraphPages() {
               return false
             }
             const refsPage = refsResult.data
-            if (!isGraphRefsPage(refsPage) || refsPage.snapshotId !== page.snapshotId
-              || totalRefs !== null && totalRefs !== refsPage.totalRefs
+            if (!isGraphRefsPage(refsPage)) throw new Error(GRAPH_PAGES.invalid)
+            if (refsPage.snapshotId !== page.snapshotId) {
+              if (!restartMovedSnapshot()) return false
+              continue paging
+            }
+            if (totalRefs !== null && totalRefs !== refsPage.totalRefs
               || refsPage.nextOffset !== null && (refsPage.refs.length === 0 || refsPage.nextOffset !== requestedOffset + refsPage.refs.length)
               || refs.some(ref => ref.isHead) && refsPage.refs.some(ref => ref.isHead)) throw new Error(GRAPH_PAGES.invalid)
             totalRefs = refsPage.totalRefs

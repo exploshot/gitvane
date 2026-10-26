@@ -7,11 +7,12 @@ import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import GcCommitGraphCanvas from '@/components/molecules/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { applyInterfaceScale } from '@/composables/interfaceScale'
+import { historyScrollSurface } from '@/composables/historyScrollAnchor'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { COMMIT_ROW_SELECT_ATTRIBUTE } from '@/constants/graphRefMenu'
 import { COMMIT_HOVER, COMMIT_HOVER_KEYS } from '@/constants/commitHover'
 import { COMMIT_DETAILS_SHORTCUT } from '@/constants/keyboardShortcuts'
-import { INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
+import { INDEX_POLL_MS, INDEX_RECOVERY_MS, INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
 import { INDEX_FAILURE_MAX_ATTEMPTS } from '@/constants/indexedHistory'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -34,6 +35,43 @@ function layoutAt(index: number, row = index): GraphLayoutRow {
 function layoutFor(count: number): GraphLayoutRow[] {
   return Array.from({ length: count }, (_, index) => layoutAt(index))
 }
+
+it('places a saved history anchor after its commit enters the index', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const anchor = { sha: commitAt(40).sha, offset: 11 }
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'scroll-snapshot', indexedCount: 1, totalCount: 1000, isComplete: false,
+  } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'scroll-snapshot', indexedCount: 50, totalCount: 1000, isComplete: false,
+  } })
+  commands.getCommitPosition.mockResolvedValueOnce({ status: 'ok', data: null })
+    .mockResolvedValueOnce({ status: 'ok', data: 40 })
+  commands.getCommitRange.mockImplementation(async (_repo, { snapshot, start, count }) => ({ status: 'ok', data: {
+    snapshot, start, layoutPending: false, indexedCount: 50, isComplete: false,
+    nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset)),
+  } }))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'scroll-restore', seedFilter: null,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+    },
+    global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
+  })
+  await vi.advanceTimersByTimeAsync(32)
+  const element = wrapper.get<HTMLElement>('[data-ui="indexed-history-scroll"]').element
+  const surface = historyScrollSurface(element)
+  expect(surface).toBeDefined()
+  expect(surface?.restore(anchor)).toBeNull()
+  expect(surface?.capture(0)).toEqual(anchor)
+  expect(element.scrollTop).toBe(0)
+  await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + 32)
+  expect(commands.getCommitPosition).toHaveBeenCalledTimes(2)
+  expect(element.scrollTop).toBe(physicalScroll(40 * INDEX_ROW_HEIGHT + anchor.offset, 1000, 560))
+})
 
 it('publishes one repository identified message after eight genuine range failures', async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

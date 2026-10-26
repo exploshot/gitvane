@@ -9,7 +9,7 @@ export const REPOSITORY_REFRESH = {
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 
-export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2 } as const
+export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2, waitDelayMs: 250 } as const
 export const READ_LANE = {
   interactive: 'interactive',
   background: 'background',

@@ -68,16 +68,19 @@ async function retryRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<R
 
 async function retryDashboardIdentity<T>(read: () => Promise<Result<T, IpcError>>,
   current: () => boolean): Promise<Result<T, IpcError> | null> {
-  for (;;) {
+  for (let attempt = 1; ; attempt += 1) {
     if (!current()) return null
     try {
-      const result = await retryRead(read)
-      if (result === null || result.status !== 'error'
-        || result.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) return result
+      const result = await read()
+      if (!current()) return null
+      if (isSuperseded(result)) return null
+      if (result.status !== 'error' || result.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+        && !isTransientBusy(result.error)) return result
     } catch (reason: unknown) {
-      if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) throw reason
+      if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE && !isTransientBusy(reason)) throw reason
     }
-    await new Promise(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
+    await new Promise(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs
+      * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt - 1, TRANSIENT_READ_RETRY.attempts - 1)))
   }
 }
 

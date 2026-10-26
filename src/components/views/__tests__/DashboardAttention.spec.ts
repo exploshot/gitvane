@@ -7,7 +7,7 @@ import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
-import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -90,13 +90,52 @@ describe('Dashboard attention', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(dashboard.snapshots['/repo']?.phase).toBe('loading')
     expect(useMessagesStore(pinia).items).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs * 2)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+      * (1 + REPOSITORY_REFRESH.watchRetryMultiplier))
     await refresh
 
     expect(statusRead).toHaveBeenCalledTimes(kind === 'status' ? 3 : 1)
     expect(branchRead).toHaveBeenCalledTimes(kind === 'branches' ? 3 : 1)
     expect(dashboard.snapshots['/repo']?.phase).toBe('ready')
     expect(dashboard.snapshots['/repo']?.branches).toEqual(branches.data)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
+  it.each(['status', 'branches'] as const)('keeps a busy %s read pending beyond the old retry bound', async kind => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository('/repo', 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: '/repo', grantedAtUnixSeconds: 1,
+        active: true, identityChanged: false },
+    ], unreadableCount: 0 } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const status = { status: 'ok' as const, data: { head: 'main', headSha: null, detached: false, entries: [] } }
+    const branches = { status: 'ok' as const, data: [makeBranch('main', commitSha)] }
+    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated' as const, message: 'Workers busy' } }
+    const statusRead = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(status)
+    const branchRead = vi.spyOn(commands, 'listBranches').mockResolvedValue(branches)
+    const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+    for (let index = 0; index < busyResponses; index += 1) {
+      if (kind === 'status') statusRead.mockResolvedValueOnce(busy)
+      else branchRead.mockResolvedValueOnce(busy)
+    }
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.active = true
+
+    const refresh = dashboard.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+        * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt - 1, TRANSIENT_READ_RETRY.attempts - 1))
+      expect(useMessagesStore(pinia).items).toHaveLength(0)
+    }
+    await refresh
+
+    expect(statusRead).toHaveBeenCalledTimes(kind === 'status' ? busyResponses + 1 : 1)
+    expect(branchRead).toHaveBeenCalledTimes(kind === 'branches' ? busyResponses + 1 : 1)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('ready')
     expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 

@@ -348,7 +348,7 @@ it('keeps a missing tab unavailable with one background failure and reloads on a
   expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
 })
 
-it('keeps a delayed status-only scheduler failure typed and visible', async () => {
+it('keeps startup status queued beyond the old busy retry bound', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   setActivePinia(createPinia())
   const store = useRepositoryStore()
@@ -358,26 +358,29 @@ it('keeps a delayed status-only scheduler failure typed and visible', async () =
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
-  commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
+  commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+      detached: false, entries: [] } })
 
   expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
   expect(settle).toBeTypeOf('function')
   settle?.({ status: 'error', error: saturated })
   await flushPromises()
 
-  for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-      * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+  for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+      ? TRANSIENT_READ_RETRY.waitDelayMs
+      : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
   }
 
-  expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-  expect(store.status).toBeNull()
-  expect(store.loadState).toBe('error')
-  expect(store.error).toEqual(saturated)
-  expect(useMessagesStore().items).toHaveLength(1)
-  expect(useMessagesStore().items[0]?.count).toBe(1)
-  expect(useMessagesStore().items[0]?.failure?.code).toBe(saturated.code)
-  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(1)
+  await flushPromises()
+  expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+  expect(store.status?.head).toBe('main')
+  expect(store.loadState).toBe('ready')
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
 })
 
 it('publishes one delayed repository-path status failure from the status task', async () => {

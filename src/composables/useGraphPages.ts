@@ -200,24 +200,26 @@ export function useGraphPages() {
   }, { flush: 'sync' })
 
   async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean): Promise<Result<T, IpcError> | null> {
-    for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      const job = await issueJobId(queryKey)
+    for (let attempt = 1; ; attempt += 1) {
       if (!current()) return null
-      activeJob.value = job
+      let job: JobId | null = null
       try {
+        job = await issueJobId(queryKey)
+        if (!current()) return null
+        activeJob.value = job
         const result = await read(job)
         if (!current()) return null
-        if (result.status !== 'error' || !isTransientBusy(result.error) || attempt === TRANSIENT_READ_RETRY.attempts) return result
+        if (result.status !== 'error' || !isTransientBusy(result.error)) return result
       } catch (reason: unknown) {
-        if (!current() || !isTransientBusy(reason) || attempt === TRANSIENT_READ_RETRY.attempts) throw reason
+        if (!current() || !isTransientBusy(reason)) throw reason
       } finally {
-        if (activeJob.value === job) activeJob.value = null
+        if (job !== null && activeJob.value === job) activeJob.value = null
       }
       await new Promise<void>(resolve => setTimeout(resolve,
-        TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+        attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
+          : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
       if (!current()) return null
     }
-    return null
   }
 
   async function loadMore(target: string | null = null, minimumPage: number | null = null): Promise<boolean> {

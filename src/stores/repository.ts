@@ -3430,16 +3430,17 @@ export const useRepositoryStore = defineStore('repository', {
             const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
             if (result.status !== 'error') return result
             identity = result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
-            if (!identity && (!isTransientBusy(result.error) || attempt >= TRANSIENT_READ_RETRY.attempts)
+            if (!identity && !isTransientBusy(result.error)
               || current() === null) return result
           } catch (reason: unknown) {
             identity = ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
-            if (!identity && (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts)
+            if (!identity && !isTransientBusy(reason)
               || current() === null) throw reason
           }
           await new Promise(resolve => setTimeout(resolve,
             identity ? REPOSITORY_REFRESH.watchRetryInitialMs
-              : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+              : attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
+                : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
         }
       }
       const statusPromise = Promise.resolve().then(() => retryStatusRead()).then(result => {

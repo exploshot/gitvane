@@ -127,27 +127,35 @@ describe('history snapshot paging', () => {
       severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
     })])
   })
-  it.each(['graph', 'refs'] as const)('retries a busy %s page before publishing once at the bound', async source => {
+  it.each(['graph', 'refs'] as const)('keeps a busy %s page queued beyond the old retry bound', async source => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
-    const { pages } = setup()
+    const { repository, pages } = setup()
     const failure = { code: 'scheduler_saturated', message: `${source} scheduler full` }
-    getCommitGraphPage.mockResolvedValue(source === 'graph'
-      ? { status: 'error', error: failure } : respond(page([node(1)], null)))
-    if (source === 'refs') getCommitGraphRefsPage.mockRejectedValue(failure)
+    const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+    if (source === 'graph') {
+      for (let index = 0; index < busyResponses; index += 1) {
+        getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
+      }
+      getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
+    } else {
+      getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
+      for (let index = 0; index < busyResponses; index += 1) getCommitGraphRefsPage.mockRejectedValueOnce(failure)
+    }
     const loading = pages.loadMore()
     await flushPromises()
     expect(useMessagesStore().items).toHaveLength(0)
-    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
-      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+    for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+        ? TRANSIENT_READ_RETRY.waitDelayMs
+        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      expect(useMessagesStore().items).toHaveLength(0)
     }
-    expect(await loading).toBe(false)
+    expect(await loading).toBe(true)
     const read = source === 'graph' ? getCommitGraphPage : getCommitGraphRefsPage
-    expect(read).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]).toMatchObject({ text: failure.message, count: 1 })
-    expect(useMessagesStore().items[0]?.action).toBeDefined()
+    expect(read).toHaveBeenCalledTimes(busyResponses + 1)
+    expect(repository.commitGraph).toHaveLength(1)
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('recovers a busy graph page without publishing', async () => {

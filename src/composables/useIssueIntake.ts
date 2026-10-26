@@ -4,6 +4,7 @@ import { useIssueIntakeRows } from '@/composables/useIssueIntakeRows';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { retryCredentialStore } from '@/api/credentialStore';
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry';
+import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask';
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown';
 import { relativeShort } from '@/composables/useRelativeTime';
 import { useClock } from '@/composables/useClock';
@@ -58,7 +59,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   const selectedKey = ref<string | null>(null)
   const detailRequest = ref(0)
   const detailState = ref<IssueDetailState>({ kind: 'idle' })
-  type TrackerDetail = { kind: 'idle' } | { kind: 'loading' } | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
+  type TrackerDetail = { kind: 'idle' } | { kind: 'loading' } | { kind: 'pending' }
+    | { kind: 'ready'; issue: TrackerIssuePreview } | { kind: 'unavailable'; reason: string }
   const trackerDetail = ref<TrackerDetail>({ kind: 'idle' })
   const trackerDetailFailureCode = ref<string | null>(null)
   const menuKey = ref<string | null>(null)
@@ -109,7 +111,9 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     const detail = detailState.value
     return detail.kind === 'ready' && detail.issue.kind === 'provider' && detail.issue.key === row.key ? detail.issue : row
   })
-  const detailLoading = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'loading' : detailState.value.kind === 'loading')
+  const detailLoading = computed(() => selectedRow.value?.kind === 'tracker'
+    ? trackerDetail.value.kind === 'loading' || trackerDetail.value.kind === 'pending'
+    : detailState.value.kind === 'loading')
   const detailUnavailable = computed(() => selectedRow.value?.kind === 'tracker' ? trackerDetail.value.kind === 'unavailable' : detailState.value.kind === 'unavailable')
   watch(selectedKey, key => {
     if (key !== null) return
@@ -129,6 +133,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
       () => request === detailRequest.value && path === props.repoPath && selectedRow.value?.key === entry.key,
       loadTrackerDetail)
     if (result.kind === 'unavailableRepository') { unavailableRepository(result.reason); return }
+    if (result.kind === 'pending') { trackerDetail.value = { kind: 'pending' }; return }
     if (result.kind === 'failed') {
       trackerDetailFailureCode.value = result.code
       trackerDetail.value = { kind: 'unavailable', reason: result.reason }
@@ -167,7 +172,8 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
     repoPath: () => props.repoPath, subject: () => copy.linkLoading,
     cancelled: () => state.value.kind === 'unavailable' || state.value.kind === 'authorization'
       || state.value.kind === 'credentialStoreUnavailable' })
-  useStoreStatusTask({ kind: 'component-progress', active: () => detailLoading.value,
+  useStoreStatusTask({ kind: 'component-progress', active: () => selectedRow.value?.kind === 'tracker'
+    ? trackerDetail.value.kind === 'loading' : detailState.value.kind === 'loading',
     repoPath: () => props.repoPath, subject: () => selectedRow.value?.kind === 'tracker' ? copy.detailLoading : copy.details,
     identityKey: () => JSON.stringify([props.repoPath, selectedKey.value]),
     failure: () => selectedRow.value?.kind === 'tracker' && trackerDetail.value.kind === 'unavailable' ? trackerDetail.value.reason : null,
@@ -301,6 +307,9 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   }
 
   useCredentialStoreFocusRetry(() => state.value.kind === 'credentialStoreUnavailable', () => resolve(props.repoPath))
+  useCredentialApprovalTask(() => trackerDetail.value.kind === 'pending' && state.value.kind === 'ready',
+    () => props.repoPath, () => JSON.stringify([props.repoPath, selectedKey.value]))
+  useCredentialStoreFocusRetry(() => trackerDetail.value.kind === 'pending' && state.value.kind === 'ready', loadTrackerDetail)
   watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
   watch(filter, (current, previous) => {
     issueLookupRequest.value += 1

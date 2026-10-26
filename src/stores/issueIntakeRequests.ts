@@ -152,7 +152,7 @@ async function openTrackerIssue(path: string, connectionId: string, issueId: str
 async function trackerDetail(path: string, connectionId: string, issueId: string, isCurrent: () => boolean,
   retry: () => Promise<void>): Promise<
   { kind: 'stale' } | { kind: 'unavailableRepository'; reason: unknown }
-  | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
+  | { kind: 'pending' } | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
   const key = JSON.stringify(['issue-detail', path, connectionId, issueId])
   const fail = (reason: string, code: string | null) => {
     useMessagesStore().add({ key,
@@ -166,6 +166,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
+      if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) return { kind: 'pending' }
       if (classifyProviderRepositoryError(result.error) === 'unavailable') return { kind: 'unavailableRepository', reason: result.error }
       return fail(copy.connectionUnavailable, ipcErrorCode(result.error) ?? null)
     }
@@ -180,6 +181,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason), null)
   } catch (error) {
     if (!isCurrent()) return { kind: 'stale' }
+    if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) return { kind: 'pending' }
     if (classifyProviderRepositoryError(error) === 'unavailable') return { kind: 'unavailableRepository', reason: error }
     return fail(copy.connectionUnavailable, ipcErrorCode(error) ?? null)
   }
@@ -788,13 +790,15 @@ function create(context: IssueIntakeRequestsContext) {
           toast: automatic,
           outcome: response => owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
             || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
-            : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`) : TASK_SETTLED,
+            : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`,
+              ipcErrorCode(response.error)) : TASK_SETTLED,
           retry: { available: () => path === props.repoPath && context.getRepository() === target && cursor.value === sourceCursor && issueState.value === requestedState,
             run: () => { void loadPage(pageCursor, generation.value, navigation) } },
         },
       )
       if (owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
       if (result.status === 'error') {
+        if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -815,6 +819,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (navigation === 'previous') history.value.pop()
     } catch (error) {
       if (owner === generation.value && requestId === providerRequest.value && path === props.repoPath) {
+        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)

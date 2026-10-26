@@ -341,6 +341,31 @@ it('queues keychain approval without an inline state', async () => {
   expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
 })
 
+it.each(['error result', 'rejected promise'] as const)('waits for provider issue %s approval and reloads on focus', async delivery => {
+  const pending = { code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable }
+  if (delivery === 'error result') ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: pending })
+  else ipc.listProviderIssues.mockRejectedValueOnce(pending)
+  vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async active => {
+    await Promise.all(active().map(reload => reload()))
+  })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
+  expect(wrapper.text()).not.toContain(copy.loadFailed)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'issues')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(ipc.listProviderIssues).toHaveBeenCalledTimes(2))
+  await flushPromises()
+  expect(wrapper.attributes('data-issues-state')).toBe('ready')
+  expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+})
+
 it('waits for keychain approval before publishing simultaneous tracker results', async () => {
   const path = '/repos/next-git-gui'
   let resolveLink!: (value: unknown) => void
@@ -1526,6 +1551,32 @@ it.each(['error result', 'rejected promise'] as const)('reports a Jira preview %
   expect(useMessagesStore().items.filter(item => item.failure?.code === previewError.code)).toEqual([
     expect.objectContaining({ severity: 'error', text: copy.connectionUnavailable, count: 1 }),
   ])
+})
+
+it.each(['error result', 'rejected promise'] as const)('waits for tracker detail %s approval and reloads on focus', async delivery => {
+  configureTrackerDetail()
+  const pending = { code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable }
+  if (delivery === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: pending })
+  else ipc.getIssueTrackerPreview.mockRejectedValueOnce(pending)
+  vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async active => {
+    await Promise.all(active().map(reload => reload()))
+  })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.find('.issue-detail [data-issue-description]').exists()).toBe(false)
+  expect(wrapper.find('.issue-detail [role="alert"]').exists()).toBe(false)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.failure?.code === CREDENTIAL_STORE_PENDING_CODE)).toHaveLength(0)
+
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2))
+  await flushPromises()
+  expect(wrapper.get('[data-issue-description]').text()).toContain('Acceptance details')
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.failure?.code === CREDENTIAL_STORE_PENDING_CODE)).toHaveLength(0)
 })
 
 it.each(['error result', 'rejected promise'] as const)('clears issue actions when tracker detail reports a missing repository through %s', async outcome => {

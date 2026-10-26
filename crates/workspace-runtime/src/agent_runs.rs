@@ -113,6 +113,7 @@ const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const MCP_RELAY_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+const MCP_RELAY_CLEAN_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 const INBOX_OUTPUT_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
@@ -2891,15 +2892,14 @@ impl RunServices {
                                         mcp_host_exit.mark(false);
                                     } else {
                                         mcp_host_exit.mark_closing();
-                                        if result.is_ok() {
-                                            if let Err(error) = mcp_handle.terminal_waiter().await {
-                                                eprintln!("agent MCP host terminal wait failed: {error}");
-                                            }
+                                        let grace = if result.is_ok() {
+                                            MCP_RELAY_CLEAN_EXIT_GRACE
                                         } else {
-                                            let _ = tokio::time::timeout(
-                                                MCP_RELAY_EXIT_GRACE,
-                                                mcp_handle.terminal_waiter(),
-                                            ).await;
+                                            MCP_RELAY_EXIT_GRACE
+                                        };
+                                        match tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await {
+                                            Ok(Err(error)) => eprintln!("agent MCP host terminal wait failed: {error}"),
+                                            Ok(Ok(())) | Err(_) => {}
                                         }
                                         match mcp_handle.inspect_micro_vm().await {
                                             Ok(liveness @ (RunnerLiveness::Alive | RunnerLiveness::Exited(_)))

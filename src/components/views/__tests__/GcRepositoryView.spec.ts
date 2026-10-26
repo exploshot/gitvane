@@ -61,6 +61,7 @@ import { REPOSITORY_SURFACES, type RepositorySurface } from '@/constants/reposit
 import { REPOSITORY_COMMAND_COPY } from '@/constants/repositoryCommands'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
+import { captureHistoryScrollAnchor, historyScrollTop, registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import * as worktreeLoadCache from '@/utils/worktreeLoadCache'
 import type { DependencyAnalysisScope, DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/bindings'
 const tokensCss = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
@@ -2079,6 +2080,11 @@ describe('repository view tab round trips', () => {
     expect(store.commitDiffFileSummaries).toHaveLength(2)
     const graph = wrapper.get<HTMLElement>('[data-ui="history-scroll"]')
     graph.element.setAttribute('data-ui', graphHook)
+    const unregister = graphHook === 'indexed-history-scroll'
+      ? registerHistoryScrollSurface(graph.element, {
+        capture: top => captureHistoryScrollAnchor(store.commitGraph, top),
+        restore: anchor => historyScrollTop(store.commitGraph, anchor),
+      }) : null
     await scrollView(wrapper, scrollTop, 140, 36, graphHook)
     await wrapper.get('[data-ui="repo.changes"]').trigger('click')
     await flushPromises()
@@ -2094,6 +2100,7 @@ describe('repository view tab round trips', () => {
     expect(graph.element.scrollTop).toBe(0)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollTop).toBe(140)
     expect(wrapper.get<HTMLElement>('.diff-viewport').element.scrollLeft).toBe(36)
+    unregister?.()
   })
 
   it.each([
@@ -2896,6 +2903,8 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     await flushPromises()
     expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
     expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(addMessage.mock.calls.slice(initialMessageCalls)
+      .map(([item]) => ({ key: item.key, source: item.source, text: item.text })))).toBe('[]')
     expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
     expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
   }

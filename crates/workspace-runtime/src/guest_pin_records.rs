@@ -69,10 +69,15 @@ pub fn parse<'a>(
         }
         let (current_repository, oci_digest) =
             reference.split_once("@sha256:").ok_or(PinParseError)?;
-        let host = current_repository.strip_suffix(REPOSITORY_NAME).ok_or(PinParseError)?;
-        if host.is_empty()
-            || host.contains('/')
-            || !host.bytes().all(|byte| byte.is_ascii_alphanumeric() || b".-:".contains(&byte))
+        let valid_repository = current_repository == RELEASE_REPOSITORY
+            || current_repository.strip_suffix(REPOSITORY_NAME).is_some_and(|host| {
+                !host.is_empty()
+                    && !host.contains('/')
+                    && host
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b".-:".contains(&byte))
+            });
+        if !valid_repository
             || !valid_digest(oci_digest)
             || expected_repository.is_some_and(|expected| expected != current_repository)
             || repository.is_some_and(|previous| previous != current_repository)

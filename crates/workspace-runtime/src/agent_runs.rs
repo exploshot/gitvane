@@ -113,6 +113,7 @@ const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
 const MCP_RELAY_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+const INBOX_OUTPUT_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 #[cfg(feature = "test-support")]
@@ -1201,6 +1202,21 @@ impl RunServices {
         }
         entry.output_slot.stop_output.store(true, Ordering::Release);
         entry.output_slot.stop_output_notify.notify_waiters();
+        tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
+            loop {
+                let notified = entry.output_slot.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if entry.output_slot.finished.load(Ordering::Acquire) {
+                    break;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            run_error(AgentRunError::OutputTerminalMissing { run_id: intent.run.run_id.to_hex() })
+        })?;
         self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
     }
@@ -2875,10 +2891,16 @@ impl RunServices {
                                         mcp_host_exit.mark(false);
                                     } else {
                                         mcp_host_exit.mark_closing();
-                                        let _ = tokio::time::timeout(
-                                            MCP_RELAY_EXIT_GRACE,
-                                            mcp_handle.terminal_waiter(),
-                                        ).await;
+                                        if result.is_ok() {
+                                            if let Err(error) = mcp_handle.terminal_waiter().await {
+                                                eprintln!("agent MCP host terminal wait failed: {error}");
+                                            }
+                                        } else {
+                                            let _ = tokio::time::timeout(
+                                                MCP_RELAY_EXIT_GRACE,
+                                                mcp_handle.terminal_waiter(),
+                                            ).await;
+                                        }
                                         match mcp_handle.inspect_micro_vm().await {
                                             Ok(liveness @ (RunnerLiveness::Alive | RunnerLiveness::Exited(_)))
                                                 if !matches!(

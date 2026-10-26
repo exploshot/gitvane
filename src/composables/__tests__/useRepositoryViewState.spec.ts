@@ -10,10 +10,16 @@ import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
+import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import { graphData } from '@/tests/support/graphData'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
 const VISIBLE_HEIGHT_PX = 280
+const RELOAD_CYCLES = 3
+const REVEAL_REPOSITORY_KEY = '/reveal-repo'
 
 function commit(index: number): CommitNode {
   return {
@@ -50,6 +56,36 @@ function mountState() {
   workspace.append(graph)
   state.base.workspaceElement.value = workspace
   return { ...state, wrapper, graph, pinia }
+}
+
+class InertResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+function mountRevealedList() {
+  vi.stubGlobal('ResizeObserver', InertResizeObserver)
+  const pinia = createPinia()
+  let base!: ReturnType<typeof useRepositoryViewBase>
+  const wrapper = mount(defineComponent({
+    setup() {
+      let controls!: Parameters<typeof useRepositoryViewBase>[0]
+      base = useRepositoryViewBase({
+        clearNotice: () => controls.clearNotice(),
+        interact: event => controls.interact(event),
+        restoreScroll: (snapshot, current) => controls.restoreScroll(snapshot, current),
+      })
+      useRepositoryViewState(base, value => { controls = value })
+      return () => h(GcCommitGraphList, {
+        commits: base.repository.commitGraph, layout: graphData([...base.repository.commitGraph]).layout,
+        refsBySha: new Map(), selectedSha: base.selectedSha.value, now: 0,
+        repositoryKey: REVEAL_REPOSITORY_KEY, revealTarget: base.graphReveal.value,
+      })
+    },
+  }), { global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } } })
+  const messages = useMessagesStore(pinia)
+  return { base, wrapper, add: vi.spyOn(messages, 'add') }
 }
 
 describe('useRepositoryViewState', () => {
@@ -131,5 +167,42 @@ describe('useRepositoryViewState', () => {
     expect(state.base.graphScrollAnchor.value).toEqual(anchor)
     release()
     state.wrapper.unmount()
+  })
+
+  it('publishes no reveal for a reload that retains the selection and one for a settled loss (NGG-2065)', async () => {
+    const { base, wrapper, add } = mountRevealedList()
+    const repository = base.repository
+    const selected = commit(2)
+    repository.loadState = 'ready'
+    repository.commitGraph = [commit(1), selected]
+    repository.selectedSha = selected.sha
+    await nextTick()
+    const baseline = add.mock.calls.length
+    let history = [...repository.commitGraph]
+    const retained: boolean[] = []
+    for (let cycle = 0; cycle < RELOAD_CYCLES; cycle += 1) {
+      repository.loadState = 'loading'
+      repository.commitGraph = []
+      await nextTick()
+      history = [commit(history.length + 1), ...history]
+      repository.commitGraph = history
+      repository.loadState = 'ready'
+      await nextTick()
+      retained.push(repository.commitGraph.some(node => node.sha === selected.sha))
+    }
+    expect(retained).toHaveLength(RELOAD_CYCLES)
+    expect(retained.every(Boolean)).toBe(true)
+    expect(base.graphReveal.value).toBeNull()
+    expect(add.mock.calls.slice(baseline)).toHaveLength(0)
+
+    repository.loadState = 'loading'
+    repository.commitGraph = []
+    repository.commitGraph = history.filter(node => node.sha !== selected.sha)
+    repository.loadState = 'ready'
+    await nextTick()
+    expect(base.graphReveal.value).toEqual({ kind: 'commit', sha: selected.sha })
+    expect(add.mock.calls.slice(baseline).map(([item]) => item.text)).toEqual([GRAPH_WORKSPACE_COPY.revealUnavailable])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 })

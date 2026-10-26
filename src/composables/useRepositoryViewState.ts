@@ -29,8 +29,8 @@ const {
 watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {
   if (owner === previousOwner && sha !== previousSha && sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false }
 })
-watch(() => repository.commitGraph, commits => {
-  if (repository.activeTabId !== viewOwnerTab) return
+watch(() => [repository.commitGraph, repository.loadState] as const, ([commits, loadState]) => {
+  if (repository.activeTabId !== viewOwnerTab || loadState === 'loading') return
   const sha = selectedSha.value
   if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
 }, { flush: 'sync' })

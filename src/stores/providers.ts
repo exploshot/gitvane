@@ -280,6 +280,8 @@ export const useProvidersStore = defineStore('providers', {
         tasks.reveal(id)
         this.pendingCredentialTasks[connectionId] = id
       }
+      const retryCredentials = next?.kind === 'credentialLocked' || next?.kind === 'credentialDenied'
+        || (next?.kind === 'unavailable' && next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)
       if (next !== null && next.kind !== 'available' && next.kind !== 'credentialPending') messages.add({
         key,
         identity: { kind: 'provider-account', subject: connectionId },
@@ -291,7 +293,8 @@ export const useProvidersStore = defineStore('providers', {
         text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
-        action: { label: PROVIDER_COPY.retryAccounts, identity: key, run: () => this.loadAccounts() },
+        action: { label: PROVIDER_COPY.retryAccounts, identity: key,
+          run: () => retryCredentials ? retryCredentialStore(() => this.loadAccounts()) : this.loadAccounts() },
       }, { replace: true })
     },
     async loadAccounts(): Promise<void> {

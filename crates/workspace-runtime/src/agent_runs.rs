@@ -1758,9 +1758,12 @@ impl RunServices {
             }
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        match self.launch.resolve_host_local_task() {
+        let cli = self.cli_for_run(kind, input)?;
+        match self.launch.resolve_local_task(cli) {
             Ok(_) => {}
-            Err(Error::MicroVmRefused { .. }) => return Err(isolation_unavailable()),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+                return Err(isolation_unavailable());
+            }
             Err(error) => return Err(error),
         }
         Ok(IsolationClass::OsSandbox)
@@ -1769,15 +1772,15 @@ impl RunServices {
     pub fn local_reviewer_available(&self) -> Result<bool> {
         let account_pool_available =
             !self.require_account_pool || self.current_account_pool()?.is_some();
-        let isolation = match self.effective_isolation() {
-            Ok(isolation) => isolation,
+        match self.effective_isolation() {
+            Ok(_) => {}
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
                 return Ok(false);
             }
             Err(error) => return Err(error),
-        };
+        }
         let cli = self.cli_for_run(RunKind::Reviewer, None)?;
-        match self.resolve_launch(cli, isolation) {
+        match self.launch.resolve_local_task(cli) {
             Ok(_) => {}
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
                 return Ok(false);
@@ -1801,18 +1804,6 @@ impl RunServices {
             self.launch.resolve_guest_local_task(cli)?;
         }
         Ok(())
-    }
-
-    fn resolve_launch(
-        &self,
-        cli: AgentCli,
-        isolation: IsolationClass,
-    ) -> Result<agents::WorkerProcessLaunch> {
-        if isolation == IsolationClass::OsSandbox {
-            self.launch.resolve_host_local_task()
-        } else {
-            self.launch.resolve_local_task(cli)
-        }
     }
 
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
@@ -1866,7 +1857,7 @@ impl RunServices {
                 other => other,
             },
         )?;
-        self.resolve_launch(cli, request.required_isolation).map_err(|error| match error {
+        self.launch.resolve_local_task(cli).map_err(|error| match error {
             Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. } => {
                 launch_unavailable(request.required_isolation)
             }
@@ -4357,7 +4348,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-        self.resolve_launch(cli, record.run.required_isolation)?;
+        self.launch.resolve_local_task(cli)?;
         self.validate_guest_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
@@ -4938,7 +4929,7 @@ impl RunServices {
                 continue;
             }
             let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-            let launch = match self.resolve_launch(cli, record.run.required_isolation) {
+            let launch = match self.launch.resolve_local_task(cli) {
                 Ok(launch) => launch,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::MissingLaunchProfile, ..

@@ -8,9 +8,9 @@ use gitvane_core::agent_run_setup::packaged_gui_resource_directory;
 #[cfg(target_os = "macos")]
 use gitvane_core::agent_run_setup::resolve_gui_resource_directory;
 use gitvane_core::agent_run_setup::{
-    RunServiceIntegrations, guest_image_installed, initialize_run_services,
-    locate_installed_bundle, locate_installed_worker_backend, packaged_cli_resource_directory,
-    selected_cli_profile_for_account, submit_agent_run,
+    RunServiceIntegrations, RunServiceIsolationProbe, guest_image_installed,
+    initialize_run_services, locate_installed_bundle, locate_installed_worker_backend,
+    packaged_cli_resource_directory, selected_cli_profile_for_account, submit_agent_run,
 };
 use gitvane_core::model_providers::model_provider_profile_root;
 use shared_errors::{
@@ -26,13 +26,14 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
-#[cfg(target_os = "macos")]
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::configured_pool;
+use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -443,6 +444,28 @@ fn subscription_dispatch_uses_model_provider_profile_root() {
 
 struct TestMcpHost;
 
+struct TestIsolationProbe {
+    search_paths: Vec<PathBuf>,
+}
+
+impl RunServiceIsolationProbe for TestIsolationProbe {
+    fn virtualization_available(&self) -> Result<()> {
+        agents::microvm::session::native_virtualization_available()
+    }
+
+    fn locate_bundle(
+        &self,
+        resource_dir: &std::path::Path,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Option<MicroVmBundle>> {
+        locate_installed_bundle(resource_dir, app_data_dir)
+    }
+
+    fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
+        Some(self.search_paths.clone())
+    }
+}
+
 impl RunMcpHost for TestMcpHost {
     fn register<'a>(
         &'a self,
@@ -518,8 +541,14 @@ async fn desktop_setup_wires_empty_account_lanes_and_refuses_without_vm() {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
-async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource_path() {
+async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
     let directory = tempfile::tempdir().expect("temporary directory");
+    let binaries = directory.path().join("bin");
+    std::fs::create_dir(&binaries).expect("CLI directory");
+    let codex = binaries.join("codex");
+    std::fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("CLI executable");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555))
+        .expect("CLI permissions");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(&resources).expect("resource directory");
     std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
@@ -566,17 +595,25 @@ async fn unusable_packaged_resources_disable_isolation_like_an_explicit_resource
             RunServiceIntegrations {
                 mcp_host: Arc::new(TestMcpHost),
                 bus: Some(bus),
-                isolation_probe: None,
+                isolation_probe: Some(Arc::new(TestIsolationProbe {
+                    search_paths: vec![binaries.clone()],
+                })),
             },
         )
         .expect("run services survive an unreadable guest image");
+        let effective = match services.effective_isolation() {
+            Ok(backend) => Some(backend),
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
+            Err(error) => panic!("unexpected isolation error: {error}"),
+        };
         outcomes.push((
             runner.is_none(),
             services.conflict_available().expect("conflict availability"),
-            services.effective_isolation().ok(),
+            effective,
         ));
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    assert_eq!(outcomes[0], (true, false, None));
+    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
+    assert_eq!(outcomes[0], (true, false, expected_backend));
 }

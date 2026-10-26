@@ -1,7 +1,7 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, Result,
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -499,13 +499,7 @@ pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
 }
 
 pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Result<bool> {
-    match resolution {
-        Ok(executable) => Ok(executable.is_some()),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(false),
-        Err(error) => Err(error),
-    }
+    resolution.map(|executable| executable.is_some())
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {

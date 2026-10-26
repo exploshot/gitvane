@@ -24,6 +24,7 @@ use git2::{Repository, Signature};
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
 };
+use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -1718,6 +1719,38 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
     let stored = fixture.store.get_agent_run(run_request.run_id).await.expect("run admitted");
     assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
     assert_ne!(stored.run.actual_isolation, Some(IsolationClass::DirectProcess));
+}
+
+#[tokio::test]
+async fn os_sandbox_uses_derived_cli_profile_for_admission() {
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    launch
+        .ensure_local_task_profile_with_executable(
+            AgentCli::Codex,
+            Some(PathBuf::from("/bin/true")),
+        )
+        .expect("installed CLI profile");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    assert_eq!(
+        services.effective_isolation().expect("effective isolation"),
+        IsolationClass::OsSandbox
+    );
+    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
+        .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("enable OS sandbox");
+    let mut run_request = request(&fixture.path);
+    run_request.required_isolation = IsolationClass::OsSandbox;
+    let run_id = run_request.run_id;
+    let _submitted = services.submit(run_request).await;
+    let stored = fixture.store.get_agent_run(run_id).await.expect("run admitted");
+    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
 }
 
 #[tokio::test]

@@ -44,7 +44,6 @@ pub struct RunLaunchConfig {
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
     search_paths: Option<Vec<PathBuf>>,
-    derived_local_task: bool,
     invalid: bool,
 }
 
@@ -80,7 +79,6 @@ impl RunLaunchConfig {
                     guest_profiles: BTreeMap::new(),
                     local_task_refs: BTreeSet::new(),
                     search_paths: None,
-                    derived_local_task: false,
                     invalid: true,
                 }
             }
@@ -214,16 +212,6 @@ impl RunLaunchConfig {
         derived.resolve(LOCAL_TASK_PROFILE)
     }
 
-    pub fn resolve_host_local_task(&self) -> Result<WorkerProcessLaunch> {
-        if self.invalid {
-            return Err(invalid_profile());
-        }
-        if self.derived_local_task || !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
-            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
-        }
-        self.resolve(LOCAL_TASK_PROFILE)
-    }
-
     pub fn resolve_guest_local_task(&self, cli: AgentCli) -> Result<GuestLaunchProfile> {
         if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             return self.resolve_guest(LOCAL_TASK_PROFILE);
@@ -256,7 +244,6 @@ impl RunLaunchConfig {
             let executable =
                 executable.ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?;
             self.insert(LOCAL_TASK_PROFILE.to_owned(), executable, Vec::new(), Vec::new())?;
-            self.derived_local_task = true;
         }
         if !self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
             self.insert_guest(

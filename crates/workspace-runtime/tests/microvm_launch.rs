@@ -25,7 +25,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -226,10 +226,10 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
             .ensure_local_task_profile_with_executable(cli, Some(PathBuf::from(HOST_PROGRAM)))
             .expect("derived profile");
         assert!(config.resolve(LOCAL_TASK_PROFILE).is_ok());
-        assert!(matches!(
-            config.resolve_host_local_task(),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-        ));
+        assert_eq!(
+            config.resolve_local_task(cli).expect("host profile").profile.executable(),
+            Path::new(HOST_PROGRAM)
+        );
         assert_eq!(
             config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile").program,
             expected_guest
@@ -248,7 +248,7 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
         Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
     let mut overridden = trusted_profile();
-    assert!(overridden.resolve_host_local_task().is_ok());
+    assert!(overridden.resolve_local_task(AgentCli::Codex).is_ok());
     overridden
         .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
         .expect("developer guest override");
@@ -276,10 +276,6 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
     }
     let config = RunLaunchConfig::default().with_search_paths(vec![binaries]);
     for (cli, program) in cases {
-        assert!(matches!(
-            config.resolve_host_local_task(),
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-        ));
         assert_eq!(
             config
                 .resolve_local_task(cli)

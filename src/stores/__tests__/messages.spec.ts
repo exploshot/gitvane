@@ -199,28 +199,39 @@ it('keeps another worktree failure after one worktree recovers', () => {
   expect(toasts.items).toHaveLength(0)
 })
 
-it('coalesces seven retries for one worktree and keeps another path separate', () => {
+it('coalesces seven retries within the window and separates paths and later failures', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  const addFailure = (repository: string, subject: string) => messages.add({
-    key: subject,
-    identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
-    failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind,
-      code: 'worktree', repository },
-    severity: 'error', source: WORKTREE_COPY.heading,
-    text: 'The repository changed on disk; reopen it.',
-  })
-  for (let index = 0; index < 7; index += 1) addFailure('/first', 'inspection:first')
+  const addFailure = (path: string) => {
+    const subject = WORKTREE_INSPECTION_MESSAGE_IDENTITY.subject('/repo', path, 'worktree')
+    return messages.add({
+      key: WORKTREE_INSPECTION_MESSAGE_IDENTITY.key(subject),
+      identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
+      failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind,
+        code: 'worktree', repository: '/repo' },
+      severity: 'error', source: WORKTREE_COPY.heading,
+      text: 'The repository changed on disk; reopen it.',
+    })
+  }
+  const first = addFailure('/first')
+  for (let index = 1; index < 7; index += 1) expect(addFailure('/first')).toBe(first)
   expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(7)
+  expect(messages.items[0]).toMatchObject({ id: first, count: 7 })
   expect(messages.unread.error).toBe(1)
-  addFailure('/first', 'inspection:second')
+  const second = addFailure('/second')
+  expect(second).not.toBe(first)
   expect(messages.unread.error).toBe(2)
   expect(groupMessageRows(messages.items)).toHaveLength(2)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
-  addFailure('/first', 'inspection:first')
-  expect(messages.unread.error).toBe(2)
-  expect(messages.items.find(item => item.identity.subject === 'inspection:first')?.count).toBe(8)
+  const later = addFailure('/first')
+  expect(later).not.toBe(first)
+  expect(messages.items).toMatchObject([
+    { id: first, count: 7 },
+    { id: second, count: 1 },
+    { id: later, count: 1 },
+  ])
+  expect(messages.unread.error).toBe(3)
+  expect(groupMessageRows(messages.items)).toHaveLength(3)
   messages.markRead()
   expect(messages.unread.error).toBe(0)
 })

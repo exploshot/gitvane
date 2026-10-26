@@ -39,7 +39,7 @@ pub(crate) fn snapshot_workdir_image(
     let oid = Oid::hash_object(ObjectType::Blob, &bytes)
         .map_err(|error| git_err("image_snapshot_hash", error))?;
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    cache.insert(repo.path(), path, oid, &bytes)?;
+    cache.insert(repo.path(), repo.workdir().ok_or_else(snapshot_error)?, path, oid, &bytes)?;
     Ok(oid.to_string())
 }
 

@@ -68,13 +68,16 @@ function formattedBytes(size: number): string {
   return `${new Intl.NumberFormat().format(size)} B`
 }
 
+const IMAGE_MISSING_VALUE = '—'
+
 export const IMAGE_DIFF_COPY = {
   before: 'Before', after: 'After', swipe: 'Reveal after image',
   loading: 'Loading image preview…', tooLarge: 'Too large to preview',
   unavailable: 'Image preview unavailable', unsupported: 'Unsupported image content',
+  missingValue: IMAGE_MISSING_VALUE,
   dimensions: (width: number, height: number): string => `${width} × ${height} px`,
   bytes: formattedBytes,
   sizeChange: (size: number): string => `Size Δ ${size >= 0 ? '+' : '−'}${new Intl.NumberFormat().format(Math.abs(size))} B`,
   dimensionChange: (width: number, height: number): string => `Dimensions Δ ${width >= 0 ? '+' : '−'}${Math.abs(width)} × ${height >= 0 ? '+' : '−'}${Math.abs(height)} px`,
-  binarySizes: (before: number | null, after: number | null): string => `${before === null ? '—' : formattedBytes(before)} → ${after === null ? '—' : formattedBytes(after)}`,
+  binarySizes: (before: number | null, after: number | null): string => `${before === null ? IMAGE_MISSING_VALUE : formattedBytes(before)} → ${after === null ? IMAGE_MISSING_VALUE : formattedBytes(after)}`,
 } as const

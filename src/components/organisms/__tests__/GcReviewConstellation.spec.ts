@@ -476,21 +476,26 @@ function lastAnchor(wrapper: Canvas) {
 describe('GcReviewConstellation', () => {
   it.each([null, '/linked'])('uses managed Review blob sources for canvas cards with repo path %s', async repoPath => {
     const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
-    const imageFile: DiffFile = { ...diffOf('image.png'), binary: true, hunks: [] }
+    const plan = analysis()
+    expect(plan.files.length).toBeGreaterThan(0)
+    const binaryReview: ReviewFile = { ...plan.files[0]!, path: 'assets/image.png',
+      lineCoverage: { kind: 'noTextualChanges', reason: 'binary' }, sectionTree: null }
+    const imagePlan = { ...plan, files: plan.files.map(file => file.id === 'runtime' ? binaryReview : file) }
+    const imageFile: DiffFile = { ...diffOf('assets/image.png'), binary: true, hunks: [],
+      oldBlob: { oid: baseOid, bytes: 8 }, newBlob: { oid: headOid, bytes: 12 } }
     const fileDiffs = { runtime: { diff: imageFile, loading: false, error: null } }
     expect(Object.keys(fileDiffs).length).toBeGreaterThan(0)
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x',
+    expect(binaryReview.sectionTree).toBeNull()
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: imagePlan, density: '10x',
       fileDiffs, repoPath, review, baseOid, headOid } })
-    api(wrapper).selectNode({ kind: 'section', fileId: 'runtime', sectionId: 'handler' })
+    const fileCards = wrapper.findAll('[data-review-canvas-file="runtime"]')
+    expect(fileCards).toHaveLength(1)
+    await fileCards[0]!.trigger('click')
     await nextTick()
-    expect(wrapper.findAll('[data-review-canvas-card]').length).toBeGreaterThan(0)
-    const preview = card(wrapper, 'handler').findAllComponents(GcImageComparison)
+    const preview = wrapper.findAllComponents(GcImageComparison)
     expect(preview).toHaveLength(1)
     expect(preview[0]?.props('source')).toEqual({ kind: 'review', review, baseOid, headOid })
-    await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
-    const comparisons = card(wrapper, 'handler').findAllComponents(GcImageComparison)
-    expect(comparisons).toHaveLength(1)
-    expect(comparisons[0]?.props('source')).toEqual({ kind: 'review', review, baseOid, headOid })
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
   })
   it('states the empty and busy canvases without a skeleton', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })

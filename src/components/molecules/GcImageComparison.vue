@@ -119,7 +119,7 @@ function dimensions(side: Side, width: number, height: number): void {
 
 function dimensionLabel(side: Side): string {
   const { width, height } = sides[side]
-  return width === null || height === null ? '—' : copy.dimensions(width, height)
+  return width === null || height === null ? copy.missingValue : copy.dimensions(width, height)
 }
 </script>
 

@@ -323,7 +323,9 @@ fn workdir_snapshot_store_reclaims_superseded_edits() {
         let mut bytes = vec![0; SNAPSHOT_BYTES];
         bytes[0] = number as u8;
         let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
-        snapshots.insert(directory.path(), b"edited.png", oid, &bytes).expect("snapshot edit");
+        snapshots
+            .insert(directory.path(), directory.path(), b"edited.png", oid, &bytes)
+            .expect("snapshot edit");
         let current = snapshots.read(directory.path(), oid).expect("current snapshot");
         if current.is_some() {
             edits += 1;
@@ -337,6 +339,39 @@ fn workdir_snapshot_store_reclaims_superseded_edits() {
         previous = Some(oid);
     }
     assert!(edits >= MIN_EDIT_POPULATION);
+}
+
+#[test]
+fn workdir_snapshot_store_bounds_temp_bytes_and_reads_remaining_files_on_demand() {
+    const IMAGE_COUNT: usize = 17;
+    const IMAGE_BYTES: usize = 1024 * 1024;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let mut snapshots = ImageSnapshots::default();
+    let mut oids = Vec::new();
+    for number in 0..IMAGE_COUNT {
+        let name = format!("image-{number}.png");
+        let mut bytes = vec![0; IMAGE_BYTES];
+        bytes[0] = number as u8;
+        std::fs::write(directory.path().join(&name), &bytes).expect("worktree image");
+        let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
+        snapshots
+            .insert(directory.path(), directory.path(), name.as_bytes(), oid, &bytes)
+            .expect("register image");
+        oids.push(oid);
+    }
+    let population = std::fs::read_dir(directory.path()).expect("image directory").count();
+    assert!(population > 16);
+    assert_eq!(snapshots.path_count(directory.path()), population);
+    assert!(snapshots.read(directory.path(), oids[IMAGE_COUNT - 1]).expect("lazy read").is_some());
+    std::fs::write(directory.path().join("image-0.png"), b"later").expect("replace cached image");
+    std::fs::write(directory.path().join("image-16.png"), b"later").expect("replace lazy image");
+    assert!(snapshots.read(directory.path(), oids[0]).expect("cached read").is_some());
+    assert!(
+        snapshots
+            .read(directory.path(), oids[IMAGE_COUNT - 1])
+            .expect("changed lazy read")
+            .is_none()
+    );
 }
 
 #[test]
@@ -397,8 +432,12 @@ fn empty_diff_keeps_current_image_snapshots_and_releases_superseded_ones() {
     let current_oid = Oid::hash_object(ObjectType::Blob, current).expect("current oid");
     let replaced_oid = Oid::hash_object(ObjectType::Blob, replaced).expect("replaced oid");
     let mut snapshots = ImageSnapshots::default();
-    snapshots.insert(repo.path(), b"current.png", current_oid, current).expect("current snapshot");
-    snapshots.insert(repo.path(), b"replaced.png", replaced_oid, replaced).expect("old snapshot");
+    snapshots
+        .insert(repo.path(), directory.path(), b"current.png", current_oid, current)
+        .expect("current snapshot");
+    snapshots
+        .insert(repo.path(), directory.path(), b"replaced.png", replaced_oid, replaced)
+        .expect("old snapshot");
     let population = snapshots.path_count(repo.path());
     assert!(population > 1);
     snapshots.retain_paths_or_current(&repo, &HashSet::new()).expect("empty diff cleanup");
@@ -428,10 +467,12 @@ fn workdir_snapshot_store_releases_stale_paths_without_crossing_repositories() {
         } else {
             (shared_oid, shared_bytes.as_slice())
         };
-        snapshots.insert(first.path(), path, oid, bytes).expect("first repository snapshot");
+        snapshots
+            .insert(first.path(), first.path(), path, oid, bytes)
+            .expect("first repository snapshot");
     }
     snapshots
-        .insert(second.path(), b"other-repository.png", shared_oid, shared_bytes)
+        .insert(second.path(), second.path(), b"other-repository.png", shared_oid, shared_bytes)
         .expect("second repository snapshot");
     let initial_count = snapshots.path_count(first.path());
     assert!(initial_count > 1);

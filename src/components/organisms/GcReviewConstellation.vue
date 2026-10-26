@@ -179,8 +179,8 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       @click.stop="toggleExpanded(placed.node.id)"
     ><GcIcon name="chevron" size="tiny" /></GcButton>
     </template>
+    <template v-else-if="placed.card.kind === 'file'">
     <GcButton unstyled
-      v-else-if="placed.card.kind === 'file'"
       type="button"
       class="review-constellation-file"
       :data-review-canvas-file="placed.card.file.id"
@@ -193,6 +193,12 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       <span class="review-constellation-file-summary">{{ placed.card.file.explanation }}</span>
 
     </GcButton>
+    <GcImageComparison
+      v-if="placed.node.id === currentStepId && diffFor(placed.card.file.id) !== null && isPreviewableImageDiff(diffFor(placed.card.file.id)!) && unsupportedImageFile !== diffFor(placed.card.file.id)"
+      class="review-constellation-file-preview"
+      :file="diffFor(placed.card.file.id)!" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid" prefer-review
+      @unsupported="unsupportedImageFile = diffFor(placed.card.file.id)" />
+    </template>
     <template v-else-if="placed.card.kind === 'section'">
       <GcReviewCanvasCard
         :section="placed.card.section"
@@ -484,6 +490,18 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   padding: var(--gc-size-8) var(--gc-size-12);
   text-align: left;
   cursor: pointer;
+}
+.review-constellation-node:has(> .review-constellation-file-preview) { z-index: 5; }
+.review-constellation-file-preview {
+  position: absolute;
+  top: calc(100% + var(--gc-size-8));
+  left: 0;
+  width: min(32rem, 80vw);
+  max-height: min(32rem, 70vh);
+  overflow: auto;
+  border: var(--gc-size-1) solid var(--gc-review-node-border);
+  border-radius: var(--gc-review-node-radius);
+  background: var(--gc-elev2);
 }
 .review-constellation-path {
   display: flex;

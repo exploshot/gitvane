@@ -1244,7 +1244,7 @@ fn attach_selected_context(
             )?;
             size = inspection.bytes.len() as u64;
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
-                Some(crate::image_blob::snapshot_workdir_image(repo, inspection.bytes)?)
+                Some(crate::image_blob::snapshot_workdir_image(repo, path, inspection.bytes)?)
             } else {
                 None
             }

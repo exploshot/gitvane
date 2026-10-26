@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::path::Path;
 
 use common::{commit_all, scratch_repo_path};
-use git2::{Oid, Repository};
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStatus, DiffTarget};
 
@@ -192,6 +192,53 @@ fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() 
     assert_eq!(old_sha, &effective_base.to_string());
     assert_eq!(new_sha, &head.to_string());
     assert_ne!(old_sha, &target_tip.to_string());
+}
+
+#[test]
+fn checked_projection_uses_the_copy_delta_for_blob_metadata() {
+    const SOURCE_LINES: usize = 24;
+    const MIN_DIFF_POPULATION: usize = 2;
+    let fixture = Fixture::new("review-diff-copy-blob-metadata");
+    let original =
+        (0..SOURCE_LINES).map(|line| format!("shared line {line}\n")).collect::<String>();
+    fixture.write_and_stage(COPY_SOURCE_PATH, original.as_bytes());
+    let base = fixture.commit("copy source", fixture.base);
+    let modified = format!("{original}source changed\n");
+    fixture.write_and_stage(COPY_SOURCE_PATH, modified.as_bytes());
+    fixture.write_and_stage(COPIED_PATH, original.as_bytes());
+    let head = fixture.commit("copy and modify source", base);
+    let evidence =
+        exact_tree_to_tree_review_evidence(fixture.path(), &base.to_string(), &head.to_string())
+            .expect("review evidence");
+    assert!(evidence.len() >= MIN_DIFF_POPULATION);
+
+    let file = checked_review_file_diff(
+        fixture.path(),
+        &base.to_string(),
+        &head.to_string(),
+        COPIED_PATH,
+        Some(COPY_SOURCE_PATH),
+        &|| Ok(()),
+    )
+    .expect("copy diff")
+    .expect("copied file");
+    let copied_oid = Oid::hash_object(ObjectType::Blob, original.as_bytes()).expect("copy oid");
+    let copied_oid_text = copied_oid.to_string();
+    let modified_oid = Oid::hash_object(ObjectType::Blob, modified.as_bytes()).expect("source oid");
+    assert_eq!(file.status, DiffFileStatus::Copied);
+    assert_eq!(file.old_path.as_deref(), Some(COPY_SOURCE_PATH));
+    assert_eq!(file.new_path.as_deref(), Some(COPIED_PATH));
+    assert_ne!(copied_oid, modified_oid);
+    assert_eq!(
+        file.old_blob.as_ref().and_then(|blob| blob.oid.as_deref()),
+        Some(copied_oid_text.as_str())
+    );
+    assert_eq!(
+        file.new_blob.as_ref().and_then(|blob| blob.oid.as_deref()),
+        Some(copied_oid_text.as_str())
+    );
+    assert_eq!(file.old_blob.as_ref().map(|blob| blob.bytes), Some(original.len() as u64));
+    assert_eq!(file.new_blob.as_ref().map(|blob| blob.bytes), Some(original.len() as u64));
 }
 
 #[test]

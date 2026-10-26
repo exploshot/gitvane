@@ -1,9 +1,14 @@
-use git2::Repository;
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::DiffTarget;
 use shared_types::ImageBlobRead;
 
 use crate::common::commit_all;
+
+#[path = "../src/image_snapshot_store.rs"]
+mod image_snapshot_store;
+
+use image_snapshot_store::{ImageSnapshots, SnapshotBudget};
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -113,4 +118,65 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
             ImageBlobRead::Ready { bytes: snapshot, size, .. }
                 if snapshot == bytes && size == bytes.len() as u64));
     }
+}
+
+#[test]
+fn workdir_snapshot_store_reclaims_superseded_edits_and_holds_budget() {
+    const SNAPSHOT_BYTES: usize = 1024;
+    const SNAPSHOT_BUDGET_BYTES: usize = SNAPSHOT_BYTES * 3;
+    const SNAPSHOT_ENTRY_BUDGET: usize = 3;
+    const EDIT_COUNT: usize = 12;
+    const MIN_EDIT_POPULATION: usize = 10;
+    const MIN_CACHE_POPULATION: usize = 3;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let mut snapshots =
+        ImageSnapshots::new(SnapshotBudget::new(SNAPSHOT_BUDGET_BYTES, SNAPSHOT_ENTRY_BUDGET));
+    let mut previous = None;
+    let mut edits = 0;
+    for number in 0..EDIT_COUNT {
+        let mut bytes = vec![0; SNAPSHOT_BYTES];
+        bytes[0] = number as u8;
+        let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
+        let (total_bytes, entries) =
+            snapshots.insert(directory.path(), b"edited.png", oid, &bytes).expect("snapshot edit");
+        assert!(total_bytes <= SNAPSHOT_BUDGET_BYTES);
+        assert!(entries <= SNAPSHOT_ENTRY_BUDGET);
+        let current = snapshots.read(directory.path(), oid).expect("current snapshot");
+        if current.is_some() {
+            edits += 1;
+        }
+        assert_eq!(current, Some(bytes));
+        if let Some(previous_oid) = previous {
+            assert!(
+                snapshots.read(directory.path(), previous_oid).expect("prior snapshot").is_none()
+            );
+        }
+        previous = Some(oid);
+    }
+    assert!(edits >= MIN_EDIT_POPULATION);
+
+    let mut surviving = 0;
+    let mut population = 0;
+    for number in 0..SNAPSHOT_ENTRY_BUDGET + 1 {
+        let mut bytes = vec![0; SNAPSHOT_BYTES];
+        bytes[0] = (number + EDIT_COUNT) as u8;
+        let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
+        let (total_bytes, entries) = snapshots
+            .insert(directory.path(), format!("image-{number}.png").as_bytes(), oid, &bytes)
+            .expect("snapshot insert");
+        assert!(total_bytes <= SNAPSHOT_BUDGET_BYTES);
+        assert!(entries <= SNAPSHOT_ENTRY_BUDGET);
+        population += 1;
+        if snapshots.read(directory.path(), oid).expect("recent snapshot").is_some() {
+            surviving += 1;
+        }
+    }
+    assert!(surviving >= MIN_CACHE_POPULATION);
+    assert_eq!(surviving, population);
+    assert!(
+        snapshots
+            .read(directory.path(), previous.expect("last edit"))
+            .expect("evicted edit")
+            .is_none()
+    );
 }

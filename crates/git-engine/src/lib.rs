@@ -37,6 +37,7 @@ mod history_edit;
 pub mod history_purge;
 mod history_search;
 mod image_blob;
+mod image_snapshot_store;
 mod incremental_graph_layout;
 mod local_check_git_cache;
 mod local_check_worktree;

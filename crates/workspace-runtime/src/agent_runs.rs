@@ -1740,6 +1740,29 @@ impl RunServices {
         }
     }
 
+    pub fn isolation_status_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<(Option<IsolationClass>, Option<MicroVmRefusal>)> {
+        let fallback_reason = self.micro_vm_refusal_for(kind, input)?;
+        if fallback_reason.is_none() {
+            return Ok((Some(IsolationClass::MicroVm), None));
+        }
+        let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => match self.launch.resolve_os_sandbox_local_task() {
+                Ok(_) => Some(IsolationClass::OsSandbox),
+                Err(Error::MicroVmRefused {
+                    reason: MicroVmRefusal::MissingLaunchProfile, ..
+                }) => None,
+                Err(error) => return Err(error),
+            },
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
+            Err(error) => return Err(error),
+        };
+        Ok((effective_backend, fallback_reason))
+    }
+
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
         self.effective_isolation_for(RunKind::Reviewer, None)
     }

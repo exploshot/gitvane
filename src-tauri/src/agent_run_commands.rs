@@ -4,7 +4,7 @@ use crate::ipc::dispatch;
 use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::{
-    ModelProviderLoginStatus, ModelProviderSnapshot, tool_available,
+    ModelProviderLoginStatus, ModelProviderSnapshot, tool_available_for_status,
 };
 use shared_errors::AgentRunError;
 use shared_errors::{Error, Result};
@@ -15,7 +15,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot, IsolationClass, RunKind,
+    AgentWorktreeOwnershipSnapshot, RunKind,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -197,20 +197,12 @@ pub fn prune_agent_environments() -> std::result::Result<usize, IpcError> {
 pub async fn get_agent_settings_status(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentSettingsStatus, IpcError> {
-    let effective_backend = match services.effective_isolation_for(RunKind::Author, None) {
-        Ok(backend) => Some(backend),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
-        Err(Error::MicroVmRefused { .. }) => None,
-        Err(error) => return Err(IpcError::from(error)),
-    };
-    let fallback_reason = if effective_backend == Some(IsolationClass::MicroVm) {
-        None
-    } else {
-        services.micro_vm_refusal_for(RunKind::Author, None).map_err(IpcError::from)?
-    };
+    let (effective_backend, fallback_reason) =
+        services.isolation_status_for(RunKind::Author, None).map_err(IpcError::from)?;
     Ok(AgentSettingsStatus {
-        codex_installed: tool_available(AccountToolKind::Codex).map_err(IpcError::from)?,
-        claude_code_installed: tool_available(AccountToolKind::ClaudeCode)
+        codex_installed: tool_available_for_status(AccountToolKind::Codex)
+            .map_err(IpcError::from)?,
+        claude_code_installed: tool_available_for_status(AccountToolKind::ClaudeCode)
             .map_err(IpcError::from)?,
         effective_backend,
         fallback_reason,

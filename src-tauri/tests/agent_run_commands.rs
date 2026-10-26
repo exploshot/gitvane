@@ -609,6 +609,25 @@ async fn agent_settings_reports_micro_vm_for_derived_profile() {
     assert_eq!(status.fallback_reason, None);
 }
 
+#[tokio::test]
+async fn agent_settings_keeps_backend_and_refusal_from_one_observation() {
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .ensure_local_task_profile_with_executable(
+            AgentCli::Codex,
+            Some(PathBuf::from(RUNNER_PROGRAM)),
+        )
+        .expect("derived profile");
+    let status = agent_settings_status_with(
+        launch,
+        IsolationClass::MicroVm,
+        Some(MicroVmRefusal::RunnerUnavailable),
+    )
+    .await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(status.fallback_reason, Some(MicroVmRefusal::RunnerUnavailable));
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {

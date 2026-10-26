@@ -1040,6 +1040,7 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "daemon-binding",
+ "diesel",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

@@ -133,6 +133,7 @@ enum DoorbellOutcome {
 
 struct McpHostExitSignal {
     ended: AtomicBool,
+    closing: AtomicBool,
     relay_exited: AtomicBool,
     relay_closed: Arc<AtomicBool>,
     setup_failed: AtomicBool,
@@ -144,6 +145,12 @@ impl McpHostExitSignal {
     fn mark(&self, relay_exited: bool) {
         self.relay_exited.store(relay_exited, Ordering::Release);
         self.ended.store(true, Ordering::Release);
+        self.closing.store(false, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    fn mark_closing(&self) {
+        self.closing.store(true, Ordering::Release);
         self.notify.notify_waiters();
     }
 
@@ -163,6 +170,31 @@ enum InboxWorkerOutcome {
     TerminalError(Error),
 }
 
+async fn await_mcp_host_resolution(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+    relay_unbound_seen: bool,
+) -> Result<Option<DoorbellOutcome>> {
+    loop {
+        let notified = signal.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if mcp_host_ends_retry(signal, relay_unbound_seen) {
+            return Ok(Some(mcp_host_terminal_outcome(signal)));
+        }
+        if !signal.closing.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        tokio::select! {
+            _ = &mut notified => {},
+            result = handle.terminal_waiter() => {
+                result?;
+                return terminal_doorbell_outcome(handle, signal, relay_unbound_seen).await.map(Some);
+            }
+        }
+    }
+}
+
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
     mcp_host_exit: &McpHostExitSignal,
@@ -178,8 +210,10 @@ async fn send_inbox_doorbell_live(
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-            return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+        if let Some(outcome) =
+            await_mcp_host_resolution(handle, mcp_host_exit, relay_unbound_seen).await?
+        {
+            return Ok(outcome);
         }
         tokio::select! {
             biased;
@@ -191,8 +225,11 @@ async fn send_inbox_doorbell_live(
                         let relay_pending = relay_not_bound(&error);
                         if relay_pending {
                             relay_unbound_seen = true;
-                            if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-                                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                            if let Some(outcome) =
+                                await_mcp_host_resolution(handle, mcp_host_exit, relay_unbound_seen)
+                                    .await?
+                            {
+                                return Ok(outcome);
                             }
                         }
                         let relay_attempts_exhausted = relay_unbound_seen
@@ -222,8 +259,10 @@ async fn send_inbox_doorbell_live(
                 return terminal_doorbell_outcome(handle, mcp_host_exit, relay_unbound_seen).await;
             }
             _ = &mut notified => {
-                if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-                    return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                if let Some(outcome) =
+                    await_mcp_host_resolution(handle, mcp_host_exit, relay_unbound_seen).await?
+                {
+                    return Ok(outcome);
                 }
             }
         }
@@ -233,8 +272,10 @@ async fn send_inbox_doorbell_live(
             let notified = mcp_host_exit.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+            if let Some(outcome) =
+                await_mcp_host_resolution(handle, mcp_host_exit, relay_unbound_seen).await?
+            {
+                return Ok(outcome);
             }
             tokio::select! {
                 _ = &mut delay => break,
@@ -243,8 +284,10 @@ async fn send_inbox_doorbell_live(
                     return terminal_doorbell_outcome(handle, mcp_host_exit, relay_unbound_seen).await;
                 }
                 _ = &mut notified => {
-                    if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-                        return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                    if let Some(outcome) =
+                        await_mcp_host_resolution(handle, mcp_host_exit, relay_unbound_seen).await?
+                    {
+                        return Ok(outcome);
                     }
                 }
             }
@@ -2639,6 +2682,7 @@ impl RunServices {
                 let inbox_relay_max_attempts = self.inbox_relay_max_attempts;
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
+                    closing: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     relay_closed: Arc::new(AtomicBool::new(false)),
                     setup_failed: AtomicBool::new(false),
@@ -2803,6 +2847,7 @@ impl RunServices {
                                     if !mcp_host_exit.relay_closed.load(Ordering::Acquire) {
                                         mcp_host_exit.mark(false);
                                     } else {
+                                        mcp_host_exit.mark_closing();
                                         let _ = tokio::time::timeout(
                                             MCP_RELAY_EXIT_GRACE,
                                             mcp_handle.terminal_waiter(),
@@ -2815,7 +2860,10 @@ impl RunServices {
                                                         GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
                                                     ))
                                                 ) => mcp_host_exit.mark(true),
-                                            Ok(_) => {},
+                                            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+                                            ))) => {},
+                                            Ok(_) => mcp_host_exit.mark(false),
                                             Err(error) => {
                                                 eprintln!("agent MCP host liveness failed: {error}");
                                                 mcp_host_exit.mark(false);

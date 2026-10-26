@@ -1223,7 +1223,7 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
 }
 
 #[tokio::test]
-async fn channel_eof_without_relay_bytes_reports_unavailable() {
+async fn rejected_relay_hello_does_not_report_relay_exit() {
     let exited = Arc::new(AtomicBool::new(false));
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
@@ -1231,7 +1231,11 @@ async fn channel_eof_without_relay_bytes_reports_unavailable() {
         FakeAudit::default(),
     )
     .serve_with_relay_exit(
-        FakeChannel::new(run(), vm(), Vec::new()),
+        FakeChannel::new(
+            run(),
+            vm(),
+            wire(&[hello(AgentRunId::from_bytes(OTHER_RUN_BYTES), FENCE, VM_ID, NONCE)]),
+        ),
         grant(vec![GitVaneTool::RepositoryStatus]),
         Arc::clone(&exited),
     )

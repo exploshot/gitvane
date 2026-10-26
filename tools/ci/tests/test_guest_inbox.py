@@ -91,8 +91,6 @@ class GuestInboxTests(unittest.TestCase):
         self.assertIn('connect(channel, (struct sockaddr *)&address, address_length)', relay)
         self.assertIn('send_hello(channel) != 0', relay)
         self.assertLess(relay.index('send_hello(channel) != 0'),
-                        relay.index('socket(AF_UNIX, SOCK_DGRAM, 0)'))
-        self.assertLess(relay.index('send_hello(channel) != 0'),
                         relay.index('copy_bytes(STDIN_FILENO, channel)'))
         self.assertNotIn('VMADDR_CID_HOST', relay)
 

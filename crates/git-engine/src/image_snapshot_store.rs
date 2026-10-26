@@ -15,15 +15,10 @@ struct SnapshotEntry {
     paths: HashSet<Vec<u8>>,
 }
 
+#[derive(Default)]
 pub(crate) struct ImageSnapshots {
     entries: HashMap<SnapshotKey, SnapshotEntry>,
     paths: HashMap<SnapshotPath, Oid>,
-}
-
-impl Default for ImageSnapshots {
-    fn default() -> Self {
-        Self { entries: HashMap::new(), paths: HashMap::new() }
-    }
 }
 
 impl ImageSnapshots {

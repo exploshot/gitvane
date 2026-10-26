@@ -26,7 +26,7 @@ use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
-use workspace_runtime::agent_author::AuthorArtifact;
+use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_runs::{RunMcpHost, RunServices};
@@ -35,6 +35,7 @@ const AGENT_RUN_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const AGENT_RUN_SUBSCRIPTION_LIFETIME: Duration = Duration::from_secs(30);
 const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
+const AUTHOR_REPOSITORY_PATH_INVALID: &str = "author repository path is not UTF-8";
 pub const AGENT_HISTORY_RETENTION_TASK_LABEL: &str = "agent history retention";
 const CODEX_PROGRAM: &str = "codex";
 const CLAUDE_PROGRAM: &str = "claude";
@@ -293,6 +294,30 @@ pub async fn get_agent_author_artifact(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AuthorArtifact, IpcError> {
     services.get_author_artifact(run_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn publish_agent_author(
+    run_id: AgentRunId,
+    repository_path: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> std::result::Result<AuthorPublishOutcome, IpcError> {
+    let record = store.get_agent_run(run_id).await.map_err(IpcError::from)?;
+    let sql = Arc::clone(store.inner());
+    dispatch::run_custom_repository_mutation(repository_path, move |path, checkpoint| {
+        checkpoint()?;
+        let path = path.to_str().ok_or_else(|| Error::Validation {
+            reason: AUTHOR_REPOSITORY_PATH_INVALID.to_owned(),
+        })?;
+        gitvane_core::stack_journal::block_on(publish_author_run(
+            path,
+            &record,
+            sql.as_ref(),
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        ))
+    })
+    .await
 }
 
 #[tauri::command]

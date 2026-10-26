@@ -448,13 +448,13 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         self.serve_channel(channel, grant).await
     }
 
-    pub async fn serve_with_attachment(
+    pub async fn serve_with_relay_exit(
         &self,
         channel: McpHostChannel,
         grant: RunToolGrant,
-        attached: Arc<AtomicBool>,
+        relay_exited: Arc<AtomicBool>,
     ) -> Result<()> {
-        self.serve_channel_inner(channel, grant, Some(attached.as_ref())).await
+        self.serve_channel_inner(channel, grant, Some(relay_exited)).await
     }
 
     pub async fn serve_channel<C: RelayChannel + 'static>(
@@ -469,13 +469,13 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         &self,
         channel: C,
         grant: RunToolGrant,
-        attached: Option<&AtomicBool>,
+        relay_exited: Option<Arc<AtomicBool>>,
     ) -> Result<()> {
         let fence = RepositoryLeaseFence::new(grant.fence())
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
-        let mut reader = RelayReader::new(channel);
+        let mut reader = RelayReader::new(channel).with_exit_signal(relay_exited);
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
@@ -493,9 +493,6 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
                 handler.audit_malformed(Some(HELLO_LINE_REJECTED), &evidence, false).await?;
             }
             return Err(error);
-        }
-        if let Some(attached) = attached {
-            attached.store(true, Ordering::Release);
         }
         let doorbell = self.executor.bus_doorbell(&handler.grant).await?;
         let doorbell_sender = reader.sender();

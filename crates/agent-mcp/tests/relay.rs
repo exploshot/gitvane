@@ -17,6 +17,7 @@ use shared_types::agent_tooling::{
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 
@@ -360,6 +361,20 @@ async fn relay_rejects_replayed_nonce() {
     assert!(
         authenticator.authenticate_relay(&mut replay, run(), fence(), &vm(), NONCE).await.is_err()
     );
+}
+
+#[tokio::test]
+async fn relay_close_before_hello_records_exit() {
+    let authenticator = RelayAuthenticator::new();
+    let exited = Arc::new(AtomicBool::new(false));
+    let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
+        .with_exit_signal(Some(Arc::clone(&exited)));
+    assert!(!reader.closed());
+    assert!(
+        authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+    assert!(reader.closed());
+    assert!(exited.load(Ordering::Acquire));
 }
 
 #[tokio::test]

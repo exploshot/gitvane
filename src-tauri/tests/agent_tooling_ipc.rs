@@ -38,13 +38,9 @@ fn production_agent_mcp_host_uses_shared_tooling_and_run_lifetime() {
     assert!(host.contains("SharedMcpHost::new("));
     assert!(host.contains("service.tooling()"));
     assert!(shared.contains("pub use agent_mcp::run_host::SharedMcpHost"));
-    assert!(
-        run_host.contains("server.serve_with_attachment(channel, grant, relay_attached).await")
-    );
+    assert!(run_host.contains("server.serve_with_relay_exit(channel, grant, relay_exited).await"));
     assert!(runs.contains("mcp_handle.open_host_mcp_channel(fence)"));
-    assert!(
-        runs.contains("host.serve(channel, mcp_grant, effective, Arc::clone(&relay_attached))")
-    );
+    assert!(runs.contains("host.serve(channel, mcp_grant, effective, Arc::clone(&relay_exited))"));
     assert!(runs.contains("mcp_handle.terminal_waiter()"));
 }
 

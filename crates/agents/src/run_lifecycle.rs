@@ -35,7 +35,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
-use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
+use store::{AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentRunRecord, SqlStore};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -1691,6 +1691,35 @@ impl RunLifecycle {
         Ok(next)
     }
 
+    async fn transition_with_failure_artifact(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        transition: RunTransition,
+        now_ms: i64,
+        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+    ) -> Result<AgentRunRecord> {
+        let Some((root, input)) = artifact else {
+            return self.transition(run_id, revision, transition, now_ms).await;
+        };
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
+        self.store
+            .write_agent_artifact_with_transition(
+                &root,
+                run_id,
+                revision,
+                next.clone(),
+                step,
+                input,
+            )
+            .await?;
+        Ok(next)
+    }
+
     pub async fn prepare<P: RepositoryLeasePermit>(
         &self,
         run_id: AgentRunId,
@@ -2631,6 +2660,18 @@ impl RunLifecycle {
         handle: &RunHandle,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
+        self.settle_with_failure_artifact(run_id, revision, permit, handle, now_ms, None).await
+    }
+
+    pub async fn settle_with_failure_artifact<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+        now_ms: i64,
+        failure_artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+    ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -2729,11 +2770,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition(
+                    .transition_with_failure_artifact(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::EgressSocketStalled),
                         now_ms,
+                        failure_artifact,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {
@@ -2752,11 +2794,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition(
+                    .transition_with_failure_artifact(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::RunnerLost),
                         now_ms,
+                        failure_artifact,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {

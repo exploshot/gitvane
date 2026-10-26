@@ -55,7 +55,7 @@ impl RunMcpHost for SharedMcpHost {
         channel: McpHostChannel,
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
-        relay_attached: Arc<AtomicBool>,
+        relay_exited: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
             let source = WorkspaceToolReadSource::new(
@@ -76,7 +76,7 @@ impl RunMcpHost for SharedMcpHost {
                 executor,
                 Arc::clone(&self.store),
             );
-            server.serve_with_attachment(channel, grant, relay_attached).await
+            server.serve_with_relay_exit(channel, grant, relay_exited).await
         })
     }
 }

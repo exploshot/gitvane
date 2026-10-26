@@ -232,12 +232,9 @@ impl RunMcpHost for InProcessMcpHost {
         _channel: agents::microvm::session::McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
-        relay_attached: Arc<std::sync::atomic::AtomicBool>,
+        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async move {
-            relay_attached.store(true, Ordering::Release);
-            std::future::pending::<shared_errors::Result<()>>().await
-        })
+        Box::pin(async { std::future::pending::<shared_errors::Result<()>>().await })
     }
 }
 

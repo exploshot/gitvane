@@ -1192,7 +1192,7 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
 }
 
 #[tokio::test]
-async fn channel_eof_before_relay_authentication_does_not_report_relay_exit() {
+async fn channel_eof_before_relay_authentication_reports_relay_exit() {
     let exited = Arc::new(AtomicBool::new(false));
     let result = server(
         FakeAuthority::new(ToolDecision::Allowed),
@@ -1209,7 +1209,7 @@ async fn channel_eof_before_relay_authentication_does_not_report_relay_exit() {
         result,
         Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
     ));
-    assert!(!exited.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
 }
 
 #[tokio::test]

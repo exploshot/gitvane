@@ -475,7 +475,7 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
-        let mut reader = RelayReader::new(channel);
+        let mut reader = RelayReader::new(channel).with_exit_signal(relay_exited);
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),
@@ -494,7 +494,6 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
             }
             return Err(error);
         }
-        let reader = reader.with_exit_signal(relay_exited);
         let doorbell = self.executor.bus_doorbell(&handler.grant).await?;
         let doorbell_sender = reader.sender();
         let doorbells = async move {

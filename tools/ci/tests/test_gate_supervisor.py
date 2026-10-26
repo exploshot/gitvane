@@ -1270,7 +1270,12 @@ class GateSupervisorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             child = root / 'child.pid'
-            command = 'import os,time,pathlib; pathlib.Path(os.environ["CHILD_PID"]).write_text(str(os.getpid())); time.sleep(30)'
+            command = ('import os,time,pathlib; '
+                       'child = pathlib.Path(os.environ["CHILD_PID"]); '
+                       'ready = child.with_suffix(".ready"); '
+                       'ready.write_text(str(os.getpid())); '
+                       'ready.replace(child); '
+                       'time.sleep(30)')
             process = subprocess.Popen([sys.executable, str(SOURCE), 'run',
                                         '--log', str(root / 'gate.log'),
                                         '--raw', str(root / 'gate.raw.log'),

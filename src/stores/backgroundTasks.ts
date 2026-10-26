@@ -361,7 +361,11 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           current.phase = 'queued'
           current.progress = null
           const retry = busyRetries.get(current.id)
-          if (retry !== undefined && !busyRetryTimers.has(current.id)) {
+          if (retry === undefined) {
+            remove(current.id)
+            return
+          }
+          if (!busyRetryTimers.has(current.id)) {
             const delay = (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now()
             busyRetryTimers.set(current.id, setTimeout(() => {
               busyRetryTimers.delete(current.id)

@@ -67,7 +67,10 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
-  it.each(['status', 'branches'] as const)('keeps a %s identity race out of Messages until the dashboard row recovers', async kind => {
+  it.each([
+    ['status', 'repository_identity_changed'], ['status', 'repository_metadata_changed'],
+    ['branches', 'repository_identity_changed'], ['branches', 'repository_metadata_changed'],
+  ] as const)('keeps a %s %s race out of Messages until the dashboard row recovers', async (kind, code) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository('/repo', 1)
@@ -78,11 +81,11 @@ describe('Dashboard attention', () => {
     vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
     const status = { status: 'ok' as const, data: { head: 'main', headSha: null, detached: false, entries: [] } }
     const branches = { status: 'ok' as const, data: [makeBranch('main', commitSha)] }
-    const identity = { status: 'error' as const, error: { code: 'repository_identity_changed' as const, message: 'Repository changed.' } }
+    const changedRepository = { status: 'error' as const, error: { code, message: 'Repository changed.' } }
     const statusRead = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(status)
     const branchRead = vi.spyOn(commands, 'listBranches').mockResolvedValue(branches)
-    if (kind === 'status') statusRead.mockResolvedValueOnce(identity).mockResolvedValueOnce(identity)
-    else branchRead.mockResolvedValueOnce(identity).mockResolvedValueOnce(identity)
+    if (kind === 'status') statusRead.mockResolvedValueOnce(changedRepository).mockResolvedValueOnce(changedRepository)
+    else branchRead.mockResolvedValueOnce(changedRepository).mockResolvedValueOnce(changedRepository)
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.active = true
 

@@ -561,6 +561,24 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('removes a terminal busy job without a replay callback', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-busy-without-replay', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE },
+      completedUnits: 0, totalUnits: null,
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+  })
+
   it('publishes a terminal job phase with its typed failure code', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'terminal-provider-failure', sequence: 1 }

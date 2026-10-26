@@ -13,6 +13,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -303,6 +304,49 @@ describe('useStacksStore', () => {
     await store.load(repoPath)
     expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['result', 'rejection'] as const)('waits for a %s stack metadata race within the same load', async failure => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const changed = { code: 'repository_metadata_changed' as const, message: 'Repository changed.' }
+      if (failure === 'result') mockCommands.listStacksForRepository.mockResolvedValueOnce({ status: 'error', error: changed })
+      else mockCommands.listStacksForRepository.mockRejectedValueOnce(changed)
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+      const store = useStacksStore()
+      const load = store.load(repoPath)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.repoState(repoPath).loadState).toBe('loading')
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await load
+      expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(2)
+      expect(store.repoState(repoPath).loadState).toBe('ready')
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for a stack revision metadata race during reload', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+      mockCommands.stackRevision.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'repository_metadata_changed', message: 'Repository changed.',
+      } }).mockResolvedValue({ status: 'ok', data: 1 })
+      const store = useStacksStore()
+      const reload = store.reload(repoPath)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await reload
+      expect(mockCommands.stackRevision).toHaveBeenCalledTimes(2)
+      expect(store.repoState(repoPath).loadState).toBe('ready')
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports one genuine overlap failure', async () => {

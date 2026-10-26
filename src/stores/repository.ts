@@ -44,7 +44,6 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { REPOSITORY_SCOPE_BUSY_ERROR_CODE } from '@/constants/ipcContract'
 import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeCode, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
@@ -228,18 +227,13 @@ function isRefreshTransient(reason: unknown, retryBusy: boolean): boolean {
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
   current: () => boolean, options: { retryBusy: boolean } = { retryBusy: true }):
   Promise<Result<T, IpcError> | { status: 'superseded' }> {
-  let scopeBusyAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
       if (result.status !== 'error' || !isRefreshTransient(result.error, options.retryBusy)) return result
-      if (ipcErrorCode(result.error) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
-        && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
       if (!isRefreshTransient(reason, options.retryBusy)) throw reason
-      if (ipcErrorCode(reason) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
-        && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
   }

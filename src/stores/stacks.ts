@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { ipcErrorCode, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -54,7 +54,7 @@ import { STACK_OVERRIDE_REJECTION_LABELS, STACK_UNPROJECTED_LABELS } from '@/con
 import { useRepositoryStore } from '@/stores/repository'
 import { useProvidersStore } from '@/stores/providers'
 import { openChangeRequestInBrowser } from '@/api/remoteBranchReview'
-import { REPOSITORY_GONE_ERROR_CODES } from '@/constants/repositoryRefresh'
+import { REPOSITORY_GONE_ERROR_CODES, REPOSITORY_REFRESH, isRepositoryChangeCode } from '@/constants/repositoryRefresh'
 import { useMessagesStore, type MessageInput } from '@/stores/messages'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
@@ -62,6 +62,7 @@ import type {
   ForeignStackTool,
   IpcError,
   JobId,
+  Result,
   Stack,
   StackBackupRestore,
   StackSubmissionAction,
@@ -88,6 +89,22 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+async function retryStackRepositoryRead<T>(read: () => Promise<Result<T, IpcError>>,
+  current: () => boolean): Promise<Result<T, IpcError> | null> {
+  for (;;) {
+    if (!current()) return null
+    try {
+      const result = await read()
+      if (!current()) return null
+      if (result.status !== 'error' || !isRepositoryChangeCode(result.error.code)) return result
+    } catch (reason: unknown) {
+      if (!current()) return null
+      if (!isRepositoryChangeCode(ipcErrorCode(reason))) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
+  }
+}
 
 const DEFAULT_MERGE_PROVIDER_HINT: StackMergeProviderHint = 'unknown'
 const STACK_MESSAGE_KIND = {
@@ -1018,8 +1035,9 @@ export const useStacksStore = defineStore('stacks', {
       state.loadState = 'loading'
       state.loadError = null
       try {
-        const result = await commands.listStacksForRepository(repoPath)
-        if (this.generations[repoPath] !== generation) return
+        const result = await retryStackRepositoryRead(() => commands.listStacksForRepository(repoPath),
+          () => this.generations[repoPath] === generation)
+        if (result === null) return
         if (result.status === 'error') {
           state.loadError = result.error
           recordRepositoryUnavailable(state, result.error)
@@ -1132,7 +1150,10 @@ export const useStacksStore = defineStore('stacks', {
           }
           let currentRevision = revision
           if (currentRevision === undefined) {
-            const result = await commands.stackRevision(repoPath)
+            const generation = this.generations[repoPath]
+            const result = await retryStackRepositoryRead(() => commands.stackRevision(repoPath),
+              () => this.generations[repoPath] === generation)
+            if (result === null) return
             if (result.status === 'error') throw result.error
             currentRevision = result.data
           }

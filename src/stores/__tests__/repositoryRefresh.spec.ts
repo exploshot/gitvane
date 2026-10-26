@@ -296,7 +296,8 @@ describe('repository refresh reconciliation', () => {
       && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
   })
 
-  it('keeps linked state pending when every bulk read meets metadata contention', async () => {
+  it('keeps a linked-state refresh pending beyond the old scope contention limit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()
     const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
     const branches = store.branches
@@ -305,12 +306,16 @@ describe('repository refresh reconciliation', () => {
     const graph = store.commitGraph
     const statusGeneration = store.statusGeneration
     const worktreeGeneration = store.worktreeGeneration
-    commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: busy })
+    const contentionReads = TRANSIENT_READ_RETRY.attempts ** 2 + 1
+    const contentionWindowMs = REPOSITORY_REFRESH.watchRetryInitialMs * TRANSIENT_READ_RETRY.attempts
+      + TRANSIENT_READ_RETRY.initialDelayMs * (1 + TRANSIENT_READ_RETRY.multiplier) * TRANSIENT_READ_RETRY.attempts
+    for (let attempt = 0; attempt < contentionReads; attempt += 1) {
+      commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
+    }
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(contentionWindowMs)
 
-    expect(await store.refreshRepository()).toBe(false)
-    await Promise.resolve()
-
-    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2)
+    expect(commands.getWorktreeStates.mock.calls.length).toBeGreaterThan(TRANSIENT_READ_RETRY.attempts ** 2)
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
     expect(store.branches).toBe(branches)
     expect(store.status).toBe(status)
@@ -320,13 +325,19 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeGeneration).toBe(worktreeGeneration)
     expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
     expect(store.refreshRevision).toBe(0)
-    expect(store.refreshState).toBe('idle')
+    expect(store.refreshState).toBe('loading')
     expect(store.refreshError).toBeNull()
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(await refresh).toBe(true)
+    expect(store.refreshState).toBe('ready')
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it.each(['result', 'rejection'] as const)('restores the visible snapshot when the graph read ends in metadata contention via %s', async failure => {
+  it.each(['result', 'rejection'] as const)('preserves the visible snapshot through extended graph contention via %s', async failure => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()
     const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
     const branches = store.branches
@@ -335,13 +346,17 @@ describe('repository refresh reconciliation', () => {
     const graph = store.commitGraph
     const statusGeneration = store.statusGeneration
     const worktreeGeneration = store.worktreeGeneration
-    if (failure === 'result') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: busy })
-    else commands.getCommitGraph.mockRejectedValue(busy)
+    const contentionReads = TRANSIENT_READ_RETRY.attempts ** 2 + 1
+    const contentionWindowMs = REPOSITORY_REFRESH.watchRetryInitialMs * TRANSIENT_READ_RETRY.attempts
+      + TRANSIENT_READ_RETRY.initialDelayMs * (1 + TRANSIENT_READ_RETRY.multiplier) * TRANSIENT_READ_RETRY.attempts
+    for (let attempt = 0; attempt < contentionReads; attempt += 1) {
+      if (failure === 'result') commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: busy })
+      else commands.getCommitGraph.mockRejectedValueOnce(busy)
+    }
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(contentionWindowMs)
 
-    expect(await store.refreshRepository()).toBe(false)
-    await Promise.resolve()
-
-    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2)
+    expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(TRANSIENT_READ_RETRY.attempts ** 2)
     expect(store.branches).toBe(branches)
     expect(store.status).toBe(status)
     expect(store.worktreeRows).toBe(rows)
@@ -350,14 +365,14 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeGeneration).toBe(worktreeGeneration)
     expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
     expect(store.refreshRevision).toBe(0)
-    expect(store.refreshState).toBe('idle')
+    expect(store.refreshState).toBe('loading')
     expect(store.refreshError).toBeNull()
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
 
-    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
-    expect(await store.refreshRepository(null, true)).toBe(true)
-    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2 + 1)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(await refresh).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(contentionReads + 1)
     expect(store.status).toEqual(clean)
     expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
     expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha])

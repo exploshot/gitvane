@@ -746,6 +746,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         MOLD_PACKAGE,
         'pkg-config',
         'python3',
+        'python3-yaml',
       ])
     const container = this.withInstalledToolchain(packaged, source)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))

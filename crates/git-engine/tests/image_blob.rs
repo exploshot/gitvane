@@ -520,12 +520,17 @@ fn workdir_snapshot_store_retains_images_above_prior_total_byte_limit() {
     let mut oids = Vec::new();
     for number in 0..IMAGE_COUNT {
         bytes[0] = number as u8;
+        let name = format!("image-{number}.png");
+        std::fs::write(directory.path().join(&name), &bytes).expect("worktree image");
         let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
         snapshots
-            .insert(directory.path(), format!("image-{number}.png").as_bytes(), oid, &bytes)
+            .insert(directory.path(), directory.path(), name.as_bytes(), oid, &bytes)
             .expect("snapshot insert");
         oids.push(oid);
     }
+    let population = std::fs::read_dir(directory.path()).expect("image directory").count();
+    assert!(population > 16);
+    assert_eq!(oids.len(), population);
     let total_bytes = bytes.len().checked_mul(oids.len()).expect("snapshot population size");
     assert!(total_bytes > PRIOR_TOTAL_BYTE_LIMIT);
     let mut retained = 0;
@@ -539,5 +544,5 @@ fn workdir_snapshot_store_retains_images_above_prior_total_byte_limit() {
         retained += usize::from(snapshot.is_some());
     }
     assert!(retained > 16);
-    assert_eq!(retained, oids.len());
+    assert_eq!(retained, population);
 }

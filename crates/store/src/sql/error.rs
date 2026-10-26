@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::error::Error as StdError;
 
 use diesel::result::DatabaseErrorKind;
 use diesel::{Connection, SqliteConnection};
@@ -13,38 +13,55 @@ const UNIQUE_VIOLATION: &str = "row violates a uniqueness constraint";
 const CHECK_VIOLATION: &str = "row violates a column check constraint";
 const NOT_NULL_VIOLATION: &str = "row leaves a required column null";
 const DATABASE_FAILURE: &str = "database operation failed";
+const SQLITE_BUSY_CODE: &str = "SQLITE_BUSY";
+const SQLITE_LOCKED_CODE: &str = "SQLITE_LOCKED";
 const DATABASE_BUSY: &str = "database is locked";
 const TABLE_LOCKED: &str = "database table is locked";
-const TABLE_LOCKED_PREFIX: &str = "database table is locked: ";
 const SCHEMA_LOCKED: &str = "database schema is locked";
-const SCHEMA_LOCKED_PREFIX: &str = "database schema is locked: ";
 
-fn busy_error(operation: &'static str, subject: &'static str, message: &str) -> Option<Error> {
-    if message == DATABASE_BUSY
-        || message == TABLE_LOCKED
-        || message.starts_with(TABLE_LOCKED_PREFIX)
-        || message == SCHEMA_LOCKED
-        || message.starts_with(SCHEMA_LOCKED_PREFIX)
-    {
-        Some(Error::StoreBusy { operation, table: subject.to_string() })
-    } else {
-        None
+fn is_sqlite_busy(error: &(dyn StdError + 'static)) -> bool {
+    let busy_message = |message: &str| {
+        [SQLITE_BUSY_CODE, SQLITE_LOCKED_CODE, DATABASE_BUSY, TABLE_LOCKED, SCHEMA_LOCKED]
+            .iter()
+            .any(|form| message.contains(form))
+    };
+    let mut current = Some(error);
+    while let Some(cause) = current {
+        if let Some(diesel::result::Error::DatabaseError(_, information)) =
+            cause.downcast_ref::<diesel::result::Error>()
+        {
+            if busy_message(information.message()) {
+                return true;
+            }
+        }
+        if let Some(rusqlite::Error::SqliteFailure(sqlite, _)) =
+            cause.downcast_ref::<rusqlite::Error>()
+        {
+            if matches!(
+                sqlite.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) {
+                return true;
+            }
+        }
+        if busy_message(&cause.to_string()) {
+            return true;
+        }
+        current = cause.source();
     }
+    false
 }
 
-pub(crate) fn sql_err<E: Display>(
+pub(crate) fn sql_err<E: StdError + 'static>(
     operation: &'static str,
     subject: &'static str,
 ) -> impl FnOnce(E) -> Error + use<E> {
     move |error| {
         let message = error.to_string();
-        match busy_error(operation, subject, &message) {
-            Some(error) => error,
-            None => Error::Store {
-                operation,
-                table: subject.to_string(),
-                detail: bounded_value(&message),
-            },
+        if is_sqlite_busy(&error) {
+            Error::StoreBusy { operation, table: subject.to_string() }
+        } else {
+            Error::Store { operation, table: subject.to_string(), detail: bounded_value(&message) }
         }
     }
 }
@@ -81,14 +98,14 @@ pub(crate) fn map_backend_error(
     subject: &'static str,
     error: diesel::result::Error,
 ) -> Error {
+    if is_sqlite_busy(&error) {
+        return Error::StoreBusy { operation, table: subject.to_string() };
+    }
     match error {
         diesel::result::Error::NotFound => {
             sql_failure(operation, subject, RECORD_NOT_FOUND.to_string())
         }
         diesel::result::Error::DatabaseError(kind, information) => {
-            if let Some(error) = busy_error(operation, subject, information.message()) {
-                return error;
-            }
             let reason = match kind {
                 DatabaseErrorKind::ForeignKeyViolation => FOREIGN_KEY_VIOLATION,
                 DatabaseErrorKind::UniqueViolation => UNIQUE_VIOLATION,

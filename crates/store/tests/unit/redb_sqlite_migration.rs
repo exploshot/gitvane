@@ -7,8 +7,8 @@ use std::time::Duration;
 use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
-    LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage, LegacySqlImport, import_legacy_rows,
-    read_rows,
+    LEGACY_IMPORT_BATCH_ROWS, LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage,
+    LegacySqlImport, import_legacy_rows, read_rows,
 };
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
@@ -20,7 +20,9 @@ const FIRST_STREAM_ROW: &str = "row-000";
 const STREAM_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOW_PRODUCER_PAUSE: Duration = Duration::from_secs(4);
 const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const INTERRUPTED_ROW_COUNT: usize = 32;
+const INTERRUPTED_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS;
+const SLOW_STREAM_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS - 1;
+const LARGE_IMPORT_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS * 2 + 1;
 
 thread_local! {
     static TRACK_PRODUCER_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
@@ -172,7 +174,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
         let importer = scope.spawn(|| {
             store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
-        for index in 0..INTERRUPTED_ROW_COUNT - 1 {
+        for index in 0..SLOW_STREAM_ROW_COUNT - 1 {
             sender
                 .send(LegacyRowMessage::Row(LegacyRow {
                     table: DURABLE_ACCOUNT_REGISTRY_TABLE,
@@ -209,16 +211,16 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
         let LegacySqlImport::Imported { counts } = result else {
             panic!("import must finish after the slow reader resumes");
         };
-        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], INTERRUPTED_ROW_COUNT as u64);
+        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], SLOW_STREAM_ROW_COUNT as u64);
         let imported: i64 = connection
             .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(imported, INTERRUPTED_ROW_COUNT as i64);
+        assert_eq!(imported, SLOW_STREAM_ROW_COUNT as i64);
     });
 }
 
 #[test]
-fn interrupted_legacy_import_rolls_back_rows_and_retries() {
+fn interrupted_legacy_import_resumes_after_a_committed_batch() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -250,7 +252,7 @@ fn interrupted_legacy_import_rolls_back_rows_and_retries() {
     let partial: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(partial, 0);
+    assert_eq!(partial, INTERRUPTED_ROW_COUNT as i64);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -283,6 +285,44 @@ fn interrupted_legacy_import_rolls_back_rows_and_retries() {
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
     assert_eq!(imported, (INTERRUPTED_ROW_COUNT + 1) as i64);
+    let completed: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(completed, 1);
+}
+
+#[test]
+fn legacy_import_larger_than_two_batches_completes() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::open_app_sql_store(root.path()).unwrap();
+    let source = root.path().join("state.redb").to_str().unwrap().to_owned();
+    let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
+    std::thread::scope(|scope| {
+        let importer = scope.spawn(|| {
+            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+        });
+        for index in 0..LARGE_IMPORT_ROW_COUNT {
+            sender
+                .send(LegacyRowMessage::Row(LegacyRow {
+                    table: DURABLE_ACCOUNT_REGISTRY_TABLE,
+                    security: false,
+                    key: format!("large-{index:03}"),
+                    payload: vec![1],
+                }))
+                .unwrap();
+        }
+        sender.send(LegacyRowMessage::Complete).unwrap();
+        let LegacySqlImport::Imported { counts } = importer.join().unwrap().unwrap() else {
+            panic!("large import must finish");
+        };
+        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], LARGE_IMPORT_ROW_COUNT as u64);
+    });
+    let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
+    let imported: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
+        .unwrap();
+    assert!(imported > (LEGACY_IMPORT_BATCH_ROWS * 2) as i64);
+    assert_eq!(imported, LARGE_IMPORT_ROW_COUNT as i64);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

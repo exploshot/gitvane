@@ -93,7 +93,37 @@ fn locked_agent_run_reads_report_typed_store_busy() {
     )
     .expect_err("exclusive writer must block process identity reads");
     assert!(matches!(process_identity, Error::StoreBusy { .. }));
+    let listed = AgentRunRepository::list(&mut reader, REPOSITORY, None, AGENT_RUN_PAGE_LIMIT)
+        .expect_err("exclusive writer must block run listing");
+    assert!(matches!(listed, Error::StoreBusy { .. }));
+    let found = AgentRunRepository::get(&mut reader, AgentRunId::from_bytes([1; 16]))
+        .expect_err("exclusive writer must block run lookup");
+    assert!(matches!(found, Error::StoreBusy { .. }));
     writer.batch_execute("COMMIT").expect("writer release");
+}
+
+#[test]
+fn immediate_writer_reports_busy_for_agent_run_output_reservation() {
+    let directory = scratch();
+    let path = sql_database_path(directory.path());
+    drop(open_migrated(&path).expect("migrated database"));
+    let mut writer = SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("writer connection");
+    let mut contender = SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("contender connection");
+    contender.batch_execute("PRAGMA busy_timeout = 0").expect("contender timeout");
+    writer
+        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
+            let error = AgentRunRepository::reserve_pending_output(
+                &mut contender,
+                AgentRunId::from_bytes([1; 16]),
+                1,
+            )
+            .expect_err("second writer must be busy");
+            assert!(matches!(error, Error::StoreBusy { .. }));
+            Ok(())
+        })
+        .expect("writer release");
 }
 
 #[test]

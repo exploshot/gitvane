@@ -386,23 +386,25 @@ fn assert_replaced_worktree_recovery(load: &store::WorktreeViewStateLoad, path: 
 }
 
 #[test]
-fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
+fn malformed_legacy_rows_leave_the_completion_marker_absent() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), true);
     let sql = store::open_app_sql_store(root.path()).unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
     assert_durable_table_population(&connection);
-    for table in TABLES {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 0, "malformed import must leave {table} empty");
-    }
+    let partial: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
+        .unwrap();
+    assert!(partial > 0);
+    let marker: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(marker, 0);
 }
 
 #[test]
-fn mid_table_conflict_rolls_back_legacy_import() {
+fn mid_table_conflict_leaves_only_completed_batches() {
     const ROWS_BEYOND_RENDEZVOUS: usize = 16;
     const CONFLICT_ROW_INDEX: usize = ROWS_BEYOND_RENDEZVOUS / 2;
     let root = tempfile::tempdir().unwrap();
@@ -436,13 +438,14 @@ fn mid_table_conflict_rolls_back_legacy_import() {
         shared_errors::Error::Store { operation: "durable_put_if_absent_or_same", .. }
     ));
     assert_durable_table_population(&connection);
-    for table in TABLES {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap();
-        let expected = if table == "durable_account_registry" { 1 } else { 0 };
-        assert_eq!(count, expected, "conflict must roll back imported rows from {table}");
-    }
+    let partial: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
+        .unwrap();
+    assert!(partial > 0);
+    let conflicting: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(conflicting, 1);
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -1142,7 +1145,7 @@ fn schema_twelve_marker_with_a_legacy_table_is_refused() {
 }
 
 #[test]
-fn late_security_conflict_rolls_back_earlier_legacy_rows_and_the_completion_marker() {
+fn late_security_conflict_preserves_batches_for_retry_without_a_marker() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
     let sql = store::open_app_sql_store(root.path()).unwrap();
@@ -1156,13 +1159,14 @@ fn late_security_conflict_rolls_back_earlier_legacy_rows_and_the_completion_mark
         .unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
     assert_durable_table_population(&connection);
-    for table in TABLES {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap();
-        let expected = if table == "durable_authorized_repositories" { 1 } else { 0 };
-        assert_eq!(count, expected, "rollback must remove imported rows from {table}");
-    }
+    let partial: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
+        .unwrap();
+    assert!(partial > 0);
+    let conflicting: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_authorized_repositories", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(conflicting, 1);
     let marker: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

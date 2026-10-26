@@ -1,14 +1,34 @@
 #[cfg(test)]
 mod tests {
+    use std::error::Error as StdError;
+    use std::fmt::{Display, Formatter};
+
     use diesel::connection::SimpleConnection;
     use diesel::prelude::*;
+    use diesel_migrations::MigrationHarness;
 
     use crate::sql::connection::establish;
     use crate::sql::error::{map_backend_error, sql_err, write_transaction};
+    use crate::sql::migrate::{MIGRATIONS, apply_migrations};
     use shared_errors::{Error, ErrorClass};
 
     const OPERATION: &str = "write_transaction_reservation";
     const SUBJECT: &str = "write_transaction_reservation";
+
+    #[derive(Debug)]
+    struct WrappedBackend(diesel::result::Error);
+
+    impl Display for WrappedBackend {
+        fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("wrapped backend")
+        }
+    }
+
+    impl StdError for WrappedBackend {
+        fn source(&self) -> Option<&(dyn StdError + 'static)> {
+            Some(&self.0)
+        }
+    }
 
     #[test]
     fn write_transaction_reserves_the_writer_before_read_then_write_work() {
@@ -63,6 +83,63 @@ mod tests {
         assert_eq!(error.code(), "store_busy");
         assert_eq!(error.class(), ErrorClass::Busy);
         assert!(!error.to_string().contains("constraint"));
+    }
+
+    #[test]
+    fn sql_error_mapper_follows_a_wrapped_busy_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("wrapped.sqlite3");
+        let mut writer = establish(&database).unwrap();
+        writer.batch_execute("CREATE TABLE contention (id INTEGER PRIMARY KEY)").unwrap();
+        let mut contender = establish(&database).unwrap();
+        contender.batch_execute("PRAGMA busy_timeout = 0").unwrap();
+        writer
+            .immediate_transaction::<(), diesel::result::Error, _>(|_| {
+                let backend = diesel::sql_query("INSERT INTO contention (id) VALUES (1)")
+                    .execute(&mut contender)
+                    .expect_err("second writer must be busy");
+                let wrapped = WrappedBackend(backend);
+                let mapped = sql_err(OPERATION, SUBJECT)(wrapped);
+                assert!(matches!(mapped, Error::StoreBusy { .. }));
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn sqlite_extended_busy_and_locked_codes_are_classified() {
+        let codes = [rusqlite::ffi::SQLITE_BUSY_RECOVERY, rusqlite::ffi::SQLITE_LOCKED_SHAREDCACHE];
+        let observed = codes
+            .into_iter()
+            .filter(|code| {
+                let sqlite = rusqlite::ffi::Error::new(*code);
+                let backend = rusqlite::Error::SqliteFailure(sqlite, None);
+                matches!(sql_err(OPERATION, SUBJECT)(backend), Error::StoreBusy { .. })
+            })
+            .count();
+        assert!(observed >= 2);
+    }
+
+    #[test]
+    fn migration_harness_busy_error_is_classified() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("migration.sqlite3");
+        let mut contender = establish(&database).unwrap();
+        apply_migrations(&mut contender).unwrap();
+        let applied = contender.applied_migrations().unwrap();
+        assert!(!applied.is_empty());
+        contender.revert_last_migration(MIGRATIONS).unwrap();
+        contender.batch_execute("PRAGMA busy_timeout = 0").unwrap();
+        let mut writer = establish(&database).unwrap();
+        writer
+            .immediate_transaction::<(), diesel::result::Error, _>(|_| {
+                let mapped = apply_migrations(&mut contender)
+                    .expect_err("pending migration must wait for the second writer");
+                assert!(matches!(mapped, Error::StoreBusy { .. }));
+                Ok(())
+            })
+            .unwrap();
+        apply_migrations(&mut contender).unwrap();
     }
 
     #[derive(diesel::QueryableByName)]

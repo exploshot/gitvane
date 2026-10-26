@@ -3153,6 +3153,7 @@ impl RunServices {
                             },
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
+                        let terminal_limit = matches!(transition, RunTransition::Failed(_));
                         let transition_result = match transition {
                             RunTransition::Failed(failure) => {
                                 match services.stop_terminal_guest(&current, entry).await {

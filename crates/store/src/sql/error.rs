@@ -29,20 +29,18 @@ fn is_sqlite_busy(error: &(dyn StdError + 'static)) -> bool {
     while let Some(cause) = current {
         if let Some(diesel::result::Error::DatabaseError(_, information)) =
             cause.downcast_ref::<diesel::result::Error>()
+            && busy_message(information.message())
         {
-            if busy_message(information.message()) {
-                return true;
-            }
+            return true;
         }
         if let Some(rusqlite::Error::SqliteFailure(sqlite, _)) =
             cause.downcast_ref::<rusqlite::Error>()
-        {
-            if matches!(
+            && matches!(
                 sqlite.code,
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
-            ) {
-                return true;
-            }
+            )
+        {
+            return true;
         }
         if busy_message(&cause.to_string()) {
             return true;

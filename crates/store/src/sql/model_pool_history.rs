@@ -90,9 +90,9 @@ struct CapacityRow {
     cooling_slots: i64,
 }
 
-#[derive(Queryable, Selectable)]
+#[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = agent_run_steps)]
-struct StepRow {
+pub(super) struct StepRow {
     revision: i64,
     run_state: String,
     kind: String,

@@ -481,7 +481,9 @@ describe('GcReviewConstellation', () => {
     expect(Object.keys(fileDiffs).length).toBeGreaterThan(0)
     const wrapper = mount(GcReviewConstellation, { props: { analysis: analysis(), density: '10x',
       fileDiffs, repoPath, review, baseOid, headOid } })
+    api(wrapper).selectNode({ kind: 'section', fileId: 'runtime', sectionId: 'handler' })
     await nextTick()
+    expect(wrapper.findAll('[data-review-canvas-card]').length).toBeGreaterThan(0)
     const preview = card(wrapper, 'handler').findAllComponents(GcImageComparison)
     expect(preview).toHaveLength(1)
     expect(preview[0]?.props('source')).toEqual({ kind: 'review', review, baseOid, headOid })

@@ -607,7 +607,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 185] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 187] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -715,6 +715,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 185] = [
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "publish_author_run"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "publish_author_artifact"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "pinned_pull_request"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "list_admitted_local_agent_reviews"),

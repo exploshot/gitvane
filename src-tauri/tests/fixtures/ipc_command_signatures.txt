@@ -41,6 +41,7 @@ async subscribeBusChanges(recipient: BusPrincipalId, afterSeq: number, output: T
 async unsubscribeBusChanges(subscriptionId: number) : Promise<Result<null, IpcError>> {
 async startAgentRun(request: AgentRunRequest) : Promise<Result<AgentRun, IpcError>> {
 async getAgentAuthorArtifact(runId: AgentRunId) : Promise<Result<AuthorArtifact, IpcError>> {
+async publishAgentAuthor(runId: AgentRunId, repositoryPath: string) : Promise<Result<AuthorPublishOutcome, IpcError>> {
 async conflictAgentAvailable(repoPath: string) : Promise<Result<ConflictAgentLane | null, IpcError>> {
 async getConflictAgentBundle(repoPath: string, operationId: string, branchName: string) : Promise<Result<ConflictAgentBundle, IpcError>> {
 async dispatchConflictAgent(target: ConflictAgentTargetRequest, accountId: string, modelId: string) : Promise<Result<AgentRun, IpcError>> {

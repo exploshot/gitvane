@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 421
+const QA_REGISTERED_COMMAND_COUNT = 422
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'
@@ -197,6 +197,12 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
     await expect(internals.invoke('list_local_agent_reviews')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
     await expect(internals.invoke('settle_local_agent_suggestion')).resolves.toEqual({ kind: 'unavailable', data: 'repositoryUnavailable' })
     await expect(internals.invoke('get_agent_author_artifact')).resolves.toEqual({ kind: 'Unavailable', data: { reason: 'WorktreeMissing' } })
+  })
+
+  it('refuses Author publish without a QA repository', async () => {
+    await expect(internals.invoke('publish_agent_author', {
+      runId: '00000000000000000000000000000001', repositoryPath: QA_STACK_REPO,
+    })).rejects.toMatchObject({ code: 'ipc', message: QA_COMMAND_UNAVAILABLE })
   })
 
   it('returns a typed advisory sync outcome for the requested ecosystem', async () => {

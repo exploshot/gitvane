@@ -31,7 +31,7 @@ use store::NewMicroVmRecord;
 use tokio::net::UnixListener;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
-use workspace_runtime::agent_author::AuthorArtifact;
+use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
@@ -551,6 +551,29 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     let artifact: AuthorArtifact = serde_json::from_value(author["result"].clone()).unwrap();
     assert!(matches!(artifact, AuthorArtifact::New { title, base_oid, head_oid, .. }
         if title == AUTHOR_TITLE && base_oid == base && head_oid != base));
+    let published = call_remote(&fixture, &["publish".to_owned(), author_id.to_hex()]).await;
+    assert_eq!(published["status"], "success");
+    assert_eq!(published["command"], "agent.run.publish");
+    let outcome: AuthorPublishOutcome =
+        serde_json::from_value(published["result"].clone()).unwrap();
+    let record = match outcome {
+        AuthorPublishOutcome::Published { record } => record,
+        other => panic!("expected published remote author review: {other:?}"),
+    };
+    assert_eq!(record.title, AUTHOR_TITLE);
+    let projected = fixture
+        .store
+        .get_local_pull_request_projection(record.repository_identity.clone(), record.id.clone())
+        .await
+        .unwrap()
+        .expect("remote review projection");
+    assert_eq!(projected.record.revision_oid, record.revision_oid);
+    let repeated = call_remote(&fixture, &["publish".to_owned(), author_id.to_hex()]).await;
+    assert_eq!(repeated["status"], "success");
+    let repeated: AuthorPublishOutcome =
+        serde_json::from_value(repeated["result"].clone()).unwrap();
+    assert!(matches!(repeated, AuthorPublishOutcome::Published { record: repeat }
+        if repeat.revision_oid == record.revision_oid));
 
     fixture.server.abort();
 }
@@ -599,6 +622,9 @@ async fn remote_inspection_reads_refuse_a_foreign_repository_run() {
     let author = call_remote(&fixture, &["author".to_owned(), run_id.to_hex()]).await;
     assert_eq!(author["code"], "repository_not_in_session");
     assert_eq!(author["class"], "refused");
+    let publish = call_remote(&fixture, &["publish".to_owned(), run_id.to_hex()]).await;
+    assert_eq!(publish["code"], "repository_not_in_session");
+    assert_eq!(publish["class"], "refused");
     let session = call_remote(&fixture, &["session".to_owned(), run_id.to_hex()]).await;
     assert_eq!(session["code"], "repository_not_in_session");
     assert_eq!(session["class"], "refused");

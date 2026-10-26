@@ -88,6 +88,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   setModelProviderAccountConcurrency: notFixtured('setModelProviderAccountConcurrency'),
   startAgentRun: notFixtured('startAgentRun'),
   getAgentAuthorArtifact: notFixtured('getAgentAuthorArtifact'),
+  publishAgentAuthor: notFixtured('publishAgentAuthor'),
   getModelPoolObservability: notFixtured('getModelPoolObservability'),
   getPoolHistoryRetention: notFixtured('getPoolHistoryRetention'),
   setPoolHistoryRetention: notFixtured('setPoolHistoryRetention'),

@@ -848,6 +848,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   discard_conflict_agent_proposal: unavailableConflictAgent,
   accept_conflict_agent_proposal: unavailableConflictAgent,
   get_agent_author_artifact: (): AuthorArtifact => ({ kind: 'Unavailable', data: { reason: 'WorktreeMissing' } }),
+  publish_agent_author: unavailableQaCommand,
   get_local_agent_review_capability: (): boolean => false,
   start_local_agent_review: (): LocalAgentReviewOutcome => ({ kind: 'unavailable', data: 'repositoryUnavailable' }),
   list_local_agent_reviews: (): LocalAgentReviewListOutcome => ({ kind: 'unavailable', data: 'repositoryUnavailable' }),

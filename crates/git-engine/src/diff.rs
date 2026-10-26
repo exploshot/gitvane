@@ -9,7 +9,7 @@ use git2::{
     AttrCheckFlags, AttrValue, Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions,
     DiffHunk as GitDiffHunk, DiffLine as GitDiffLine,
 };
-use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Status, StatusOptions, Tree};
+use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
@@ -35,15 +35,25 @@ fn live_rename_candidates(
     path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
-    let mut options = StatusOptions::new();
-    options.include_untracked(true).recurse_untracked_dirs(true);
-    let statuses =
-        repo.statuses(Some(&mut options)).map_err(|err| git_err("rename_status", err))?;
     let wanted = match (target, selected.status()) {
-        (DiffTarget::WorkdirToIndex, Delta::Added | Delta::Untracked) => Status::WT_DELETED,
-        (DiffTarget::WorkdirToIndex, Delta::Deleted) => Status::WT_NEW,
-        (DiffTarget::IndexToHead, Delta::Added) => Status::INDEX_DELETED,
-        (DiffTarget::IndexToHead, Delta::Deleted) => Status::INDEX_NEW,
+        (DiffTarget::WorkdirToIndex, Delta::Added | Delta::Untracked) => Delta::Deleted,
+        (DiffTarget::WorkdirToIndex, Delta::Deleted) => Delta::Untracked,
+        (DiffTarget::IndexToHead, Delta::Added) => Delta::Deleted,
+        (DiffTarget::IndexToHead, Delta::Deleted) => Delta::Added,
+        _ => return Ok(Vec::new()),
+    };
+    let mut options = DiffOptions::new();
+    let diff = match target {
+        DiffTarget::WorkdirToIndex => {
+            options.include_untracked(true).recurse_untracked_dirs(true);
+            repo.diff_index_to_workdir(None, Some(&mut options))
+                .map_err(|err| git_err("rename_workdir_candidates", err))?
+        }
+        DiffTarget::IndexToHead => {
+            let tree = head_tree(repo)?;
+            repo.diff_tree_to_index(tree.as_ref(), None, Some(&mut options))
+                .map_err(|err| git_err("rename_index_candidates", err))?
+        }
         _ => return Ok(Vec::new()),
     };
     let selected_id = match selected.status() {
@@ -53,20 +63,17 @@ fn live_rename_candidates(
     let selected_path = std::path::Path::new(path);
     let selected_parts: Vec<_> = selected_path.components().collect();
     let mut candidates = Vec::new();
-    for entry in statuses.iter() {
+    for entry in diff.deltas() {
         checkpoint()?;
-        if entry.status().contains(wanted) {
-            let candidate = crate::path_identity::encode(entry.path_bytes());
+        if entry.status() == wanted || wanted == Delta::Untracked && entry.status() == Delta::Added
+        {
+            let candidate_file =
+                if wanted == Delta::Deleted { entry.old_file() } else { entry.new_file() };
+            let candidate = crate::path_identity::encode(
+                candidate_file.path_bytes().ok_or_else(missing_diff_file)?,
+            );
             if candidate != path {
-                let candidate_id = if wanted == Status::WT_DELETED {
-                    entry.index_to_workdir().map(|delta| delta.old_file().id())
-                } else if wanted == Status::WT_NEW {
-                    entry.index_to_workdir().map(|delta| delta.new_file().id())
-                } else if wanted == Status::INDEX_DELETED {
-                    entry.head_to_index().map(|delta| delta.old_file().id())
-                } else {
-                    entry.head_to_index().map(|delta| delta.new_file().id())
-                };
+                let candidate_id = candidate_file.id();
                 let candidate_path = std::path::Path::new(&candidate);
                 let candidate_parts: Vec<_> = candidate_path.components().collect();
                 let common = selected_parts
@@ -75,8 +82,7 @@ fn live_rename_candidates(
                     .take_while(|(left, right)| left == right)
                     .count();
                 let rank = (
-                    selected_id.is_zero()
-                        || candidate_id.is_none_or(|id| id.is_zero() || id != selected_id),
+                    selected_id.is_zero() || candidate_id != selected_id,
                     selected_path.file_name() != candidate_path.file_name(),
                     selected_path.extension().is_none()
                         || selected_path.extension() != candidate_path.extension(),
@@ -204,7 +210,8 @@ fn deleted_tree_candidates(
     Ok(())
 }
 
-const RENAME_CONFIG: [&str; 2] = ["diff.renames", "diff.renameLimit"];
+const RENAME_CONFIG_KEY: &str = "diff.renames";
+const RENAME_CONFIG: [&str; 2] = [RENAME_CONFIG_KEY, "diff.renameLimit"];
 const RENAME_CACHE_CAPACITY: usize = 8;
 
 struct RenameCacheEntry {
@@ -225,9 +232,33 @@ fn image_snapshot_assembly() -> Result<std::sync::MutexGuard<'static, ()>, Error
         .map_err(|_| Error::Diff { detail: "Image diff assembly is unavailable".to_string() })
 }
 
-fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
+fn detect_similar(
+    repo: &Repository,
+    diff: &mut Diff<'_>,
+    include_untracked: bool,
+) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
     options.by_config();
+    if include_untracked {
+        let config = repo.config().map_err(|err| git_err("diff_rename_config", err))?;
+        match config_identity_value(&config, RENAME_CONFIG_KEY)?.as_deref() {
+            Some(value)
+                if value.eq_ignore_ascii_case("copy") || value.eq_ignore_ascii_case("copies") =>
+            {
+                options.renames(true).copies(true).for_untracked(true);
+            }
+            Some(value) => {
+                if git2::Config::parse_bool(value)
+                    .map_err(|err| git_err("diff_rename_config", err))?
+                {
+                    options.renames(true).for_untracked(true);
+                }
+            }
+            None => {
+                options.renames(true).for_untracked(true);
+            }
+        }
+    }
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
 }
 
@@ -355,7 +386,7 @@ pub(crate) fn live_diff_with_untracked<'repo>(
         repo.diff_index_to_workdir(None, Some(&mut options))
             .map_err(|err| git_err("diff_index_to_workdir", err))?
     };
-    detect_similar(&mut diff)?;
+    detect_similar(repo, &mut diff, !staged && include_untracked)?;
     Ok(diff)
 }
 
@@ -452,7 +483,7 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?;
-    detect_similar(&mut diff)?;
+    detect_similar(repo, &mut diff, false)?;
     Ok(diff)
 }
 
@@ -1153,7 +1184,7 @@ fn pathspec_diff<'repo>(
     if matches!(target, DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. }) {
         detect_tree_renames(&mut diff)?;
     } else {
-        detect_similar(&mut diff)?;
+        detect_similar(repo, &mut diff, matches!(target, DiffTarget::WorkdirToIndex))?;
     }
     Ok(diff)
 }

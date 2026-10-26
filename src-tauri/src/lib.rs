@@ -173,6 +173,7 @@ pub fn specta_builder() -> StableSpectaBuilder {
             agent_bus_commands::unsubscribe_bus_changes,
             agent_run_commands::start_agent_run,
             agent_run_commands::get_agent_author_artifact,
+            agent_run_commands::publish_agent_author,
             conflict_agent_commands::conflict_agent_available,
             conflict_agent_commands::get_conflict_agent_bundle,
             conflict_agent_commands::dispatch_conflict_agent,

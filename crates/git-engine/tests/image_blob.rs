@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::DiffTarget;
@@ -221,6 +223,51 @@ fn workdir_snapshot_store_reclaims_superseded_edits() {
         previous = Some(oid);
     }
     assert!(edits >= MIN_EDIT_POPULATION);
+}
+
+#[test]
+fn workdir_snapshot_store_releases_stale_paths_without_crossing_repositories() {
+    let first = tempfile::tempdir().expect("first repository");
+    let second = tempfile::tempdir().expect("second repository");
+    let mut snapshots = ImageSnapshots::default();
+    let shared_bytes = b"shared image";
+    let stale_bytes = b"stale image";
+    let shared_oid = Oid::hash_object(ObjectType::Blob, shared_bytes).expect("shared oid");
+    let stale_oid = Oid::hash_object(ObjectType::Blob, stale_bytes).expect("stale oid");
+    for path in [b"current.png".as_slice(), b"stale-shared.png", b"other.png"] {
+        let (oid, bytes) = if path == b"other.png" {
+            (stale_oid, stale_bytes.as_slice())
+        } else {
+            (shared_oid, shared_bytes.as_slice())
+        };
+        snapshots.insert(first.path(), path, oid, bytes).expect("first repository snapshot");
+    }
+    snapshots
+        .insert(second.path(), b"other-repository.png", shared_oid, shared_bytes)
+        .expect("second repository snapshot");
+    let initial_count = snapshots.path_count(first.path());
+    assert!(initial_count > 1);
+    assert_eq!(initial_count, 3);
+    assert_eq!(snapshots.path_count(second.path()), 1);
+
+    let current = HashSet::from([b"current.png".to_vec()]);
+    snapshots.retain_paths(first.path(), &current).expect("retain current path");
+    assert_eq!(snapshots.path_count(first.path()), current.len());
+    assert_eq!(
+        snapshots.read(first.path(), shared_oid).expect("current image"),
+        Some(shared_bytes.to_vec())
+    );
+    assert!(snapshots.read(first.path(), stale_oid).expect("stale image").is_none());
+    assert_eq!(snapshots.path_count(second.path()), 1);
+    assert_eq!(
+        snapshots.read(second.path(), shared_oid).expect("other repository image"),
+        Some(shared_bytes.to_vec())
+    );
+
+    snapshots.retain_paths(first.path(), &HashSet::new()).expect("release current path");
+    assert_eq!(snapshots.path_count(first.path()), 0);
+    assert!(snapshots.read(first.path(), shared_oid).expect("released image").is_none());
+    assert_eq!(snapshots.path_count(second.path()), 1);
 }
 
 #[test]

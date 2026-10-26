@@ -452,33 +452,32 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
-        self.assertEqual(workflow.count('runs-on: [arc-next-git-gui]'), 2)
-        engine_pairs = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+engine: (tcp://[^\s]+)',
+        self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
+        runner_pairs = re.findall(
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
             workflow,
         )
-        self.assertEqual(len(engine_pairs), 2)
-        self.assertEqual(set(engine_pairs), {
-            ('x86_64-linux', 'tcp://192.0.2.147:1234'),
-            ('aarch64-linux', 'tcp://internal-host.example:1234'),
+        self.assertEqual(len(runner_pairs), 2)
+        self.assertEqual(set(runner_pairs), {
+            ('x86_64-linux', 'ubuntu-24.04', 'X64'),
+            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
         })
-        self.assertIn('_EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}', workflow)
-        self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64', workflow)
+        self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
 
-    def test_self_hosted_runner_uses_pinned_linux_dagger(self):
+    def test_hosted_runner_disk_cleanup_precedes_native_build(self):
         guest_job = WORKFLOW.read_text().split('\n  publish:', 1)[0]
-        install_name = '      - name: Install Dagger\n'
-        runner_name = '      - name: Require Linux x64 runner\n'
+        cleanup_name = '      - name: Free hosted runner disk\n'
         build_name = '      - name: Build native guest image\n'
-        self.assertEqual(guest_job.count(install_name), 1)
-        self.assertEqual(guest_job.count(runner_name), 1)
+        self.assertEqual(guest_job.count(cleanup_name), 1)
         self.assertEqual(guest_job.count(build_name), 1)
-        self.assertLess(guest_job.index(install_name), guest_job.index(runner_name))
-        self.assertLess(guest_job.index(runner_name), guest_job.index(build_name))
-        self.assertIn('dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz', guest_job)
-        self.assertIn('echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -', guest_job)
-        self.assertNotIn('github-hosted', guest_job)
-        self.assertNotIn('docker-image://', guest_job)
+        self.assertLess(guest_job.index(cleanup_name), guest_job.index(build_name))
+        cleanup = guest_job.split(cleanup_name, 1)[1].split(build_name, 1)[0]
+        self.assertIn("if: runner.environment == 'github-hosted'", cleanup)
+        self.assertEqual(cleanup.count('df -h'), 2)
+        removal = 'sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"'
+        self.assertIn(removal, cleanup)
+        self.assertLess(cleanup.index('df -h'), cleanup.index(removal))
+        self.assertLess(cleanup.index(removal), cleanup.rindex('df -h'))
 
     def test_dagger_image_and_report_closures_use_locked_binary_cache(self):
         source = DAGGER.read_text()

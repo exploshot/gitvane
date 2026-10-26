@@ -57,15 +57,20 @@ jobs:
       matrix:
         include:
           - arch: x86_64-linux
-            engine: tcp://192.0.2.147:1234
+            runner: ubuntu-24.04
+            runner_arch: X64
+            dagger_arch: amd64
+            dagger_sha256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
           - arch: aarch64-linux
-            engine: tcp://internal-host.example:1234
-    runs-on: [arc-next-git-gui]
+            runner: ubuntu-24.04-arm
+            runner_arch: ARM64
+            dagger_arch: arm64
+            dagger_sha256: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
       DAGGER_VERSION: 0.21.9
-      DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
@@ -75,13 +80,21 @@ jobs:
           tools="$GITHUB_WORKSPACE/.guest-ci-tools"
           mkdir -p "$tools"
           archive="$tools/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_${{ matrix.dagger_arch }}.tar.gz" -o "$archive"
+          test "$(sha256sum "$archive" | cut -d ' ' -f1)" = "${{ matrix.dagger_sha256 }}"
           tar -xzf "$archive" -C "$tools" dagger
           "$tools/dagger" version
 
-      - name: Require Linux x64 runner
-        run: test "$RUNNER_OS-$RUNNER_ARCH" = Linux-X64
+      - name: Require native runner architecture
+        run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
+
+      - name: Free hosted runner disk
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          df -h
+          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"
+          df -h
 
       - name: Build native guest image
         run: |

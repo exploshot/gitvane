@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import tempfile
 import subprocess
 import tarfile
 import urllib.error
@@ -124,37 +125,58 @@ def blob(registry, repository, descriptor):
 
 def extract_archive(data, destination):
     destination = Path(destination)
-    destination.mkdir(parents=True, exist_ok=True)
-    if any(destination.iterdir()):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink() or (destination.exists() and
+                                    (not destination.is_dir() or any(destination.iterdir()))):
         raise ValueError('artifact destination must be empty')
-    with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as archive:
-        members = archive.getmembers()
-        names = set()
-        for member in members:
-            path = PurePosixPath(member.name)
-            if path.is_absolute() or '..' in path.parts or member.name in names or not member.name:
-                raise ValueError('unsafe artifact archive path')
-            if not (member.isfile() or member.isdir() or member.issym()):
-                raise ValueError('unsupported artifact archive entry')
-            if member.issym():
-                link = PurePosixPath(member.linkname)
-                if link.is_absolute() or '..' in link.parts:
-                    raise ValueError('unsafe artifact symlink')
-            names.add(member.name)
-        for member in members:
-            target = destination / member.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if member.isdir():
-                target.mkdir(exist_ok=True)
-            elif member.issym():
-                target.symlink_to(member.linkname)
-            else:
-                source = archive.extractfile(member)
-                if source is None:
-                    raise ValueError('missing artifact file body')
-                with target.open('wb') as output:
-                    output.write(source.read())
-                target.chmod(member.mode & 0o777)
+    with tempfile.TemporaryDirectory(prefix=f'.{destination.name}.', dir=destination.parent) as temporary:
+        staging = Path(temporary)
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as archive:
+            members = archive.getmembers()
+            names = set()
+            symlinks = set()
+            for member in members:
+                path = PurePosixPath(member.name)
+                if (path.is_absolute() or '..' in path.parts or not path.parts or
+                        path.as_posix() != member.name or member.name in names):
+                    raise ValueError('unsafe artifact archive path')
+                if not (member.isfile() or member.isdir() or member.issym()):
+                    raise ValueError('unsupported artifact archive entry')
+                if member.issym():
+                    link = PurePosixPath(member.linkname)
+                    if not member.linkname or link.is_absolute():
+                        raise ValueError('unsafe artifact symlink')
+                    parts = list(path.parts[:-1])
+                    for part in link.parts:
+                        if part == '..':
+                            if not parts:
+                                raise ValueError('unsafe artifact symlink')
+                            parts.pop()
+                        elif part != '.':
+                            parts.append(part)
+                    symlinks.add(member.name)
+                names.add(member.name)
+            for member in members:
+                if any(parent.as_posix() in symlinks for parent in PurePosixPath(member.name).parents):
+                    raise ValueError('artifact entry beneath symlink')
+            for member in members:
+                target = staging / member.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if member.isdir():
+                    target.mkdir(exist_ok=True)
+                elif member.issym():
+                    target.symlink_to(member.linkname)
+                else:
+                    source = archive.extractfile(member)
+                    if source is None:
+                        raise ValueError('missing artifact file body')
+                    with target.open('wb') as output:
+                        output.write(source.read())
+                    target.chmod(member.mode & 0o777)
+        for name in symlinks:
+            if not (staging / name).resolve().is_relative_to(staging.resolve()):
+                raise ValueError('unsafe artifact symlink')
+        os.replace(staging, destination)
 
 
 def fetch(registry, repository, reference, destination):

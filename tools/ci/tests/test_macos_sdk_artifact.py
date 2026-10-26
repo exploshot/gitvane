@@ -1,6 +1,8 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
+import io
 from pathlib import Path
+import tarfile
 import tempfile
 from threading import Thread
 import unittest
@@ -94,6 +96,7 @@ class ArtifactTests(unittest.TestCase):
             (sdk / 'usr/include/stdio.h').write_bytes(b'SDK header')
             (sdk / 'usr/lib/libSystem.tbd').write_bytes(b'library')
             (sdk / 'usr/include/alias.h').symlink_to('stdio.h')
+            (sdk / 'usr/lib/include.h').symlink_to('../include/stdio.h')
             digest = artifact.publish(self.registry, 'gitvane-macos-sdk', '15.0', sdk)
             self.assertRegex(digest, r'^sha256:[0-9a-f]{64}$')
             destination = root / 'fetched'
@@ -101,6 +104,7 @@ class ArtifactTests(unittest.TestCase):
             self.assertEqual((destination / 'usr/include/stdio.h').read_bytes(), b'SDK header')
             self.assertEqual((destination / 'usr/include/alias.h').read_bytes(), b'SDK header')
             self.assertTrue((destination / 'usr/include/alias.h').is_symlink())
+            self.assertEqual((destination / 'usr/lib/include.h').read_bytes(), b'SDK header')
 
     def test_tampered_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -120,6 +124,83 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'pending artifact digest'):
                 artifact.fetch(self.registry, 'gitvane-macos-sdk', 'sha256:pending', Path(temporary) / 'sdk')
             self.assertEqual(len(RegistryHandler.blobs), 0)
+
+
+class ExtractionTests(unittest.TestCase):
+    def test_parent_relative_symlink_stays_within_sdk(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sdk = root / 'source'
+            (sdk / 'usr/include/sub/deep').mkdir(parents=True)
+            (sdk / 'usr/include/stdio.h').write_bytes(b'SDK header')
+            (sdk / 'usr/include/sub/deep/alias.h').symlink_to('../../stdio.h')
+            destination = root / 'fetched'
+            artifact.extract_archive(artifact.archive_directory(sdk), destination)
+            self.assertEqual((destination / 'usr/include/sub/deep/alias.h').read_bytes(), b'SDK header')
+            self.assertTrue((destination / 'usr/include/sub/deep/alias.h').is_symlink())
+
+    def test_symlink_escaping_sdk_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sdk = root / 'source'
+            sdk.mkdir()
+            (sdk / 'link').symlink_to('../outside')
+            destination = root / 'fetched'
+            with self.assertRaisesRegex(ValueError, 'unsafe artifact symlink'):
+                artifact.extract_archive(artifact.archive_directory(sdk), destination)
+            self.assertFalse(destination.exists())
+
+    def test_symlink_chain_escaping_sdk_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sdk = root / 'source'
+            (sdk / 'sub').mkdir(parents=True)
+            (sdk / 'sub/base').symlink_to('..')
+            (sdk / 'sub/link').symlink_to('base/../outside')
+            destination = root / 'fetched'
+            with self.assertRaisesRegex(ValueError, 'unsafe artifact symlink'):
+                artifact.extract_archive(artifact.archive_directory(sdk), destination)
+            self.assertFalse(destination.exists())
+
+    def test_archive_entry_beneath_symlink_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode='w') as archive:
+                link = tarfile.TarInfo('redirect')
+                link.type = tarfile.SYMTYPE
+                link.linkname = 'inside'
+                archive.addfile(link)
+                body = b'file'
+                member = tarfile.TarInfo('redirect/child')
+                member.size = len(body)
+                archive.addfile(member, io.BytesIO(body))
+            destination = root / 'fetched'
+            with self.assertRaisesRegex(ValueError, 'artifact entry beneath symlink'):
+                artifact.extract_archive(stream.getvalue(), destination)
+            self.assertFalse(destination.exists())
+
+    def test_extraction_failure_leaves_destination_empty_for_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            destination = root / 'fetched'
+            destination.mkdir()
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode='w') as archive:
+                for name in ('first.txt', 'blocker', 'blocker/child'):
+                    body = b'file'
+                    member = tarfile.TarInfo(name)
+                    member.size = len(body)
+                    archive.addfile(member, io.BytesIO(body))
+            with self.assertRaises(OSError):
+                artifact.extract_archive(stream.getvalue(), destination)
+            self.assertEqual(list(destination.iterdir()), [])
+            sdk = root / 'source'
+            sdk.mkdir()
+            (sdk / 'header.h').write_bytes(b'header')
+            artifact.extract_archive(artifact.archive_directory(sdk), destination)
+            self.assertEqual((destination / 'header.h').read_bytes(), b'header')
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ['fetched', 'source'])
 
 
 if __name__ == '__main__':

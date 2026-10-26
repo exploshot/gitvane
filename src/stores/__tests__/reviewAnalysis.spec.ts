@@ -2591,7 +2591,7 @@ describe('reviewAnalysisMessage', () => {
     }
     useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: INDEX_BUSY_ERROR_CODE },
       severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed,
-      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } })
+      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } }, { exhaustedTransient: true })
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.action).toBeDefined()
     expect(useToastStore().items).toHaveLength(1)

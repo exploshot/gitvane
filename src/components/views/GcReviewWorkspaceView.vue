@@ -66,8 +66,7 @@ const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 useCredentialApprovalTask(() => providerTab.value !== null
   && (isCredentialPending(analysis.active.errorCode)
-    || Object.values(analysis.active.pageWaiting).some(Boolean)
-    || record.value?.unavailable?.kind === 'credentialPending'),
+    || Object.values(analysis.active.pageWaiting).some(Boolean)),
   () => providerTab.value?.repoPath ?? null,
   () => providerTab.value?.review.connectionId ?? null)
 const localTab = computed(() => tab.value?.reviewSource === 'local' ? tab.value : null)

@@ -247,7 +247,7 @@ function publishJobLogFailure(record: ReviewTabState, checkId: string, jobId: st
         const tab = retryableJobLog(record, checkId, jobId, failureKey)
         if (tab !== null) await useReviewTabsStore().openJobLog(tab.id, checkId, jobId, true)
       },
-    } }, { toast: false })
+    } }, { toast: false, exhaustedTransient: true })
 }
 
 function linkedFilesFailurePrefix(context: WorkspaceReview, baseOid: string | null, headOid: string): string {
@@ -456,6 +456,9 @@ function publishMissingAccountFailure(context: WorkspaceReview, message: string)
 }
 
 function queueReviewCredentialApproval(record: ReviewTabState): void {
+  const providers = useProvidersStore()
+  if (providers.accountLoadPendingTask !== null
+    || providers.pendingCredentialTasks[record.context.connectionId] !== undefined) return
   const tasks = useBackgroundTasksStore()
   const id = tasks.begin({ kind: 'credential-approval', phase: 'queued',
     identityKey: reviewScope(record.context) })
@@ -738,6 +741,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             record.unavailable = { kind: 'credentialPending' }
             record.error = null
             record.busy = false
+            queueReviewCredentialApproval(record)
             return false
           }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable

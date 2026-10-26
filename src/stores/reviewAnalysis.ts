@@ -883,7 +883,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.pageRecoveries = {}
           syncFailure(record)
           delete this.failureScopes[key]
-        } })
+        } }, { exhaustedTransient: kind === REVIEW_FAILURE_SOURCE.page })
       if (kind === REVIEW_FAILURE_SOURCE.analysis) useBackgroundTasksStore().recordFailure({
         kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`, identityKey: key,
       }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, false, key)

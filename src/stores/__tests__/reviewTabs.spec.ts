@@ -669,6 +669,7 @@ describe('independent provider review tabs', () => {
     expect(commands.getProviderReview).not.toHaveBeenCalled()
     expect(reviews.records[id]?.unavailable?.kind).toBe('credentialPending')
     expect(reviews.records[id]?.error).toBeNull()
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval' }])
   })
   it.each(['locked', 'denied'] as const)('keeps %s credentials out of the pending state', async (reason) => {
     const providers = useProvidersStore()

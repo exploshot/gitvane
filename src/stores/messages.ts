@@ -71,9 +71,10 @@ function sameCodedFailure(previous: Message, input: MessageInput): boolean {
   if (input.failure === undefined || previous.failure === undefined || input.failure.code === undefined
     || previous.failure.code !== input.failure.code
     || previous.source !== input.source || previous.failure.provider !== input.failure.provider
-    || previous.failure.repository !== input.failure.repository
-    || previous.action !== undefined || input.action !== undefined) return false
+    || previous.failure.repository !== input.failure.repository) return false
   if (input.failure.kind === 'worktree-inspection') return previous.failure.kind === input.failure.kind
+    && sameMessageAction(previous.action, input.action)
+  if (previous.action !== undefined || input.action !== undefined) return false
   return (input.failure.kind === 'component-progress' && previous.failure.kind === 'issues')
     || (input.failure.kind === 'issues' && previous.failure.kind === 'component-progress')
 }
@@ -282,8 +283,7 @@ export const useMessagesStore = defineStore('messages', () => {
       && (failure === undefined ? item.failure === undefined : item.failure !== undefined
         && (item.failureKinds ?? [item.failure.kind]).includes(failure.kind)
         && item.failure.provider === failure.provider
-        && item.failure.repository === failure.repository
-        && (failure.code === undefined || item.failure.code === failure.code)))
+        && item.failure.repository === failure.repository))
     for (const item of matching) dismiss(item.id)
   }
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,

@@ -3,24 +3,27 @@ import { computed, ref, watch } from 'vue'
 import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import { IMAGE_BASE_UNAVAILABLE } from '@/constants/imageDiff'
 import type { ImageReadSource } from '@/constants/imageDiff'
-import { commands } from '@/api/ipcCommands'
+import { commands, commandsForOwner } from '@/api/ipcCommands'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; repoPath: string | null; review?: WorkspaceReview | null;
-  baseOid?: string | null; headOid?: string | null; binaryMessage?: string; readSource?: ImageReadSource | null }>()
+  baseOid?: string | null; headOid?: string | null; binaryMessage?: string; readSource?: ImageReadSource | null;
+  preferReview?: boolean }>()
 const emit = defineEmits<{ unsupported: [] }>()
 const settings = useSettingsStore()
+const diffCommands = commandsForOwner({})
 const refreshed = ref<DiffFile | null>(null)
 const displayFile = computed(() => refreshed.value ?? props.file)
 watch(() => props.file, () => { refreshed.value = null })
 const source = computed<ImageReadSource | null>(() => {
   if (props.readSource !== undefined) return props.readSource
-  if (props.repoPath !== null) return { kind: 'local', repoPath: props.repoPath }
-  if (props.review && props.headOid) return {
+  const reviewSource: ImageReadSource | null = props.review && props.headOid ? {
     kind: 'review', review: props.review, baseOid: props.baseOid ?? IMAGE_BASE_UNAVAILABLE, headOid: props.headOid,
-  }
-  return null
+  } : null
+  if (props.preferReview) return reviewSource
+  if (props.repoPath !== null) return { kind: 'local', repoPath: props.repoPath }
+  return reviewSource
 })
 function readBlob(source: ImageReadSource, oid: string, side: 'before' | 'after') {
   if (source.kind === 'local') {
@@ -38,7 +41,7 @@ async function refresh(): Promise<void> {
   const selectedSource = source.value
   const path = current.newPath
   if (selectedSource?.kind !== 'local' || current.context === null || path === null) return
-  const result = await commands.getDiffFile(selectedSource.repoPath, current.context.target, path, null)
+  const result = await diffCommands.getDiffFile(selectedSource.repoPath, current.context.target, path, null)
   if (displayFile.value === current && result.status === 'ok' && result.data !== null) refreshed.value = result.data
 }
 </script>

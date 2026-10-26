@@ -9,7 +9,10 @@ import type { DiffFile } from '@/types/generated/bindings'
 const { readImageBlob, readReviewImageBlob, readWorkdirImage, getDiffFile } = vi.hoisted(() => ({
   readImageBlob: vi.fn(), readReviewImageBlob: vi.fn(), readWorkdirImage: vi.fn(), getDiffFile: vi.fn(),
 }))
-vi.mock('@/api/ipcCommands', () => ({ commands: { readImageBlob, readReviewImageBlob, readWorkdirImage, getDiffFile } }))
+vi.mock('@/api/ipcCommands', () => ({
+  commands: { readImageBlob, readReviewImageBlob, readWorkdirImage },
+  commandsForOwner: () => ({ getDiffFile }),
+}))
 enableAutoUnmount(afterEach)
 
 const png = [137, 80, 78, 71, 13, 10, 26, 10]

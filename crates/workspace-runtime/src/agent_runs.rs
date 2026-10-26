@@ -133,6 +133,7 @@ enum DoorbellOutcome {
 struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
+    setup_failed: AtomicBool,
     notify: Notify,
 }
 
@@ -141,6 +142,11 @@ impl McpHostExitSignal {
         self.relay_exited.store(relay_exited, Ordering::Release);
         self.ended.store(true, Ordering::Release);
         self.notify.notify_waiters();
+    }
+
+    fn mark_setup_failed(&self) {
+        self.setup_failed.store(true, Ordering::Release);
+        self.mark(false);
     }
 }
 
@@ -226,7 +232,9 @@ async fn send_inbox_doorbell_live(
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal, relay_unbound_seen: bool) -> bool {
     signal.ended.load(Ordering::Acquire)
-        && (!relay_unbound_seen || signal.relay_exited.load(Ordering::Acquire))
+        && (!relay_unbound_seen
+            || signal.relay_exited.load(Ordering::Acquire)
+            || signal.setup_failed.load(Ordering::Acquire))
 }
 
 fn mcp_host_terminal_outcome(signal: &McpHostExitSignal) -> DoorbellOutcome {
@@ -2588,6 +2596,7 @@ impl RunServices {
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
+                    setup_failed: AtomicBool::new(false),
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
@@ -2726,7 +2735,7 @@ impl RunServices {
                             let fence = match RepositoryLeaseFence::new(mcp_grant.fence()) {
                                 Ok(fence) => fence,
                                 Err(_) => {
-                                    mcp_host_exit.mark(false);
+                                    mcp_host_exit.mark_setup_failed();
                                     return Err(Error::AgentTooling {
                                         reason: AgentToolingRejection::StaleGrant,
                                     });
@@ -2736,7 +2745,7 @@ impl RunServices {
                                 result = mcp_handle.open_host_mcp_channel(fence) => match result {
                                     Ok(channel) => channel,
                                     Err(error) => {
-                                        mcp_host_exit.mark(false);
+                                        mcp_host_exit.mark_setup_failed();
                                         return Err(error);
                                     }
                                 },
@@ -2747,6 +2756,8 @@ impl RunServices {
                                 result = host.serve(channel, mcp_grant, effective, Arc::clone(&relay_exited)) => {
                                     if !relay_exited.load(Ordering::Acquire) {
                                         mcp_host_exit.mark(false);
+                                    } else if result.is_err() {
+                                        mcp_host_exit.mark(true);
                                     } else {
                                         if let Ok(terminal) = tokio::time::timeout(
                                             MCP_RELAY_EXIT_GRACE,

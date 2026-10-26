@@ -137,7 +137,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [], discoveryState: 'available' })
@@ -1422,34 +1422,36 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-rail').exists()).toBe(false)
   })
 
-  it('NGG-1841 publishes scheduler-saturated stack load failures to the message centre', async () => {
+  it('NGG-1841 keeps scheduler-saturated stack loads queued until they succeed', async () => {
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
     const { wrapper, store, tasks } = panel()
     await flushPromises()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let failLoad: ((result: { status: 'error'; error: IpcError }) => void) | undefined
     mockCommands.listStacksForRepository.mockImplementationOnce(() => new Promise(resolve => { failLoad = resolve }))
+      .mockResolvedValueOnce(listing([]))
 
     const reload = store.reload(repoPath)
     expect(store.stateFor(repoPath).loadState).toBe('loading')
     expect(tasks.tasks.filter(task => task.subject === STACK_COPY.loading)).toHaveLength(1)
     expect(failLoad).toBeTypeOf('function')
     failLoad?.({ status: 'error', error: { code: 'scheduler_saturated', message: 'scheduler saturated' } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.stateFor(repoPath).loadState).toBe('loading')
+    expect(useMessagesStore().items.filter(item => item.text === 'scheduler saturated')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     await reload
     await flushPromises()
 
-    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('scheduler saturated')
     expect(tasks.failures.filter(failure => failure.message === 'scheduler saturated')).toHaveLength(0)
     const failures = useMessagesStore().items.filter(item => item.text === 'scheduler saturated')
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
-      text: 'scheduler saturated', failure: expect.objectContaining({ code: 'scheduler_saturated' }),
-    }))
-    expect(useMessagesStore().items.find(item => item.text === 'scheduler saturated')?.action).toBeDefined()
+    expect(failures).toHaveLength(0)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(3)
   })
 
   it('NGG-1841 publishes a stack failure when another message has the same text', async () => {

@@ -1266,7 +1266,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current() || !visible()) return outcome
         const failure = repositoryIpcError(reason, REFRESH_COPY.failed)
         if (isRepositoryChangeCode(failure.code)) {
-          this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
+          outcome.refreshSkipped = true
           if (remote) {
             outcome.remoteFailure = failure
             outcome.remoteFailureKind = 'retry'

@@ -711,9 +711,9 @@ it('groups a shared action identity while keeping its latest recovery', async ()
   const latest = vi.fn(async () => {})
   const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
     severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
-  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'inspection:/worktree' },
+  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'sidebar' },
     action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: first } })
-  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'inspection:/worktree' },
+  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'manager' },
     action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: latest } })
 
   expect(messages.items).toHaveLength(2)

@@ -2,7 +2,7 @@ import type { IpcError, Result } from '@/types/generated/bindings'
 import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
-import { isCredentialPending, isRetryableTransient, isSchedulerSaturated as isSchedulerSaturatedCode,
+import { isCredentialPending, isRepositoryChangeCode, isRetryableTransient, isSchedulerSaturated as isSchedulerSaturatedCode,
   isTransientBusy as isBusyCode, isJobCancelledCode, isJobSupersededCode, transientErrorCode,
   TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 
@@ -38,14 +38,17 @@ export function isTransientBusy(reason: unknown): boolean {
   return isBusyCode(reason)
 }
 
-export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError>> {
+export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>,
+  options: { retryRepositoryChange?: boolean } = {}): Promise<Result<T, IpcError>> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       const result = await read()
       if (result.status !== 'error' || isCredentialPending(result.error) || !isRetryableTransient(result.error)
+        || options.retryRepositoryChange === false && isRepositoryChangeCode(result.error.code)
         || attempt >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
       if (isCredentialPending(reason) || !isRetryableTransient(reason)
+        || options.retryRepositoryChange === false && isRepositoryChangeCode(ipcErrorCode(reason))
         || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve,

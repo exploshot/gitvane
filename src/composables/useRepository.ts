@@ -10,7 +10,8 @@ import { retryTransientRead } from '@/utils/ipcError'
 export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null, lane: ReadLane = READ_LANE.interactive): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
   for (let attempt = 0; attempt < GRAPH_SEED_FILTER.maxFetchAttempts; attempt += 1) {
-    const result = await retryTransientRead(() => commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane }))
+    const result = await retryTransientRead(() => commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane }),
+      { retryRepositoryChange: false })
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current

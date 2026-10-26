@@ -181,7 +181,7 @@ describe('repository refresh reconciliation', () => {
     })
 
     const refresh = store.refreshStagingStatus()
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     await refresh
 
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)

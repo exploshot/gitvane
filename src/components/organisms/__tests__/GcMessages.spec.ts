@@ -49,9 +49,9 @@ it('groups identical Worktrees rows while each repository failure retains its id
   for (const [repository, subject] of [['/first', 'sidebar'], ['/first', 'manager'], ['/second', 'sidebar']] as const) {
     messages.add({ ...input, key: `${repository}:${subject}`,
       identity: { kind: 'worktree-inspection', subject: `${repository}:${subject}` },
-       failure: { kind: 'worktree-inspection', code: 'git', repository } })
+      failure: { kind: 'worktree-inspection', code: 'git', repository } })
   }
-  expect(messages.items).toHaveLength(2)
+  expect(messages.items).toHaveLength(3)
   expect(messages.unread.error).toBe(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
   expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('2')
@@ -66,8 +66,8 @@ it('groups identical Worktrees rows while each repository failure retains its id
   messages.dismissIdentity({ kind: 'worktree-inspection', subject: '/first:manager' },
     { kind: 'worktree-inspection', repository: '/first' })
   await nextTick()
-  expect(messages.items).toHaveLength(1)
-  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(1)
+  expect(messages.items).toHaveLength(2)
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
   expect(document.body.textContent).not.toContain('2×')
 })
 

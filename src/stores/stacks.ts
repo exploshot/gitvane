@@ -3,8 +3,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
-import { ipcErrorCode, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, toIpcError } from '@/utils/ipcError'
-import { isWorktreeLeaseBusy } from '@/utils/transientErrors'
+import { ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy, toIpcError } from '@/utils/ipcError'
+import { isRetryableTransient, isWorktreeLeaseBusy } from '@/utils/transientErrors'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -386,13 +386,11 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
   action?: MessageInput['action'], identity?: MessageInput['identity']): void {
-  if (isNonFailureOperation(error) || isWorktreeLeaseBusy(error)
-    || isTransientBusy(error) && !isSchedulerSaturated(error)) return
+  if (isNonFailureOperation(error) || isRetryableTransient(error)) return
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
     identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
-    severity: 'error', source, text: stackRefusalMessage(error), action },
-  { exhaustedTransient: isSchedulerSaturated(error) || isRepositoryChangeCode(error.code) })
+    severity: 'error', source, text: stackRefusalMessage(error), action })
 }
 
 function recordStackUiFailure(repoPath: string | null, subject: string, identityKey: string, message: string): void {

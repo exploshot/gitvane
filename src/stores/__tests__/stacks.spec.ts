@@ -95,6 +95,7 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 }
 
 const mockCommands = vi.hoisted(() => ({
+  issueJobSequence: vi.fn(),
   listStacksForRepository: vi.fn(),
   stackRevision: vi.fn(),
   adoptStackCandidate: vi.fn(),
@@ -195,6 +196,8 @@ beforeEach(() => {
   tauri.isTauri.mockReturnValue(false)
   tauri.listen.mockReset()
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
+  let jobSequence = 0
+  mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({
     generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
   }))
@@ -207,16 +210,24 @@ beforeEach(() => {
 
 describe('useStacksStore', () => {
   it('omits a transient background stack projection failure from Messages', async () => {
-    const stack = diamondStackFixture()
-    mockCommands.getStackProviderProjection.mockResolvedValue({ status: 'error', error: {
-      code: 'repository_metadata_changed',
-      message: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity',
-    } })
-    const store = useStacksStore()
-
-    expect(await store.getStackProviderProjection(repoPath, stack, () => true)).toBeNull()
-    expect(mockCommands.getStackProviderProjection).toHaveBeenCalledWith(repoPath, stack)
-    expect(useMessagesStore().items).toHaveLength(0)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      mockCommands.getStackProviderProjection.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'repository_metadata_changed',
+        message: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity',
+      } }).mockResolvedValue(ok({ stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+        changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] }))
+      const store = useStacksStore()
+      const projection = store.getStackProviderProjection(repoPath, stack, () => true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCommands.getStackProviderProjection).toHaveBeenCalledOnce()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await projection).toMatchObject({ stackId: stack.id })
+      expect(mockCommands.getStackProviderProjection).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('omits a transient stack creation refusal from Messages', async () => {
@@ -1033,16 +1044,26 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).preview).toBeNull()
   })
 
-  it('reports an occupied worktree during a user-requested restack with owner and task', async () => {
-    const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
-    mockCommands.applyStackRestack.mockResolvedValue({ status: 'error', error: {
-      code: 'worktree_occupied_by_agent', message: refusal,
-    } })
-    const store = useStacksStore()
-    const result = await store.applyRestack(repoPath, diamondStackFixture(), diamondPreviewAllVerdicts())
-    expect(result).toBe(false)
-    expect(useMessagesStore().items).toMatchObject([{ failure: { code: 'worktree_occupied_by_agent' },
-      text: refusal }])
+  it('waits for an occupied worktree during a user-requested restack', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
+      const stack = diamondStackFixture()
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+      mockCommands.applyStackRestack.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'worktree_occupied_by_agent', message: refusal,
+      } }).mockResolvedValue(ok(stackOperationFixture()))
+      const store = useStacksStore()
+      const result = store.applyRestack(repoPath, stack, diamondPreviewAllVerdicts())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledOnce()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await result).toBe(true)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(2)
+      expect(store.stateFor(repoPath).operation?.id).toBe(stackOperationFixture().id)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('drives continue/skip/abort through the paused operation and refreshes state', async () => {

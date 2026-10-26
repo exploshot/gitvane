@@ -209,7 +209,8 @@ fn deleted_tree_candidates(
     Ok(())
 }
 
-const RENAME_CONFIG: [&str; 2] = ["diff.renames", "diff.renameLimit"];
+const RENAME_CONFIG_KEY: &str = "diff.renames";
+const RENAME_CONFIG: [&str; 2] = [RENAME_CONFIG_KEY, "diff.renameLimit"];
 const RENAME_CACHE_CAPACITY: usize = 8;
 
 struct RenameCacheEntry {
@@ -222,9 +223,33 @@ struct RenameCacheEntry {
 
 static RENAME_CACHE: OnceLock<Mutex<VecDeque<RenameCacheEntry>>> = OnceLock::new();
 
-fn detect_similar(diff: &mut Diff<'_>) -> Result<(), Error> {
+fn detect_similar(
+    repo: &Repository,
+    diff: &mut Diff<'_>,
+    include_untracked: bool,
+) -> Result<(), Error> {
     let mut options = DiffFindOptions::new();
     options.by_config();
+    if include_untracked {
+        let config = repo.config().map_err(|err| git_err("diff_rename_config", err))?;
+        match config_identity_value(&config, RENAME_CONFIG_KEY)?.as_deref() {
+            Some(value)
+                if value.eq_ignore_ascii_case("copy") || value.eq_ignore_ascii_case("copies") =>
+            {
+                options.renames(true).copies(true).for_untracked(true);
+            }
+            Some(value) => {
+                if git2::Config::parse_bool(value)
+                    .map_err(|err| git_err("diff_rename_config", err))?
+                {
+                    options.renames(true).for_untracked(true);
+                }
+            }
+            None => {
+                options.renames(true).for_untracked(true);
+            }
+        }
+    }
     diff.find_similar(Some(&mut options)).map_err(|err| git_err("diff_find_similar", err))
 }
 
@@ -350,7 +375,7 @@ pub(crate) fn live_diff_with_untracked<'repo>(
         repo.diff_index_to_workdir(None, Some(&mut options))
             .map_err(|err| git_err("diff_index_to_workdir", err))?
     };
-    detect_similar(&mut diff)?;
+    detect_similar(repo, &mut diff, !staged && include_untracked)?;
     Ok(diff)
 }
 
@@ -445,7 +470,7 @@ pub(crate) fn workdir_diff_with_untracked<'repo>(
     let mut diff = repo
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(TREE_TO_WORKDIR_OPERATION, err))?;
-    detect_similar(&mut diff)?;
+    detect_similar(repo, &mut diff, false)?;
     Ok(diff)
 }
 
@@ -1134,7 +1159,7 @@ fn pathspec_diff<'repo>(
     if matches!(target, DiffTarget::TreeToTree { .. } | DiffTarget::EmptyTreeToTree { .. }) {
         detect_tree_renames(&mut diff)?;
     } else {
-        detect_similar(&mut diff)?;
+        detect_similar(repo, &mut diff, matches!(target, DiffTarget::WorkdirToIndex))?;
     }
     Ok(diff)
 }

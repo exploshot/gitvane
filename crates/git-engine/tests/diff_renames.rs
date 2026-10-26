@@ -620,10 +620,17 @@ fn selected_unstaged_rename_retains_edited_hunk_from_either_path() {
     std::fs::write(temp.path().join(NEW_PATH), EDITED).unwrap();
     let path = temp.path().to_str().unwrap();
 
+    assert_rename(&git_engine::get_diff(path, &DiffTarget::WorkdirToIndex).unwrap());
     for selected in [OLD_PATH, NEW_PATH] {
         let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, selected).unwrap();
         assert_rename(&[file]);
     }
+
+    repo.config().unwrap().set_bool("diff.renames", false).unwrap();
+    let old_file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, OLD_PATH).unwrap();
+    let new_file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, NEW_PATH).unwrap();
+    assert_eq!(old_file.status, DiffFileStatus::Deleted);
+    assert_eq!(new_file.status, DiffFileStatus::Added);
 }
 
 #[test]

@@ -21,6 +21,8 @@ concurrency:
 env:
   DAGGER_VERSION: 0.21.9
   DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+  GH_VERSION: 2.103.2
+  GH_SHA256_LINUX_AMD64: 62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8
 
 jobs:
   linux:
@@ -123,6 +125,17 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install GitHub CLI
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gh.tar.gz"
+          curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$GH_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gh-bin"
+          tar -xzf "$archive" --strip-components=2 -C "$RUNNER_TEMP/gh-bin" "gh_${GH_VERSION}_linux_amd64/bin/gh"
+          echo "$RUNNER_TEMP/gh-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/gh-bin/gh" version
 
       - name: Require release signing secrets
         env:

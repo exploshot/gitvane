@@ -4226,6 +4226,14 @@ pub fn get_worktree_states(
     repo_path: &str,
     paths: &[String],
 ) -> Result<Vec<WorktreeStateRead>, Error> {
+    get_worktree_states_with_hook(repo_path, paths, |_| Ok(()))
+}
+
+fn get_worktree_states_with_hook(
+    repo_path: &str,
+    paths: &[String],
+    before_status: impl Fn(&Path) -> Result<(), Error>,
+) -> Result<Vec<WorktreeStateRead>, Error> {
     validate_worktree_state_paths(paths)?;
     let repo = open_repository(repo_path)?;
     let current = repo
@@ -4280,7 +4288,10 @@ pub fn get_worktree_states(
                                     with_admitted_worktree(
                                         Path::new(&resolved),
                                         STATE_OPERATION,
-                                        || get_repository_status(&resolved),
+                                        || {
+                                            before_status(Path::new(&resolved))?;
+                                            get_repository_status(&resolved)
+                                        },
                                     )
                                 }
                             },
@@ -4294,22 +4305,23 @@ pub fn get_worktree_states(
                 }
                 None => Err(invalid_worktree(STATE_OPERATION, NO_MATCHING_WORKTREE)),
             };
-            Ok(match result {
-                Ok(state) => WorktreeStateRead {
+            match result {
+                Ok(state) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: Some(state),
                     error: None,
                     unavailable_reason: None,
-                },
-                Err(error) => WorktreeStateRead {
+                }),
+                Err(error @ Error::RepositoryMetadataChanged { .. }) => Err(error),
+                Err(error) => Ok(WorktreeStateRead {
                     path: resolved.clone(),
                     state: None,
                     error: Some(error.to_string()),
                     unavailable_reason: records
                         .contains_key(&resolved)
                         .then(|| worktree_unavailable_reason(Path::new(&resolved))),
-                },
-            })
+                }),
+            }
         })
         .collect()
 }
@@ -5204,3 +5216,7 @@ fn not_a_working_tree_if_unmatched(err: Error, worktree_path: &str) -> Error {
 fn worktree_err(operation: &'static str, detail: &str) -> Error {
     Error::Worktree { operation, detail: detail.to_string() }
 }
+
+#[cfg(all(test, unix))]
+#[path = "../tests/unit/worktrees.rs"]
+mod tests;

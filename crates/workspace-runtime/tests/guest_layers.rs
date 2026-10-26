@@ -803,7 +803,20 @@ async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
     let pin_count = include_str!("../src/guest_image_pins.txt").lines().count();
     assert_eq!(pin_count, COMMITTED_PIN_COUNT);
     assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
-    for architecture in ARCHITECTURES {
+    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
+    assert!(embedded.lines().count() >= STATUS_ARTIFACTS.len());
+    let present: Vec<_> = ARCHITECTURES
+        .into_iter()
+        .filter(|architecture| {
+            let name = match architecture {
+                GuestArchitecture::X86_64 => "x86_64-linux",
+                GuestArchitecture::Aarch64 => "aarch64-linux",
+            };
+            embedded.lines().any(|line| line.starts_with(&format!("{name}/")))
+        })
+        .collect();
+    assert!(!present.is_empty());
+    for architecture in present {
         for artifact in STATUS_ARTIFACTS {
             let pin = pinned_artifact(architecture, artifact).expect("published pin");
             assert!(pin.manifest_bytes() > 0);
@@ -889,11 +902,31 @@ fn published_builder_pins_are_available_on_both_architectures() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), COMMITTED_PIN_COUNT);
-    for architecture in ARCHITECTURES {
+    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
+    let present: Vec<_> = ARCHITECTURES
+        .into_iter()
+        .filter(|architecture| {
+            let name = match architecture {
+                GuestArchitecture::X86_64 => "x86_64-linux",
+                GuestArchitecture::Aarch64 => "aarch64-linux",
+            };
+            embedded.lines().any(|line| line.starts_with(&format!("{name}/")))
+        })
+        .collect();
+    assert!(!present.is_empty());
+    for architecture in present {
         let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
         assert_eq!(pin.oci_digest().len(), 64);
         assert!(pin.manifest_bytes() > 0);
     }
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn release_build_embeds_only_committed_guest_pins() {
+    let committed = include_str!("../src/guest_image_pins.txt");
+    assert!(committed.lines().count() >= COMMITTED_PIN_COUNT);
+    assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), committed);
 }
 
 fn digest(bytes: &[u8]) -> String {

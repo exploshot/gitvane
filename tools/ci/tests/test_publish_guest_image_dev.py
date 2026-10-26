@@ -1,0 +1,178 @@
+import hashlib
+import json
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from unittest import mock
+
+from tools.ci import guest_image_pins, install_guest_image, publish_guest_image_dev
+
+
+ARCHITECTURE = 'x86_64-linux'
+DISK = b'hsqsimage'
+KERNEL = b'kernel'
+REVISION = 'a' * 40
+REPOSITORY_PATH = '/v2/gitvane-agent-guest/'
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+class RegistryHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def send_result(self, status, digest_value=None, location=None, body=b''):
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(body)))
+        if digest_value:
+            self.send_header('Docker-Content-Digest', f'sha256:{digest_value}')
+        if location:
+            self.send_header('Location', location)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def do_HEAD(self):
+        value = self.path.removeprefix(REPOSITORY_PATH + 'blobs/sha256:')
+        self.send_result(200 if value in self.server.blobs else 404)
+
+    def do_POST(self):
+        if self.path != REPOSITORY_PATH + 'blobs/uploads/':
+            self.send_result(404)
+            return
+        self.send_result(202, location=REPOSITORY_PATH + 'blobs/uploads/fixture')
+
+    def do_PUT(self):
+        parsed = urlsplit(self.path)
+        body = self.rfile.read(int(self.headers['Content-Length']))
+        value = digest(body)
+        if parsed.path == REPOSITORY_PATH + 'blobs/uploads/fixture':
+            if parse_qs(parsed.query).get('digest') != [f'sha256:{value}']:
+                self.send_result(400)
+                return
+            self.server.blobs[value] = body
+        elif parsed.path.startswith(REPOSITORY_PATH + 'manifests/'):
+            tag = parsed.path.rsplit('/', 1)[1]
+            self.server.manifests[value] = body
+            self.server.tags[tag] = value
+        else:
+            self.send_result(404)
+            return
+        self.send_result(201, digest_value=value)
+
+    def do_GET(self):
+        parsed = urlsplit(self.path)
+        if parsed.path.startswith(REPOSITORY_PATH + 'manifests/'):
+            value = parsed.path.rsplit('/', 1)[1]
+            value = self.server.tags.get(value, value.removeprefix('sha256:'))
+            body = self.server.manifests.get(value)
+        elif parsed.path.startswith(REPOSITORY_PATH + 'blobs/'):
+            value = parsed.path.rsplit(':', 1)[1]
+            body = self.server.blobs.get(value)
+        else:
+            body = None
+        self.send_result(200, body=body) if body is not None else self.send_result(404)
+
+
+class PublishGuestImageDevTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.arch_root = self.root / ARCHITECTURE
+        self.arch_root.mkdir()
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), RegistryHandler)
+        self.server.blobs = {}
+        self.server.manifests = {}
+        self.server.tags = {}
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.registry = f'http://127.0.0.1:{self.server.server_port}'
+        self.environment = mock.patch.dict('os.environ', {
+            'GUEST_IMAGE_DEV_REGISTRY': self.registry,
+            'GITVANE_DATA_DIR': str(self.root / 'data'),
+        })
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+        layers = []
+        for artifact in guest_image_pins.ARTIFACTS[1:]:
+            directory = self.arch_root / 'layers' / artifact
+            directory.mkdir(parents=True)
+            layer = {'name': artifact, 'sha256': digest(DISK), 'shippedBytes': len(DISK),
+                     'packages': ['/nix/store/fixture']}
+            if artifact == 'nix-builder':
+                layer['nixpkgsRevision'] = REVISION
+            layers.append({key: value for key, value in layer.items() if key != 'packages'})
+            (directory / 'layer.squashfs').write_bytes(DISK)
+            (directory / 'manifest.json').write_text(json.dumps(layer))
+            (directory / 'size-report.json').write_text('{}')
+        base = self.arch_root / 'base'
+        base.mkdir()
+        (base / 'kernel').write_bytes(KERNEL)
+        (base / 'rootfs.squashfs').write_bytes(DISK)
+        manifest = {'arch': ARCHITECTURE, 'format': 'squashfs',
+                    'nixpkgsRevision': REVISION,
+                    'kernelSha256': digest(KERNEL), 'kernelBytes': len(KERNEL),
+                    'rootfsSha256': digest(DISK), 'rootfsShippedBytes': len(DISK),
+                    'layers': layers,
+                    'userLayerDevice': {'name': 'user', 'device': '/dev/vdg',
+                                        'mountPoint': '/run/gitvane/layers/user'}}
+        (base / 'manifest.json').write_text(json.dumps(manifest))
+        (base / 'size-report.json').write_text('{}')
+
+    def publish(self):
+        output = publish_guest_image_dev.publish(ARCHITECTURE, self.root)
+        rows = output.read_text().splitlines()
+        self.assertGreaterEqual(len(rows), 5)
+        self.assertEqual(len(rows), len(guest_image_pins.ARTIFACTS))
+        return output
+
+    def test_push_pins_and_dev_install_round_trip(self):
+        pins = self.publish()
+        self.assertGreaterEqual(len(self.server.manifests), 5)
+        self.assertEqual(len(self.server.manifests), len(guest_image_pins.ARTIFACTS))
+        parsed = install_guest_image.read_pins(pins.read_text(), ARCHITECTURE, 'dev')
+        self.assertGreaterEqual(len(parsed), 5)
+        self.assertEqual(set(parsed), set(guest_image_pins.ARTIFACTS))
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            for artifact in guest_image_pins.ARTIFACTS:
+                install_guest_image.install(pins, artifact, 'dev')
+        installed = self.root / 'data' / 'guest-image'
+        self.assertTrue((installed / 'manifest.json').is_file())
+        actual = {path.name for path in (installed / 'layers').iterdir()}
+        self.assertGreaterEqual(len(actual), 4)
+        self.assertEqual(actual, set(guest_image_pins.ARTIFACTS) - {'base'})
+
+    def test_tampered_blob_refuses_install(self):
+        pins = self.publish()
+        self.server.blobs[digest(DISK)] = b'hsqsother'
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
+                install_guest_image.install(pins, 'base', 'dev')
+
+    def test_dev_reference_under_release_trust_refuses(self):
+        pins = self.publish()
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'malformed pins digest'):
+                install_guest_image.install(pins, 'base', 'release')
+
+    def test_missing_registry_refuses_publish_and_dev_install(self):
+        pins = self.publish()
+        with mock.patch.dict('os.environ', {'GUEST_IMAGE_DEV_REGISTRY': ''}):
+            with self.assertRaisesRegex(ValueError, 'GUEST_IMAGE_DEV_REGISTRY is required'):
+                publish_guest_image_dev.publish(ARCHITECTURE, self.root)
+            with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+                with self.assertRaisesRegex(ValueError, 'GUEST_IMAGE_DEV_REGISTRY is required'):
+                    install_guest_image.install(pins, 'base', 'dev')
+
+
+if __name__ == '__main__':
+    unittest.main()

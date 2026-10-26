@@ -1,0 +1,31 @@
+import ipaddress
+import os
+from urllib.parse import urlsplit
+
+
+REPOSITORY_NAME = 'gitvane-agent-guest'
+
+
+def dev_registry():
+    value = os.environ.get('GUEST_IMAGE_DEV_REGISTRY')
+    if not value:
+        raise ValueError('GUEST_IMAGE_DEV_REGISTRY is required')
+    parsed = urlsplit(value)
+    if (not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or parsed.path not in ('', '/') or parsed.query or parsed.fragment):
+        raise ValueError('GUEST_IMAGE_DEV_REGISTRY must be a registry origin')
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError('invalid GUEST_IMAGE_DEV_REGISTRY port') from error
+    try:
+        address = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        address = None
+    if parsed.scheme != 'https' and not (parsed.scheme == 'http' and address is not None
+                                          and address.is_loopback):
+        raise ValueError('GUEST_IMAGE_DEV_REGISTRY requires HTTPS')
+    if port is not None and not 0 < port <= 65535:
+        raise ValueError('invalid GUEST_IMAGE_DEV_REGISTRY port')
+    origin = f'{parsed.scheme}://{parsed.netloc}'
+    return origin, f'{parsed.netloc}/{REPOSITORY_NAME}'

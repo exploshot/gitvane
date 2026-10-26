@@ -226,15 +226,25 @@ async fn send_inbox_doorbell_live(
                 }
             }
         }
-        tokio::select! {
-            _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
-            result = handle.terminal_waiter() => {
-                result?;
-                return Ok(DoorbellOutcome::RunEnded);
+        let delay = tokio::time::sleep(inbox_doorbell_retry_interval(attempts));
+        tokio::pin!(delay);
+        loop {
+            let notified = mcp_host_exit.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
+                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
             }
-            _ = &mut notified => {
-                if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
-                    return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+            tokio::select! {
+                _ = &mut delay => break,
+                result = handle.terminal_waiter() => {
+                    result?;
+                    return Ok(DoorbellOutcome::RunEnded);
+                }
+                _ = &mut notified => {
+                    if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
+                        return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                    }
                 }
             }
         }

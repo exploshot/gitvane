@@ -115,10 +115,10 @@ impl ImageSnapshots {
             return Ok(Some(bytes));
         }
         for path in &entry.paths {
-            if let Some(bytes) = current_workdir_bytes(&entry.root, path, entry.size)? {
-                if blob_oid(&bytes)? == oid {
-                    return Ok(Some(bytes));
-                }
+            if let Some(bytes) = current_workdir_bytes(&entry.root, path, entry.size)?
+                && blob_oid(&bytes)? == oid
+            {
+                return Ok(Some(bytes));
             }
         }
         Ok(None)

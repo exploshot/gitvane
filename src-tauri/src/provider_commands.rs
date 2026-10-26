@@ -273,10 +273,8 @@ pub async fn list_provider_accounts(
                 }
             };
             provider.finish_restore(succeeded);
-            if succeeded {
-                if let Err(error) = app.emit(PROVIDER_ACCOUNTS_RESTORED_EVENT, ()) {
-                    eprintln!("provider restoration event failed: {error}");
-                }
+            if succeeded && let Err(error) = app.emit(PROVIDER_ACCOUNTS_RESTORED_EVENT, ()) {
+                eprintln!("provider restoration event failed: {error}");
             }
         });
     }

@@ -4755,7 +4755,7 @@ async fn terminal_failure_waits_for_serial_artifact_before_failed_state() {
 }
 
 #[tokio::test]
-async fn failed_guest_preserves_corrupt_output_failure_across_reads() {
+async fn failed_guest_reports_no_output_for_corrupt_output_across_reads() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::CorruptOutput(Arc::clone(&attempts))),
@@ -5299,7 +5299,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
                         .await
                         .expect("failed output deadline"),
-                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
                 ));
             }
         }
@@ -5313,12 +5313,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             tokio::time::timeout(LIVE_STATE_DEADLINE, async {
                 loop {
                     match services.read_validated_output(running.run_id).await {
-                        Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } }) => {
-                            break;
-                        }
-                        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) => {
-                            tokio::task::yield_now().await;
-                        }
+                        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) => break,
                         _ => panic!("unexpected corrupt output result"),
                     }
                 }
@@ -5327,7 +5322,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("corrupt output validation");
             assert!(matches!(
                 services.read_validated_output(running.run_id).await,
-                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
             ));
         }
         if expect_partial_output {

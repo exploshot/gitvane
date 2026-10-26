@@ -4505,16 +4505,7 @@ impl RunServices {
                 drop(_dispatch);
                 return self.read_failed_output_or_reference(run_id).await;
             }
-            if current_state == RunState::Failed
-                && let Some(Err(error)) = value.as_ref()
-                && !matches!(
-                    error.root_cause(),
-                    Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. }
-                        | Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } }
-                )
-            {
-                return Err(error.clone());
-            }
+            let mut invalid_artifact = false;
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
             {
@@ -4538,11 +4529,8 @@ impl RunServices {
                 let id = artifact_id.as_ref().ok_or_else(persistence)?;
                 let chunk =
                     history.artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES).await?;
-                if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
-                    return Err(run_error(AgentRunError::OutputInvalid {
-                        run_id: run_id.to_hex(),
-                    }));
-                }
+                invalid_artifact =
+                    !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes();
             }
             if !retained {
                 self.store.consume_agent_run_unread_output(run_id).await?;
@@ -4567,23 +4555,19 @@ impl RunServices {
                 }
             }
             self.queue_notify.notify_one();
-            return match result {
-                Err(error)
-                    if current_state == RunState::Failed
-                        && matches!(
-                            error.root_cause(),
-                            Error::MicroVmRefused {
-                                reason: MicroVmRefusal::InvalidGuestProtocol,
-                                ..
-                            } | Error::AgentRun {
-                                reason: AgentRunError::OutputTerminalMissing { .. }
-                            }
-                        ) =>
-                {
-                    Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }))
-                }
-                result => result,
-            };
+            drop(_dispatch);
+            if invalid_artifact {
+                let reason = if current_state == RunState::Failed {
+                    AgentRunError::NoOutput { run_id: run_id.to_hex() }
+                } else {
+                    AgentRunError::OutputInvalid { run_id: run_id.to_hex() }
+                };
+                return Err(run_error(reason));
+            }
+            if current_state == RunState::Failed && result.is_err() {
+                return self.read_failed_output_or_reference(run_id).await;
+            }
+            return result;
         }
     }
 
@@ -4605,7 +4589,8 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        AgentRunOutput::new(BoundedText::new(text)?, Vec::new(), RunTerminal::Failed)
+        let text = BoundedText::new(text).map_err(|_| no_output())?;
+        AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {

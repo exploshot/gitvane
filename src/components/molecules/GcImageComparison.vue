@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import GcImagePreview from '@/components/atoms/GcImagePreview.vue'
 import GcImageSwipe from '@/components/atoms/GcImageSwipe.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { IMAGE_BASE64_CHUNK_BYTES, IMAGE_DIFF_COPY, IMAGE_MIME_TYPES, IMAGE_PREVIEW_MAX_BYTES,
   IMAGE_SWIPE_START_PERCENT, isPreviewableImageDiff } from '@/constants/imageDiff'
@@ -9,8 +10,8 @@ import type { ImageReadSource } from '@/constants/imageDiff'
 import type { DiffBlob, DiffFile, ImageBlobRead, IpcError, Result } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; source: ImageReadSource | null; layout: 'split' | 'unified';
-  readBlob: (source: ImageReadSource, oid: string) => Promise<Result<ImageBlobRead, IpcError>>; binaryMessage?: string }>()
-const emit = defineEmits<{ unsupported: [] }>()
+  readBlob: (source: ImageReadSource, oid: string, side: 'before' | 'after') => Promise<Result<ImageBlobRead, IpcError>>; binaryMessage?: string }>()
+const emit = defineEmits<{ unsupported: []; refresh: [] }>()
 const copy = IMAGE_DIFF_COPY
 const image = computed(() => isPreviewableImageDiff(props.file))
 const swipe = ref(IMAGE_SWIPE_START_PERCENT)
@@ -60,7 +61,7 @@ async function load(side: Side, blob: DiffBlob | null, source: ImageReadSource |
   if (blob === null || source === null || blob.oid === null || blob.bytes > IMAGE_PREVIEW_MAX_BYTES) return
   sides[side].loading = true
   try {
-    const result = await props.readBlob(source, blob.oid)
+    const result = await props.readBlob(source, blob.oid, side)
     if (current !== generation) return
     if (result.status !== 'ok') {
       sides[side].failed = true
@@ -109,6 +110,7 @@ function sideMessage(side: Side): string {
   if (preview.loading) return copy.loading
   if (preview.blob !== null && (preview.blob.bytes > IMAGE_PREVIEW_MAX_BYTES || preview.read?.kind === 'tooLarge')) return copy.tooLarge
   if (preview.read?.kind === 'unsupported') return copy.unsupported
+  if (preview.read?.kind === 'stale') return copy.stale
   return copy.unavailable
 }
 
@@ -129,10 +131,10 @@ function dimensionLabel(side: Side): string {
     <div v-else-if="layout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
       <div class="relative h-80 overflow-hidden rounded-gc-6 bg-elev">
         <GcImagePreview v-if="sides.before.src && !sides.before.failed" :src="sides.before.src" side="before" class="absolute inset-0" @dimensions="(width, height) => dimensions('before', width, height)" @failed="imageFailed('before')" />
-        <div v-else class="absolute inset-0 grid place-items-center">{{ sideMessage('before') }}</div>
+        <div v-else class="absolute inset-0 grid place-items-center"><span>{{ sideMessage('before') }}</span><GcButton v-if="sides.before.read?.kind === 'stale'" data-image-refresh size="context" variant="muted" type="button" @click="emit('refresh')">{{ copy.refresh }}</GcButton></div>
         <div class="absolute inset-0" :style="{ clipPath: `inset(0 0 0 ${swipe}%)` }">
           <GcImagePreview v-if="sides.after.src && !sides.after.failed" :src="sides.after.src" side="after" @dimensions="(width, height) => dimensions('after', width, height)" @failed="imageFailed('after')" />
-          <div v-else class="grid h-full place-items-center bg-elev">{{ sideMessage('after') }}</div>
+          <div v-else class="grid h-full place-items-center bg-elev"><span>{{ sideMessage('after') }}</span><GcButton v-if="sides.after.read?.kind === 'stale'" data-image-refresh size="context" variant="muted" type="button" @click="emit('refresh')">{{ copy.refresh }}</GcButton></div>
         </div>
       </div>
       <GcImageSwipe v-model="swipe" :label="copy.swipe" />
@@ -142,7 +144,7 @@ function dimensionLabel(side: Side): string {
         <div class="h-80 rounded-gc-6 bg-elev">
           <GcImagePreview v-if="sides[side].src && !sides[side].failed" :src="sides[side].src" :side="side"
             @dimensions="(width, height) => dimensions(side, width, height)" @failed="imageFailed(side)" />
-          <div v-else class="grid h-full place-items-center">{{ sideMessage(side) }}</div>
+          <div v-else class="grid h-full place-items-center"><span>{{ sideMessage(side) }}</span><GcButton v-if="sides[side].read?.kind === 'stale'" data-image-refresh size="context" variant="muted" type="button" @click="emit('refresh')">{{ copy.refresh }}</GcButton></div>
         </div>
       </div>
     </div>

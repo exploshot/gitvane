@@ -223,15 +223,6 @@ struct RenameCacheEntry {
 }
 
 static RENAME_CACHE: OnceLock<Mutex<VecDeque<RenameCacheEntry>>> = OnceLock::new();
-static IMAGE_SNAPSHOT_ASSEMBLY: OnceLock<Mutex<()>> = OnceLock::new();
-
-fn image_snapshot_assembly() -> Result<std::sync::MutexGuard<'static, ()>, Error> {
-    IMAGE_SNAPSHOT_ASSEMBLY
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| Error::Diff { detail: "Image diff assembly is unavailable".to_string() })
-}
-
 fn detect_similar(
     repo: &Repository,
     diff: &mut Diff<'_>,
@@ -282,7 +273,6 @@ fn selectable_diff(
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
-    let _assembly = image_snapshot_assembly()?;
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
         let selected_path = if staged {
@@ -303,9 +293,8 @@ fn selectable_diff(
         }
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
-        let mut image_paths = HashSet::new();
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
         let snapshot = if selected_path.is_some() {
             crate::staging::snapshot(repo)?
@@ -337,10 +326,6 @@ fn selectable_diff(
             }
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
-        }
-        if !staged {
-            checkpoint()?;
-            crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         }
         Ok(files)
     })
@@ -446,7 +431,6 @@ fn tree_diff_files(
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
-    let _assembly = image_snapshot_assembly()?;
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
         let diff = tree_diff(repo, old_sha, new_sha)?;
@@ -458,9 +442,8 @@ fn tree_diff_files(
             },
             None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
         };
-        let mut image_paths = HashSet::new();
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -497,17 +480,14 @@ fn workdir_diff_files(
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
-    let _assembly = image_snapshot_assembly()?;
     checkpoint()?;
     with_read_repository(repo_path, |repo| {
         let diff = workdir_diff(repo, sha)?;
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
-        let mut image_paths = HashSet::new();
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
         checkpoint()?;
-        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }
@@ -533,7 +513,6 @@ pub fn get_worktree_wip_diff_with_progress(
     checkpoint: &dyn Fn() -> Result<(), Error>,
     progress: &dyn Fn(u32, u32) -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
-    let _assembly = image_snapshot_assembly()?;
     checkpoint()?;
     if target_ref.trim().is_empty()
         || target_ref.len() > MAX_TARGET_REF_BYTES
@@ -569,7 +548,6 @@ pub fn get_worktree_wip_diff_with_progress(
     })?;
     if files.is_empty() {
         checkpoint()?;
-        crate::image_blob::retain_workdir_images(&repo, &HashSet::new())?;
         return Ok(files);
     }
     let tree = repo
@@ -607,7 +585,6 @@ pub fn get_worktree_wip_diff_with_progress(
         .ok_or_else(|| Error::Diff { detail: "WIP final diff entry has no path".to_string() })?;
         final_paths.insert(path.to_vec());
     }
-    let mut image_paths = HashSet::new();
     attach_selected_context(
         &repo,
         &diff,
@@ -615,7 +592,6 @@ pub fn get_worktree_wip_diff_with_progress(
         &DiffTarget::TreeToWorkdir { sha: base.to_string() },
         None,
         None,
-        &mut image_paths,
     )?;
     let mut retained = Vec::with_capacity(files.len());
     let first_pass_units = u32::try_from(files.len()).map_err(|_| Error::Diff {
@@ -643,8 +619,6 @@ pub fn get_worktree_wip_diff_with_progress(
         progress(first_pass_units + completed, total_units)?;
     }
     checkpoint()?;
-    image_paths.retain(|path| final_paths.contains(path));
-    crate::image_blob::retain_workdir_images(&repo, &image_paths)?;
     Ok(retained)
 }
 
@@ -903,7 +877,6 @@ fn get_diff_path_validated(
     path: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<DiffFile>, Error> {
-    let _assembly = image_snapshot_assembly()?;
     checkpoint()?;
     let requested = validated_diff_path(path)?;
     with_read_repository(repo_path, |repo| {
@@ -1048,17 +1021,7 @@ fn get_diff_path_validated(
             }
         }
         checkpoint()?;
-        let mut image_paths = HashSet::new();
-        attach_selected_context(repo, &diff, &mut files, target, None, selected, &mut image_paths)?;
-        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
-            checkpoint()?;
-            crate::image_blob::retain_workdir_image_scope(
-                repo,
-                &requested,
-                directory,
-                &image_paths,
-            )?;
-        }
+        attach_selected_context(repo, &diff, &mut files, target, None, selected)?;
         Ok(files)
     })
 }
@@ -1281,7 +1244,6 @@ fn attach_selected_context(
     target: &DiffTarget,
     requested: Option<&str>,
     selected: Option<usize>,
-    image_paths: &mut HashSet<Vec<u8>>,
 ) -> Result<(), Error> {
     for (position, file) in files.iter_mut().enumerate() {
         let delta = match selected {
@@ -1312,9 +1274,11 @@ fn attach_selected_context(
             )?;
             size = inspection.bytes.len() as u64;
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
-                let oid = crate::image_blob::snapshot_workdir_image(repo, path, inspection.bytes)?;
-                image_paths.insert(path.to_vec());
-                Some(oid)
+                Some(
+                    Oid::hash_object(ObjectType::Blob, &inspection.bytes)
+                        .map_err(|error| git_err("hash_workdir_image", error))?
+                        .to_string(),
+                )
             } else {
                 None
             }

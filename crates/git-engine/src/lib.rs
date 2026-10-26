@@ -37,7 +37,6 @@ mod history_edit;
 pub mod history_purge;
 mod history_search;
 mod image_blob;
-mod image_snapshot_store;
 mod incremental_graph_layout;
 mod local_check_git_cache;
 mod local_check_worktree;
@@ -171,7 +170,7 @@ pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
     search_history,
 };
-pub use image_blob::{MAX_IMAGE_BLOB_BYTES, image_snapshot_count, read_image_blob};
+pub use image_blob::{MAX_IMAGE_BLOB_BYTES, read_image_blob, read_workdir_image};
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{

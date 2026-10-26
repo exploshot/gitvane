@@ -287,6 +287,7 @@ async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : P
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {
 async readImageBlob(repoPath: string, oid: string) : Promise<Result<ImageBlobRead, IpcError>> {
+async readWorkdirImage(repoPath: string, path: string, expectedHash: string) : Promise<Result<ImageBlobRead, IpcError>> {
 async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
 async getFileBlame(repoPath: string, path: string, revision: string | null, job: JobId) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {

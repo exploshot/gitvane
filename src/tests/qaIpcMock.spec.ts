@@ -17,7 +17,7 @@ import viteConfig from '../../vite.config'
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const STORE_SCHEMA_PATH = 'crates/store/src/schema.rs'
-const QA_REGISTERED_COMMAND_COUNT = 422
+const QA_REGISTERED_COMMAND_COUNT = 423
 const QA_INSIGHT_COMMAND_COUNT = 9
 const QA_PLUGIN_NAME = 'ngg-qa-ipc'
 const QA_STACK_REPO = '/qa/gitvane'

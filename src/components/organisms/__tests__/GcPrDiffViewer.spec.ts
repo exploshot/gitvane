@@ -563,6 +563,29 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('uses the managed Before source when a linked merge base is absent', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const linked = vi.spyOn(useReviewTabsStore(), 'getLinkedRepositoryDiff')
+    const managed = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles, selectedPath: 'image.png',
+      linkedRepositoryPath: '/linked', linkedMergeBaseOid: null, review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(linked).not.toHaveBeenCalled()
+    expect(managed).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, 'c'.repeat(40))
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('recovers binary byte sizes when provider and linked base revisions are absent', async () => {
     const headOid = 'b'.repeat(40)
     const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }

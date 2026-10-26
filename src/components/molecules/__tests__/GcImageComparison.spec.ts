@@ -6,8 +6,10 @@ import { IMAGE_PREVIEW_MAX_BYTES, imageMimeForPath, isImagePath } from '@/consta
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
-const { readImageBlob, readReviewImageBlob } = vi.hoisted(() => ({ readImageBlob: vi.fn(), readReviewImageBlob: vi.fn() }))
-vi.mock('@/api/ipcCommands', () => ({ commands: { readImageBlob, readReviewImageBlob } }))
+const { readImageBlob, readReviewImageBlob, readWorkdirImage, getDiffFile } = vi.hoisted(() => ({
+  readImageBlob: vi.fn(), readReviewImageBlob: vi.fn(), readWorkdirImage: vi.fn(), getDiffFile: vi.fn(),
+}))
+vi.mock('@/api/ipcCommands', () => ({ commands: { readImageBlob, readReviewImageBlob, readWorkdirImage, getDiffFile } }))
 enableAutoUnmount(afterEach)
 
 const png = [137, 80, 78, 71, 13, 10, 26, 10]
@@ -40,6 +42,8 @@ function assertPopulation(wrapper: ReturnType<typeof render>, diff: DiffFile): v
 beforeEach(() => {
   readImageBlob.mockReset()
   readReviewImageBlob.mockReset()
+  readWorkdirImage.mockReset()
+  getDiffFile.mockReset()
   readImageBlob.mockImplementation(async (_repoPath: string, oid: string) => {
     const bytes = oid === before.oid ? png : changedPng
     return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
@@ -48,9 +52,28 @@ beforeEach(() => {
     const bytes = oid === before.oid ? png : changedPng
     return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
   })
+  readWorkdirImage.mockResolvedValue({ status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes: changedPng, size: changedPng.length } })
 })
 
 describe('GcImageComparison', () => {
+  it('shows a stale working image and refreshes its diff before reading again', async () => {
+    const diff = { ...file(), context: { id: 'working-image', target: { kind: 'workdirToIndex' },
+      oldPathBytes: null, newPathBytes: null, oldLineCount: 0, newLineCount: 0 } } as DiffFile
+    const newer = { ...diff, newBlob: { oid: 'c'.repeat(40), bytes: changedPng.length } }
+    readWorkdirImage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'stale' } })
+    getDiffFile.mockResolvedValue({ status: 'ok', data: newer })
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(wrapper.text()).toContain('Image changed since this diff was computed')
+    expect(wrapper.findAll('[data-image-refresh]')).toHaveLength(1)
+    expect(readWorkdirImage).toHaveBeenCalledWith('/repo', 'image.png', after.oid)
+    await wrapper.get('[data-image-refresh]').trigger('click')
+    await flushPromises()
+    expect(getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, 'image.png', null)
+    expect(readWorkdirImage).toHaveBeenCalledWith('/repo', 'image.png', newer.newBlob.oid)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+  })
   it('renders split images with both size and dimension changes', async () => {
     const diff = file()
     const wrapper = render(diff, 'split')
@@ -123,7 +146,8 @@ describe('GcImageComparison', () => {
     const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
     const diff = file()
     const wrapper = mount(GcImageComparison, { props: { file: diff, repoPath: '/linked',
-      review, baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40), preferReview: true },
+      review, baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+      readSource: { kind: 'review', review, baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) } },
     global: { plugins: [createPinia()] } })
     await flushPromises()
     assertPopulation(wrapper, diff)

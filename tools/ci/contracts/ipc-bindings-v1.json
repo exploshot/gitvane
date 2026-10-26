@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "076d6b53490d57bbf1f0886363ad77a799e6f982",
-  "commandCount": 422,
+  "commandCount": 423,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -292,6 +292,7 @@
     "resolve_merge_base",
     "get_diff_file",
     "read_image_blob",
+    "read_workdir_image",
     "get_file_history",
     "get_file_blame",
     "get_diff_file_stats",

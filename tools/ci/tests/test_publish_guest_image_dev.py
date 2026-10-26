@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -195,6 +196,28 @@ class PublishGuestImageDevTests(unittest.TestCase):
         self.server.blobs[digest(DISK)] = b'hsqsother'
         with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
             with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
+                install_guest_image.install(pins, 'base', 'dev')
+
+    def test_missing_config_blob_refuses_install(self):
+        pins = self.publish()
+        self.server.blobs.pop(digest(publish_guest_image_dev.EMPTY_CONFIG))
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(urllib.error.HTTPError, '404') as error:
+                install_guest_image.install(pins, 'base', 'dev')
+        error.exception.close()
+
+    def test_tampered_config_blob_refuses_install(self):
+        pins = self.publish()
+        self.server.blobs[digest(publish_guest_image_dev.EMPTY_CONFIG)] = b'[]'
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'config OCI digest mismatch'):
+                install_guest_image.install(pins, 'base', 'dev')
+
+    def test_config_blob_size_mismatch_refuses_install(self):
+        pins = self.publish()
+        self.server.blobs[digest(publish_guest_image_dev.EMPTY_CONFIG)] = b'{'
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'config OCI size mismatch'):
                 install_guest_image.install(pins, 'base', 'dev')
 
     def test_dev_reference_under_release_trust_refuses(self):

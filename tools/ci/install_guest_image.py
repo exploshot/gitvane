@@ -43,6 +43,7 @@ SQUASHFS_MAGIC = b'hsqs'
 PINS_FILE = Path(__file__).resolve().parents[2] / 'crates' / 'workspace-runtime' / 'src' / 'guest_image_pins.txt'
 PIN_VALUE_FIELDS = 3
 MAX_BLOB_BYTES = 4 * 1024 * 1024 * 1024
+MAX_CONFIG_BYTES = MAX_MANIFEST_BYTES
 
 
 def run(*command):
@@ -223,6 +224,24 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest
     return manifest
 
 
+def dev_fetch_blob(origin, repository, blob_digest, size, name, path):
+    blob_url = f'{origin}/v2/{repository}/blobs/{blob_digest}'
+    actual = hashlib.sha256()
+    with open_registry(blob_url) as response, path.open('wb') as output:
+        remaining = size
+        while remaining:
+            chunk = response.read(min(HASH_CHUNK_BYTES, remaining))
+            if not chunk:
+                raise ValueError(f'{name} OCI size mismatch')
+            output.write(chunk)
+            actual.update(chunk)
+            remaining -= len(chunk)
+        if response.read(1):
+            raise ValueError(f'{name} OCI size mismatch')
+    if actual.hexdigest() != blob_digest[7:]:
+        raise ValueError(f'{name} OCI digest mismatch')
+
+
 def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
     digest = reference.rsplit('@sha256:', 1)[1]
     manifest_url = f'{origin}/v2/{repository}/manifests/sha256:{digest}'
@@ -239,6 +258,17 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
             or document.get('artifactType') != ARTIFACT_TYPE
             or not isinstance(layers, list) or len(layers) != len(expected)):
         raise ValueError('invalid OCI artifact manifest')
+    config = document.get('config')
+    if not isinstance(config, dict) or config.get('mediaType') != guest_image_media.OCI_EMPTY_TYPE:
+        raise ValueError('invalid OCI config descriptor')
+    config_digest = config.get('digest')
+    config_size = config.get('size')
+    if (not isinstance(config_digest, str) or not config_digest.startswith('sha256:')
+            or SHA256_DIGEST.fullmatch(config_digest[7:]) is None
+            or type(config_size) is not int or not 0 < config_size <= MAX_CONFIG_BYTES):
+        raise ValueError('invalid OCI config descriptor')
+    dev_fetch_blob(origin, repository, config_digest, config_size, 'config',
+                   oci_path.with_name('oci-config'))
     seen = set()
     for layer in layers:
         if not isinstance(layer, dict) or not isinstance(layer.get('annotations'), dict):
@@ -252,17 +282,7 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
                 or type(size) is not int or not 0 < size <= MAX_BLOB_BYTES):
             raise ValueError('invalid OCI layer descriptor')
         seen.add(name)
-        blob_url = f'{origin}/v2/{repository}/blobs/{blob_digest}'
-        with open_registry(blob_url) as response, (staged / name).open('wb') as output:
-            remaining = size
-            while remaining:
-                chunk = response.read(min(HASH_CHUNK_BYTES, remaining))
-                if not chunk:
-                    raise ValueError(f'{name} OCI size mismatch')
-                output.write(chunk)
-                remaining -= len(chunk)
-            if response.read(1):
-                raise ValueError(f'{name} OCI size mismatch')
+        dev_fetch_blob(origin, repository, blob_digest, size, name, staged / name)
     return document
 
 

@@ -1491,6 +1491,7 @@ export const useRepositoryStore = defineStore('repository', {
           this.publishBranchCheckoutFailure(scope, { code: 'validation', message: SHELL_COPY.invalidDto })
           return false
         }
+        this.selectUncommitted(scope)
         const reloadGeneration = live.handles.loadGeneration + 1
         await this.loadRepository(repoPath, scope)
         const reloaded = this.resolveTab(scope)
@@ -3258,6 +3259,11 @@ export const useRepositoryStore = defineStore('repository', {
       publishFailure = true): Promise<void> {
       const tab = this.resolveTab(scope)
       if (tab === null) return
+      const sameRepository = tab.state.repoPath === repoPath
+      const selectedCommit = sameRepository ? selectedCommitOf(tab.state) : undefined
+      const workingDiffPath = sameRepository ? tab.state.workingDiffPath : null
+      const restartCommitDiff = sameRepository && tab.state.commitDiffLoadState === 'loading'
+      const pendingCommitPath = restartCommitDiff ? tab.state.selectedPath : null
       tab.state.branchCheckoutError = null
       tab.state.historySelection = null
       tab.state.branchesLoaded = false
@@ -3273,8 +3279,12 @@ export const useRepositoryStore = defineStore('repository', {
       const startupStatusGeneration = ++tab.handles.statusGeneration
       this.resetWorktrees(scope)
       this.resetDiff(scope)
-      tab.state.selectedSha = null
-      this.resetCommitDiff(scope)
+      tab.state.workingDiffPath = workingDiffPath
+      if (!sameRepository) tab.state.selectedSha = null
+      if (!sameRepository || restartCommitDiff) {
+        this.resetCommitDiff(scope)
+        if (restartCommitDiff) tab.handles.pendingCommitPath = pendingCommitPath
+      }
       const generation = ++tab.handles.loadGeneration
       tab.state.repoPath = repoPath
       tab.state.loadState = 'loading'
@@ -3287,7 +3297,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.commitIndexError = null
       tab.state.commitGraph = []
       tab.state.commitGraphLayout = []
-      tab.state.indexedCommits = []
+      tab.state.indexedCommits = selectedCommit === undefined ? [] : [selectedCommit]
       tab.state.branches = []
       tab.state.remoteEntries = []
       tab.state.remoteEntriesError = null
@@ -3436,6 +3446,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.commitGraph = result.data.nodes
         live.state.commitGraphLayout = result.data.layout
         if (live.state.error === null) live.state.loadState = 'ready'
+        if (restartCommitDiff && live.state.selectedSha === selectedCommit?.sha) void this.loadCommitDiff(scope)
       }).catch((reason: unknown) => {
         const live = current()
         if (live === null) return
@@ -3489,6 +3500,9 @@ export const useRepositoryStore = defineStore('repository', {
         await Promise.race([statusPromise, new Promise<void>(resolve => setTimeout(resolve, STARTUP_STATUS_SETTLE_DELAY_MS))])
       }
       if (live === null || live.state.loadState !== 'ready' || live.state.graphLoadError !== null) return
+      if (live.state.selectedSha === null && live.state.workingDiffPath !== null) {
+        void this.loadDiff(false, scope, live.state.workingDiffPath)
+      }
       if (publishFailure) void remoteEntries.then(error => {
         const settled = current()
         if (error !== null && settled !== null && settled.state.loadState === 'ready'

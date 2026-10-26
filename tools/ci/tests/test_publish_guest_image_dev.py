@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from unittest import mock
 
-from tools.ci import guest_image_pins, install_guest_image, publish_guest_image_dev
+from tools.ci import guest_image_pins, install_guest_image, publish_guest_image_dev, pull_guest_image_dev
 
 
 ARCHITECTURE = 'x86_64-linux'
@@ -177,17 +177,16 @@ class PublishGuestImageDevTests(unittest.TestCase):
     def publish(self):
         output = publish_guest_image_dev.publish(ARCHITECTURE, self.root)
         rows = output.read_text().splitlines()
-        self.assertEqual(len(rows), len(guest_image_pins.ARCHITECTURES) * len(guest_image_pins.ARTIFACTS))
+        self.assertEqual(len(rows), len(guest_image_pins.ARTIFACTS))
         return output
 
     def test_push_pins_and_dev_install_round_trip(self):
         pins = self.publish()
         self.assertGreaterEqual(len(self.server.manifests), 5)
-        self.assertEqual(len(self.server.tags), len(guest_image_pins.ARCHITECTURES) * len(guest_image_pins.ARTIFACTS))
+        self.assertEqual(len(self.server.tags), len(guest_image_pins.ARTIFACTS))
         rows = pins.read_text().splitlines()
-        for architecture in guest_image_pins.ARCHITECTURES:
-            for artifact in guest_image_pins.ARTIFACTS:
-                self.assertTrue(any(row.startswith(f'{architecture}/{artifact}=') for row in rows))
+        for artifact in guest_image_pins.ARTIFACTS:
+            self.assertTrue(any(row.startswith(f'{ARCHITECTURE}/{artifact}=') for row in rows))
         parsed = install_guest_image.read_pins(pins.read_text(), ARCHITECTURE, 'dev')
         self.assertGreaterEqual(len(parsed), 5)
         self.assertEqual(set(parsed), set(guest_image_pins.ARTIFACTS))
@@ -244,11 +243,33 @@ class PublishGuestImageDevTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'GUEST_IMAGE_DEV_REGISTRY is required'):
                     install_guest_image.install(pins, 'base', 'dev')
 
-    def test_missing_other_architecture_refuses_before_publish(self):
+    def test_missing_other_architecture_allows_publish(self):
         shutil.rmtree(self.root / guest_image_pins.ARCHITECTURES[1])
-        with self.assertRaisesRegex(ValueError, 'guest image directory is missing'):
-            publish_guest_image_dev.publish(ARCHITECTURE, self.root)
-        self.assertEqual(len(self.server.tags), 0)
+        pins = publish_guest_image_dev.publish(ARCHITECTURE, self.root)
+        self.assertEqual(len(pins.read_text().splitlines()), len(guest_image_pins.ARTIFACTS))
+        self.assertEqual(len(self.server.tags), len(guest_image_pins.ARTIFACTS))
+
+    def test_pull_both_architectures_verifies_and_restores_files(self):
+        first = self.publish().read_text()
+        second = publish_guest_image_dev.publish(guest_image_pins.ARCHITECTURES[1], self.root).read_text()
+        pins = self.root / 'combined-pins.txt'
+        pins.write_text(first + second)
+        destination = self.root / 'pulled'
+        pull_guest_image_dev.pull(pins, destination)
+        for architecture in guest_image_pins.ARCHITECTURES:
+            for artifact in guest_image_pins.ARTIFACTS:
+                image = destination / architecture / 'base' if artifact == 'base' else destination / architecture / 'layers' / artifact
+                self.assertTrue((image / 'manifest.json').is_file())
+                self.assertTrue((image / 'size-report.json').is_file())
+
+    def test_pull_rejects_tampered_blob(self):
+        first = self.publish().read_text()
+        second = publish_guest_image_dev.publish(guest_image_pins.ARCHITECTURES[1], self.root).read_text()
+        pins = self.root / 'combined-pins.txt'
+        pins.write_text(first + second)
+        self.server.blobs[digest(DISK)] = b'hsqsother'
+        with self.assertRaisesRegex(ValueError, 'OCI digest mismatch'):
+            pull_guest_image_dev.pull(pins, self.root / 'pulled')
 
     def test_publisher_refuses_redirect_before_contacting_target(self):
         target, location = self.redirect_target()

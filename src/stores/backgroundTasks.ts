@@ -346,7 +346,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
       busyPolls.delete(id)
       if (result.data.phase.kind === 'failed') {
-        failJobPoll(id, sequence, job, { message: result.data.phase.detail }, BACKGROUND_TASK_JOB_FAILED_CODE)
+        const code = ipcErrorCode(result.data.phase)
+        if (isTransientBusy({ code })) { remove(current.id); return }
+        failJobPoll(id, sequence, job, { message: result.data.phase.detail }, code ?? BACKGROUND_TASK_JOB_FAILED_CODE)
         return
       }
       current.appliedPollSequence = sequence

@@ -1579,6 +1579,28 @@ it.each(['error result', 'rejected promise'] as const)('waits for tracker detail
   expect(useMessagesStore().items.filter(item => item.failure?.code === CREDENTIAL_STORE_PENDING_CODE)).toHaveLength(0)
 })
 
+it.each(['error result', 'rejected promise'] as const)('dismisses a previous tracker detail failure when approval is %s', async delivery => {
+  configureTrackerDetail()
+  ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'Tracker unavailable' } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+  await flushPromises()
+  await wrapper.get('[data-issue-key="work:NGG-59"]').trigger('click')
+  await flushPromises()
+  const messages = useMessagesStore()
+  const failure = messages.items.find(item => item.failure?.kind === 'issues' && item.failure.code === 'provider')
+  expect(failure).toBeDefined()
+
+  const pending = { code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable }
+  if (delivery === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: pending })
+  else ipc.getIssueTrackerPreview.mockRejectedValueOnce(pending)
+  await failure?.action?.run()
+  await flushPromises()
+
+  expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(2)
+  expect(messages.items.filter(item => item.id === failure?.id)).toHaveLength(0)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+})
+
 it.each(['error result', 'rejected promise'] as const)('clears issue actions when tracker detail reports a missing repository through %s', async outcome => {
   configureTrackerDetail()
   const missing = { code: 'repository_not_found', message: 'repository disappeared' }

@@ -222,18 +222,23 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
 function isRefreshTransient(reason: unknown): boolean {
   const code = ipcErrorCode(reason)
   return code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
-    || code !== REPOSITORY_SCOPE_BUSY_ERROR_CODE && isTransientBusy(reason)
+    || isTransientBusy(reason)
 }
 
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
   current: () => boolean): Promise<Result<T, IpcError> | { status: 'superseded' }> {
+  let scopeBusyAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
       if (result.status !== 'error' || !isRefreshTransient(result.error)) return result
+      if (ipcErrorCode(result.error) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
+        && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
       if (!isRefreshTransient(reason)) throw reason
+      if (ipcErrorCode(reason) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
+        && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
   }
@@ -1757,7 +1762,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (failure?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
           tasks.abandon(task)
           tasks.resolveFailure({ kind: 'refresh', repoPath, subject: null, identityKey: null })
-        } else if (isSchedulerSaturated(failure)) tasks.abandon(task)
+        } else if (isTransientBusy(failure)) tasks.abandon(task)
         else if (failure !== null) {
           const retry = remoteRefusalRetry(repoPath, failure) ?? (slice?.state.loadState === 'ready'
             ? retryAlways(() => { void this.refreshRepository(scope) }) : null)

@@ -154,6 +154,10 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
   { kind: 'stale' } | { kind: 'unavailableRepository'; reason: unknown }
   | { kind: 'pending' } | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
   const key = JSON.stringify(['issue-detail', path, connectionId, issueId])
+  const pending = () => {
+    useMessagesStore().dismissKey(key)
+    return { kind: 'pending' as const }
+  }
   const fail = (reason: string, code: string | null) => {
     useMessagesStore().add({ key,
       failure: { kind: 'issues', repository: path, provider: connectionId, code: code ?? undefined },
@@ -166,7 +170,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
-      if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) return { kind: 'pending' }
+      if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) return pending()
       if (classifyProviderRepositoryError(result.error) === 'unavailable') return { kind: 'unavailableRepository', reason: result.error }
       return fail(copy.connectionUnavailable, ipcErrorCode(result.error) ?? null)
     }
@@ -181,7 +185,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason), null)
   } catch (error) {
     if (!isCurrent()) return { kind: 'stale' }
-    if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) return { kind: 'pending' }
+    if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) return pending()
     if (classifyProviderRepositoryError(error) === 'unavailable') return { kind: 'unavailableRepository', reason: error }
     return fail(copy.connectionUnavailable, ipcErrorCode(error) ?? null)
   }

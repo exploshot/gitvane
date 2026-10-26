@@ -309,7 +309,7 @@ describe('repository refresh reconciliation', () => {
     expect(await store.refreshRepository()).toBe(false)
     await Promise.resolve()
 
-    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2)
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
     expect(store.branches).toBe(branches)
     expect(store.status).toBe(status)
@@ -340,7 +340,7 @@ describe('repository refresh reconciliation', () => {
     expect(await store.refreshRepository()).toBe(false)
     await Promise.resolve()
 
-    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2)
     expect(store.branches).toBe(branches)
     expect(store.status).toBe(status)
     expect(store.worktreeRows).toBe(rows)
@@ -356,10 +356,26 @@ describe('repository refresh reconciliation', () => {
 
     commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await store.refreshRepository(null, true)).toBe(true)
-    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2 + 1)
     expect(store.status).toEqual(clean)
     expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
     expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha])
+  })
+
+  it('settles a manual refresh after repository scope contention clears', async () => {
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: busy })
+    }
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+
+    expect(await store.refreshRepository()).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.refreshState).toBe('ready')
+    expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha])
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('retries a busy worktree load without publishing a failure', async () => {

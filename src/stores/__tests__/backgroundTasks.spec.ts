@@ -534,6 +534,39 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('drops a terminal busy job phase without publishing a failure', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-busy', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE },
+      completedUnits: 0, totalUnits: null,
+    } })
+    const id = tasks.begin({ kind: 'indexing', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('publishes a terminal job phase with its typed failure code', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-provider-failure', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'failed', detail: 'Provider unavailable', code: 'provider' },
+      completedUnits: 0, totalUnits: null,
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      text: 'Provider unavailable', failure: expect.objectContaining({ code: 'provider' }),
+    })])
+  })
+
   it('keeps polling after the busy backoff reaches its cap', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'always-busy-poll', sequence: 1 }

@@ -75,6 +75,60 @@ fn workdir_image_diff_publishes_a_bounded_blob_id() {
 }
 
 #[test]
+fn commit_diff_preserves_open_workdir_image_snapshot() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let image = directory.path().join("image.png");
+    std::fs::write(&image, PNG_SIGNATURE).expect("initial image");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("image.png")).expect("stage image");
+    index.write().expect("write index");
+    let commit = commit_all(&repo, "initial", None);
+    let mut changed = PNG_SIGNATURE.to_vec();
+    changed.push(1);
+    std::fs::write(&image, &changed).expect("changed image");
+    let path = directory.path().to_str().expect("repository path");
+    let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "image.png")
+        .expect("workdir diff");
+    let oid = file.new_blob.expect("workdir image").oid.expect("snapshot id");
+    assert!(git_engine::image_snapshot_count(path).expect("snapshot count") > 0);
+    let history = git_engine::diff_tree_to_tree(path, &commit.to_string(), &commit.to_string())
+        .expect("history diff");
+    assert_eq!(history.len(), 0);
+    assert!(matches!(git_engine::read_image_blob(path, &oid).expect("open preview"),
+        ImageBlobRead::Ready { bytes, .. } if bytes == changed));
+}
+
+#[test]
+fn image_blob_accepts_svg_with_xml_preamble() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let path = directory.path().to_str().expect("repository path");
+    let samples = [
+        b"<!-- preview -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>".as_slice(),
+        b"<?xml version=\"1.0\"?><!-- preview --><!DOCTYPE svg [<!ENTITY label \"x>y\">]><svg/>"
+            .as_slice(),
+    ];
+    let mut ready = 0;
+    for sample in samples {
+        let oid = repo.blob(sample).expect("svg blob");
+        if matches!(git_engine::read_image_blob(path, &oid.to_string()).expect("svg preview"),
+            ImageBlobRead::Ready { mime_type, bytes, .. }
+                if mime_type == "image/svg+xml" && bytes.as_slice() == sample)
+        {
+            ready += 1;
+        }
+    }
+    assert!(ready > 1);
+    assert_eq!(ready, samples.len());
+    let fake = repo.blob(b"<!-- <svg/> --><html/>").expect("non-svg blob");
+    assert!(matches!(
+        git_engine::read_image_blob(path, &fake.to_string()).expect("non-svg preview"),
+        ImageBlobRead::Unsupported { .. }
+    ));
+}
+
+#[test]
 fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
     const IMAGE_COUNT: usize = 257;
     const PRIOR_ENTRY_LIMIT: usize = 256;
@@ -223,6 +277,35 @@ fn workdir_snapshot_store_reclaims_superseded_edits() {
         previous = Some(oid);
     }
     assert!(edits >= MIN_EDIT_POPULATION);
+}
+
+#[test]
+fn workdir_snapshot_store_enforces_aggregate_byte_limit() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let mut snapshots = ImageSnapshots::new(PNG_SIGNATURE.len() * 2 + 2);
+    let mut first = PNG_SIGNATURE.to_vec();
+    first.push(1);
+    let mut second = PNG_SIGNATURE.to_vec();
+    second.push(2);
+    let mut third = PNG_SIGNATURE.to_vec();
+    third.push(3);
+    let first_oid = Oid::hash_object(ObjectType::Blob, &first).expect("first oid");
+    let second_oid = Oid::hash_object(ObjectType::Blob, &second).expect("second oid");
+    let third_oid = Oid::hash_object(ObjectType::Blob, &third).expect("third oid");
+    snapshots.insert(directory.path(), b"first.png", first_oid, &first).expect("first snapshot");
+    snapshots
+        .insert(directory.path(), b"second.png", second_oid, &second)
+        .expect("second snapshot");
+    let population = snapshots.path_count(directory.path());
+    assert!(population > 1);
+    assert!(matches!(
+        snapshots.insert(directory.path(), b"third.png", third_oid, &third),
+        Err(Error::Validation { .. })
+    ));
+    assert_eq!(snapshots.path_count(directory.path()), population);
+    assert_eq!(snapshots.read(directory.path(), first_oid).expect("first read"), Some(first));
+    assert_eq!(snapshots.read(directory.path(), second_oid).expect("second read"), Some(second));
+    assert!(snapshots.read(directory.path(), third_oid).expect("third read").is_none());
 }
 
 #[test]

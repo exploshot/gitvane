@@ -80,6 +80,16 @@ describe('GcImageComparison', () => {
     expect(wrapper.get('input[type="range"]').attributes('aria-label')).toBe('Reveal after image')
   })
 
+  it('shows image bytes when a format extension is renamed', async () => {
+    const diff = { ...file(), oldPath: 'photo.png', newPath: 'photo.jpg' }
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    const images = wrapper.findAll('img')
+    expect(images).toHaveLength(2)
+    expect(images.every(image => image.attributes('src')?.startsWith('data:image/png;base64,'))).toBe(true)
+  })
+
   it('reads managed Review images without a linked repository path', async () => {
     const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
     const pinia = createPinia()

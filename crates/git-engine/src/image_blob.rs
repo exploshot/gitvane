@@ -78,14 +78,59 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/bmp")
     } else if bytes.starts_with(b"\0\0\x01\0") {
         Some("image/x-icon")
-    } else if std::str::from_utf8(bytes).ok().is_some_and(|text| {
-        let text = text.trim_start_matches('\u{feff}').trim_start();
-        text.starts_with("<svg") || text.starts_with("<?xml") && text.contains("<svg")
-    }) {
+    } else if std::str::from_utf8(bytes).ok().is_some_and(is_svg) {
         Some("image/svg+xml")
     } else {
         None
     }
+}
+
+fn is_svg(text: &str) -> bool {
+    let mut remaining = text.trim_start_matches('\u{feff}').trim_start();
+    loop {
+        if let Some(rest) = remaining.strip_prefix("<?xml") {
+            let Some(end) = rest.find("?>") else {
+                return false;
+            };
+            remaining = rest[end + 2..].trim_start();
+        } else if let Some(rest) = remaining.strip_prefix("<!--") {
+            let Some(end) = rest.find("-->") else {
+                return false;
+            };
+            remaining = rest[end + 3..].trim_start();
+        } else if let Some(rest) = remaining.strip_prefix("<!DOCTYPE") {
+            let Some(after) = after_doctype(rest) else {
+                return false;
+            };
+            remaining = after.trim_start();
+        } else {
+            break;
+        }
+    }
+    remaining.strip_prefix("<svg").is_some_and(|rest| {
+        rest.starts_with(char::is_whitespace) || rest.starts_with('>') || rest.starts_with('/')
+    })
+}
+
+fn after_doctype(text: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    let mut quote = None;
+    for (index, byte) in text.bytes().enumerate() {
+        if let Some(current) = quote {
+            if byte == current {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' => quote = Some(byte),
+            b'[' => depth += 1,
+            b']' => depth = depth.checked_sub(1)?,
+            b'>' if depth == 0 => return text.get(index + 1..),
+            _ => {}
+        }
+    }
+    None
 }
 
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {

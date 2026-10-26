@@ -4,7 +4,7 @@ import GcImagePreview from '@/components/atoms/GcImagePreview.vue'
 import GcImageSwipe from '@/components/atoms/GcImageSwipe.vue'
 import { DIFF_COPY } from '@/constants/diff'
 import { IMAGE_BASE64_CHUNK_BYTES, IMAGE_DIFF_COPY, IMAGE_MIME_TYPES, IMAGE_PREVIEW_MAX_BYTES,
-  IMAGE_SWIPE_START_PERCENT, imageMimeForPath, isPreviewableImageDiff } from '@/constants/imageDiff'
+  IMAGE_SWIPE_START_PERCENT, isPreviewableImageDiff } from '@/constants/imageDiff'
 import type { ImageReadSource } from '@/constants/imageDiff'
 import type { DiffBlob, DiffFile, ImageBlobRead, IpcError, Result } from '@/types/generated/bindings'
 
@@ -46,8 +46,8 @@ function imageFailed(side: Side): void {
   reportUnsupported()
 }
 
-function dataUrl(read: Extract<ImageBlobRead, { kind: 'ready' }>, path: string | null): string | null {
-  if (!IMAGE_MIME_TYPES.has(read.mimeType) || imageMimeForPath(path) !== read.mimeType || read.size > IMAGE_PREVIEW_MAX_BYTES
+function dataUrl(read: Extract<ImageBlobRead, { kind: 'ready' }>): string | null {
+  if (!IMAGE_MIME_TYPES.has(read.mimeType) || read.size > IMAGE_PREVIEW_MAX_BYTES
     || read.bytes.length !== read.size || !read.bytes.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) return null
   let base64 = ''
   for (let offset = 0; offset < read.bytes.length; offset += IMAGE_BASE64_CHUNK_BYTES) {
@@ -67,8 +67,7 @@ async function load(side: Side, blob: DiffBlob | null, source: ImageReadSource |
       return
     }
     sides[side].read = result.data
-    if (result.data.kind === 'ready') sides[side].src = dataUrl(result.data,
-      side === 'before' ? props.file.oldPath : props.file.newPath)
+    if (result.data.kind === 'ready') sides[side].src = dataUrl(result.data)
   } catch {
     if (current === generation) sides[side].failed = true
   } finally {

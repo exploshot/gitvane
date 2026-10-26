@@ -307,7 +307,6 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
-        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }
@@ -428,7 +427,6 @@ fn tree_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
         checkpoint()?;
-        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }
@@ -474,7 +472,6 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
         checkpoint()?;
-        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }
@@ -1017,7 +1014,6 @@ fn get_diff_path_validated(
         checkpoint()?;
         let mut image_paths = HashSet::new();
         attach_selected_context(repo, &diff, &mut files, target, None, selected, &mut image_paths)?;
-        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }

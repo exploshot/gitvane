@@ -12,7 +12,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 
 use crate::sql::bus::sync_session_principal;
-use crate::sql::error::write_transaction;
+use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
     agent_runs, bus_deliveries, bus_principals,
@@ -35,6 +35,7 @@ const PROCESS_IDENTITY_OPERATION: &str = "agent_run_process_identity";
 const PROCESS_EXIT_UNOBSERVED: i32 = 0;
 const PROCESS_EXIT_OBSERVED: i32 = 1;
 const INSERT_OPERATION: &str = "agent_run_insert";
+const RECONCILE_OPERATION: &str = "agent_run_reconcile";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_PENDING: &str = "pending";
@@ -174,6 +175,7 @@ fn persistence() -> Error {
 fn typed_store_error(error: Error) -> Error {
     match error {
         typed @ Error::AgentRun { .. } => typed,
+        typed @ Error::StoreBusy { .. } => typed,
         _ => persistence(),
     }
 }
@@ -1239,7 +1241,7 @@ impl AgentRunRepository {
             .order((agent_runs::created_at_ms.desc(), agent_runs::run_id.desc()))
             .limit(query_limit)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         page_records(rows, limit)
     }
 
@@ -1256,7 +1258,7 @@ impl AgentRunRepository {
             .order(min(agent_run_steps::event_sequence).asc())
             .select(agent_runs::all_columns)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         rows.into_iter().map(DbAgentRun::into_record).collect()
     }
 

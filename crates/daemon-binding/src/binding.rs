@@ -118,6 +118,9 @@ const WORKER_OWNER_PREFIX: &str = "remote";
 const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
 const PERSISTENT_CONFLICT_HOST: &str = "persistent conflict agent run host";
+const RUN_HOST_STARTUP_RETRIES: u32 = 4;
+const RUN_HOST_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const RUN_HOST_MAX_BACKOFF: Duration = Duration::from_secs(2);
 
 const OWNER_SEPARATOR: char = ':';
 
@@ -143,6 +146,32 @@ impl Default for AgentRunHost {
 impl AgentRunHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub async fn recover<F, Fut, R>(&self, mut initialize: F, mut report: R) -> Result<()>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<(Arc<RunServices>, Arc<SqlStore>)>>,
+        R: FnMut(&Error),
+    {
+        let mut attempts = 0_u32;
+        loop {
+            match initialize().await {
+                Ok((services, store)) => return self.ready(services, store),
+                Err(error) => {
+                    self.unavailable(&error)?;
+                    report(&error);
+                }
+            }
+            attempts = attempts.saturating_add(1);
+            let delay = if attempts >= RUN_HOST_STARTUP_RETRIES {
+                RUN_HOST_MAX_BACKOFF
+            } else {
+                let multiplier = 1_u32 << attempts.saturating_sub(1);
+                RUN_HOST_INITIAL_BACKOFF.saturating_mul(multiplier)
+            };
+            tokio::time::sleep(delay).await;
+        }
     }
 
     pub fn unavailable(&self, error: &Error) -> Result<()> {

@@ -26,7 +26,6 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::BusService;
@@ -48,9 +47,6 @@ const BOOTSTRAP_FAILED: &str = "GitVane daemon refused bootstrap preparation";
 const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
-const RUN_HOST_STARTUP_RETRIES: u32 = 4;
-const RUN_HOST_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
-const RUN_HOST_MAX_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
@@ -351,39 +347,22 @@ async fn recover_agent_run_host(
     config_directory: PathBuf,
     owned: bool,
 ) {
-    let mut attempts = 0_u32;
-    loop {
-        match initialize_agent_runs(
-            Arc::clone(&scope),
-            scheduler.clone(),
-            Arc::clone(&leases),
-            &config_directory,
-            owned,
+    if let Err(error) = host
+        .recover(
+            || {
+                let scope = Arc::clone(&scope);
+                let scheduler = scheduler.clone();
+                let leases = Arc::clone(&leases);
+                let config_directory = config_directory.clone();
+                async move {
+                    initialize_agent_runs(scope, scheduler, leases, &config_directory, owned).await
+                }
+            },
+            |error| eprintln!("agent run host unavailable: {error}"),
         )
         .await
-        {
-            Ok((services, store)) => {
-                if let Err(error) = host.ready(services, store) {
-                    eprintln!("agent run host unavailable: {error}");
-                }
-                return;
-            }
-            Err(error) => {
-                eprintln!("agent run host unavailable: {error}");
-                if let Err(error) = host.unavailable(&error) {
-                    eprintln!("agent run host unavailable: {error}");
-                    return;
-                }
-            }
-        }
-        attempts = attempts.saturating_add(1);
-        let delay = if attempts >= RUN_HOST_STARTUP_RETRIES {
-            RUN_HOST_MAX_BACKOFF
-        } else {
-            let multiplier = 1_u32 << attempts.saturating_sub(1);
-            RUN_HOST_INITIAL_BACKOFF.saturating_mul(multiplier)
-        };
-        tokio::time::sleep(delay).await;
+    {
+        eprintln!("agent run host unavailable: {error}");
     }
 }
 

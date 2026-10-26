@@ -12,7 +12,7 @@ import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
-import { READ_LANE, REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { READ_LANE, REPOSITORY_REFRESH, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useGraphPages } from '@/composables/useGraphPages'
 import { workingListScope } from '@/composables/useDiffTarget'
@@ -295,6 +295,127 @@ describe('repository refresh reconciliation', () => {
       && row.error?.message === WORKTREE_COPY.unavailable)).toBe(true)
   })
 
+  it('keeps linked state pending when every bulk read meets metadata contention', async () => {
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    const branches = store.branches
+    const status = store.status
+    const rows = store.worktreeRows
+    const graph = store.commitGraph
+    const statusGeneration = store.statusGeneration
+    const worktreeGeneration = store.worktreeGeneration
+    commands.getWorktreeStates.mockResolvedValue({ status: 'error', error: busy })
+
+    expect(await store.refreshRepository()).toBe(false)
+    await Promise.resolve()
+
+    expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.getCommitGraph).not.toHaveBeenCalled()
+    expect(store.branches).toBe(branches)
+    expect(store.status).toBe(status)
+    expect(store.worktreeRows).toBe(rows)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.statusGeneration).toBe(statusGeneration)
+    expect(store.worktreeGeneration).toBe(worktreeGeneration)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+    expect(store.refreshRevision).toBe(0)
+    expect(store.refreshState).toBe('idle')
+    expect(store.refreshError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+  })
+
+  it.each(['result', 'rejection'] as const)('restores the visible snapshot when the graph read ends in metadata contention via %s', async failure => {
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    const branches = store.branches
+    const status = store.status
+    const rows = store.worktreeRows
+    const graph = store.commitGraph
+    const statusGeneration = store.statusGeneration
+    const worktreeGeneration = store.worktreeGeneration
+    if (failure === 'result') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: busy })
+    else commands.getCommitGraph.mockRejectedValue(busy)
+
+    expect(await store.refreshRepository()).toBe(false)
+    await Promise.resolve()
+
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.branches).toBe(branches)
+    expect(store.status).toBe(status)
+    expect(store.worktreeRows).toBe(rows)
+    expect(store.commitGraph).toBe(graph)
+    expect(store.statusGeneration).toBe(statusGeneration)
+    expect(store.worktreeGeneration).toBe(worktreeGeneration)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+    expect(store.refreshRevision).toBe(0)
+    expect(store.refreshState).toBe('idle')
+    expect(store.refreshError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+    expect(await store.refreshRepository(null, true)).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.status).toEqual(clean)
+    expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+    expect(store.commitGraph.map(commit => commit.sha)).toEqual([childCommit.sha, rootCommit.sha])
+  })
+
+  it('retries a busy worktree load without publishing a failure', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = ready()
+      const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+      commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
+        .mockResolvedValueOnce({ status: 'error', error: busy })
+        .mockResolvedValueOnce({ status: 'error', error: busy })
+      const load = store.loadWorktrees()
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      await load
+
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(store.worktreeLoadState).toBe('ready')
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+      expect(store.worktreeError).toBeNull()
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('retries a worktree identity race without publishing a failure', async () => {
+    vi.useFakeTimers()
+    try {
+      const store = ready()
+      const identity: IpcError = { code: 'repository_identity_changed', message: 'Repository changed.' }
+      commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: identity })
+      const load = store.loadWorktrees()
+      await load
+
+      expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
+      expect(store.worktreeLoadState).toBe('ready')
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(2)
+      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each(refreshCommands)('marks bindings unavailable when refresh %s rejects', async command => {
     const store = ready()
     commands[command].mockRejectedValueOnce(`unknown command ${command}`)
@@ -498,7 +619,7 @@ describe('repository refresh reconciliation', () => {
   it.each([
     { failure: 'error', code: 'git' },
     { failure: 'rejection', code: 'ipc' },
-  ] as const)('retains the visible snapshot and revision on graph %s', async ({ failure, code }) => {
+  ] as const)('keeps the old snapshot and revision on graph %s', async ({ failure, code }) => {
     const store = ready()
     const oldGraph = store.commitGraph
     const oldStatus = store.status
@@ -534,7 +655,7 @@ describe('repository refresh reconciliation', () => {
     }
     expect(await first).toBe(false)
     expect(store.commitGraph).toBe(oldGraph)
-    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
 
     expect(await store.refreshRepository(null, true)).toBe(true)
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
@@ -544,7 +665,7 @@ describe('repository refresh reconciliation', () => {
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
   })
 
-  it('publishes status, branches and worktrees with the graph', async () => {
+  it('publishes status, branches, worktrees and graph together after the graph read settles', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
@@ -562,17 +683,17 @@ describe('repository refresh reconciliation', () => {
     expect(store.refreshRevision).toBe(0)
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
-    expect(store.refreshState).toBe('ready')
     expect(store.status).toEqual(clean)
     expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
     expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
+    expect(store.refreshState).toBe('ready')
   })
 
   it('reads the graph in the requested lane before reporting status application', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
-    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).toHaveBeenCalledOnce() })
+    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(store.commitGraph).toHaveLength(2) })
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
     expect(onStatusApplied).not.toHaveBeenCalled()
@@ -608,6 +729,35 @@ describe('repository refresh reconciliation', () => {
     expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
     expect(store.status).toEqual(dirty)
     expect(store.commitGraph).toEqual([childCommit, rootCommit])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps the old snapshot when a command cancels a pending graph read', async () => {
+    const store = ready()
+    const graph = deferred<unknown>()
+    commands.getCommitGraph.mockReturnValueOnce(graph.promise)
+    store.stagingPending[REPOSITORY_COMMAND_LOCK] = true
+    const oldBranches = store.branches
+    const oldStatus = store.status
+    const oldRows = store.worktreeRows
+    const oldGraph = store.commitGraph
+    const statusGeneration = store.statusGeneration
+    const worktreeGeneration = store.worktreeGeneration
+    const onStatusApplied = vi.fn(() => { delete store.stagingPending[REPOSITORY_COMMAND_LOCK] })
+    const refresh = store.refreshRepository(null, false, { holdsCommandLock: true, onStatusApplied })
+    await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledOnce())
+    expect(onStatusApplied).not.toHaveBeenCalled()
+    expect(store.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
+    store.cancelRepositoryRefresh()
+    graph.resolve({ status: 'error', error: { code: 'repository_scope_busy', message: 'Repository metadata is changing.' } })
+    expect(await refresh).toBe(false)
+    expect(store.branches).toBe(oldBranches)
+    expect(store.status).toBe(oldStatus)
+    expect(store.worktreeRows).toBe(oldRows)
+    expect(store.commitGraph).toBe(oldGraph)
+    expect(store.statusGeneration).toBe(statusGeneration)
+    expect(store.worktreeGeneration).toBe(worktreeGeneration)
+    expect(store.refreshRevision).toBe(0)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
@@ -754,6 +904,62 @@ describe('repository refresh reconciliation', () => {
     await pending
     expect(store.diffFiles).toHaveLength(0)
     expect(store.diffLoadState).toBe('ready')
+  })
+
+  it.each([
+    { kind: 'commit', failure: 'result' },
+    { kind: 'commit', failure: 'rejection' },
+    { kind: 'working', failure: 'result' },
+    { kind: 'working', failure: 'rejection' },
+  ] as const)('retries an exhausted $kind diff $failure without a Message', async ({ kind, failure }) => {
+    vi.useFakeTimers()
+    try {
+      const store = ready()
+      const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+      if (failure === 'result') commands.listDiffFiles.mockResolvedValue({ status: 'error', error: busy })
+      else commands.listDiffFiles.mockRejectedValue(busy)
+      const read = kind === 'commit' ? store.loadCommitDiff() : store.loadDiff()
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      await read
+      expect(commands.listDiffFiles).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('idle')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+
+      commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await flushPromises()
+      expect(commands.listDiffFiles).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+      expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('ready')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it.each(['commit', 'working'] as const)('retries an exhausted %s file hydration without a Message', async kind => {
+    vi.useFakeTimers()
+    try {
+      const store = ready()
+      const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+      commands.getDiffFile.mockResolvedValue({ status: 'error', error: busy })
+      const read = kind === 'commit' ? store.loadCommitDiff() : store.loadDiff()
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      await read
+      expect(commands.getDiffFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('idle')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+
+      commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await flushPromises()
+      expect(commands.getDiffFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+      expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('ready')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 })
 

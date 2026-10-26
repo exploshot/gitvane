@@ -246,6 +246,25 @@ describe('automatic repository refresh', () => {
     expect(refresh).toHaveBeenLastCalledWith(tabId, false)
   })
 
+  it('restores the refresh state and retries after a busy change-token read', async () => {
+    const { store, refresh } = setup()
+    await flushPromises()
+    const busy = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
+    getToken.mockRejectedValueOnce(busy)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
+
+    expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(getToken).toHaveBeenCalledTimes(3)
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('ready')
+  })
+
   it('reschedules the shorter fallback check when the native watcher fails', async () => {
     const { store, tabId } = setup()
     store.setTabWatchStatus(tabId, { kind: 'active', message: '' })

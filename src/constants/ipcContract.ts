@@ -8,6 +8,7 @@ export const IPC_JOB_SUPERSEDED_ERROR_CODE = 'job_superseded'
 export const IPC_CANCELLED_ERROR_CODE = 'cancelled'
 export const IPC_SUPERSEDED_ERROR_CODE = 'superseded'
 export const IPC_SCHEDULER_SATURATED_ERROR_CODE = 'scheduler_saturated'
+export const REPOSITORY_SCOPE_BUSY_ERROR_CODE = 'repository_scope_busy'
 
 export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'busy',
@@ -22,7 +23,7 @@ export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'agent_bus_gui_owner_busy',
   'history_index_retry',
   'worktree_occupied_by_agent',
-  'repository_scope_busy',
+  REPOSITORY_SCOPE_BUSY_ERROR_CODE,
   'repository_checkout_coordination_busy',
   'repository_lease_busy',
   'agent_lease_advisory_busy',

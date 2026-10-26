@@ -9,7 +9,9 @@ import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import { rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useProvidersStore } from '@/stores/providers'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
+import { DASHBOARD_COPY } from '@/constants/copy'
 import { currentRecentRepositoriesKey, currentRecentRepositoriesProfile, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSITORIES_PREVIEW,
   RECENT_REPOSITORY_PATH_MAX_BYTES } from '@/constants/shell'
 import { useRepositoryStore } from '@/stores/repository'
@@ -23,10 +25,11 @@ import { useDashboardRepositoriesStore } from '@/stores/dashboardRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 
-const { loadRecentRepositories, replaceRecentRepositories, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
+const { loadRecentRepositories, replaceRecentRepositories, listProviderAccounts, openRepository, canonicalizeRepositoryPath, listRepositoryGrants,
   registerWindow, connect, listSshConfigHosts, listRemoteDirectory } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
   replaceRecentRepositories: vi.fn(),
+  listProviderAccounts: vi.fn(),
   openRepository: vi.fn(),
   canonicalizeRepositoryPath: vi.fn(),
   listRepositoryGrants: vi.fn(),
@@ -39,6 +42,7 @@ const { loadRecentRepositories, replaceRecentRepositories, openRepository, canon
 vi.mock('@/types/generated/bindings', async (importOriginal) => {
   const original = await importOriginal<typeof import('@/types/generated/bindings')>()
   return { ...original, commands: { ...original.commands, loadRecentRepositories, replaceRecentRepositories,
+    listProviderAccounts,
     openRepository, canonicalizeRepositoryPath, listRepositoryGrants, registerWindow, connect, listSshConfigHosts,
     listRemoteDirectory } }
 })
@@ -64,6 +68,7 @@ beforeEach(() => {
   localStorage.removeItem(currentRecentRepositoriesKey()!)
   loadRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   replaceRecentRepositories.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  listProviderAccounts.mockReset().mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
   openRepository.mockReset()
   canonicalizeRepositoryPath.mockReset()
   listRepositoryGrants.mockReset().mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
@@ -85,6 +90,31 @@ function mountRecent() {
 }
 
 describe('GcRecentRepositories', () => {
+  it('shows loading then renders cached repositories while account approval is unresolved', async () => {
+    let completeRead: ((value: { status: 'ok'; data: { path: string; openedAt: number }[] }) => void) | undefined
+    loadRecentRepositories.mockImplementationOnce(() => new Promise(resolve => { completeRead = resolve }))
+    listProviderAccounts.mockImplementationOnce(() => new Promise(() => {}))
+    const { wrapper, recent, pinia } = mountRecent()
+    const providers = useProvidersStore(pinia)
+    void providers.loadAccounts()
+    expect(listProviderAccounts).toHaveBeenCalledOnce()
+    expect(providers.accountsLoading).toBe(true)
+    expect(wrapper.get('[role="status"]').text()).toContain(WORKSPACE_COPY.checking)
+    expect(wrapper.text()).not.toContain(DASHBOARD_COPY.noRecent)
+    const entries = Array.from({ length: RECENT_REPOSITORIES_PREVIEW }, (_, index) => ({
+      path: `/repos/cached-${index}`, openedAt: index + 1,
+    }))
+    const population = entries.length
+    expect(population).toBeGreaterThanOrEqual(2)
+    const loading = recent.load()
+    if (completeRead === undefined) throw new Error('Recent repository read did not start')
+    completeRead({ status: 'ok', data: entries })
+    await loading
+    await flushPromises()
+    expect(recent.repositories).toHaveLength(population)
+    expect(wrapper.findAllComponents(GcRepoCard)).toHaveLength(population)
+    expect(providers.accountsLoading).toBe(true)
+  })
   it('reconnects a saved remote URI and opens the returned endpoint without a local picker', async () => {
     const { wrapper, recent, repository } = mountRecent()
     recent.repositories = [{ path: REMOTE_RECENT_URI, openedAt: 1 }]

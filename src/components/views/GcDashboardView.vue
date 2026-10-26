@@ -13,7 +13,7 @@ import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { useDashboardAttention } from '@/composables/useDashboardAttention'
 import type { PrInboxBucket } from '@/types/generated/bindings'
 
-const { accounts } = storeToRefs(useProvidersStore())
+const { accounts, unavailable, accountsLoading, accountsLoaded } = storeToRefs(useProvidersStore())
 const dashboard = useDashboardRepositoriesStore()
 const attentionOnly = ref(false)
 const bucket = ref<PrInboxBucket | null>(null)
@@ -49,6 +49,6 @@ onUnmounted(() => dashboard.deactivate())
     </template>
     <template #repositories><GcRecentRepositories ref="repositories" :attention-only="attentionOnly" :attention-paths="attentionPaths" @clear-attention-filter="attentionOnly = false" /></template>
     <template #attention><GcAttentionQueue /></template>
-    <template v-if="accounts.length > 0" #connections><GcDashboardConnections v-model:bucket="bucket" /></template>
+    <template v-if="accounts.length > 0 || unavailable.length > 0 || accountsLoading || !accountsLoaded" #connections><GcDashboardConnections v-model:bucket="bucket" /></template>
   </GcDashboardTemplate>
 </template>

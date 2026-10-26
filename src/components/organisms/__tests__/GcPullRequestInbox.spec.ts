@@ -78,6 +78,68 @@ async function mountInbox(attachTo?: Element, openFilters = false) {
 }
 
 describe('GcPullRequestInbox', () => {
+  it('shows first-load status then cached rows before account restoration completes', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = false
+    providers.accountsLoading = true
+    let release!: (value: unknown) => void
+    mockCommands.listPullRequestInbox.mockImplementation(() => new Promise(resolve => { release = resolve }))
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+
+    const wrapper = mount(GcPullRequestInbox)
+    await flushPromises()
+    expect(wrapper.text()).toContain(PR_INBOX_COPY.loading)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.noAccounts)
+
+    release(ok(inboxPage('authored', rows, statuses)))
+    await flushPromises()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.loading)
+    expect(providers.accountsLoaded).toBe(false)
+    expect(providers.accountsLoading).toBe(true)
+  })
+  it('renders cached pull requests while account approval remains unresolved', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = true
+    providers.accountsLoading = true
+    providers.unavailable = [{ connectionId: account.connectionId,
+      detail: CREDENTIAL_STORE_COPY.unavailable, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
+      credentialStoreReason: 'promptPending', canDisconnect: true }]
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+    const wrapper = await mountInbox()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(wrapper.find('[data-ui="provider.no-accounts"]').exists()).toBe(false)
+    expect(providers.accountsLoading).toBe(true)
+  })
+  it('reloads cached status after a denied restoration with no connected accounts', async () => {
+    const providers = useProvidersStore()
+    providers.accounts = []
+    providers.accountsLoaded = true
+    const pending = inboxAccountStatus({ state: { kind: 'credentialPending' } })
+    const denied = inboxAccountStatus({ state: { kind: 'reconnectRequired' } })
+    let restored = false
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, rows, [restored ? denied : pending])))
+    const population = rows.length
+    expect(population).toBeGreaterThan(2)
+    const wrapper = await mountInbox()
+    const store = usePullRequestInboxStore()
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(store.accountStatuses.some(status => status.state.kind === 'credentialPending')).toBe(true)
+    const previousCalls = mockCommands.listPullRequestInbox.mock.calls.length
+    restored = true
+    providers.accountRestorationRevision += 1
+    await flushPromises()
+    expect(mockCommands.listPullRequestInbox.mock.calls.length).toBeGreaterThan(previousCalls)
+    expect(store.accountStatuses.some(status => status.state.kind === 'credentialPending')).toBe(false)
+    expect(store.accountStatuses.some(status => status.state.kind === 'reconnectRequired')).toBe(true)
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(population)
+    expect(providers.accounts).toHaveLength(0)
+  })
   it('reports denied keychain access with a retry action in Messages', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_DENIED_CODE, message: CREDENTIAL_STORE_COPY.denied,
@@ -96,13 +158,13 @@ describe('GcPullRequestInbox', () => {
       expect.objectContaining({ message: CREDENTIAL_STORE_COPY.denied, action: expect.any(Object) }),
     ]))
   })
-  it('queues a pending inbox credential without a message or inline state', async () => {
+  it('shows approval pending when an empty inbox load waits for credentials', async () => {
     mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
       code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
     } })
     const wrapper = await mountInbox()
     expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
@@ -146,13 +208,14 @@ describe('GcPullRequestInbox', () => {
   it('shows the typed pending account status without reconnect guidance', async () => {
     const status = inboxAccountStatus({ bucket: null, state: { kind: 'credentialPending' } })
     useProvidersStore().accounts = []
+    useProvidersStore().accountsLoaded = true
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [status])))
 
     const wrapper = await mountInbox()
 
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(0)
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(wrapper.text()).not.toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
   it('opens filters from a labelled icon button', async () => {

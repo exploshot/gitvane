@@ -92,6 +92,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
   const messages = useMessagesStore()
   const repositories = ref<RecentRepository[]>([])
   const storageUnavailable = ref(false)
+  const initialLoadPending = ref(true)
   const displayRepositories = computed<DisplayRecentRepository[]>(() => repositories.value.map((entry) => {
     const remote = parseRemoteRecentRepositoryUri(entry.path)
     if (remote !== null) return { ...entry, displayPath: `${remote.host}:${remote.path}`, displayName: remote.label }
@@ -144,6 +145,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     const profile = currentRecentRepositoriesProfile()
     if (profile === null) {
       storageUnavailable.value = true
+      initialLoadPending.value = false
       return Promise.resolve()
     }
     loading = (async () => {
@@ -212,6 +214,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         reportFailure(profile, 'load', reason)
       } finally {
         loading = null
+        initialLoadPending.value = false
       }
     })()
     return loading
@@ -325,7 +328,7 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
     repositories.value = pending.reduce(applyMutation, persisted)
   }
 
-  return { repositories, storageUnavailable, displayRepositories, load, flush, recordRepository, replaceLegacyRemoteRepository,
+  return { repositories, storageUnavailable, initialLoadPending, displayRepositories, load, flush, recordRepository, replaceLegacyRemoteRepository,
     reportInvalidEntry,
     removeRepository, restoreRepository, rollbackFailedMutation }
 })

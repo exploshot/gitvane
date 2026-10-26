@@ -118,7 +118,8 @@ defineExpose({ showAllRepositories })
         <GcButton size="text" variant="accentSoft" type="button" @click="showAllRepositories">{{ DASHBOARD_ATTENTION_COPY.clearStatusFilter }}</GcButton>
       </div>
     </div>
-    <GcEmptyState v-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
+    <p v-if="recentStore.initialLoadPending && repositories.length === 0" role="status" class="px-gc-16 pb-gc-12">{{ WORKSPACE_COPY.checking }}</p>
+    <GcEmptyState v-else-if="repositories.length === 0" icon="folder" :line="DASHBOARD_COPY.noRecent" :detail="DASHBOARD_COPY.noRecentDetail" />
     <div v-else-if="visibleRepositories.length === 0 && attentionOnly && checking" />
     <GcEmptyState v-else-if="visibleRepositories.length === 0" icon="search" :line="statusIssuesOnly && statusIssues.length === 0 ? DASHBOARD_ATTENTION_COPY.statusFilterClear : attentionOnly && attentionPathSet.size === 0 ? attentionEmptyMessage : WORKSPACE_COPY.noMatches" />
     <div v-else class="repository-list divide-y divide-bd2">

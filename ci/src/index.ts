@@ -1500,6 +1500,12 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       return verifyLanes([
         ...(preparedShards === undefined ? [] : [{ name: 'shards', run: () => this.runPreparedTestShards(preparedShards, RUST_TEST_MANIFEST, RUST_TEST_SHARDS, sizing.cargoJobs) }]),
         { name: 'workspace', run: () => workspaceRust().stdout() },
+        ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: () => acceptance
+          .withEnvVariable('GITVANE_DEV_GUEST_IMAGE_PINS', '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
+          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'guest_layers', '--', 'debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
+          .withEnvVariable('GITVANE_DEV_GUEST_IMAGE_PINS', '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
+          .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'guest_layers', '--', 'release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
+          .stdout() }]),
         ...(tests ? [{ name: 'mcp', run: () => workspaceRust().withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'ngg_integration', '--', 'mcp_authentication::']).stdout() }] : []),
         ...(acceptance === undefined ? [] : [{ name: 'acceptance', run: () => acceptance.withEnvVariable('CARGO_BUILD_JOBS', CARGO_REAL_ACCEPTANCE_JOBS).withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1').withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId).withExec(['python3', CARGO_REAL_ACCEPTANCE]).stdout() }]),
       ], { maxConcurrent: 1, reportAll: true })

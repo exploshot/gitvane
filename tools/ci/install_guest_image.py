@@ -8,12 +8,11 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import guest_image_media
-from tools.ci.guest_image_registry import dev_registry
+from tools.ci.guest_image_registry import dev_registry, open_registry
 
 
 OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
@@ -227,9 +226,7 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest
 def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
     digest = reference.rsplit('@sha256:', 1)[1]
     manifest_url = f'{origin}/v2/{repository}/manifests/sha256:{digest}'
-    with urllib.request.urlopen(manifest_url) as response:
-        if not response.geturl().startswith(f'{origin}/v2/{repository}/'):
-            raise ValueError('registry redirected outside the trusted repository')
+    with open_registry(manifest_url) as response:
         encoded = response.read(MAX_MANIFEST_BYTES + 1)
     if len(encoded) > MAX_MANIFEST_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
         raise ValueError(f'{artifact} OCI manifest digest mismatch')
@@ -256,9 +253,7 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
             raise ValueError('invalid OCI layer descriptor')
         seen.add(name)
         blob_url = f'{origin}/v2/{repository}/blobs/{blob_digest}'
-        with urllib.request.urlopen(blob_url) as response, (staged / name).open('wb') as output:
-            if not response.geturl().startswith(f'{origin}/v2/{repository}/'):
-                raise ValueError('registry redirected outside the trusted repository')
+        with open_registry(blob_url) as response, (staged / name).open('wb') as output:
             remaining = size
             while remaining:
                 chunk = response.read(min(HASH_CHUNK_BYTES, remaining))

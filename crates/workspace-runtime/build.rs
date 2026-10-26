@@ -11,9 +11,17 @@ const OVERRIDE: &str = "GITVANE_DEV_GUEST_IMAGE_PINS";
 const OUTPUT: &str = "guest_image_pins.txt";
 
 fn main() -> io::Result<()> {
-    println!("cargo:rerun-if-env-changed={OVERRIDE}");
     println!("cargo:rerun-if-changed={COMMITTED_PINS}");
-    let override_path = env::var_os(OVERRIDE);
+    let profile =
+        env::var("PROFILE").map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let override_path = match profile.as_str() {
+        "debug" => {
+            println!("cargo:rerun-if-env-changed={OVERRIDE}");
+            env::var_os(OVERRIDE)
+        }
+        "release" => None,
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown build profile")),
+    };
     let source = match override_path.as_deref() {
         Some(value) if value.is_empty() => {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty dev guest pins path"));

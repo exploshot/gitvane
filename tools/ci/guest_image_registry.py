@@ -1,9 +1,22 @@
 import ipaddress
 import os
+import urllib.request
 from urllib.parse import urlsplit
 
 
 REPOSITORY_NAME = 'gitvane-agent-guest'
+
+
+class RejectRegistryRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, msg, headers, newurl):
+        raise ValueError('registry redirect refused')
+
+
+REGISTRY_OPENER = urllib.request.build_opener(RejectRegistryRedirect())
+
+
+def open_registry(request):
+    return REGISTRY_OPENER.open(request)
 
 
 def dev_registry():

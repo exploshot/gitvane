@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import guest_image_media, guest_image_pins
-from tools.ci.guest_image_registry import dev_registry
+from tools.ci.guest_image_registry import dev_registry, open_registry
 
 
 DIST = Path(__file__).resolve().parents[2] / 'dist' / 'guest-images'
@@ -30,13 +30,7 @@ def digest(contents):
 def request(url, method, data=None, headers=None):
     outgoing = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
     try:
-        response = urllib.request.urlopen(outgoing)
-        expected = urllib.parse.urlsplit(url)
-        actual = urllib.parse.urlsplit(response.geturl())
-        if (actual.scheme, actual.netloc) != (expected.scheme, expected.netloc):
-            response.close()
-            raise ValueError('registry redirected outside the trusted origin')
-        return response
+        return open_registry(outgoing)
     except urllib.error.HTTPError as error:
         if method == 'HEAD' and error.code == 404:
             error.close()

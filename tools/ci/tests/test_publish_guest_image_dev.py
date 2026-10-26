@@ -37,7 +37,17 @@ class RegistryHandler(BaseHTTPRequestHandler):
         if body:
             self.wfile.write(body)
 
+    def redirected(self, method):
+        location = self.server.redirects.get((method, self.path))
+        if location is None:
+            return False
+        self.server.redirect_requests += 1
+        self.send_result(302, location=location)
+        return True
+
     def do_HEAD(self):
+        if self.redirected('HEAD'):
+            return
         value = self.path.removeprefix(REPOSITORY_PATH + 'blobs/sha256:')
         self.send_result(200 if value in self.server.blobs else 404)
 
@@ -66,6 +76,8 @@ class RegistryHandler(BaseHTTPRequestHandler):
         self.send_result(201, digest_value=value)
 
     def do_GET(self):
+        if self.redirected('GET'):
+            return
         parsed = urlsplit(self.path)
         if parsed.path.startswith(REPOSITORY_PATH + 'manifests/'):
             value = parsed.path.rsplit('/', 1)[1]
@@ -79,6 +91,21 @@ class RegistryHandler(BaseHTTPRequestHandler):
         self.send_result(200, body=body) if body is not None else self.send_result(404)
 
 
+class RedirectTargetHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_HEAD(self):
+        self.server.requests += 1
+        self.send_response(200)
+        self.end_headers()
+
+    def do_GET(self):
+        self.server.requests += 1
+        self.send_response(200)
+        self.end_headers()
+
+
 class PublishGuestImageDevTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -90,6 +117,8 @@ class PublishGuestImageDevTests(unittest.TestCase):
         self.server.blobs = {}
         self.server.manifests = {}
         self.server.tags = {}
+        self.server.redirects = {}
+        self.server.redirect_requests = 0
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
@@ -127,6 +156,16 @@ class PublishGuestImageDevTests(unittest.TestCase):
                                         'mountPoint': '/run/gitvane/layers/user'}}
         (base / 'manifest.json').write_text(json.dumps(manifest))
         (base / 'size-report.json').write_text('{}')
+
+    def redirect_target(self):
+        target = ThreadingHTTPServer(('127.0.0.1', 0), RedirectTargetHandler)
+        target.requests = 0
+        thread = threading.Thread(target=target.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(target.server_close)
+        self.addCleanup(target.shutdown)
+        return target, f'http://127.0.0.1:{target.server_port}/trap'
 
     def publish(self):
         output = publish_guest_image_dev.publish(ARCHITECTURE, self.root)
@@ -172,6 +211,36 @@ class PublishGuestImageDevTests(unittest.TestCase):
             with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
                 with self.assertRaisesRegex(ValueError, 'GUEST_IMAGE_DEV_REGISTRY is required'):
                     install_guest_image.install(pins, 'base', 'dev')
+
+    def test_publisher_refuses_redirect_before_contacting_target(self):
+        target, location = self.redirect_target()
+        self.server.redirects[('HEAD', REPOSITORY_PATH + 'blobs/sha256:' + digest(b'{}'))] = location
+        with self.assertRaisesRegex(ValueError, 'registry redirect refused'):
+            publish_guest_image_dev.publish(ARCHITECTURE, self.root)
+        self.assertEqual(self.server.redirect_requests, 1)
+        self.assertEqual(target.requests, 0)
+
+    def test_installer_refuses_manifest_redirect_before_contacting_target(self):
+        pins = self.publish()
+        target, location = self.redirect_target()
+        reference = install_guest_image.read_pins(pins.read_text(), ARCHITECTURE, 'dev')['base'][0]
+        manifest_digest = reference.rsplit('@', 1)[1]
+        self.server.redirects[('GET', REPOSITORY_PATH + 'manifests/' + manifest_digest)] = location
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'registry redirect refused'):
+                install_guest_image.install(pins, 'base', 'dev')
+        self.assertEqual(self.server.redirect_requests, 1)
+        self.assertEqual(target.requests, 0)
+
+    def test_installer_refuses_blob_redirect_before_contacting_target(self):
+        pins = self.publish()
+        target, location = self.redirect_target()
+        self.server.redirects[('GET', REPOSITORY_PATH + 'blobs/sha256:' + digest(KERNEL))] = location
+        with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
+            with self.assertRaisesRegex(ValueError, 'registry redirect refused'):
+                install_guest_image.install(pins, 'base', 'dev')
+        self.assertEqual(self.server.redirect_requests, 1)
+        self.assertEqual(target.requests, 0)
 
 
 if __name__ == '__main__':

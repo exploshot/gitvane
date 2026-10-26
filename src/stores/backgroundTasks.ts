@@ -271,6 +271,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }, { flush: 'sync' })
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
+  const busyRetryTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  const busyRetries = new Map<BackgroundTaskId, () => void>()
   const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const trackedOwners = new Set<BackgroundTaskId>()
@@ -303,6 +305,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const jobTimer = jobTimers.get(id)
     if (jobTimer !== undefined) clearInterval(jobTimer)
     jobTimers.delete(id)
+    const busyRetryTimer = busyRetryTimers.get(id)
+    if (busyRetryTimer !== undefined) clearTimeout(busyRetryTimer)
+    busyRetryTimers.delete(id)
+    busyRetries.delete(id)
     busyPolls.delete(id)
     for (const [owner, value] of owners) {
       if (value.rowId === id) {
@@ -310,6 +316,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const timer = jobTimers.get(owner)
         if (timer !== undefined) clearInterval(timer)
         jobTimers.delete(owner)
+        const retryTimer = busyRetryTimers.get(owner)
+        if (retryTimer !== undefined) clearTimeout(retryTimer)
+        busyRetryTimers.delete(owner)
+        busyRetries.delete(owner)
         busyPolls.delete(owner)
       }
     }
@@ -344,13 +354,33 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         return
       }
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
-      busyPolls.delete(id)
       if (result.data.phase.kind === 'failed') {
         const code = ipcErrorCode(result.data.phase)
-        if (isTransientBusy({ code })) { remove(current.id); return }
+        if (isTransientBusy({ code })) {
+          busyJobPoll(id, sequence, job, { code })
+          current.phase = 'queued'
+          current.progress = null
+          const retry = busyRetries.get(current.id)
+          if (retry !== undefined && !busyRetryTimers.has(current.id)) {
+            const delay = (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now()
+            busyRetryTimers.set(current.id, setTimeout(() => {
+              busyRetryTimers.delete(current.id)
+              const activeJob = find(id)?.job
+              if (activeJob === null || activeJob === undefined
+                || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
+              try {
+                retry()
+              } catch (reason: unknown) {
+                fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
+              }
+            }, delay))
+          }
+          return
+        }
         failJobPoll(id, sequence, job, { message: result.data.phase.detail }, code ?? BACKGROUND_TASK_JOB_FAILED_CODE)
         return
       }
+      busyPolls.delete(id)
       current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'succeeded') {
         if ([...trackedOwners].some(owner => owners.get(owner)?.rowId === current.id)) {
@@ -618,12 +648,16 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     task.job = job
   }
 
-  function submitted(id: BackgroundTaskId, job: JobId): void {
+  function submitted(id: BackgroundTaskId, job: JobId, retryBusy?: () => void): void {
     const task = find(id)
     if (task === undefined) return
+    if (retryBusy !== undefined) busyRetries.set(task.id, retryBusy)
     const sameJob = task.job?.queryKey === job.queryKey && task.job?.sequence === job.sequence
     if (jobTimers.has(id) && sameJob) return
     if (!sameJob) {
+      const retryTimer = busyRetryTimers.get(task.id)
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      busyRetryTimers.delete(task.id)
       busyPolls.delete(id)
       task.progress = null
       task.phase = 'queued'
@@ -905,11 +939,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const id = begin(start)
     trackedOwners.add(id)
     try {
-      const pending = run(job => submitted(id, job))
-      if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job)
+      const pending = run(job => submitted(id, job, tracking.retry?.run))
+      if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job, tracking.retry?.run)
       const value = await pending
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) submitted(id, start.job)
+      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) {
+        submitted(id, start.job, tracking.retry?.run)
+      }
       if (outcome.kind === 'settled' && tracking.retainCompleted === true) store.finishClone(id, 'finished')
       else if (outcome.kind === 'settled') settle(id)
       else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null,

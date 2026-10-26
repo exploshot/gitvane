@@ -171,10 +171,10 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items.filter(item => item.failure?.code === failure.code)).toHaveLength(1)
   })
 
-  it.each(refreshCommands)('waits for refresh %s after repeated identity changes without losing the repository', async command => {
+  it.each(refreshCommands)('waits for refresh %s after repeated metadata changes without losing the repository', async command => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()
-    const failure: IpcError = { code: 'repository_identity_changed', message: 'The repository changed on disk; reopen it.' }
+    const failure: IpcError = { code: 'repository_metadata_changed', message: 'The repository changed on disk; reopen it.' }
     commands[command]
       .mockResolvedValueOnce({ status: 'error', error: failure })
       .mockResolvedValueOnce({ status: 'error', error: failure })
@@ -216,23 +216,24 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('retries a rejected identity change within the same refresh job', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const store = ready()
-    commands.getRepositoryStatus.mockRejectedValueOnce({ code: 'repository_identity_changed', message: 'Repository changed.' })
+  it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
+    'retries a rejected %s within the same refresh job', async code => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const store = ready()
+      commands.getRepositoryStatus.mockRejectedValueOnce({ code, message: 'Repository changed.' })
 
-    const refresh = store.refreshRepository()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
-    expect(store.loadState).toBe('ready')
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      const refresh = store.refreshRepository()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+      expect(store.loadState).toBe('ready')
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
 
-    expect(await refresh).toBe(true)
-    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
-    expect(store.refreshState).toBe('ready')
-    expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(0)
-  })
+      expect(await refresh).toBe(true)
+      expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+      expect(store.refreshState).toBe('ready')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
 
   it('waits through exhausted graph busy reads without publishing a failure', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

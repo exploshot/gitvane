@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
-import { REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeCode, isRepositoryUnavailableCode } from '@/constants/repositoryRefresh'
 import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_RECOVERY_RETRY_MS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
@@ -163,7 +163,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
           const shouldRetry = isNonFailureOperation(result.error) || isTransientBusy(result.error)
-            || result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+            || isRepositoryChangeCode(result.error.code)
           if (shouldRetry || isRepositoryUnavailableCode(result.error.code)) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
             if (shouldRetry) retry()
@@ -182,7 +182,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
           const code = ipcErrorCode(reason)
           const shouldRetry = isNonFailureOperation(reason) || isTransientBusy(reason)
-            || code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+            || isRepositoryChangeCode(code)
           if (shouldRetry || isRepositoryUnavailableCode(code ?? '')) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
             if (shouldRetry) retry()

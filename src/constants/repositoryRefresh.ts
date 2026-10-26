@@ -57,8 +57,13 @@ export const REPOSITORY_SETTINGS_TASK_IDENTITY = {
 
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
 export const REPOSITORY_IDENTITY_CHANGED_ERROR_CODE = 'repository_identity_changed'
+export const REPOSITORY_METADATA_CHANGED_ERROR_CODE = 'repository_metadata_changed'
 export const REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE = 'repository_path_unavailable'
 export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODE = 'remote_connect'
+
+export function isRepositoryChangeCode(code: string | undefined): boolean {
+  return code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE || code === REPOSITORY_METADATA_CHANGED_ERROR_CODE
+}
 
 export const REPOSITORY_LOSS_ERROR_CODES: ReadonlySet<string> = new Set([
   'repository_not_found', REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE,

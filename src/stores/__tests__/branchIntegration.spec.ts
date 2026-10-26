@@ -70,7 +70,7 @@ describe('branch integration recovery', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it.each(['job_cancelled', 'credential_store_pending', 'repository_identity_changed'])(
+  it.each(['job_cancelled', 'credential_store_pending', 'repository_identity_changed', 'repository_metadata_changed'])(
     'retries %s without publishing a recovery failure', async code => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       commands.listBranchIntegrationSessions
@@ -85,7 +85,7 @@ describe('branch integration recovery', () => {
       expect(useMessagesStore().items).toHaveLength(0)
     })
 
-  it.each(['job_cancelled', 'repository_identity_changed'] as const)(
+  it.each(['job_cancelled', 'repository_identity_changed', 'repository_metadata_changed'] as const)(
     'retries a thrown %s after the repository remains active', async code => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       commands.listBranchIntegrationSessions

@@ -534,17 +534,28 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('drops a terminal busy job phase without publishing a failure', async () => {
+  it('requeues a terminal busy job and resubmits its operation without publishing a failure', async () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'terminal-busy', sequence: 1 }
-    getJobProgress.mockResolvedValue({ status: 'ok', data: {
-      job, phase: { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE },
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE }
+        : { kind: 'succeeded' },
       completedUnits: 0, totalUnits: null,
-    } })
+    } }))
     const id = tasks.begin({ kind: 'indexing', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    const retry = vi.fn(() => tasks.submitted(id, retriedJob))
+    tasks.submitted(id, job, retry)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(retry).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(retriedJob)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)

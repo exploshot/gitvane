@@ -45,7 +45,7 @@ import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTas
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
 import { REPOSITORY_SCOPE_BUSY_ERROR_CODE } from '@/constants/ipcContract'
-import { READ_LANE, REFRESH_COPY, REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeCode, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
@@ -113,7 +113,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
   if (worktrees.length === 0) return { status: 'ok', data: [] }
   const requested = new Map(worktrees.map(worktree => [worktree.path, worktree]))
   const readFailure = async (error: IpcError): Promise<Result<WorktreeRow[], IpcError>> => {
-    if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+    if (isRepositoryChangeCode(error.code)
       || isTransientBusy(error) && !isSchedulerSaturated(error)) return { status: 'error', error }
     if (error.code !== REPOSITORY_SESSION_ERROR_CODE || !worktrees.some(worktree => worktree.path !== repoPath)) {
       if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return { status: 'error', error }
@@ -162,7 +162,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     return { status: 'ok', data: worktrees.map(worktree => results.get(worktree.path)!) }
   } catch (reason: unknown) {
     const error = repositoryIpcError(reason, WORKTREE_COPY.unavailable)
-    if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+    if (isRepositoryChangeCode(error.code)
       || isTransientBusy(error) && !isSchedulerSaturated(error)) return { status: 'error', error }
     if (!REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
       return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: worktreeError(reason) })) }
@@ -221,7 +221,7 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
 
 function isRefreshTransient(reason: unknown, retryBusy: boolean): boolean {
   const code = ipcErrorCode(reason)
-  return code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+  return isRepositoryChangeCode(code)
     || retryBusy && isTransientBusy(reason)
 }
 
@@ -1133,7 +1133,7 @@ export const useRepositoryStore = defineStore('repository', {
     settleRepositoryRefreshFailure(tabId: TabId, path: string, failure: IpcError, retry: () => void): void {
       const tab = this.resolveTab(tabId)
       if (tab === null || tab.state.repoPath !== path) return
-      if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+      if (isRepositoryChangeCode(failure.code)) {
         tab.state.refreshError = null
         tab.state.refreshState = 'idle'
         useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path, subject: null, identityKey: null })
@@ -1241,7 +1241,7 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         if (!current() || !visible()) return outcome
         const failure = repositoryIpcError(reason, REFRESH_COPY.failed)
-        if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        if (isRepositoryChangeCode(failure.code)) {
           this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
           if (remote) {
             outcome.remoteFailure = failure
@@ -1639,7 +1639,7 @@ export const useRepositoryStore = defineStore('repository', {
             ])
             if (isSuperseded(status)) return { status: 'superseded' as const }
             const identityFailure = [branches, status, worktrees].find(result => result.status === 'error'
-              && result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE)
+              && isRepositoryChangeCode(result.error.code))
             if (identityFailure?.status === 'error') return { status: 'error' as const, error: identityFailure.error }
             if (branches.status === 'error') return { status: 'error' as const, error: branches.error }
             if (status.status === 'error') return { status: 'error' as const, error: status.error }
@@ -1652,7 +1652,10 @@ export const useRepositoryStore = defineStore('repository', {
             if (target === null) return { status: 'superseded' as const }
             const readGraph = !skipGraph || target.state.graphLoadError !== null || target.handles.graphStale
               || !sameMetadata(target.state.branches, branches.data)
-            tasks.submitted(task, job)
+            tasks.submitted(task, job, () => {
+              this.cancelRepositoryRefresh(scope)
+              void this.refreshRepository(scope, skipGraph, options)
+            })
             const existingPaths = new Set(target.state.worktreeRows
               .filter(row => row.state !== null).map(row => row.worktree.path))
             const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
@@ -1684,7 +1687,7 @@ export const useRepositoryStore = defineStore('repository', {
             const owner = this.resolveTab(scope)
             if (owner !== null && generation === owner.handles.refreshGeneration
               && loadGeneration === owner.handles.loadGeneration && repoPath === owner.state.repoPath
-              && captured.status === 'error' && captured.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+              && captured.status === 'error' && !isRepositoryChangeCode(captured.error.code)
               && REPOSITORY_UNAVAILABLE_ERROR_CODES.has(captured.error.code)) {
               failRepositoryRefresh(owner.state, captured.error)
             } else tasks.abandon(task)
@@ -1761,7 +1764,7 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (failure?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        if (isRepositoryChangeCode(failure?.code)) {
           tasks.abandon(task)
           tasks.resolveFailure({ kind: 'refresh', repoPath, subject: null, identityKey: null })
         } else if (isTransientBusy(failure)) tasks.abandon(task)
@@ -2153,7 +2156,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: WORKTREE_COPY.loading })
       const deferTransient = (error: IpcError, live: RepositoryTabSlice): boolean => {
-        if (error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+        if (!isRepositoryChangeCode(error.code)
           && (!isTransientBusy(error) || isSchedulerSaturated(error))) return false
         live.state.worktreeLoadState = live.state.worktreeRows.length > 0 ? 'ready' : 'idle'
         tasks.abandon(task)
@@ -2279,7 +2282,7 @@ export const useRepositoryStore = defineStore('repository', {
       const settled = current()
       if (settled === null) return
       if (updates.status === 'error') {
-        if (updates.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+        if (isRepositoryChangeCode(updates.error.code)
           || isTransientBusy(updates.error) && !isSchedulerSaturated(updates.error)) {
           setTimeout(() => {
             if (current() !== null) void this.loadLazyWorktreeStatuses(scope)
@@ -3097,14 +3100,14 @@ export const useRepositoryStore = defineStore('repository', {
           try {
             await this.performRepositoryLoad(repoPath, scope, publication, publishFailure)
           } catch (reason: unknown) {
-            if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) throw reason
+            if (!isRepositoryChangeCode(ipcErrorCode(reason))) throw reason
             rejectedIdentity = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           }
           const loaded = this.resolveTab(scope)
           const failure = rejectedIdentity ?? loaded?.state.error ?? loaded?.state.graphLoadError
             ?? loaded?.state.branchLoadError ?? null
           if (loaded?.state.repoPath !== repoPath || failure === null
-            || !isTransientBusy(failure) && failure.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+            || !isTransientBusy(failure) && !isRepositoryChangeCode(failure.code)
             || isSchedulerSaturated(failure)) return
           const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
             REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts))
@@ -3146,7 +3149,7 @@ export const useRepositoryStore = defineStore('repository', {
           transitionRepositoryUnavailable(loaded.state, error)
         }
         if (error === null || sameRepositoryFailure(publication.reportedStatusFailure, error)
-          || error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+          || isRepositoryChangeCode(error.code)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else if (!publishFailure) tasks.abandon(task)
         else {
@@ -3155,7 +3158,7 @@ export const useRepositoryStore = defineStore('repository', {
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
-        if (error?.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        if (isRepositoryChangeCode(error?.code)) {
           tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
@@ -3182,7 +3185,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(loaded.state, error)
         }
         if (!publishFailure || sameRepositoryFailure(publication.reportedStatusFailure, error)
-          || error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+          || isRepositoryChangeCode(error.code)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
@@ -3190,7 +3193,7 @@ export const useRepositoryStore = defineStore('repository', {
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
         }
-        if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        if (isRepositoryChangeCode(error.code)) {
           tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
@@ -3406,7 +3409,7 @@ export const useRepositoryStore = defineStore('repository', {
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const publishStatusFailure = (error: IpcError): void => {
-        if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+        if (isRepositoryChangeCode(error.code)) {
           statusTasks.abandon(statusTask)
           statusTasks.resolveFailure({ kind: 'repository-status', repoPath, subject: null, identityKey: null })
           publication.reportedPathFailure = true
@@ -3436,11 +3439,11 @@ export const useRepositoryStore = defineStore('repository', {
           try {
             const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
             if (result.status !== 'error') return result
-            identity = result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+            identity = isRepositoryChangeCode(result.error.code)
             if (!identity && !isTransientBusy(result.error)
               || current() === null) return result
           } catch (reason: unknown) {
-            identity = ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+            identity = isRepositoryChangeCode(ipcErrorCode(reason))
             if (!identity && !isTransientBusy(reason)
               || current() === null) throw reason
           }
@@ -3453,7 +3456,8 @@ export const useRepositoryStore = defineStore('repository', {
       const statusPromise = Promise.resolve().then(() => retryStatusRead()).then(result => {
         const live = current()
         if (result.status === 'ok' && live !== null && startupStatusGeneration === live.handles.statusGeneration
-          && !isSuperseded(result)) statusTasks.submitted(statusTask, job)
+          && !isSuperseded(result)) statusTasks.submitted(statusTask, job,
+          () => { void this.loadRepository(repoPath, scope, true) })
         if (live === null || startupStatusGeneration !== live.handles.statusGeneration || isSuperseded(result)
           || (result.status === 'error' && isJobSuperseded(result.error))) {
           statusTasks.abandon(statusTask)
@@ -3513,7 +3517,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (result.status === 'error') {
           live.state.graphLoadError = result.error
-          if (result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+          if (isRepositoryChangeCode(result.error.code)
             || isTransientBusy(result.error) && !isSchedulerSaturated(result.error)) {
             live.state.loadState = 'loading'
           } else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
@@ -3537,7 +3541,7 @@ export const useRepositoryStore = defineStore('repository', {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
         if (markBindingsOutOfDate(live.state, error)) return
-        if (error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+        if (isRepositoryChangeCode(error.code)
           || isTransientBusy(error) && !isSchedulerSaturated(error)) {
           live.state.loadState = 'loading'
         } else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
@@ -3550,7 +3554,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'error') {
           live.state.branchLoadError = result.error
           if (markBindingsOutOfDate(live.state, result.error)) return
-          if (result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          if (isRepositoryChangeCode(result.error.code)) {
             live.state.loadState = 'loading'
           } else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             transitionRepositoryUnavailable(live.state, result.error)

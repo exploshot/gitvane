@@ -682,6 +682,54 @@ describe('repository worktree slice', () => {
     expect(store.worktreeMutationPending).toBe(false)
   })
 
+  it('reports a created worktree when a repository refresh supersedes the follow-up list', async () => {
+    const store = await readyStore()
+    store.loadState = 'ready'
+    const created = { ...linked, path: '/repo/created' }
+    const pendingList = deferred<Result<Worktree[], IpcError>>()
+    const scanGeneration = store.worktreeScanGeneration
+    commands.addWorktree.mockResolvedValueOnce({ status: 'ok', data: state(created) })
+    commands.listWorktrees.mockReturnValueOnce(pendingList.promise)
+      .mockResolvedValueOnce({ status: 'ok', data: [...records, created] })
+
+    const mutation = store.addWorktree('created', 'created', 'feature')
+    await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledTimes(2))
+    expect(store.worktreeLoadState).toBe('loading')
+
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.worktreeScanGeneration).toBe(scanGeneration + 1)
+    expect(store.worktreeLoadState).toBe('ready')
+    expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
+
+    pendingList.resolve({ status: 'ok', data: records })
+    expect(await mutation).toBe(true)
+    expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
+  })
+
+  it('does not confirm a created worktree from a repository refresh with failed linked rows', async () => {
+    const store = await readyStore()
+    store.loadState = 'ready'
+    const created = { ...linked, path: '/repo/created' }
+    const pendingList = deferred<Result<Worktree[], IpcError>>()
+    const scanGeneration = store.worktreeScanGeneration
+    commands.addWorktree.mockResolvedValueOnce({ status: 'ok', data: state(created) })
+    commands.listWorktrees.mockReturnValueOnce(pendingList.promise)
+      .mockResolvedValueOnce({ status: 'ok', data: [...records, created] })
+    commands.getWorktreeStates.mockImplementationOnce(async (_repo: string, paths: string[]) => ({
+      status: 'ok', data: paths.map(path => ({ path, state: null, error: 'unavailable' })),
+    }))
+
+    const mutation = store.addWorktree('created', 'created', 'feature')
+    await vi.waitFor(() => expect(commands.listWorktrees).toHaveBeenCalledTimes(2))
+
+    expect(await store.refreshRepository()).toBe(true)
+    expect(store.worktreeScanGeneration).toBe(scanGeneration)
+    expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
+
+    pendingList.resolve({ status: 'ok', data: records })
+    expect(await mutation).toBe(false)
+  })
+
   it('does not report a created worktree when the superseding scan fails', async () => {
     const store = await readyStore()
     const pendingList = deferred<Result<Worktree[], IpcError>>()

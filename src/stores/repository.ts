@@ -1656,6 +1656,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.worktreeError = null
           ++settled.handles.statusGeneration
           ++settled.handles.worktreeGeneration
+          if (rows.every(row => row.error === null)) ++settled.handles.worktreeScanGeneration
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.data.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
           const selectedCommit = selectedCommitOf(settled.state)

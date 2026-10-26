@@ -52,17 +52,29 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertNotIn(' --tag ', fetch['run'])
 
     def test_macbook_engine_jobs_share_concurrency_group(self):
-        workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
-        jobs = workflow['jobs']
-        self.assertEqual(len(jobs), 4)
-        macbook_jobs = [name for name, job in jobs.items()
+        paths = [WORKFLOWS / name for name in ('desktop-bundles.yml', 'verify.yml')]
+        jobs = [(path.name, name, job) for path in paths
+                for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
+        self.assertEqual(len(jobs), 5)
+        macbook_jobs = [(path, name, job) for path, name, job in jobs
                         if job.get('env', {}).get('_EXPERIMENTAL_DAGGER_RUNNER_HOST') ==
-                        'tcp://internal-host.example:1234']
-        self.assertEqual(sorted(macbook_jobs), ['linux_aarch64', 'macos'])
-        groups = {name: jobs[name].get('concurrency') for name in macbook_jobs}
+                        'tcp://internal-host.example:1234'
+                        or any(step.get('env', {}).get('_EXPERIMENTAL_DAGGER_RUNNER_HOST') ==
+                               'tcp://internal-host.example:1234'
+                               for step in job.get('steps', []))]
+        self.assertEqual(sorted((path, name) for path, name, _ in macbook_jobs), [
+            ('desktop-bundles.yml', 'linux_aarch64'),
+            ('desktop-bundles.yml', 'macos'),
+            ('verify.yml', 'verify'),
+        ])
+        groups = {(path, name): job.get('concurrency') for path, name, job in macbook_jobs}
         self.assertEqual(groups, {
-            'linux_aarch64': {'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
-            'macos': {'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
+            ('desktop-bundles.yml', 'linux_aarch64'): {
+                'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
+            ('desktop-bundles.yml', 'macos'): {
+                'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
+            ('verify.yml', 'verify'): {
+                'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
         })
 
     def test_release_validates_notarized_package(self):

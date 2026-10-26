@@ -567,7 +567,7 @@ pub async fn fetch_all(
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let mut result = Vec::new();
-    for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
+    for name in ARTIFACTS.into_iter().filter(|name| *name != NIX_BUILDER_LAYER_NAME) {
         result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)

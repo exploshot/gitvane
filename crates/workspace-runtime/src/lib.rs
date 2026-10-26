@@ -28,6 +28,7 @@ pub mod flows;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod guest_layers;
+mod guest_pin_records;
 pub mod jobs;
 pub mod lease_gate;
 pub mod local_agent_review;

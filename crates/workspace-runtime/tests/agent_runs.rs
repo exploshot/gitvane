@@ -4501,6 +4501,7 @@ async fn queued_guest_mail_refusal_retries_subscription_cleanup() {
         None,
         true,
         None,
+        false,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
@@ -4659,9 +4660,26 @@ async fn failed_run_waits_for_bounded_output_collection() {
         None,
         false,
         Some(gate),
+        false,
     )
     .await;
     assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn failed_guest_maps_no_output_for_reader_started_while_running() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::RelayNeverBinds(Arc::clone(&attempts))),
+        None,
+        None,
+        false,
+        Some(gate),
+        true,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), INBOX_RELAY_TEST_MAX_ATTEMPTS);
 }
 
 #[tokio::test]
@@ -4928,6 +4946,7 @@ async fn queued_guest_mail_reaches_guest(
         before_stop,
         false,
         None,
+        false,
     )
     .await;
 }
@@ -4938,6 +4957,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     before_stop: Option<Arc<RunGate>>,
     fail_subscription_finish_once: bool,
     output_before_finish: Option<Arc<RunGate>>,
+    read_while_running: bool,
 ) {
     let failure_injection = transition_failures.clone();
     let expect_no_output = matches!(
@@ -5001,6 +5021,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("block artifact directory");
     }
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
+    let before_inbox_observe = read_while_running
+        .then(|| Arc::new(RunGate { reached: Notify::new(), release: Notify::new() }));
     if fail_subscription_finish_once {
         bus.fail_next_subscription_finish_for_test();
     }
@@ -5039,6 +5061,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             send_failure: send_failure.clone(),
             control: None,
         }));
+    let services = if let Some(gate) = &before_inbox_observe {
+        services.with_before_inbox_observe_for_test(Arc::clone(gate))
+    } else {
+        services
+    };
     let services = if let Some(failures) = transition_failures {
         services.with_terminal_transition_failures_for_test(failures)
     } else {
@@ -5108,6 +5135,21 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
     let running = services.submit(reviewer).await.expect("running guest");
     assert_eq!(running.state, RunState::Running);
+    let mut early_read = if let Some(gate) = &before_inbox_observe {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("inbox observer deadline");
+        let mut read = Box::pin(services.read_validated_output(running.run_id));
+        assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
+        assert_eq!(
+            services.get(running.run_id).await.expect("active output read").state,
+            RunState::Running
+        );
+        gate.release.notify_one();
+        Some(read)
+    } else {
+        None
+    };
     if matches!(
         send_failure.as_ref(),
         Some(
@@ -5182,14 +5224,23 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             tokio::pin!(read);
             assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
             gate.release.notify_one();
-            assert!(matches!(
-                tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
-                    .await
-                    .expect("failed output deadline"),
-                Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
-            ));
+            if let Some(early_read) = early_read.take() {
+                assert!(matches!(
+                    tokio::time::timeout(LIVE_STATE_DEADLINE, early_read)
+                        .await
+                        .expect("failed early output deadline"),
+                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+                ));
+            } else {
+                assert!(matches!(
+                    tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
+                        .await
+                        .expect("failed output deadline"),
+                    Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+                ));
+            }
         }
-        if expect_no_output {
+        if expect_no_output && !read_while_running {
             assert!(matches!(
                 services.read_validated_output(running.run_id).await,
                 Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })

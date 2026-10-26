@@ -54,7 +54,6 @@ pub struct RelayReader<C> {
     pending: Vec<u8>,
     rejection_evidence: Option<Vec<u8>>,
     closed: bool,
-    relay_observed: bool,
     exit_signal: Option<Arc<AtomicBool>>,
 }
 
@@ -100,7 +99,6 @@ impl<C: RelayChannel> RelayReader<C> {
             pending: Vec::new(),
             rejection_evidence: None,
             closed: false,
-            relay_observed: false,
             exit_signal: None,
         }
     }
@@ -131,9 +129,7 @@ impl<C: RelayChannel> RelayReader<C> {
 
     fn mark_closed(&mut self) {
         self.closed = true;
-        if let Some(signal) = &self.exit_signal
-            && self.relay_observed
-        {
+        if let Some(signal) = &self.exit_signal {
             signal.store(true, Ordering::Release);
         }
     }
@@ -183,7 +179,6 @@ impl<C: RelayChannel> RelayReader<C> {
                 self.mark_closed();
                 return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }
-            self.relay_observed = true;
             if self.pending.len() + bytes.len() > MAX_RELAY_LINE_BYTES {
                 let remaining = MAX_RELAY_LINE_BYTES - self.pending.len();
                 self.pending.extend_from_slice(&bytes[..bytes.len().min(remaining)]);

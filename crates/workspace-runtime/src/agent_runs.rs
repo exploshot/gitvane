@@ -4404,7 +4404,10 @@ impl RunServices {
             notified.as_mut().enable();
             let value = slot.value.lock().await;
             if value.is_none() {
-                if record.run.state == RunState::Failed && slot.finished.load(Ordering::Acquire) {
+                let finished = slot.finished.load(Ordering::Acquire);
+                drop(value);
+                if finished && self.store.get_agent_run(run_id).await?.run.state == RunState::Failed
+                {
                     return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
                 }
                 if slot.consumed.load(Ordering::Acquire) {
@@ -4412,11 +4415,11 @@ impl RunServices {
                         run_id: run_id.to_hex(),
                     }));
                 }
-                drop(value);
                 notified.await;
                 continue;
             }
             drop(value);
+            let current_state = self.store.get_agent_run(run_id).await?.run.state;
             let _dispatch = self.dispatch_lock.lock().await;
             let mut value = slot.value.lock().await;
             if value.is_none() {
@@ -4446,7 +4449,7 @@ impl RunServices {
                     run_id: run_id.to_hex(),
                 }));
             }
-            if record.run.state == RunState::Failed
+            if current_state == RunState::Failed
                 && let Some(Err(error)) = value.as_ref()
                 && !matches!(
                     error.root_cause(),
@@ -4510,7 +4513,7 @@ impl RunServices {
             self.queue_notify.notify_one();
             return match result {
                 Err(error)
-                    if record.run.state == RunState::Failed
+                    if current_state == RunState::Failed
                         && matches!(
                             error.root_cause(),
                             Error::MicroVmRefused {

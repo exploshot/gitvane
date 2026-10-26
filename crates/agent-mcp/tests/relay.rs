@@ -364,7 +364,7 @@ async fn relay_rejects_replayed_nonce() {
 }
 
 #[tokio::test]
-async fn relay_eof_before_hello_has_no_exit_evidence() {
+async fn relay_eof_before_hello_signals_exit() {
     let authenticator = RelayAuthenticator::new();
     let exited = Arc::new(AtomicBool::new(false));
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
@@ -374,8 +374,9 @@ async fn relay_eof_before_hello_has_no_exit_evidence() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(!exited.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
 
+    exited.store(false, Ordering::Release);
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()))
         .with_exit_signal(Some(Arc::clone(&exited)));
     assert!(!reader.closed());
@@ -383,6 +384,27 @@ async fn relay_eof_before_hello_has_no_exit_evidence() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
+    assert!(exited.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn server_reports_relay_exit_on_empty_hello_eof() {
+    let exited = Arc::new(AtomicBool::new(false));
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_with_relay_exit(
+        FakeChannel::new(run(), vm(), Vec::new()),
+        grant(vec![GitVaneTool::RepositoryStatus]),
+        Arc::clone(&exited),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
     assert!(exited.load(Ordering::Acquire));
 }
 

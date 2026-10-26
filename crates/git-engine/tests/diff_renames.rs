@@ -610,6 +610,23 @@ fn selected_workdir_rename_retains_edited_hunk_without_listing_first() {
 }
 
 #[test]
+fn selected_unstaged_rename_retains_edited_hunk_from_either_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repository::init(temp.path()).unwrap();
+    std::fs::write(temp.path().join(OLD_PATH), ORIGINAL).unwrap();
+    stage(&repo, OLD_PATH);
+    commit(&repo, None);
+    std::fs::rename(temp.path().join(OLD_PATH), temp.path().join(NEW_PATH)).unwrap();
+    std::fs::write(temp.path().join(NEW_PATH), EDITED).unwrap();
+    let path = temp.path().to_str().unwrap();
+
+    for selected in [OLD_PATH, NEW_PATH] {
+        let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, selected).unwrap();
+        assert_rename(&[file]);
+    }
+}
+
+#[test]
 fn tree_rename_detection_ignores_diff_renames_disabled_while_live_diff_honors_it() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repository::init(temp.path()).unwrap();

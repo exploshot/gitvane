@@ -2823,6 +2823,9 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const addMessage = vi.spyOn(messages, 'add')
   const refresh = vi.spyOn(repository, 'refreshRepository')
   readyRepositoryReads()
+  commands.resolveRepositoryProviderLink.mockResolvedValue({ status: 'ok', data: {
+    resolution: { kind: 'noRemote' }, unrecognizedRemotes: [], unconnectedHosts: [],
+  } })
   const linkedCommits = [childCommit, rootCommit]
   let linkedHead = childCommit
   commands.getCommitGraphPage.mockImplementation(async () => {

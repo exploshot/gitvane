@@ -1487,7 +1487,7 @@ async fn prepare_image_repository(
     if captured.before.head_oid != head_oid {
         return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)));
     }
-    if image_provider_base_oid(&captured) != base_oid {
+    if !base_oid.is_empty() && image_provider_base_oid(&captured) != base_oid {
         return Err(IpcError::from(invalid(REVIEW_IMAGE_REVISION_MISMATCH)));
     }
     let full_path = repository.locator().full_path();

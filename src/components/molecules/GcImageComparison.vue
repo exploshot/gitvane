@@ -96,9 +96,13 @@ watch([() => props.file, () => props.source], ([file, source]) => {
 
 const both = computed(() => sides.before.blob !== null && sides.after.blob !== null)
 const sizeDelta = computed(() => (sides.after.blob?.bytes ?? 0) - (sides.before.blob?.bytes ?? 0))
-const dimensionDelta = computed(() => sides.before.width !== null && sides.before.height !== null
-  && sides.after.width !== null && sides.after.height !== null
-  ? copy.dimensionChange(sides.after.width - sides.before.width, sides.after.height - sides.before.height) : null)
+const dimensionDelta = computed(() => {
+  if (activeSides.value.length === 0) return null
+  if (sides.before.blob !== null && (sides.before.width === null || sides.before.height === null)
+    || sides.after.blob !== null && (sides.after.width === null || sides.after.height === null)) return null
+  return copy.dimensionChange((sides.after.width ?? 0) - (sides.before.width ?? 0),
+    (sides.after.height ?? 0) - (sides.before.height ?? 0))
+})
 
 function sideMessage(side: Side): string {
   const preview = sides[side]

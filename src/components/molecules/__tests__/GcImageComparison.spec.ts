@@ -133,9 +133,9 @@ describe('GcImageComparison', () => {
   })
 
   it.each([
-    { name: 'added', oldBlob: null, newBlob: after, side: 'after' },
-    { name: 'deleted', oldBlob: before, newBlob: null, side: 'before' },
-  ])('renders only the $side side of a $name image', async ({ oldBlob, newBlob, side }) => {
+    { name: 'added', oldBlob: null, newBlob: after, side: 'after', dimensions: 'Dimensions Δ +24 × +18 px' },
+    { name: 'deleted', oldBlob: before, newBlob: null, side: 'before', dimensions: 'Dimensions Δ −16 × −12 px' },
+  ])('renders only the $side side of a $name image', async ({ oldBlob, newBlob, side, dimensions }) => {
     const diff = file(oldBlob, newBlob)
     const wrapper = render(diff, 'unified')
     await flushPromises()
@@ -143,6 +143,11 @@ describe('GcImageComparison', () => {
     expect(wrapper.findAll('img')).toHaveLength(1)
     expect(wrapper.get('img').attributes('data-image-side')).toBe(side)
     expect(wrapper.find('input[type="range"]').exists()).toBe(false)
+    const image = wrapper.get('img')
+    Object.defineProperty(image.element, 'naturalWidth', { value: side === 'after' ? 24 : 16 })
+    Object.defineProperty(image.element, 'naturalHeight', { value: side === 'after' ? 18 : 12 })
+    await image.trigger('load')
+    expect(wrapper.text()).toContain(dimensions)
   })
 
   it('shows a typed oversize state without requesting the blob', async () => {

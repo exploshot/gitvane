@@ -48,7 +48,7 @@ pub(crate) fn retain_workdir_images(
     paths: &HashSet<Vec<u8>>,
 ) -> Result<(), Error> {
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    cache.retain_paths(repo.path(), paths)
+    cache.retain_paths_or_current(repo, paths)
 }
 
 pub(crate) fn retain_workdir_image_scope(

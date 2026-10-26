@@ -2096,6 +2096,44 @@ async fn unlinked_review_image_diff_uses_managed_comparison_without_analysis() {
 }
 
 #[tokio::test]
+async fn review_image_diff_accepts_an_unspecified_base_with_a_fenced_head() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    fixture.prepare_image_capture();
+    let diff = get_review_image_diff_impl(
+        ReviewImageDiffInput {
+            review: workspace_review(),
+            base_oid: String::new(),
+            head_oid: fixture.head.clone(),
+            path: "src.rs".to_owned(),
+            previous_path: None,
+        },
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .expect("managed review diff")
+    .expect("changed file");
+    assert!(diff.old_blob.is_some());
+    assert!(diff.new_blob.is_some());
+    assert!(diff.old_blob.as_ref().expect("old blob").bytes > 0);
+    assert!(diff.new_blob.as_ref().expect("new blob").bytes > 0);
+    let oid = diff.new_blob.expect("new blob").oid.expect("new object id");
+    fixture.prepare_image_capture();
+    let read = read_review_image_blob_impl(
+        workspace_review(),
+        String::new(),
+        fixture.head.clone(),
+        oid,
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .expect("managed review blob read");
+    assert!(matches!(read, ImageBlobRead::Unsupported { size } if size > 0));
+}
+
+#[tokio::test]
 async fn unlinked_review_blob_read_uses_managed_repository_without_analysis() {
     let fixture = ManagedCommandFixture::new(false, false).await;
     fixture.prepare_managed_repository().await;

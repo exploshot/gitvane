@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use git2::Oid;
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 
 type SnapshotKey = (PathBuf, Oid);
@@ -116,6 +116,28 @@ impl ImageSnapshots {
         Ok(())
     }
 
+    pub(crate) fn retain_paths_or_current(
+        &mut self,
+        repo: &Repository,
+        paths: &HashSet<Vec<u8>>,
+    ) -> Result<(), Error> {
+        let root = repo.workdir().ok_or_else(cache_error)?;
+        let stale = self
+            .paths
+            .iter()
+            .filter(|((owner, path), _)| owner.as_path() == repo.path() && !paths.contains(path))
+            .map(|(path, oid)| (path.clone(), *oid))
+            .collect::<Vec<_>>();
+        let mut retained = paths.clone();
+        for (path, oid) in stale {
+            let entry = self.entries.get(&(path.0.clone(), oid)).ok_or_else(cache_error)?;
+            if current_workdir_oid(root, &path.1, entry.size)? == Some(oid) {
+                retained.insert(path.1);
+            }
+        }
+        self.retain_paths(repo.path(), &retained)
+    }
+
     pub(crate) fn path_count(&self, repository: &Path) -> usize {
         self.paths.keys().filter(|(owner, _)| owner.as_path() == repository).count()
     }
@@ -132,6 +154,39 @@ impl ImageSnapshots {
         }
         Ok(())
     }
+}
+
+fn current_workdir_oid(root: &Path, path: &[u8], size: usize) -> Result<Option<Oid>, Error> {
+    let relative = Path::new(std::ffi::OsStr::from_bytes(path));
+    if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+        return Err(Error::Validation { reason: "image snapshot path is invalid".to_string() });
+    }
+    let absolute = root.join(relative);
+    let metadata = match fs::symlink_metadata(&absolute) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(snapshot_io_error("image_snapshot_metadata", error)),
+    };
+    if !metadata.is_file() || metadata.len() != size as u64 {
+        return Ok(None);
+    }
+    let file = match File::open(&absolute) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(snapshot_io_error("image_snapshot_open", error)),
+    };
+    let mut bytes = Vec::with_capacity(size);
+    file.take(size as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| snapshot_io_error("image_snapshot_current_read", error))?;
+    if bytes.len() != size {
+        return Ok(None);
+    }
+    let oid = Oid::hash_object(ObjectType::Blob, &bytes).map_err(|error| Error::Git {
+        operation: "image_snapshot_current_hash",
+        detail: error.to_string(),
+    })?;
+    Ok(Some(oid))
 }
 
 fn cache_error() -> Error {

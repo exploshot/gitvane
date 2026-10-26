@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
+import { IMAGE_BASE_UNAVAILABLE } from '@/constants/imageDiff'
 import type { ImageReadSource } from '@/constants/imageDiff'
 import { commands } from '@/api/ipcCommands'
 import { useSettingsStore } from '@/stores/settings'
@@ -11,12 +12,12 @@ const props = defineProps<{ file: DiffFile; repoPath: string | null; review?: Wo
 const emit = defineEmits<{ unsupported: [] }>()
 const settings = useSettingsStore()
 const source = computed<ImageReadSource | null>(() => {
-  if (props.preferReview && props.review && props.baseOid && props.headOid) return {
-    kind: 'review', review: props.review, baseOid: props.baseOid, headOid: props.headOid,
+  if (props.preferReview && props.review && props.headOid) return {
+    kind: 'review', review: props.review, baseOid: props.baseOid ?? IMAGE_BASE_UNAVAILABLE, headOid: props.headOid,
   }
   if (props.repoPath !== null) return { kind: 'local', repoPath: props.repoPath }
-  if (props.review && props.baseOid && props.headOid) return {
-    kind: 'review', review: props.review, baseOid: props.baseOid, headOid: props.headOid,
+  if (props.review && props.headOid) return {
+    kind: 'review', review: props.review, baseOid: props.baseOid ?? IMAGE_BASE_UNAVAILABLE, headOid: props.headOid,
   }
   return null
 })

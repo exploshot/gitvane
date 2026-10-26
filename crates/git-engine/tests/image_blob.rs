@@ -128,6 +128,38 @@ fn commit_diff_preserves_open_workdir_image_snapshot() {
 }
 
 #[test]
+fn empty_wip_diff_preserves_an_open_workdir_image_snapshot() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let image = directory.path().join("image.png");
+    std::fs::write(&image, PNG_SIGNATURE).expect("initial image");
+    let mut index = repo.index().expect("index");
+    index.add_path(std::path::Path::new("image.png")).expect("stage initial image");
+    index.write().expect("write initial index");
+    let initial = commit_all(&repo, "initial", None);
+    let mut changed = PNG_SIGNATURE.to_vec();
+    changed.push(1);
+    std::fs::write(&image, &changed).expect("changed image");
+    let path = directory.path().to_str().expect("repository path");
+    let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "image.png")
+        .expect("workdir image diff");
+    let oid = file.new_blob.expect("workdir image").oid.expect("snapshot oid");
+    let population = git_engine::image_snapshot_count(path).expect("snapshot population");
+    assert!(population > 0);
+    index.add_path(std::path::Path::new("image.png")).expect("stage changed image");
+    index.write().expect("write changed index");
+    commit_all(&repo, "changed", Some(initial));
+    let wip = git_engine::get_worktree_wip_diff(path, "HEAD").expect("empty WIP diff");
+    assert!(wip.is_empty());
+    assert_eq!(
+        git_engine::image_snapshot_count(path).expect("retained snapshot count"),
+        population
+    );
+    assert!(matches!(git_engine::read_image_blob(path, &oid).expect("open preview"),
+        ImageBlobRead::Ready { bytes, .. } if bytes == changed));
+}
+
+#[test]
 fn image_blob_accepts_svg_with_xml_preamble() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
@@ -351,6 +383,34 @@ fn selected_workdir_read_releases_only_its_stale_snapshot() {
     assert_eq!(full.len(), 1);
     assert_eq!(full[0].status, shared_types::DiffFileStatus::Deleted);
     assert_eq!(git_engine::image_snapshot_count(path).expect("cleared snapshot count"), 0);
+}
+
+#[test]
+fn empty_diff_keeps_current_image_snapshots_and_releases_superseded_ones() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let current = b"current image";
+    let replaced = b"replaced image";
+    let changed = b"changed image";
+    std::fs::write(directory.path().join("current.png"), current).expect("current image");
+    std::fs::write(directory.path().join("replaced.png"), changed).expect("replaced image");
+    let current_oid = Oid::hash_object(ObjectType::Blob, current).expect("current oid");
+    let replaced_oid = Oid::hash_object(ObjectType::Blob, replaced).expect("replaced oid");
+    let mut snapshots = ImageSnapshots::default();
+    snapshots.insert(repo.path(), b"current.png", current_oid, current).expect("current snapshot");
+    snapshots.insert(repo.path(), b"replaced.png", replaced_oid, replaced).expect("old snapshot");
+    let population = snapshots.path_count(repo.path());
+    assert!(population > 1);
+    snapshots.retain_paths_or_current(&repo, &HashSet::new()).expect("empty diff cleanup");
+    assert_eq!(snapshots.path_count(repo.path()), 1);
+    assert_eq!(
+        snapshots.read(repo.path(), current_oid).expect("current read"),
+        Some(current.to_vec())
+    );
+    assert!(snapshots.read(repo.path(), replaced_oid).expect("replaced read").is_none());
+    std::fs::write(directory.path().join("current.png"), changed).expect("replace current image");
+    snapshots.retain_paths_or_current(&repo, &HashSet::new()).expect("second empty diff cleanup");
+    assert_eq!(snapshots.path_count(repo.path()), 0);
 }
 
 #[test]

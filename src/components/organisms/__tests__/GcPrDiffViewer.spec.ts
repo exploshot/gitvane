@@ -563,6 +563,26 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('recovers binary byte sizes when provider and linked base revisions are absent', async () => {
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const binaryFiles: ProviderChangedFile[] = [{ path: 'archive.bin', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const binaryFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'archive.bin', newPath: 'archive.bin', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 12 }, hunks: [] }
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: binaryFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: binaryFiles,
+      selectedPath: 'archive.bin', review, baseOid: null, linkedMergeBaseOid: null, headOid } })
+    await flushPromises()
+    expect(binaryFiles.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, '', headOid, 'archive.bin', null)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('8 B → 12 B')
+    wrapper.unmount()
+  })
+
   it('loads a PR image from the managed repository when the linked checkout lacks the head', async () => {
     const baseOid = 'a'.repeat(40)
     const headOid = 'b'.repeat(40)

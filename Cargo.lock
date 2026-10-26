@@ -2191,6 +2191,7 @@ dependencies = [
  "agents",
  "clap",
  "daemon-binding",
+ "diesel",
  "futures-util",
  "getrandom 0.3.4",
  "git-engine",

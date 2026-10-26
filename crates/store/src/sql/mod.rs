@@ -22,6 +22,9 @@ pub mod microvm;
 mod migrate;
 mod model_account_pool;
 mod model_pool_history;
+#[cfg(test)]
+#[path = "../../tests/unit/model_pool_history.rs"]
+mod model_pool_history_tests;
 pub mod network_mount;
 mod open;
 mod pool_history_retention;

@@ -7,7 +7,7 @@ use std::time::Duration;
 use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
-    LEGACY_IMPORT_BATCH_ROWS, LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage,
+    LEGACY_IMPORT_INITIAL_ROW_CAPACITY, LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage,
     LegacySqlImport, import_legacy_rows, read_rows,
 };
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
@@ -20,9 +20,9 @@ const FIRST_STREAM_ROW: &str = "row-000";
 const STREAM_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOW_PRODUCER_PAUSE: Duration = Duration::from_secs(4);
 const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const INTERRUPTED_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS;
-const SLOW_STREAM_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS - 1;
-const LARGE_IMPORT_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS * 2 + 1;
+const INTERRUPTED_ROW_COUNT: usize = LEGACY_IMPORT_INITIAL_ROW_CAPACITY;
+const SLOW_STREAM_ROW_COUNT: usize = LEGACY_IMPORT_INITIAL_ROW_CAPACITY - 1;
+const LARGE_IMPORT_ROW_COUNT: usize = LEGACY_IMPORT_INITIAL_ROW_CAPACITY * 2 + 1;
 
 thread_local! {
     static TRACK_PRODUCER_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
@@ -220,7 +220,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
 }
 
 #[test]
-fn interrupted_legacy_import_resumes_after_a_committed_batch() {
+fn interrupted_legacy_import_rolls_back_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -249,10 +249,10 @@ fn interrupted_legacy_import_resumes_after_a_committed_batch() {
         assert!(importer.join().unwrap().is_err());
     });
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
-    let partial: i64 = connection
+    let imported_before_retry: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(partial, INTERRUPTED_ROW_COUNT as i64);
+    assert_eq!(imported_before_retry, 0);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -292,7 +292,7 @@ fn interrupted_legacy_import_resumes_after_a_committed_batch() {
 }
 
 #[test]
-fn legacy_import_larger_than_two_batches_completes() {
+fn legacy_import_larger_than_initial_capacity_completes() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -321,7 +321,7 @@ fn legacy_import_larger_than_two_batches_completes() {
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert!(imported > (LEGACY_IMPORT_BATCH_ROWS * 2) as i64);
+    assert!(imported > (LEGACY_IMPORT_INITIAL_ROW_CAPACITY * 2) as i64);
     assert_eq!(imported, LARGE_IMPORT_ROW_COUNT as i64);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))

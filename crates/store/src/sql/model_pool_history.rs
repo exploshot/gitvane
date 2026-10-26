@@ -15,9 +15,14 @@ use shared_types::model_pool_history::{
     ModelPoolObservability,
 };
 
+use crate::sql::error::map_backend_error;
 use crate::sql::schema::{
     agent_run_steps, agent_runs, model_account_pool_state, model_pool_bindings,
     model_pool_capacity_samples,
+};
+use crate::sql::tables::{
+    AGENT_RUN_STEPS_TABLE, AGENT_RUNS_TABLE, MODEL_POOL_BINDINGS_TABLE,
+    MODEL_POOL_CAPACITY_SAMPLES_TABLE,
 };
 use crate::sql::worker::SqlStore;
 
@@ -30,6 +35,7 @@ const SPEND_CAP_LIMIT_KIND: &str = "spend_cap";
 const QUOTA_LIMIT_KIND: &str = "quota";
 const UNKNOWN_LIMIT_KIND: &str = "unknown";
 const NEXT_ATTEMPT_INCREMENT: i64 = 1;
+const OBSERVABILITY_OPERATION: &str = "model_pool_observability";
 
 type WindowAggregateRow = (String, i64, i64, i64, i64, i64, Option<i64>);
 
@@ -98,6 +104,13 @@ fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
+fn pool_backend_error(table: &'static str, error: diesel::result::Error) -> Error {
+    match map_backend_error(OBSERVABILITY_OPERATION, table, error) {
+        busy @ Error::StoreBusy { .. } => busy,
+        _ => unavailable(),
+    }
+}
+
 fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
     let lane = row
         .lane
@@ -147,7 +160,7 @@ fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
     })
 }
 
-fn outcome_steps(
+pub(super) fn outcome_steps(
     connection: &mut diesel::SqliteConnection,
     after_revision: i64,
     run_id: AgentRunId,
@@ -168,7 +181,7 @@ fn outcome_steps(
             max(agent_run_steps::revision),
         ))
         .first(connection)
-        .map_err(|_| unavailable())?;
+        .map_err(|error| pool_backend_error(AGENT_RUN_STEPS_TABLE, error))?;
     let Some(cutoff) = first_transition.or(last_revision) else {
         return Ok(Vec::new());
     };
@@ -189,7 +202,7 @@ fn outcome_steps(
         .order(agent_run_steps::revision.asc())
         .select(StepRow::as_select())
         .load(connection)
-        .map_err(|_| unavailable())
+        .map_err(|error| pool_backend_error(AGENT_RUN_STEPS_TABLE, error))
 }
 
 fn limit_outcome(
@@ -247,7 +260,7 @@ impl SqlStore {
                 .select(model_account_pool_state::state_json.nullable())
                 .first(connection)
                 .optional()
-                .map_err(|_| unavailable())?;
+                .map_err(|error| pool_backend_error(AGENT_RUNS_TABLE, error))?;
             let Some(state) = state else {
                 return Ok(ModelPoolObservability::Unavailable);
             };
@@ -262,7 +275,7 @@ impl SqlStore {
                     .limit(MODEL_POOL_READ_LIMIT)
                     .select(BindingRow::as_select())
                     .load(connection)
-                    .map_err(|_| unavailable())?;
+                    .map_err(|error| pool_backend_error(MODEL_POOL_BINDINGS_TABLE, error))?;
                 let count = rows.len();
                 let mut page = rows.into_iter().map(binding).collect::<Result<Vec<_>>>()?;
                 let timed_limits: Vec<(i64, i64)> = page
@@ -372,7 +385,7 @@ impl SqlStore {
                         max(model_pool_bindings::reset_at_ms),
                     ))
                     .load(connection)
-                    .map_err(|_| unavailable())?;
+                    .map_err(|error| pool_backend_error(MODEL_POOL_BINDINGS_TABLE, error))?;
                 for (id, lease_count, rate, spend_cap, quota, unknown, reset) in window_rows {
                     windows.insert(
                         id,
@@ -412,7 +425,7 @@ impl SqlStore {
                 .limit(MODEL_POOL_READ_LIMIT)
                 .select(CapacityRow::as_select())
                 .load(connection)
-                .map_err(|_| unavailable())?;
+                .map_err(|error| pool_backend_error(MODEL_POOL_CAPACITY_SAMPLES_TABLE, error))?;
             let capacity = samples
                 .into_iter()
                 .map(|row| {

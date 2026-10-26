@@ -364,6 +364,19 @@ fn assert_durable_table_population(connection: &rusqlite::Connection) {
     assert_eq!(actual, expected);
 }
 
+fn assert_no_imported_rows(connection: &rusqlite::Connection, existing_table: Option<&str>) {
+    assert_durable_table_population(connection);
+    for table in TABLES {
+        if Some(table) == existing_table {
+            continue;
+        }
+        let count: i64 = connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "{table} must remain empty after migration failure");
+    }
+}
+
 fn assert_unverifiable_worktree_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
     assert_eq!(load.recoveries.len(), 1);
     assert!(matches!(
@@ -386,17 +399,13 @@ fn assert_replaced_worktree_recovery(load: &store::WorktreeViewStateLoad, path: 
 }
 
 #[test]
-fn malformed_legacy_rows_leave_the_completion_marker_absent() {
+fn malformed_legacy_rows_roll_back_all_imported_rows() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), true);
     let sql = store::open_app_sql_store(root.path()).unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
-    assert_durable_table_population(&connection);
-    let partial: i64 = connection
-        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
-        .unwrap();
-    assert!(partial > 0);
+    assert_no_imported_rows(&connection, None);
     let marker: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -404,7 +413,7 @@ fn malformed_legacy_rows_leave_the_completion_marker_absent() {
 }
 
 #[test]
-fn mid_table_conflict_leaves_only_completed_batches() {
+fn mid_table_conflict_rolls_back_all_imported_rows() {
     const ROWS_BEYOND_RENDEZVOUS: usize = 16;
     const CONFLICT_ROW_INDEX: usize = ROWS_BEYOND_RENDEZVOUS / 2;
     let root = tempfile::tempdir().unwrap();
@@ -437,11 +446,7 @@ fn mid_table_conflict_leaves_only_completed_batches() {
         error,
         shared_errors::Error::Store { operation: "durable_put_if_absent_or_same", .. }
     ));
-    assert_durable_table_population(&connection);
-    let partial: i64 = connection
-        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
-        .unwrap();
-    assert!(partial > 0);
+    assert_no_imported_rows(&connection, Some("durable_account_registry"));
     let conflicting: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
@@ -1145,7 +1150,7 @@ fn schema_twelve_marker_with_a_legacy_table_is_refused() {
 }
 
 #[test]
-fn late_security_conflict_preserves_batches_for_retry_without_a_marker() {
+fn late_security_conflict_rolls_back_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
     let sql = store::open_app_sql_store(root.path()).unwrap();
@@ -1158,11 +1163,7 @@ fn late_security_conflict_preserves_batches_for_retry_without_a_marker() {
         )
         .unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
-    assert_durable_table_population(&connection);
-    let partial: i64 = connection
-        .query_row("SELECT COUNT(*) FROM durable_app_settings", [], |row| row.get(0))
-        .unwrap();
-    assert!(partial > 0);
+    assert_no_imported_rows(&connection, Some("durable_authorized_repositories"));
     let conflicting: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_authorized_repositories", [], |row| row.get(0))
         .unwrap();

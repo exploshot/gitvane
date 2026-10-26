@@ -31,6 +31,7 @@ openssl = { workspace = true, optional = true, features = ["vendored"] }
 [dev-dependencies]
 gitvane-daemon = { path = ".", features = ["test-support"] }
 clap = { workspace = true }
+diesel = { workspace = true }
 futures-util = { workspace = true, features = ["sink"] }
 git2 = { workspace = true }
 gitvane-cli = { workspace = true }

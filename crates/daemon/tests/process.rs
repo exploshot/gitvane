@@ -1,6 +1,8 @@
 #![cfg(unix)]
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
 use futures_util::{SinkExt, StreamExt};
 use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
@@ -362,6 +364,65 @@ async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     let cli = Cli::try_parse_from(arguments).unwrap();
     let output = Box::pin(commands::run(cli.command, &cli.global)).await.unwrap();
     serde_json::from_str(&Reply::from_output(&output).to_json().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn busy_store_recovers_daemon_run_host_through_remote_requests() {
+    let root = setup();
+    let data = root.path().join("app-data");
+    let initial_store = store::open_app_sql_store(&data).expect("initial sql store");
+    initial_store.close().await.expect("close initial sql store");
+    drop(initial_store);
+    let path = store::sql_database_path(&data);
+    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("writer connection");
+    writer.batch_execute("BEGIN IMMEDIATE").expect("writer lock");
+    let mut daemon = Running(
+        daemon_command(root.path(), None)
+            .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+            .spawn()
+            .expect("daemon process"),
+    );
+    let stdout = daemon.0.stdout.take().expect("daemon stdout");
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).expect("ready line");
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready)
+            .await
+            .expect("ready timeout")
+            .expect("ready task")
+            .trim(),
+        "GitVane daemon ready"
+    );
+    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
+        loop {
+            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
+            if reply["code"] == "agent_run_host_busy" {
+                assert_eq!(reply["status"], "failure", "{reply}");
+                break;
+            }
+            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("typed busy state timeout");
+    writer.batch_execute("COMMIT").expect("writer release");
+    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
+        loop {
+            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
+            if reply["status"] == "success" {
+                break;
+            }
+            assert_eq!(reply["code"], "agent_run_host_busy", "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("run host recovery timeout");
 }
 
 async fn gv_run(root: &Path, command: &[&str]) -> AgentRun {

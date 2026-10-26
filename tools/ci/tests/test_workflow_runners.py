@@ -10,16 +10,13 @@ WORKFLOWS = ROOT / '.github/workflows'
 
 
 class WorkflowRunnerTests(unittest.TestCase):
-    def test_desktop_and_verify_jobs_use_self_hosted_runner(self):
-        workflows = sorted(WORKFLOWS.glob('*.yml'))
-        self.assertEqual(len(workflows), 3)
-        self.assertIn('guest-image.yml', [path.name for path in workflows])
-        paths = [path for path in workflows if path.name != 'guest-image.yml']
-        self.assertEqual(len(paths), 2)
+    def test_every_workflow_job_uses_self_hosted_runner(self):
+        paths = sorted(WORKFLOWS.glob('*.yml'))
+        self.assertEqual(len(paths), 3)
         jobs = [(path.name, name, job) for path in paths
                 for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
         self.assertGreaterEqual(len(jobs), len(paths))
-        self.assertEqual(len(jobs), 5)
+        self.assertEqual(len(jobs), 7)
         offenders = [(path, name, job.get('runs-on')) for path, name, job in jobs
                      if job.get('runs-on') != ['arc-next-git-gui']]
         self.assertEqual(offenders, [])
@@ -99,7 +96,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertIn('"$GITHUB_PATH"', step['run'])
         self.assertRegex(workflow['env']['GH_SHA256_LINUX_AMD64'], r'^[0-9a-f]{64}$')
 
-    def test_artifact_actions_only_remain_in_guest_image_lane(self):
+    def test_no_workflow_uses_actions_artifacts(self):
         paths = sorted(WORKFLOWS.glob('*.yml'))
         self.assertEqual(len(paths), 3)
         jobs = [(path.name, name, job) for path in paths
@@ -108,8 +105,7 @@ class WorkflowRunnerTests(unittest.TestCase):
         offenders = [(path, name, step['uses']) for path, name, job in jobs
                      for step in job.get('steps', []) if 'uses' in step
                      and ('actions/upload-artifact' in step['uses'] or
-                          'actions/download-artifact' in step['uses'])
-                     and path != 'guest-image.yml']
+                          'actions/download-artifact' in step['uses'])]
         self.assertEqual(offenders, [])
 
     def test_intel_macos_is_absent_from_makefile_bundle_targets(self):

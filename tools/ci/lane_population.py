@@ -209,7 +209,7 @@ ADDITIONAL_TESTS = (
     ('review-analysis', 'ordering', 76),
 )
 TOOLS_CI_TEST_COUNT = 638
-TOOLS_CI_TEST_DIGEST = 'e7e73b349cd968e254d538a54119229accfdcde223fb2c4b5ae3a2770d532785'
+TOOLS_CI_TEST_DIGEST = 'fba47c1701c683407c8b1fdab71fad84e570ef17d3a6e6f868a3c0a85dae6342'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

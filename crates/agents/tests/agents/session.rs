@@ -5718,14 +5718,15 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     )
     .expect("runner");
     let handle = runner.start(context).await.expect("run start");
-    let sent = requests.lock().expect("requests");
-    assert_eq!(sent.len(), 1);
-    assert_eq!(
-        sent[0][GUEST_REQUEST_COMMAND_INDEX],
-        agents::microvm::task_protocol::supported_executable(Path::new("/bin/codex"))
-            .expect("guest command")
-    );
-    drop(sent);
+    {
+        let sent = requests.lock().expect("requests");
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0][GUEST_REQUEST_COMMAND_INDEX],
+            agents::microvm::task_protocol::supported_executable(Path::new("/bin/codex"))
+                .expect("guest command")
+        );
+    }
     let _output = handle.take_output().await.expect("run output receiver");
     assert!(frames.lock().expect("frames").iter().any(|frame| frame.starts_with(b"mcp-install:")));
     early_exit.store(true, Ordering::Release);

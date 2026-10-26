@@ -249,8 +249,7 @@ function create(context: IssueIntakeRequestsContext) {
     loading.value = false
     trackerLoading.value = false
     if (props.repoPath !== null) {
-      messages.dismissIdentity({ kind: 'issues',
-        subject: JSON.stringify([props.repoPath, 'tracker-list', null, '']) })
+      messages.dismissKey(trackerIssueToastKey(props.repoPath, 'list'))
       for (const entry of background.failures.filter(entry => entry.repoPath === props.repoPath
         && entry.subject === copy.trackerIssues)) background.dismiss(entry.id)
     }
@@ -406,8 +405,7 @@ function create(context: IssueIntakeRequestsContext) {
     const key = operation === 'list' ? trackerIssueToastKey(path, 'list')
       : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`
     const identity = { kind: 'issues' as const,
-      subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY[operation],
-        operation === 'list' ? null : connectionId, issueId]) }
+      subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY[operation], connectionId, issueId]) }
     trackerError.value = detail
     if (typeof reason === 'object' && 'rateLimited' in reason) {
       nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * MILLISECONDS_PER_SECOND)
@@ -419,7 +417,8 @@ function create(context: IssueIntakeRequestsContext) {
       run: () => { if (operation === 'lookup') void loadMentionedIssues(path, generation.value, true, `${connectionId}:${issueId}`)
         else void loadTrackers(path, generation.value, false, true) } }, false, undefined, toast, key)
     if (messages.items.some(item => item.identity.kind === identity.kind
-      && item.identity.subject === identity.subject && item.detail === detail)) return
+      && item.identity.subject === identity.subject && item.detail !== detail)) messages.dismissIdentity(identity)
+    if (messages.items.some(item => item.ownerKey === key && item.detail === detail)) return
     messages.add({ key, identity,
       severity: 'error', source: copy.title,
       text: copy.trackerFailed, detail,
@@ -585,16 +584,21 @@ function create(context: IssueIntakeRequestsContext) {
         retryBusy(() => useIssueTrackerStore().listConnections()), retryBusy(() => commands.getIssueTrackerBindings(path, refresh)),
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
+      if ((connections.status === 'error' && ipcErrorCode(connections.error) === CREDENTIAL_STORE_PENDING_CODE)
+        || (bindings.status === 'error' && ipcErrorCode(bindings.error) === CREDENTIAL_STORE_PENDING_CODE)) {
+        credentialUnavailable = true
+        credentialStoreUnavailable()
+        return
+      }
       if (connections.status === 'error') {
-        if (ipcErrorCode(connections.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable() }
-        else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
+        failed = true
+        trackerFailure(path, 'connections', undefined, automatic)
         return
       }
       messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, 'connections', '']) })
       background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
         identityKey: JSON.stringify([path, 'connections']) })
       if (bindings.status === 'error') {
-        if (ipcErrorCode(bindings.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         unavailable = isUnavailableRepositoryError(bindings.error)
         if (unavailable) unavailableRepository(bindings.error)
         else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
@@ -686,18 +690,18 @@ function create(context: IssueIntakeRequestsContext) {
       trackerIssues.value = [...found.values()]
       trackerOffsets.value = offsets
       trackerPages.value = pages
-      for (const [connectionId, reason] of reportedFailures) {
-        trackerFailure(path, connectionId, reason, automatic, 'list', '', !hasFreshResult)
-      }
-      for (const connectionId of new Set(requests.map(request => request.connectionId))) {
+      for (const connectionId of connected) {
         if (!reportedFailures.has(connectionId)) {
-          messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', connectionId, '']) })
+          messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, connectionId, '']) })
           background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
             identityKey: JSON.stringify([path, connectionId]) })
         }
       }
+      for (const [connectionId, reason] of reportedFailures) {
+        trackerFailure(path, connectionId, reason, automatic, 'list', '', !hasFreshResult)
+      }
       if (!failed) {
-        messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', null, '']) })
+        messages.dismissKey(trackerIssueToastKey(path, 'list'))
         lastSyncedAt.value = Date.now()
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_INTERVAL_MS)
         scheduleSync()

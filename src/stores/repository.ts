@@ -3238,7 +3238,7 @@ export const useRepositoryStore = defineStore('repository', {
       void Promise.resolve().then(() => commands.getCommitIndexStatus(repoPath, null, false)).then(result => {
         if (result.status === 'error') recordIndexFailure(result.error)
       }).catch((reason: unknown) => {
-        recordIndexFailure(toIpcError(reason, SHELL_COPY.ipcFailed))
+        recordIndexFailure(repositoryIpcError(reason, SHELL_COPY.ipcFailed))
       })
 
       const current = () => {

@@ -371,6 +371,23 @@ it('waits for keychain approval before publishing simultaneous tracker results',
   expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
 })
+
+it.each(['connections', 'bindings'] as const)('keeps a simultaneous %s failure pending while keychain approval waits', async pending => {
+  const path = '/repos/next-git-gui'
+  const waiting = { status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable } }
+  const failure = { status: 'error', error: { code: 'provider', message: 'Tracker unavailable' } }
+  ipc.listIssueTrackerConnections.mockResolvedValue(pending === 'connections' ? waiting : failure)
+  ipc.getIssueTrackerBindings.mockResolvedValue(pending === 'bindings' ? waiting : failure)
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  expect(ipc.listIssueTrackerConnections).toHaveBeenCalledOnce()
+  expect(ipc.getIssueTrackerBindings).toHaveBeenCalledOnce()
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'issues')).toHaveLength(0)
+})
 it('reports a locked keychain in Messages without a waiting job', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
     code: CREDENTIAL_STORE_LOCKED_CODE, message: CREDENTIAL_STORE_COPY.locked,
@@ -704,6 +721,39 @@ it('collapses identical tracker connection failures and clears them after retry'
   await flushPromises()
 
   expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(2)
+  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
+})
+
+it('replaces a recovered tracker connection failure with the still failing connection', async () => {
+  const path = '/repos/next-git-gui'
+  ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
+    { connectionId: 'first', baseUrl: 'https://first.example/', label: 'First' },
+    { connectionId: 'second', baseUrl: 'https://second.example/', label: 'Second' },
+  ] })
+  ipc.getIssueTrackerBindings
+    .mockResolvedValueOnce({ status: 'ok', data: { bindings: [], lookupFailures: [
+      { connectionId: 'first', projectKey: 'ONE', reason: 'network' },
+      { connectionId: 'second', projectKey: 'TWO', reason: 'network' },
+    ] } })
+    .mockResolvedValueOnce({ status: 'ok', data: { bindings: [], lookupFailures: [
+      { connectionId: 'second', projectKey: 'TWO', reason: 'network' },
+    ] } })
+    .mockResolvedValueOnce({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  const initial = useMessagesStore().items.filter(item => item.text === copy.trackerFailed)
+  expect(initial).toHaveLength(1)
+  expect(initial[0]?.identity.subject).toBe(JSON.stringify([path, 'tracker-list', 'first', '']))
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  await flushPromises()
+
+  const remaining = useMessagesStore().items.filter(item => item.text === copy.trackerFailed)
+  expect(remaining).toHaveLength(1)
+  expect(remaining[0]?.identity.subject).toBe(JSON.stringify([path, 'tracker-list', 'second', '']))
+  expect(remaining[0]?.count).toBe(1)
+  await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
+  await flushPromises()
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
 })
 

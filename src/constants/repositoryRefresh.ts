@@ -78,7 +78,6 @@ export const WORKTREE_MISSING_ERROR_CODES: ReadonlySet<string> = new Set([
 
 export const REPOSITORY_UNAVAILABLE_ERROR_CODES: ReadonlySet<string> = new Set([
   ...REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE,
-  REPOSITORY_IDENTITY_CHANGED_ERROR_CODE,
   REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, ...REMOTE_SESSION_ERROR_CODES,
   'agent_environment_repository_unavailable',
   'worktree_not_a_working_tree', 'transport_repository_not_found', 'repository_endpoint_unsupported',

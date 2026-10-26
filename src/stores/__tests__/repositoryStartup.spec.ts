@@ -16,6 +16,7 @@ import { useRecentRepositories } from '@/stores/recentRepositories'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { commands as observedCommands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 
@@ -656,6 +657,25 @@ it('records a rejected commit index status read without replacing loaded history
   expect(store.commitGraph).toEqual([childCommit])
   expect(wrapper.find('[data-history-ready]').exists()).toBe(true)
   wrapper.unmount()
+})
+
+it.each(['direct', 'wrapped'] as const)('preserves a %s rejected busy index code during startup', async kind => {
+  setActivePinia(createPinia())
+  useRepositoryStore().registerTab(TEST_TAB_ID)
+  const busy = { code: INDEX_BUSY_ERROR_CODE, message: 'history index workers are busy; retry shortly' }
+  commands.getCommitIndexStatus.mockRejectedValueOnce(kind === 'wrapped' ? new IpcApiError(busy) : busy)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
+  await flushPromises()
+
+  expect(store.commitIndexError).toEqual(busy)
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(useMessagesStore().items).toHaveLength(0)
 })
 
 it('ignores a commit index status failure from a superseded repository load', async () => {

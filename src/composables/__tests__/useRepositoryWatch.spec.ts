@@ -172,6 +172,25 @@ describe('native repository invalidations', () => {
     expect(tab?.state.refreshError?.code).toBe('repository_path_unavailable')
   })
 
+  it.each(['returned', 'rejected'] as const)('retries a %s watch identity race without losing repository access', async kind => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const changed = { code: 'repository_identity_changed', message: 'Repository changed during registration' }
+    if (kind === 'returned') mocks.watch.mockResolvedValueOnce({ status: 'error', error: changed })
+    else mocks.watch.mockRejectedValueOnce(changed)
+    setup()
+    await flushPromises()
+
+    expect(mocks.watch).toHaveBeenCalledTimes(1)
+    expect(status()).toEqual({ kind: 'starting', message: REPOSITORY_WATCH_COPY.starting })
+    expect(useRepositoryStore().resolveTab(TAB_ID)?.state.refreshError).toBeNull()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+
+    expect(mocks.watch).toHaveBeenCalledTimes(2)
+    expect(status()).toEqual({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
+    expect(useRepositoryStore().resolveTab(TAB_ID)?.state.refreshError).toBeNull()
+  })
+
   it('uses shared error copy for malformed native watcher data', async () => {
     mocks.watch.mockResolvedValue({ status: 'ok', data: { subscription: -1 } })
     setup()

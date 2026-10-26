@@ -576,6 +576,7 @@ impl RunHandle {
         let attempt = self.attempt;
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
+                let observed_before_stop = *self.status.borrow();
                 let stop = backend.stop();
                 let session_id = backend.session_id();
                 let status = self.status.clone();
@@ -607,7 +608,15 @@ impl RunHandle {
                         && teardown.overlay_removed
                         && teardown.residue.is_empty()
                     {
-                        match observed_liveness(IsolationClass::MicroVm, *status.borrow()) {
+                        let observed_after_stop = *status.borrow();
+                        let observed = match observed_liveness(
+                            IsolationClass::MicroVm,
+                            observed_before_stop,
+                        ) {
+                            exited @ RunnerLiveness::Exited(_) => exited,
+                            _ => observed_liveness(IsolationClass::MicroVm, observed_after_stop),
+                        };
+                        match observed {
                             RunnerLiveness::Exited(exit) => RunnerStopVerdict::Exited(exit),
                             RunnerLiveness::Alive
                             | RunnerLiveness::Fenced
@@ -2631,7 +2640,22 @@ impl RunLifecycle {
         }
         self.check_permit(&current, permit)?;
         self.check_handle(&current, handle)?;
-        let liveness = self.runner.inspect(handle).await;
+        let stopped = if handle.isolation() == IsolationClass::MicroVm {
+            handle
+                .settled_stop
+                .lock()
+                .await
+                .as_ref()
+                .filter(|report| report.confirmed() && report.publication_settled)
+                .map(RunnerStopReport::verdict)
+        } else {
+            None
+        };
+        let liveness = match stopped {
+            Some(RunnerStopVerdict::Exited(exit)) => Ok(RunnerLiveness::Exited(exit)),
+            Some(RunnerStopVerdict::Fenced) => Ok(RunnerLiveness::Fenced),
+            _ => self.runner.inspect(handle).await,
+        };
         if matches!(&liveness, Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)))) {
             let stop = match self.stop_with_fence(&current, permit, handle).await {
                 Ok(stop) => stop,
@@ -2844,6 +2868,9 @@ impl RunLifecycle {
         checked.map_err(|_| fenced(&record.run))?;
         released.map_err(|_| fenced(&record.run))?;
         report.publication_settled = true;
+        if handle.isolation() == IsolationClass::MicroVm && report.confirmed() {
+            *handle.settled_stop.lock().await = Some(report.clone());
+        }
         Ok(report)
     }
 

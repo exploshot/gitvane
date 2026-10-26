@@ -46,7 +46,8 @@ const UNKNOWN_PROFILE: &str = "unknown";
 const WORKERS: usize = 1;
 const TASK_REF: &str = "fixture-task";
 const EXPECTED_STARTS: usize = 2;
-const EXPECTED_STOPS: usize = 3;
+const STOPS_AFTER_PAUSE: usize = 1;
+const EXPECTED_STOPS: usize = 2;
 const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const OUTPUT_EVENT_SEQUENCE: u64 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
@@ -487,6 +488,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("pause VM timeout")
         .expect("pause VM");
     assert_eq!(paused.state, RunState::Paused);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), STOPS_AFTER_PAUSE);
     timeout(SERVICE_AWAIT_TIMEOUT, services.read_validated_output(paused.run_id))
         .await
         .expect("paused output timeout")
@@ -502,6 +504,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("cancel VM timeout")
             .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
     assert!(layer.scratch_path().is_file());
     assert!(matches!(
         services.get_session_description(cancelled.run_id).await,

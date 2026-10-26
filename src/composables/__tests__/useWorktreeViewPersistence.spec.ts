@@ -6,7 +6,7 @@ import { isWorktreeViewState, normalizeWorktreeViewState, useWorktreeViewPersist
 import { clearGraphSeedFilters } from '@/composables/graphSeedFilter'
 import { clearGraphPins } from '@/composables/graphPin'
 import { EXPLORER_EXPANSION_MAX_KEY_BYTES, EXPLORER_EXPANSION_MAX_KEYS } from '@/constants/explorer'
-import { VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS } from '@/constants/worktreeViewPersistence'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { useMessagesStore } from '@/stores/messages'
@@ -25,11 +25,12 @@ function setup(initiallyReady = true) {
   const key = ref<string | null>('repo-1')
   const path = ref<string | null>('/repo')
   const ready = ref(initiallyReady)
+  const failed = ref(false)
   const state = ref(fixture())
   const restore = vi.fn(async (saved: WorktreeViewState): Promise<string | null> => { state.value = saved; return null })
   const scope = effectScope(); scopes.push(scope)
-  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, capture: () => state.value, restore }))!
-  return { key, path, ready, state, restore, persistence, scope }
+  const persistence = scope.run(() => useWorktreeViewPersistence({ key, path, ready, failed, capture: () => state.value, restore }))!
+  return { key, path, ready, failed, state, restore, persistence, scope }
 }
 async function settle() { await Promise.resolve(); await Promise.resolve(); await nextTick(); await Promise.resolve() }
 beforeEach(() => {
@@ -41,6 +42,38 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view patches', () => {
+  it('resumes the original restore without another read or job after readiness times out', async () => {
+    let finish!: (value: unknown) => void
+    getWorktreeViewState.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const { ready, persistence, restore } = setup()
+    await settle()
+    const task = persistence.restoreTask.value
+    expect(task).not.toBeNull()
+    ready.value = false
+    finish({ status: 'ok', data: { state: fixture(), recovery: null } })
+    await settle()
+    expect(persistence.restoring.value).toBe(true)
+    await vi.advanceTimersByTimeAsync(VIEW_STATE_RESTORE_READY_TIMEOUT_MS)
+    expect(persistence.restoring.value).toBe(false)
+    expect(persistence.restoreTask.value).toBe(task)
+    expect(persistence.restoreFailure.value).toBeNull()
+    expect(restore).not.toHaveBeenCalled()
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items.filter(item => item.key === 'workspace-view:restore:/repo')).toHaveLength(0)
+    ready.value = true
+    await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce())
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(persistence.restoreTask.value).toBe(task)
+    expect(persistence.restoring.value).toBe(false)
+    expect(persistence.restoreFailure.value).toBeNull()
+    ready.value = false
+    ready.value = true
+    await settle()
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(persistence.restoreTask.value).toBe(task)
+    expect(restore).toHaveBeenCalledOnce()
+  })
+
   it('keeps recovery details private while retaining a selection notice', async () => {
     getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: { message: 'Corrupt row removed at /repo/.git/worktrees/topic' } } })
     const { restore, persistence } = setup()

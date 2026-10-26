@@ -1380,6 +1380,11 @@ pub(crate) fn with_read_repository<T>(
                 repository
             }
         };
+        repository
+            .odb()
+            .map_err(|error| git_err(OPEN_OPERATION, error))?
+            .refresh()
+            .map_err(|error| git_err(OPEN_OPERATION, error))?;
         operation(&repository)
     })
 }

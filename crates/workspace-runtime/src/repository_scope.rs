@@ -1303,7 +1303,13 @@ impl RepositoryScope {
         let current = admission.local.canonicalize().map_err(|error| {
             classify_registered_repository_metadata_error(&admission.local, error, true)
         })?;
-        let metadata = git_engine::repository_metadata(text)?;
+        let metadata = git_engine::repository_metadata(text).map_err(|error| {
+            if shared_errors::is_repository_unavailable_code(error.code()) {
+                shared_errors::Error::RepositoryPathUnavailable { path: admission.local.clone() }
+            } else {
+                error
+            }
+        })?;
         let directory_identity = RepositoryIdentity::from_directory(&admission.canonical)
             .map_err(map_repository_identity_error)?;
         if current != admission.canonical

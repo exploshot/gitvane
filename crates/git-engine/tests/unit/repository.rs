@@ -11,6 +11,8 @@ use super::{
 #[cfg(unix)]
 use super::{MetadataMismatchContext, repository_metadata_mismatch};
 use shared_errors::Error;
+#[cfg(unix)]
+use std::io::Write;
 use std::path::Path;
 
 const DIRECT_REF: &str = "refs/heads/direct";
@@ -18,6 +20,59 @@ const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
 const EXPECTED_BOUND_WORKTREE_COUNT: usize = 2;
+
+#[cfg(unix)]
+#[test]
+fn cached_read_repository_refreshes_external_pack_before_lookup() {
+    let root = tempfile::tempdir().expect("temporary directory");
+    let checkout = root.path().join("checkout");
+    let linked = root.path().join("linked");
+    let repository = git2::Repository::init(&checkout).expect("repository");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = repository.find_tree(tree_id).expect("tree lookup");
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").expect("signature");
+    let initial = repository
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .expect("initial commit");
+    let parent = repository.find_commit(initial).expect("initial lookup");
+    let branch = repository.branch("linked", &parent, false).expect("linked branch");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    repository.worktree("linked", &linked, Some(&options)).expect("linked worktree");
+    let path = checkout.to_str().expect("checkout path");
+    let admitted = super::repository_metadata(path).expect("admitted metadata");
+    let unrefreshed = repository.odb().expect("unrefreshed ODB");
+
+    with_repository_binding(&checkout, &admitted, || {
+        super::with_read_repository(path, |_| Ok(()))?;
+        let linked_repository = git2::Repository::open(&linked).expect("linked repository");
+        let tree = linked_repository.find_tree(tree_id).expect("linked tree");
+        let parent = linked_repository.find_commit(initial).expect("linked parent");
+        let updated = linked_repository
+            .commit(Some("HEAD"), &signature, &signature, "linked update", &tree, &[&parent])
+            .expect("linked commit");
+        let mut builder = linked_repository.packbuilder().expect("pack builder");
+        builder.insert_object(updated, None).expect("pack commit");
+        let mut pack = git2::Buf::new();
+        builder.write_buf(&mut pack).expect("pack bytes");
+        let linked_odb = linked_repository.odb().expect("linked ODB");
+        let mut writer = linked_odb.packwriter().expect("pack writer");
+        writer.write_all(&pack).expect("write pack");
+        writer.commit().expect("commit pack");
+        let oid = updated.to_string();
+        std::fs::remove_file(repository.path().join("objects").join(&oid[..2]).join(&oid[2..]))
+            .expect("remove loose commit");
+
+        assert!(!unrefreshed.exists_ext(updated, git2::OdbLookupFlags::NO_REFRESH));
+        let visible = super::with_read_repository(path, |cached| {
+            let odb = cached.odb().expect("cached ODB");
+            Ok(odb.exists_ext(updated, git2::OdbLookupFlags::NO_REFRESH))
+        })?;
+        assert!(visible);
+        Ok(())
+    })
+    .expect("cached read refreshes external pack");
+}
 #[cfg(unix)]
 const OBJECT_SWAP_FILE: &str = "object-swap.txt";
 #[cfg(unix)]

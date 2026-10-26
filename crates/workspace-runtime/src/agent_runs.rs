@@ -1751,7 +1751,7 @@ impl RunServices {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
         let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => match self.launch.resolve_os_sandbox_local_task() {
+            Ok(_) => match self.launch.resolve_explicit_local_task() {
                 Ok(_) => Some(IsolationClass::OsSandbox),
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::MissingLaunchProfile, ..
@@ -1779,7 +1779,7 @@ impl RunServices {
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_os_sandbox_local_task()?;
+        self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -1826,10 +1826,17 @@ impl RunServices {
         isolation: IsolationClass,
         cli: AgentCli,
     ) -> Result<agents::WorkerProcessLaunch> {
-        if isolation == IsolationClass::OsSandbox {
-            self.launch.resolve_os_sandbox_local_task()
-        } else {
-            self.launch.resolve_local_task(cli)
+        match isolation {
+            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
+            IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
+            IsolationClass::DirectProcess => {
+                self.launch.resolve_explicit_local_task().map_err(|error| match error {
+                    Error::MicroVmRefused {
+                        reason: MicroVmRefusal::MissingLaunchProfile, ..
+                    } => isolation_unavailable(),
+                    error => error,
+                })
+            }
         }
     }
 

@@ -208,7 +208,7 @@ impl RunLaunchConfig {
         derived.resolve(LOCAL_TASK_PROFILE)
     }
 
-    pub fn resolve_os_sandbox_local_task(&self) -> Result<WorkerProcessLaunch> {
+    pub fn resolve_explicit_local_task(&self) -> Result<WorkerProcessLaunch> {
         if self.invalid {
             return Err(invalid_profile());
         }

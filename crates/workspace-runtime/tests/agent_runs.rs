@@ -1490,6 +1490,17 @@ async fn fixture() -> Fixture {
     fixture_with_launch(config).await
 }
 
+fn installed_cli_without_explicit_profile() -> (tempfile::TempDir, RunLaunchConfig) {
+    let binaries = tempfile::tempdir().expect("binaries");
+    let codex = binaries.path().join("codex");
+    std::fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("codex");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555))
+        .expect("codex permissions");
+    let mut launch = RunLaunchConfig::default().with_search_paths(vec![binaries.path().to_owned()]);
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    (binaries, launch)
+}
+
 fn microvm_config() -> RunLaunchConfig {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
@@ -1821,7 +1832,7 @@ async fn author_submission_selects_backend_for_persisted_cli() {
     let run_id = requested.run_id;
     assert!(matches!(
         services.submit_external_author(requested).await,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
     assert!(matches!(
         fixture.store.get_agent_run(run_id).await,
@@ -2046,8 +2057,7 @@ async fn owned_command_reconciliation_leaves_foreign_queued_runs_untouched() {
 #[tokio::test]
 async fn failed_command_submission_does_not_adopt_foreign_run_with_same_id() {
     let fixture = fixture().await;
-    let mut unavailable_launch = RunLaunchConfig::default();
-    unavailable_launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    let (_binaries, unavailable_launch) = installed_cli_without_explicit_profile();
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("command leases"),
@@ -7138,7 +7148,8 @@ async fn owned_running_run_blocks_recovery_when_publication_cannot_settle() {
 
 #[tokio::test]
 async fn absent_and_unknown_launch_profiles_refuse_without_a_run_row() {
-    let fixture = fixture().await;
+    let (_binaries, launch) = installed_cli_without_explicit_profile();
+    let fixture = fixture_with_launch(launch).await;
     let request = request(&fixture.path);
     let configured = process_config(PROCESS_ARGUMENT);
     assert!(matches!(

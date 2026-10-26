@@ -14,7 +14,11 @@ use super::schema::{
     advisories, affected_packages, affected_ranges, aliases, rejected_packages::dsl as rejected,
     sync_provenance,
 };
-use super::{ADVISORY_MIGRATIONS, INVALID_STATE, database_error, invalid};
+use super::{
+    ADVISORY_DATABASE_FILE_NAME, ADVISORY_MIGRATIONS, INVALID_STATE, OPERATION, database_error,
+    invalid,
+};
+use crate::sql::error::sql_boxed_err;
 
 const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
 // see NGG-1951
@@ -89,11 +93,13 @@ pub(super) fn validate_migration_history(connection: &mut SqliteConnection) -> R
         return Err(invalid(SCHEMA_INVALID));
     }
     if history > 0 {
-        let applied = connection.applied_migrations().map_err(database_error)?;
+        let applied = connection
+            .applied_migrations()
+            .map_err(sql_boxed_err(OPERATION, ADVISORY_DATABASE_FILE_NAME))?;
         let embedded = diesel::migration::MigrationSource::<diesel::sqlite::Sqlite>::migrations(
             &ADVISORY_MIGRATIONS,
         )
-        .map_err(database_error)?;
+        .map_err(sql_boxed_err(OPERATION, ADVISORY_DATABASE_FILE_NAME))?;
         if applied.len() > embedded.len()
             || applied.iter().any(|version| {
                 !embedded.iter().any(|migration| migration.name().version() == *version)

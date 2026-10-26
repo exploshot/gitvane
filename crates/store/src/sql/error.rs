@@ -56,12 +56,28 @@ pub(crate) fn sql_err<E: StdError + 'static>(
     operation: &'static str,
     subject: &'static str,
 ) -> impl FnOnce(E) -> Error + use<E> {
-    move |error| {
-        let message = error.to_string();
-        if is_sqlite_busy(&error) {
-            Error::StoreBusy { operation, table: subject.to_string() }
-        } else {
-            Error::Store { operation, table: subject.to_string(), detail: bounded_value(&message) }
+    move |error| map_sql_error(operation, subject, &error)
+}
+
+pub(crate) fn sql_boxed_err(
+    operation: &'static str,
+    subject: &'static str,
+) -> impl FnOnce(Box<dyn StdError + Send + Sync>) -> Error {
+    move |error| map_sql_error(operation, subject, error.as_ref())
+}
+
+fn map_sql_error(
+    operation: &'static str,
+    subject: &'static str,
+    error: &(dyn StdError + 'static),
+) -> Error {
+    if is_sqlite_busy(error) {
+        Error::StoreBusy { operation, table: subject.to_string() }
+    } else {
+        Error::Store {
+            operation,
+            table: subject.to_string(),
+            detail: bounded_value(&error.to_string()),
         }
     }
 }

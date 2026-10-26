@@ -18,7 +18,9 @@ import type { IpcError, ProviderAccountView } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({
   listProviderAccounts: vi.fn(), getProviderIssue: vi.fn(), connectProvider: vi.fn(), disconnectProvider: vi.fn(),
 }))
+const retryCredentialStoreMock = vi.hoisted(() => vi.fn(async (reload: () => void | Promise<void>) => { await reload() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: retryCredentialStoreMock }))
 
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
   apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null, providerAccountId: 'provider_account:1' }
@@ -30,6 +32,7 @@ const CHANGED_UNAVAILABLE_CODE = 'provider_access_denied'
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
+  retryCredentialStoreMock.mockImplementation(async reload => { await reload() })
   commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
 })
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -219,6 +222,7 @@ describe('provider accounts', () => {
     const unavailable = { connectionId: account.connectionId, detail: `credential store unavailable: ${reason}`,
       errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason, canDisconnect: true }
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
 
     await store.loadAccounts()
 
@@ -232,7 +236,10 @@ describe('provider accounts', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
     await failures[0]?.action?.run()
+    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
     expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(store.accountStates.map(state => state.kind)).toEqual([kind])
+    await store.loadAccounts()
     expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 
@@ -252,12 +259,14 @@ describe('provider accounts', () => {
     const first = messages.items.find(item => item.key === `provider-account:${account.connectionId}`)
     expect(first?.failure?.code).toBe(CREDENTIAL_STORE_LOCKED_CODE)
     await first?.action?.run()
+    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
     const failures = messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.id).toBe(first?.id)
     expect(failures[0]?.failure?.code).toBe(CREDENTIAL_STORE_DENIED_CODE)
     expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
     await failures[0]?.action?.run()
+    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(2)
     expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
   })
 

@@ -634,7 +634,7 @@ describe('GcRepositoryView', () => {
     expect(remoteConnections.recordFor(REMOTE_ENDPOINT)).toBeNull()
   })
 
-  it('shows remote reopen loading only in Background jobs', async () => {
+  it('shows remote reopen loading in the workspace and Background jobs', async () => {
     const { store, wrapper, pinia } = mountView()
     const tasks = useBackgroundTasksStore(pinia)
     const task = tasks.begin({ phase: 'running', kind: 'component-progress', repoPath: REMOTE_ENDPOINT,
@@ -643,7 +643,7 @@ describe('GcRepositoryView', () => {
     await nextTick()
 
     expect(tasks.tasks.some(entry => entry.id === task)).toBe(true)
-    expect(wrapper.text()).not.toContain(REPOSITORY_COPY.loading)
+    expect(wrapper.text()).toContain(REPOSITORY_COPY.loading)
     expect(wrapper.find('[data-ui="repo.workspace"]').exists()).toBe(false)
   })
 

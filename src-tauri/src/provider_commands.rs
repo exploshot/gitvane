@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use gitvane_core::pr_fact_refresh::FactRefreshEmitter;
 pub(crate) use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
@@ -22,14 +23,22 @@ use crate::error::IpcError;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 const BROWSER_ISSUE_OPEN_FAILED: &str = "Could not open the issue in your browser";
 pub const PR_FACT_REFRESH_EVENT: &str = "pr-facts-refreshed";
+pub const PROVIDER_ACCOUNTS_RESTORED_EVENT: &str = "provider-accounts-restored";
+const RESTORE_NOT_STARTED: u8 = 0;
+const RESTORE_RUNNING: u8 = 1;
+const RESTORE_FINISHED: u8 = 2;
 
 pub struct ProviderService {
     inner: gitvane_core::provider_service::ProviderService,
+    restore_state: AtomicU8,
 }
 
 impl ProviderService {
     pub fn new(database: Arc<store::SqlStore>, sql: Arc<store::SqlStore>) -> Result<Self, Error> {
-        Ok(Self { inner: gitvane_core::provider_service::ProviderService::new(database, sql)? })
+        Ok(Self {
+            inner: gitvane_core::provider_service::ProviderService::new(database, sql)?,
+            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
+        })
     }
 
     pub fn deferred_with_credentials(
@@ -43,6 +52,7 @@ impl ProviderService {
                 sql,
                 credentials,
             )?,
+            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
         })
     }
 
@@ -57,6 +67,7 @@ impl ProviderService {
                 sql,
                 credentials,
             )?,
+            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
         })
     }
 
@@ -73,7 +84,33 @@ impl ProviderService {
                 credentials,
                 oauth_credentials,
             )?,
+            restore_state: AtomicU8::new(RESTORE_NOT_STARTED),
         })
+    }
+
+    fn begin_restore(&self) -> bool {
+        self.restore_state
+            .compare_exchange(
+                RESTORE_NOT_STARTED,
+                RESTORE_RUNNING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn finish_restore(&self, succeeded: bool) {
+        let next = if succeeded { RESTORE_FINISHED } else { RESTORE_NOT_STARTED };
+        self.restore_state.store(next, Ordering::Release);
+    }
+
+    fn allow_retry(&self) {
+        let _ = self.restore_state.compare_exchange(
+            RESTORE_FINISHED,
+            RESTORE_NOT_STARTED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
@@ -173,8 +210,10 @@ async fn connect_provider_with_transport(
 
 #[tauri::command]
 #[specta::specta]
-pub fn retry_credential_store() -> Result<(), IpcError> {
-    gitvane_core::provider_accounts::retry_credential_store().map_err(IpcError::from)
+pub fn retry_credential_store(state: State<'_, Arc<ProviderService>>) -> Result<(), IpcError> {
+    gitvane_core::provider_accounts::retry_credential_store().map_err(IpcError::from)?;
+    state.allow_retry();
+    Ok(())
 }
 
 #[tauri::command]
@@ -187,39 +226,58 @@ pub async fn list_provider_accounts(
     service: State<'_, Arc<crate::review_repository::ReviewRepositoryService>>,
     queue: State<'_, Arc<workspace_runtime::review_precompute::ReviewPrecomputeQueue>>,
 ) -> Result<ProviderAccountListing, IpcError> {
-    let listing = state.restore().await.map_err(IpcError::from)?;
-    let emit = app_fact_refresh_emitter(app);
-    for account in &listing.accounts {
-        state
-            .inner()
-            .enqueue_fact_refresh_for_account(
-                account.provider_account_id.clone(),
-                Arc::clone(&emit),
-            )
-            .await;
-    }
-    let provider = Arc::clone(state.inner());
-    let store = Arc::clone(store.inner());
-    let credentials = Arc::clone(credentials.inner());
-    let service = Arc::clone(service.inner());
-    let queue = Arc::clone(queue.inner());
-    let accounts = listing.clone();
-    state
-        .enqueue_review_reconciliation(async move {
-            if let Err(error) = crate::pull_request_commands::reconcile_cached_review_precomputes(
-                &accounts,
-                store,
-                &queue,
-                provider,
-                credentials,
-                service,
-            )
-            .await
-            {
-                eprintln!("cached review precompute reconciliation failed: {error}");
+    let listing = state.cached_accounts().await.map_err(IpcError::from)?;
+    if state.begin_restore() {
+        let provider = Arc::clone(state.inner());
+        let store = Arc::clone(store.inner());
+        let credentials = Arc::clone(credentials.inner());
+        let service = Arc::clone(service.inner());
+        let queue = Arc::clone(queue.inner());
+        tokio::spawn(async move {
+            let succeeded = match provider.restore().await {
+                Ok(accounts) => {
+                    let emit = app_fact_refresh_emitter(app.clone());
+                    for account in &accounts.accounts {
+                        provider
+                            .enqueue_fact_refresh_for_account(
+                                account.provider_account_id.clone(),
+                                Arc::clone(&emit),
+                            )
+                            .await;
+                    }
+                    let reconciliation_provider = Arc::clone(&provider);
+                    provider
+                        .enqueue_review_reconciliation(async move {
+                            if let Err(error) =
+                                crate::pull_request_commands::reconcile_cached_review_precomputes(
+                                    &accounts,
+                                    store,
+                                    &queue,
+                                    reconciliation_provider,
+                                    credentials,
+                                    service,
+                                )
+                                .await
+                            {
+                                eprintln!(
+                                    "cached review precompute reconciliation failed: {error}"
+                                );
+                            }
+                        })
+                        .await;
+                    true
+                }
+                Err(error) => {
+                    eprintln!("provider restoration failed: {error}");
+                    false
+                }
+            };
+            provider.finish_restore(succeeded);
+            if succeeded && let Err(error) = app.emit(PROVIDER_ACCOUNTS_RESTORED_EVENT, ()) {
+                eprintln!("provider restoration event failed: {error}");
             }
-        })
-        .await;
+        });
+    }
     Ok(listing)
 }
 

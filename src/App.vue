@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { listen } from '@tauri-apps/api/event'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 
@@ -34,6 +35,7 @@ import { useAgentBusStore } from '@/stores/agentBus'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useProvidersStore } from '@/stores/providers'
+import { PROVIDER_ACCOUNTS_RESTORED_EVENT } from '@/constants/providers'
 import { useShellStore } from '@/stores/shell'
 import { useMessagesStore } from '@/stores/messages'
 import { WINDOW_CHROME_COPY } from '@/constants/windowChrome'
@@ -73,7 +75,16 @@ const views = {
   settings: GcSettingsView,
 }
 let stopCloseRequest: (() => void) | null = null
+let stopAccountRestoration: (() => void) | null = null
 let mounted = false
+
+async function refreshRestoredAccounts(): Promise<void> {
+  try {
+    await bootstrapProviderAccounts(true)
+  } finally {
+    if (mounted) providers.accountRestorationRevision += 1
+  }
+}
 
 function onKeydown(event: KeyboardEvent): void {
   if (matchesKeyboardShortcut(event, ZOOM_IN_SHORTCUT)) {
@@ -126,14 +137,20 @@ onMounted(async () => {
   mounted = true
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('contextmenu', onContextMenu)
-  await recentRepositories.load()
+  void (async () => {
+    await recentRepositories.load()
+    if (await settings.load()) await restoreSession()
+  })()
   if (isTauri()) {
-    try { busPrincipalId.value = await getGuiBusPrincipal() }
-    catch (reason) { console.error(reason) }
+    void getGuiBusPrincipal().then(id => { busPrincipalId.value = id }).catch(reason => { console.error(reason) })
+    try {
+      const stop = await listen(PROVIDER_ACCOUNTS_RESTORED_EVENT, () => { void refreshRestoredAccounts() })
+      if (mounted) stopAccountRestoration = stop
+      else stop()
+    } catch (reason) { console.error(reason) }
   }
   await factRefreshReady
-  void bootstrapProviderAccounts()
-  if (await settings.load()) await restoreSession()
+  void refreshRestoredAccounts()
 })
 
 onMounted(async () => {
@@ -153,6 +170,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('contextmenu', onContextMenu)
   stopCloseRequest?.()
+  stopAccountRestoration?.()
 })
 
 </script>

@@ -151,7 +151,7 @@ describe('agent runtime settings', () => {
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The packaged Linux microVM sidecar is unavailable.')
+    expect(wrapper.text()).toContain('The packaged Linux microVM sidecar is unavailable · OS sandbox active')
     expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
   })
 })

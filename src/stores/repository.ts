@@ -214,19 +214,19 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
   return toIpcError(reason, fallback)
 }
 
-async function retryRefreshIdentity<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
+function isRefreshTransient(reason: unknown): boolean {
+  return ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE || isTransientBusy(reason)
+}
+
+async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
   current: () => boolean): Promise<Result<T, IpcError> | { status: 'superseded' }> {
-  let identityFailure: IpcError | null = null
   for (;;) {
-    if (identityFailure !== null && !current()) return { status: 'error', error: identityFailure }
+    if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
-      if (result.status !== 'error' || result.error.code !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
-        || !current()) return result
-      identityFailure = result.error
+      if (result.status !== 'error' || !isRefreshTransient(result.error)) return result
     } catch (reason: unknown) {
-      if (ipcErrorCode(reason) !== REPOSITORY_IDENTITY_CHANGED_ERROR_CODE || !current()) throw reason
-      identityFailure = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+      if (!isRefreshTransient(reason)) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
   }
@@ -1104,7 +1104,8 @@ export const useRepositoryStore = defineStore('repository', {
       const tab = this.resolveTab(tabId)
       if (tab === null || tab.state.repoPath !== path) return
       if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
-        transitionRepositoryUnavailable(tab.state, failure)
+        tab.state.refreshError = null
+        tab.state.refreshState = 'idle'
         useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path, subject: null, identityKey: null })
         return
       }
@@ -1113,8 +1114,9 @@ export const useRepositoryStore = defineStore('repository', {
       useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
         retryAlways(retry), true, failure.code)
     },
-    async readAutomaticRefreshToken(path: string): Promise<string> {
-      const result = await commands.getRepositoryChangeToken(path)
+    async readAutomaticRefreshToken(path: string, current: () => boolean): Promise<string | null> {
+      const result = await retryRefreshRead(() => commands.getRepositoryChangeToken(path), current)
+      if (result.status === 'superseded') return null
       if (result.status === 'error') throw result.error
       if (!isRepositoryChangeToken(result.data)) {
         const failure: IpcError = { code: 'validation', message: REFRESH_COPY.invalid }
@@ -1174,8 +1176,8 @@ export const useRepositoryStore = defineStore('repository', {
           if (checking.state.refreshState !== 'loading') outcome.settledBeforeCheck = checking.state.refreshState
           checking.state.refreshState = 'loading'
         }
-        const token = await this.readAutomaticRefreshToken(path)
-        if (!current() || !visible()) return outcome
+        const token = await this.readAutomaticRefreshToken(path, current)
+        if (token === null || !current() || !visible()) return outcome
         const tab = this.resolveTab(tabId)
         if (trigger === 'reconcile' || trigger === 'focus' || trigger === 'manual'
           || token !== acceptedToken || tab?.state.refreshState === 'error') {
@@ -1206,13 +1208,15 @@ export const useRepositoryStore = defineStore('repository', {
         }
       } catch (reason: unknown) {
         if (!current() || !visible()) return outcome
-        let failure: IpcError
-        if (typeof reason === 'object' && reason !== null && 'message' in reason
-          && typeof reason.message === 'string' && reason.message.length > 0) {
-          failure = 'code' in reason && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
-            ? { code: reason.code, message: reason.message }
-            : { code: 'ipc', message: reason.message }
-        } else failure = toIpcError(reason, REFRESH_COPY.failed)
+        const failure = repositoryIpcError(reason, REFRESH_COPY.failed)
+        if (failure.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) {
+          this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
+          if (remote) {
+            outcome.remoteFailure = failure
+            outcome.remoteFailureKind = 'retry'
+          }
+          return outcome
+        }
         if (remote) {
           outcome.remoteFailure = failure
           if (listenerFailed()) {
@@ -1589,7 +1593,7 @@ export const useRepositoryStore = defineStore('repository', {
           const job = await jobPromise
           if (current() === null) { tasks.abandon(task); return false }
           tasks.setJob(task, job)
-          const captured = await retryRefreshIdentity(async () => {
+          const captured = await retryRefreshRead(async () => {
             const [branches, status, worktrees] = await Promise.all([
               fetchBranches(repoPath),
               retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this))),
@@ -1610,52 +1614,10 @@ export const useRepositoryStore = defineStore('repository', {
             if (target === null) return { status: 'superseded' as const }
             const readGraph = !skipGraph || target.state.graphLoadError !== null || target.handles.graphStale
               || !sameMetadata(target.state.branches, branches.data)
-            const previous = { branches: target.state.branches, branchesLoaded: target.state.branchesLoaded,
-              branchLoadError: target.state.branchLoadError, status: target.state.status,
-              rows: target.state.worktreeRows, worktreeLoadState: target.state.worktreeLoadState,
-              worktreeError: target.state.worktreeError }
-            const rollbackIdentity = (): void => {
-              const live = current()
-              if (live === null) return
-              live.state.branches = previous.branches
-              live.state.branchesLoaded = previous.branchesLoaded
-              live.state.branchLoadError = previous.branchLoadError
-              live.state.status = previous.status
-              live.state.worktreeRows = previous.rows
-              live.state.worktreeLoadState = previous.worktreeLoadState
-              live.state.worktreeError = previous.worktreeError
-              live.handles.graphStale = true
-              statusGeneration = ++live.handles.statusGeneration
-              worktreeGeneration = ++live.handles.worktreeGeneration
-            }
-            const previousRows = new Map(target.state.worktreeRows.map(row => [row.worktree.path, row]))
-            const interimRows = worktrees.data.map((worktree): WorktreeRow => {
-              if (worktree.path === repoPath) {
-                return { worktree, state: { worktree, isCurrent: true, status: status.data }, error: null }
-              }
-              return previousRows.get(worktree.path) ?? { worktree, state: null, error: null }
-            })
-            if (!sameMetadata(target.state.branches, branches.data)) target.state.branches = branches.data
-            target.state.branchesLoaded = true
-            target.state.branchLoadError = null
-            if (!sameMetadata(target.state.status, status.data)) target.state.status = status.data
-            if (!sameMetadata(target.state.worktreeRows, interimRows)) target.state.worktreeRows = interimRows
-            target.state.worktreeLoadState = 'ready'
-            target.state.worktreeError = null
-            statusGeneration = ++target.handles.statusGeneration
-            worktreeGeneration = ++target.handles.worktreeGeneration
             if (readGraph) target.handles.graphStale = true
             tasks.submitted(task, job)
-            options.onStatusApplied?.()
-            let graph: Result<CommitGraph, IpcError> | null
-            try {
-              graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
-            } catch (reason: unknown) {
-              if (ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
-              throw reason
-            }
+            const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
             if (graph?.status === 'error') {
-              if (graph.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
               return { status: 'error' as const, error: graph.error }
             }
             if (graph !== null && !isRefreshGraph(graph.data)) {
@@ -1665,15 +1627,8 @@ export const useRepositoryStore = defineStore('repository', {
               .filter(row => row.state !== null).map(row => row.worktree.path))
             const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
               && existingPaths.has(worktree.path))
-            let refreshedRows: Result<WorktreeRow[], IpcError>
-            try {
-              refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
-            } catch (reason: unknown) {
-              if (ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
-              throw reason
-            }
+            const refreshedRows = await fetchWorktreeRows(repoPath, refreshTargets, lane)
             if (refreshedRows.status === 'error') {
-              if (refreshedRows.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) rollbackIdentity()
               return { status: 'error' as const, error: refreshedRows.error }
             }
             const refreshed = new Map(refreshedRows.data.map(row => [row.worktree.path, row]))
@@ -1704,11 +1659,16 @@ export const useRepositoryStore = defineStore('repository', {
             return false
           }
           const { graph, rows } = captured.data
+          const { branches, status } = captured.data
           const sameGraph = graph === null || settled.state.commitGraph.length === graph.nodes.length
             && settled.state.commitGraph.every((commit, index) => commit.sha === graph.nodes[index]!.sha)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
+          if (!sameMetadata(settled.state.branches, branches)) settled.state.branches = branches
+          settled.state.branchesLoaded = true
+          settled.state.branchLoadError = null
+          if (!sameMetadata(settled.state.status, status)) settled.state.status = status
           if (graph !== null) {
             if (!sameGraph) settled.state.commitGraph = graph.nodes
             settled.state.commitGraphLayout = graph.layout
@@ -1720,6 +1680,8 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.error = null
           settled.state.stagingError = null
           if (!sameWorktrees) settled.state.worktreeRows = rows
+          settled.state.worktreeLoadState = 'ready'
+          settled.state.worktreeError = null
           worktreeGeneration = ++settled.handles.worktreeGeneration
           statusGeneration = ++settled.handles.statusGeneration
           abandonStatusTask(toRaw(this), entryKey)
@@ -1739,6 +1701,7 @@ export const useRepositoryStore = defineStore('repository', {
           settled.state.refreshState = 'ready'
           ++settled.state.refreshRevision
           if (graph !== null) ++settled.state.graphRefreshRevision
+          options.onStatusApplied?.()
           return true
         } catch (reason: unknown) {
           const failed = current()
@@ -3283,7 +3246,7 @@ export const useRepositoryStore = defineStore('repository', {
         return live !== null && generation === live.handles.loadGeneration
           && live.state.repoPath === repoPath ? live : null
       }
-      void retryRefreshIdentity(async () => ({ status: 'ok', data: await fetchRepositoryChangeTokenSeed(repoPath) }),
+      void retryRefreshRead(async () => ({ status: 'ok', data: await fetchRepositoryChangeTokenSeed(repoPath) }),
         () => current() !== null && startupRefreshGeneration === current()?.handles.refreshGeneration).then(result => {
         const live = current()
         if (result.status === 'ok' && live !== null && startupRefreshGeneration === live.handles.refreshGeneration) {

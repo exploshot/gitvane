@@ -147,6 +147,10 @@ describe('repository refresh reconciliation', () => {
 
   it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {
     const store = ready()
+    const oldGraph = store.commitGraph
+    const oldBranches = store.branches
+    const oldStatus = store.status
+    const oldRows = store.worktreeRows
     const failure: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
     commands[command].mockResolvedValueOnce({ status: 'error', error: failure })
 
@@ -154,6 +158,10 @@ describe('repository refresh reconciliation', () => {
     expect(store.loadState).toBe('error')
     expect(store.error).toEqual(failure)
     expect(store.refreshState).toBe('error')
+    expect(store.commitGraph).toBe(oldGraph)
+    expect(store.branches).toBe(oldBranches)
+    expect(store.status).toBe(oldStatus)
+    expect(store.worktreeRows).toBe(oldRows)
     await Promise.resolve()
     const failures = useBackgroundTasksStore().failures
     expect(commands[command]).toHaveBeenCalled()
@@ -221,6 +229,29 @@ describe('repository refresh reconciliation', () => {
     expect(await refresh).toBe(true)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
     expect(store.refreshState).toBe('ready')
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('waits through exhausted graph busy reads without publishing a failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const busy: IpcError = { code: 'history_index_retry', message: 'History workers are busy.' }
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValueOnce({ status: 'error', error: busy })
+      .mockResolvedValueOnce({ status: 'error', error: busy })
+
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(store.refreshState).toBe('loading')
+    expect(store.commitGraph).toEqual([rootCommit])
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'refresh' && task.outcome === null)).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(await refresh).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(4)
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
   })
@@ -466,9 +497,12 @@ describe('repository refresh reconciliation', () => {
   it.each([
     { failure: 'error', code: 'git' },
     { failure: 'rejection', code: 'ipc' },
-  ] as const)('applies fresh status and branches but keeps the old graph and revision on graph %s', async ({ failure, code }) => {
+  ] as const)('retains the visible snapshot and revision on graph %s', async ({ failure, code }) => {
     const store = ready()
     const oldGraph = store.commitGraph
+    const oldStatus = store.status
+    const oldBranches = store.branches
+    const oldRows = store.worktreeRows
     if (failure === 'error') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: { code: 'git', message: 'Repository unavailable' } })
     else commands.getCommitGraph.mockRejectedValue(new Error('Disconnected'))
     expect(await store.refreshRepository()).toBe(false)
@@ -477,14 +511,16 @@ describe('repository refresh reconciliation', () => {
     expect(store.loadState).toBe('ready')
     expect(store.error).toBeNull()
     expect(store.commitGraph).toBe(oldGraph)
-    expect(store.status).toEqual(clean)
-    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.status).toBe(oldStatus)
+    expect(store.branches).toBe(oldBranches)
+    expect(store.worktreeRows).toBe(oldRows)
     expect(store.selectedSha).toBe(rootCommit.sha)
     expect(store.refreshRevision).toBe(0)
   })
 
   it.each(['error', 'superseded'] as const)('reads the graph on the next status-only refresh after the graph read was %s', async (interruption) => {
     const store = ready()
+    store.branches = [makeBranch('main', childCommit.sha)]
     const oldGraph = store.commitGraph
     const interrupted = deferred<unknown>()
     commands.getCommitGraph.mockReturnValueOnce(interrupted.promise)
@@ -507,16 +543,19 @@ describe('repository refresh reconciliation', () => {
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
   })
 
-  it('applies status, branches and worktrees before the graph read settles', async () => {
+  it('publishes status, branches and worktrees with the graph', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
     const oldGraph = store.commitGraph
+    const oldStatus = store.status
+    const oldBranches = store.branches
+    const oldRows = store.worktreeRows
     const refresh = store.refreshRepository()
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(store.status).toEqual(clean)
-    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
-    expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
+    expect(store.status).toBe(oldStatus)
+    expect(store.branches).toBe(oldBranches)
+    expect(store.worktreeRows).toBe(oldRows)
     expect(store.commitGraph).toBe(oldGraph)
     expect(store.refreshState).toBe('loading')
     expect(store.refreshRevision).toBe(0)
@@ -528,14 +567,14 @@ describe('repository refresh reconciliation', () => {
     expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([current.path, linked.path])
   })
 
-  it('reads the graph in the requested lane after reporting status application', async () => {
+  it('reads the graph in the requested lane before reporting status application', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValue(deferredGraph.promise)
-    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).not.toHaveBeenCalled() })
+    const onStatusApplied = vi.fn(() => { expect(store.status).toEqual(clean); expect(commands.getCommitGraph).toHaveBeenCalledOnce() })
     const refresh = store.refreshRepository(null, false, { lane: READ_LANE.interactive, onStatusApplied })
     await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
-    expect(onStatusApplied).toHaveBeenCalledOnce()
+    expect(onStatusApplied).not.toHaveBeenCalled()
     expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, { seedFilter: null, pinnedSha: null, lane: READ_LANE.interactive })
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)

@@ -24,6 +24,7 @@ import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueI
 
 type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
 type ProviderIssueFailure = { kind: 'rateLimited'; retryAt: number | null } | { kind: 'unavailable' }
+const TRACKER_MESSAGE_IDENTITY = { list: 'tracker-list', lookup: 'tracker-lookup' } as const
 async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(request: () => Promise<T>): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -405,7 +406,7 @@ function create(context: IssueIntakeRequestsContext) {
     const key = operation === 'list' ? trackerIssueToastKey(path, 'list')
       : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`
     const identity = { kind: 'issues' as const,
-      subject: JSON.stringify([path, operation === 'list' ? 'tracker-list' : 'tracker-lookup',
+      subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY[operation],
         operation === 'list' ? null : connectionId, issueId]) }
     trackerError.value = detail
     if (typeof reason === 'object' && 'rateLimited' in reason) {
@@ -521,7 +522,7 @@ function create(context: IssueIntakeRequestsContext) {
       } else if (outcome.kind === 'found') {
         trackerFound.set(lookup.key, outcome.issue)
         failures.delete(lookup.key)
-        messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-lookup', lookup.connectionId, lookup.issueId]) })
+        messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.lookup, lookup.connectionId, lookup.issueId]) })
         background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
           identityKey: JSON.stringify([path, lookup.connectionId, lookup.issueId]) })
       } else {
@@ -536,7 +537,7 @@ function create(context: IssueIntakeRequestsContext) {
             run: () => { void loadMentionedIssues(path, generation.value, true, lookup.key) } })
         }
         else messages.add({ key: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
-          identity: { kind: 'issues', subject: JSON.stringify([path, 'tracker-lookup', lookup.connectionId, lookup.issueId]) },
+          identity: { kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.lookup, lookup.connectionId, lookup.issueId]) },
           severity: 'error', source: copy.title, text: copy.trackerFailed, detail,
           action: { label: BACKGROUND_TASK_COPY.retry,
             identity: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
@@ -589,7 +590,7 @@ function create(context: IssueIntakeRequestsContext) {
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
         return
       }
-      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', 'connections', '']) })
+      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, 'connections', '']) })
       background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
         identityKey: JSON.stringify([path, 'connections']) })
       if (bindings.status === 'error') {
@@ -599,7 +600,7 @@ function create(context: IssueIntakeRequestsContext) {
         else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
         return
       }
-      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', 'bindings', '']) })
+      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, 'bindings', '']) })
       background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
         identityKey: JSON.stringify([path, 'bindings']) })
       trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))

@@ -404,6 +404,31 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
   })
+  it('retries an identity change during the token read without disabling the repository', async () => {
+    const identity = { code: 'repository_identity_changed', message: 'Repository changed.' }
+    getToken.mockResolvedValueOnce({ status: 'error', error: identity })
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('keeps a wrapped identity rejection out of the message centre', async () => {
+    const identity = { ipcError: { code: 'repository_identity_changed', message: 'Repository changed.' } }
+    stackRevision.mockRejectedValueOnce(identity)
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('preserves the message of a rejected token check with an unfamiliar code', async () => {
     const failure = { code: 'future_error_code', message: 'Authentication expired' }
     getToken.mockRejectedValueOnce(failure)

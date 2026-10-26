@@ -121,7 +121,7 @@ it.each(['returned', 'rejected', 'wrapped'] as const)('recaptures a %s startup g
 })
 
 it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
-  'ends a persistent %s startup race with a reported failure', async code => {
+  'keeps a persistent %s startup race out of Messages', async code => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     setActivePinia(createPinia())
     const store = useRepositoryStore()
@@ -139,7 +139,8 @@ it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)
     expect(await load).toEqual({ status: 'unavailable', error: failure })
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts)
     expect(store.loadState).toBe('error')
-    expect(useMessagesStore().items.filter(item => item.failure?.code === code)).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
 it('keeps scheduler capacity queued until the status task succeeds', async () => {

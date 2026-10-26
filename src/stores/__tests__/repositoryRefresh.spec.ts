@@ -86,7 +86,7 @@ function ready() {
 }
 
 const refreshCommands = [
-  'listBranches', 'getRepositoryStatus', 'listWorktrees', 'getCommitGraph', 'getWorktreeStates',
+  'getRepositoryChangeToken', 'listBranches', 'getRepositoryStatus', 'listWorktrees', 'getCommitGraph', 'getWorktreeStates',
 ] as const
 
 describe('repository refresh reconciliation', () => {
@@ -300,10 +300,13 @@ describe('repository refresh reconciliation', () => {
     })
 
   it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
-    'surfaces a persistent %s refresh failure after bounded retries', async code => {
+    'keeps a persistent %s refresh race out of Messages after bounded retries', async code => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const store = ready()
       const failure: IpcError = { code, message: 'Repository changed.' }
+      const oldGraph = store.commitGraph
+      const oldBranches = store.branches
+      const oldStatus = store.status
       commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: failure })
 
       const refresh = store.refreshRepository()
@@ -313,8 +316,14 @@ describe('repository refresh reconciliation', () => {
       await vi.advanceTimersByTimeAsync(0)
 
       expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts)
-      expect(store.refreshState).toBe('error')
-      expect(useMessagesStore().items.filter(item => item.failure?.code === code)).toHaveLength(1)
+      expect(store.refreshState).toBe('idle')
+      expect(store.refreshError).toBeNull()
+      expect(store.loadState).toBe('ready')
+      expect(store.commitGraph).toBe(oldGraph)
+      expect(store.branches).toBe(oldBranches)
+      expect(store.status).toBe(oldStatus)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
     })
 
   it('waits through exhausted graph busy reads without publishing a failure', async () => {
@@ -851,6 +860,44 @@ describe('repository refresh reconciliation', () => {
     expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
     expect(store.status).toEqual(dirty)
     expect(store.commitGraph).toEqual([childCommit, rootCommit])
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('recaptures branches and status when the change token advances during a successful graph read', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const oldToken = rootCommit.sha
+    const newToken = childCommit.sha
+    let token = oldToken
+    commands.getRepositoryChangeToken.mockImplementation(async () => ({ status: 'ok', data: token }))
+    commands.getCommitGraph.mockImplementation(async () => {
+      token = newToken
+      return { status: 'ok', data: graphData([childCommit, rootCommit]) }
+    })
+    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('main', rootCommit.sha)] })
+      .mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: dirty })
+      .mockResolvedValue({ status: 'ok', data: clean })
+
+    const refresh = store.refreshRepository()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(store.commitGraph).toEqual([rootCommit])
+    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
+    expect(store.status).toEqual(dirty)
+    expect(store.refreshRevision).toBe(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+
+    expect(await refresh).toBe(true)
+    expect(commands.getRepositoryChangeToken).toHaveBeenCalledTimes(4)
+    expect(commands.listBranches).toHaveBeenCalledTimes(2)
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)
+    expect(store.branches).toEqual([makeBranch('main', childCommit.sha)])
+    expect(store.status).toEqual(clean)
+    expect(store.commitGraph).toEqual([childCommit, rootCommit])
+    expect(store.refreshRevision).toBe(1)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 

@@ -6,7 +6,7 @@ import { isGraphSeedFilter, seedGraphFilter, withGraphSeedFilter } from '@/compo
 import { isExplorerExpansionMap, isExplorerExpansionMapShape, normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import { seedGraphPin, withGraphPin } from '@/composables/graphPin'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
-import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_NOTICE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY as copy, VIEW_STATE_FAILURE_IDENTITY, VIEW_STATE_NOTICE_IDENTITY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_REMOTE_CACHE_MAX_ENTRIES, VIEW_STATE_RESTORE_READY_TIMEOUT_MS, VIEW_STATE_SAVE_DELAY_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import { commands } from '@/api/ipcCommands'
 import type { WorktreeViewPatch, WorktreeViewState } from '@/types/generated/bindings'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
@@ -24,6 +24,7 @@ export interface WorktreeViewAdapter {
   key: Readonly<Ref<string | null>>
   path: Readonly<Ref<string | null>>
   ready: Readonly<Ref<boolean>>
+  failed: Readonly<Ref<boolean>>
   capture: () => WorktreeViewState
   restore: (state: NormalizedWorktreeViewState, current: () => boolean) => Promise<string | null>
 }
@@ -202,6 +203,9 @@ function createSession(adapter: WorktreeViewAdapter) {
   let interactionArmed = false
   let restoringRequest: number | null = null
   let disposed = false
+  let releaseReadyWait: (() => void) | null = null
+  let readinessRevision = 0
+  watch(adapter.ready, ready => { if (!ready) readinessRevision += 1 }, { flush: 'sync' })
   const snapshot = computed(() => {
     const state = withGraphSeedFilter(withGraphPin(adapter.capture()))
     return { ...state, explorerSections: normalizeExplorerExpansions(state.explorerSections) }
@@ -215,6 +219,26 @@ function createSession(adapter: WorktreeViewAdapter) {
     clearTimer()
     if (activePath === null || isRemoteRepository(activePath) || !queued.value.has(activePath)) return pendingWrites
     return drain([activePath])
+  }
+  function waitForReady(current: () => boolean, deadline: number | null): Promise<boolean> {
+    if (!current() || adapter.failed.value) return Promise.resolve(false)
+    if (deadline !== null && Date.now() >= deadline) return Promise.resolve(false)
+    if (adapter.ready.value) return Promise.resolve(true)
+    return new Promise(resolve => {
+      let timeout: ReturnType<typeof setTimeout> | null = null
+      const complete = (ready: boolean) => {
+        stop()
+        if (timeout !== null) clearTimeout(timeout)
+        releaseReadyWait = null
+        resolve(ready)
+      }
+      const stop = watch([adapter.key, adapter.path, adapter.ready, adapter.failed], () => {
+        if (current() && !adapter.ready.value && !adapter.failed.value) return
+        complete(current() && adapter.ready.value && !adapter.failed.value)
+      }, { flush: 'sync' })
+      releaseReadyWait = () => complete(false)
+      if (deadline !== null) timeout = setTimeout(() => complete(false), deadline - Date.now())
+    })
   }
   function capture(): void {
     if (disposed || activePath === null || activeKey === null || adapter.path.value !== activePath || adapter.key.value !== activeKey) return
@@ -234,12 +258,13 @@ function createSession(adapter: WorktreeViewAdapter) {
     const key = adapter.key.value
     const path = adapter.path.value
     const ready = adapter.ready.value
-    if (key === activeKey && path === activePath && ready === activeReady) return
+    if (key === activeKey && path === activePath && (!ready || activeReady)) return
     if (restoring.value) {
       restoreOutcome.value = 'cancelled'
       restoring.value = false
     }
     const previousPath = activePath
+    releaseReadyWait?.()
     clearTimer()
     if (previousPath !== null && !isRemoteRepository(previousPath) && queued.value.has(previousPath)) void drain([previousPath])
     const request = ++generation
@@ -250,7 +275,23 @@ function createSession(adapter: WorktreeViewAdapter) {
     restoreOutcome.value = null
     restoring.value = ready && key !== null && path !== null
     if (!ready || key === null || path === null) return
-    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path && adapter.ready.value
+    const current = () => !disposed && request === generation && adapter.key.value === key && adapter.path.value === path
+    let readyDeadline: number | null = null
+    const awaitReady = async () => {
+      readyDeadline ??= Date.now() + VIEW_STATE_RESTORE_READY_TIMEOUT_MS
+      const readyNow = await waitForReady(current, readyDeadline)
+      if (!readyNow && current()) {
+        if (adapter.failed.value) failRestore(path, copy.restoreFailed)
+        else {
+          restoreOutcome.value = 'completed'
+          restoring.value = false
+          const resumed = await waitForReady(current, null)
+          if (!resumed && current() && adapter.failed.value) failRestore(path, copy.restoreFailed)
+          return resumed
+        }
+      }
+      return readyNow
+    }
     try {
       await pendingWrites
       if (!current()) return
@@ -276,6 +317,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         recovered = result.data.recovery !== null
         state = result.data.state
       }
+      if (!adapter.ready.value && !(await awaitReady())) return
       if (state !== null) {
         const normalized = normalizeWorktreeViewState(state)
         if (normalized === null || normalized.worktreePath !== path) { failRestore(path, copy.invalid); return }
@@ -287,10 +329,20 @@ function createSession(adapter: WorktreeViewAdapter) {
         try {
           seedGraphPin(path, restored.pinnedRef ?? null)
           seedGraphFilter(path, restored.graphSeedFilter ?? null)
-          const restoredNotice = await adapter.restore(restored, current)
-          if (current()) notice.value = restoredNotice
-          if (current() && editsSinceRead !== appliedEdits) {
-            await adapter.restore(applyChanges(snapshot.value, editsSinceRead) as NormalizedWorktreeViewState, current)
+          while (current()) {
+            if (!adapter.ready.value && !(await awaitReady())) return
+            const attemptRevision = readinessRevision
+            const readyCurrent = () => current() && adapter.ready.value && readinessRevision === attemptRevision
+            const restoredNotice = await adapter.restore(restored, readyCurrent)
+            if (!current()) return
+            if (!readyCurrent()) continue
+            if (editsSinceRead !== appliedEdits) {
+              await adapter.restore(applyChanges(snapshot.value, editsSinceRead) as NormalizedWorktreeViewState, readyCurrent)
+              if (!current()) return
+              if (!readyCurrent()) continue
+            }
+            notice.value = restoredNotice
+            break
           }
         } finally { if (restoringRequest === request) restoringRequest = null }
       } else {
@@ -340,7 +392,7 @@ function createSession(adapter: WorktreeViewAdapter) {
     await drain([...queued.value.keys()])
     if (restoreError.value !== null) { activeKey = null; await activate() }
   }
-  onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; clearTimer();
+  onScopeDispose(() => { void flush(); activeFlushers.delete(flush); disposed = true; generation += 1; releaseReadyWait?.(); clearTimer();
     toasts.remove(noticeKey); messages.dismissKey(noticeKey) })
   return { restoring, restoreTask, restoreOutcome, error, restoreFailure, notice, capture, flush, interact, retry, clearNotice }
 }

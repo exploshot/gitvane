@@ -37,6 +37,8 @@ export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'remote_worktree_occupied_by_agent',
 ])
 
+export const IPC_GRAPH_CURSOR_ERROR_CODE = 'graph_cursor'
+
 export const IPC_CONTRACT_MISMATCH_PATTERNS = [
   /^unknown command\b/i,
   /^command\s+[`'"]?\S+[`'"]?\s+not found\b/i,

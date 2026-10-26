@@ -787,8 +787,10 @@ describe('GcAgentsView', () => {
       kind: 'author', state: 'completed', worktreePath: '/work/foreign-agent' })
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: foreign, worktreeAvailability: 'available',
       steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
-    const { wrapper } = mountView(AGENT_TEST_REPOSITORY, foreign.runId)
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, foreign.runId)
     await flushPromises()
+    await vi.waitFor(() => expect(useAgentRunsStore(pinia).phase).toBe('ready'))
+    expect(Object.values(useAgentRunsStore(pinia).runs).length).toBeGreaterThan(0)
     expect(wrapper.get('[data-ui="agent-workspace.run-unavailable"]').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)
     expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="agent-workspace.view-flow"]').attributes('disabled')).toBeDefined()
@@ -796,7 +798,9 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-history.ready"]').exists()).toBe(false)
     expect(mocks.getAgentRunDetail).not.toHaveBeenCalledWith(foreign.runId, null, null)
     await wrapper.get('[data-ui="agent-workspace.tab.map"]').trigger('click')
-    expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('[data-ui="agent-workspace.map.nodes"] .agents-map-node').length).toBeGreaterThan(0)
+    })
     expect(wrapper.find(`[data-node-id="run:${agentRun().runId}"]`).exists()).toBe(true)
     expect(wrapper.find(`[data-node-id="run:${foreign.runId}"]`).exists()).toBe(false)
     expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKSPACE_COPY.selectedRunUnavailable)

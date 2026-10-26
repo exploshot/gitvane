@@ -80,9 +80,9 @@ watch(containerRef, (container, _, onCleanup) => {
     },
   }))
 })
-watch(() => props.query.trim().length > 0 && !props.searchComplete, incomplete => {
-  if (incomplete) useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repositoryKey,
-    subject: GRAPH_WORKSPACE_COPY.history, identityKey: props.query }, GRAPH_WORKSPACE_COPY.searchIncomplete)
+watch(() => props.query, query => {
+  if (query.trim().length > 0 && !props.searchComplete) useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: props.repositoryKey,
+    subject: GRAPH_WORKSPACE_COPY.history, identityKey: query }, GRAPH_WORKSPACE_COPY.searchIncomplete)
 })
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()

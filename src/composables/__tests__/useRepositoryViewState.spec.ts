@@ -5,14 +5,21 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { commands } from '@/api/ipcCommands'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_RENDER_TIMEOUT_MS } from '@/constants/worktreeViewPersistence'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
+import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
+import { useMessagesStore } from '@/stores/messages'
+import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
+import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
+import { graphData } from '@/tests/support/graphData'
 import type { CommitNode } from '@/types/generated/bindings'
 
 const OFFSET_PX = 11
 const VISIBLE_HEIGHT_PX = 280
+const RELOAD_CYCLES = 3
+const REVEAL_REPOSITORY_KEY = '/reveal-repo'
 
 function commit(index: number): CommitNode {
   return {
@@ -49,6 +56,36 @@ function mountState() {
   workspace.append(graph)
   state.base.workspaceElement.value = workspace
   return { ...state, wrapper, graph, pinia }
+}
+
+class InertResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+function mountRevealedList() {
+  vi.stubGlobal('ResizeObserver', InertResizeObserver)
+  const pinia = createPinia()
+  let base!: ReturnType<typeof useRepositoryViewBase>
+  const wrapper = mount(defineComponent({
+    setup() {
+      let controls!: Parameters<typeof useRepositoryViewBase>[0]
+      base = useRepositoryViewBase({
+        clearNotice: () => controls.clearNotice(),
+        interact: event => controls.interact(event),
+        restoreScroll: (snapshot, current) => controls.restoreScroll(snapshot, current),
+      })
+      useRepositoryViewState(base, value => { controls = value })
+      return () => h(GcCommitGraphList, {
+        commits: base.repository.commitGraph, layout: graphData([...base.repository.commitGraph]).layout,
+        refsBySha: new Map(), selectedSha: base.selectedSha.value, now: 0,
+        repositoryKey: REVEAL_REPOSITORY_KEY, revealTarget: base.graphReveal.value,
+      })
+    },
+  }), { global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } } })
+  const messages = useMessagesStore(pinia)
+  return { base, wrapper, add: vi.spyOn(messages, 'add') }
 }
 
 describe('useRepositoryViewState', () => {
@@ -114,5 +151,85 @@ describe('useRepositoryViewState', () => {
     await state.persistence.restoreScroll({ graphScrollAnchor: { sha: commit(2).sha, offset: OFFSET_PX }, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
     expect(state.graph.scrollTop).toBe(0)
     state.wrapper.unmount()
+  })
+
+  it('preserves a pending indexed anchor and the current scroll position', async () => {
+    const state = mountState()
+    const anchor = { sha: commit(40).sha, offset: OFFSET_PX }
+    state.graph.dataset.ui = 'indexed-history-scroll'
+    state.graph.scrollTop = 8 * COMMIT_ROW_HEIGHT_PX
+    const release = registerHistoryScrollSurface(state.graph, {
+      capture: () => null,
+      restore: () => null,
+    })
+    await state.persistence.restoreScroll({ graphScrollAnchor: anchor, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
+    expect(state.graph.scrollTop).toBe(8 * COMMIT_ROW_HEIGHT_PX)
+    expect(state.base.graphScrollAnchor.value).toEqual(anchor)
+    release()
+    state.wrapper.unmount()
+  })
+
+  it('ends an indexed history scroll wait when animation frames pause', async () => {
+    const state = mountState()
+    const anchor = { sha: commit(40).sha, offset: OFFSET_PX }
+    state.graph.dataset.ui = 'indexed-history-scroll'
+    state.graph.scrollTop = 8 * COMMIT_ROW_HEIGHT_PX
+    vi.useFakeTimers()
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    try {
+      let completed = false
+      const restore = state.persistence.restoreScroll({ graphScrollAnchor: anchor, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
+        .then(() => { completed = true })
+      await nextTick()
+      expect(completed).toBe(false)
+      await vi.advanceTimersByTimeAsync(VIEW_STATE_RENDER_TIMEOUT_MS)
+      await restore
+      expect(completed).toBe(true)
+      expect(state.graph.scrollTop).toBe(8 * COMMIT_ROW_HEIGHT_PX)
+      expect(state.base.graphScrollAnchor.value).toEqual(anchor)
+    } finally {
+      animation.mockRestore()
+      cancel.mockRestore()
+      vi.useRealTimers()
+      state.wrapper.unmount()
+    }
+  })
+
+  it('publishes no reveal for a reload that retains the selection and one for a settled loss (NGG-2065)', async () => {
+    const { base, wrapper, add } = mountRevealedList()
+    const repository = base.repository
+    const selected = commit(2)
+    repository.loadState = 'ready'
+    repository.commitGraph = [commit(1), selected]
+    repository.selectedSha = selected.sha
+    await nextTick()
+    const baseline = add.mock.calls.length
+    let history = [...repository.commitGraph]
+    const retained: boolean[] = []
+    for (let cycle = 0; cycle < RELOAD_CYCLES; cycle += 1) {
+      repository.loadState = 'loading'
+      repository.commitGraph = []
+      await nextTick()
+      history = [commit(history.length + 1), ...history]
+      repository.commitGraph = history
+      repository.loadState = 'ready'
+      await nextTick()
+      retained.push(repository.commitGraph.some(node => node.sha === selected.sha))
+    }
+    expect(retained).toHaveLength(RELOAD_CYCLES)
+    expect(retained.every(Boolean)).toBe(true)
+    expect(base.graphReveal.value).toBeNull()
+    expect(add.mock.calls.slice(baseline)).toHaveLength(0)
+
+    repository.loadState = 'loading'
+    repository.commitGraph = []
+    repository.commitGraph = history.filter(node => node.sha !== selected.sha)
+    repository.loadState = 'ready'
+    await nextTick()
+    expect(base.graphReveal.value).toEqual({ kind: 'commit', sha: selected.sha })
+    expect(add.mock.calls.slice(baseline).map(([item]) => item.text)).toEqual([GRAPH_WORKSPACE_COPY.revealUnavailable])
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 })

@@ -184,6 +184,23 @@ describe('GcCommitGraphList', () => {
     expect(wrapper.text()).not.toContain('No commits or worktrees match')
   })
 
+  it('does not publish an incomplete search warning when an existing query survives a history refresh', async () => {
+    const wrapper = mountList([makeCommit(0)])
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    await wrapper.setProps({ query: 'current session', searchComplete: true })
+    expect(addMessage).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ searchComplete: false, loadingMore: true })
+    expect(addMessage).not.toHaveBeenCalled()
+    await wrapper.setProps({ loadingMore: false, searchComplete: true })
+    expect(addMessage).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ searchComplete: false, query: 'another search' })
+    expect(addMessage).toHaveBeenCalledOnce()
+    expect(messages.items).toEqual([expect.objectContaining({ text: GRAPH_WORKSPACE_COPY.searchIncomplete })])
+  })
+
   it('makes commit rows draggable only while Ctrl is held and clears the state on blur', async () => {
     const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
     const wrapper = mountList(commits)

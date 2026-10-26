@@ -1723,7 +1723,6 @@ export const useRepositoryStore = defineStore('repository', {
           worktreeGeneration = ++settled.handles.worktreeGeneration
           statusGeneration = ++settled.handles.statusGeneration
           abandonStatusTask(toRaw(this), entryKey)
-          options.onStatusApplied?.()
           const confirmation = settled.state.worktreeConfirmation
           if (confirmation !== null && confirmation.kind === 'remove' && confirmation.repoPath === repoPath) {
             const [path] = confirmation.paths

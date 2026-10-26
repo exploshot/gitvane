@@ -130,4 +130,16 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).toContain('The selected agent CLI cannot be read.')
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
+
+  it('shows a CLI path discovery failure', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { launchPathDiscoveryFailed: 'timedOut' },
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The selected agent CLI path could not be discovered.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
 })

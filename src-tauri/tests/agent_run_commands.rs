@@ -706,7 +706,7 @@ async fn os_sandbox_requires_worker_profile_after_cli_install() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_micro_vm_uses_current_reviewer_cli_after_settings_change() {
+async fn installed_micro_vm_uses_current_author_cli_after_settings_change() {
     let fixture = initialized_fixture(FixtureBundle::Installed, None, true, true);
     fixture.services.reconcile().await.expect("reconcile");
     let claude = fixture.binaries.join("claude");
@@ -727,7 +727,7 @@ async fn installed_micro_vm_uses_current_reviewer_cli_after_settings_change() {
     let mut settings =
         workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
             .expect("settings");
-    settings.agents.reviewer_cli = AgentCli::ClaudeCode;
+    settings.agents.feature_cli = AgentCli::ClaudeCode;
     settings.agents.conflict_cli = AgentCli::ClaudeCode;
     workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
         .expect("save settings");
@@ -741,7 +741,7 @@ async fn installed_micro_vm_uses_current_reviewer_cli_after_settings_change() {
         fixture.services.conflict_model_family().expect("switched conflict model"),
         Some("claude".to_owned())
     );
-    settings.agents.reviewer_cli = AgentCli::Codex;
+    settings.agents.feature_cli = AgentCli::Codex;
     workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
         .expect("restore settings");
     let missing =
@@ -753,5 +753,63 @@ async fn installed_micro_vm_uses_current_reviewer_cli_after_settings_change() {
     assert_eq!(
         fixture.services.conflict_model_family().expect("independent conflict model"),
         Some("claude".to_owned())
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn author_isolation_uses_author_cli_when_reviewer_cli_differs() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, true, false);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&fixture.services)));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
+            .expect("settings");
+    settings.agents.reviewer_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save settings");
+    let author_only =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("author status");
+    assert_eq!(author_only.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(author_only.fallback_reason, None);
+    assert_eq!(
+        fixture.services.effective_isolation_for(RunKind::Author, None).expect("author isolation"),
+        IsolationClass::MicroVm
+    );
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("reviewer refusal"),
+        Some(MicroVmRefusal::MissingLaunchProfile)
+    );
+    settings.agents.feature_cli = AgentCli::ClaudeCode;
+    settings.agents.reviewer_cli = AgentCli::Codex;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save settings");
+    let reviewer_only =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("author status");
+    assert_eq!(reviewer_only.effective_backend, None);
+    assert_eq!(reviewer_only.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+    assert_eq!(
+        fixture
+            .services
+            .effective_isolation_for(RunKind::Reviewer, None)
+            .expect("reviewer isolation"),
+        IsolationClass::MicroVm
+    );
+    let input = AgentRunInput::new(
+        BoundedText::new("Use installed CLI".to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("input")
+    .with_selected_cli(AgentCli::Codex);
+    assert_eq!(
+        fixture
+            .services
+            .effective_isolation_for(RunKind::Author, Some(&input))
+            .expect("selected author CLI"),
+        IsolationClass::MicroVm
     );
 }

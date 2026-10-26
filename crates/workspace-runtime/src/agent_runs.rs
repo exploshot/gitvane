@@ -1721,14 +1721,18 @@ impl RunServices {
         self.micro_vm_refusal = reason;
     }
 
-    pub fn micro_vm_refusal(&self) -> Result<Option<MicroVmRefusal>> {
+    pub fn micro_vm_refusal_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<Option<MicroVmRefusal>> {
         if let Some(reason) = self.micro_vm_refusal {
             return Ok(Some(reason));
         }
         if self.select_runner(IsolationClass::MicroVm).is_err() {
             return Ok(Some(MicroVmRefusal::RunnerUnavailable));
         }
-        let cli = self.cli_for_run(RunKind::Reviewer, None)?;
+        let cli = self.cli_for_run(kind, input)?;
         match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
             Ok(()) => Ok(None),
             Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
@@ -1737,8 +1741,16 @@ impl RunServices {
     }
 
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
+        self.effective_isolation_for(RunKind::Reviewer, None)
+    }
+
+    pub fn effective_isolation_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<IsolationClass> {
         if self.select_runner(IsolationClass::MicroVm).is_ok() {
-            let cli = self.cli_for_run(RunKind::Reviewer, None)?;
+            let cli = self.cli_for_run(kind, input)?;
             match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
                 Ok(()) => return Ok(IsolationClass::MicroVm),
                 Err(Error::MicroVmRefused { .. }) => {}

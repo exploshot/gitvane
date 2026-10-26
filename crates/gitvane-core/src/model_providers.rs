@@ -1,7 +1,7 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -495,7 +495,17 @@ fn login_program(tool: AccountToolKind) -> (&'static str, &'static [&'static str
 }
 
 pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
-    Ok(tool_executable(tool)?.is_some())
+    tool_available_from_resolution(tool_executable(tool))
+}
+
+pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Result<bool> {
+    match resolution {
+        Ok(executable) => Ok(executable.is_some()),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
+        }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {

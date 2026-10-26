@@ -15,7 +15,7 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot, IsolationClass,
+    AgentWorktreeOwnershipSnapshot, IsolationClass, RunKind,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -197,7 +197,7 @@ pub fn prune_agent_environments() -> std::result::Result<usize, IpcError> {
 pub async fn get_agent_settings_status(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentSettingsStatus, IpcError> {
-    let effective_backend = match services.effective_isolation() {
+    let effective_backend = match services.effective_isolation_for(RunKind::Author, None) {
         Ok(backend) => Some(backend),
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
         Err(error) => return Err(IpcError::from(error)),
@@ -205,7 +205,7 @@ pub async fn get_agent_settings_status(
     let fallback_reason = if effective_backend == Some(IsolationClass::MicroVm) {
         None
     } else {
-        services.micro_vm_refusal().map_err(IpcError::from)?
+        services.micro_vm_refusal_for(RunKind::Author, None).map_err(IpcError::from)?
     };
     Ok(AgentSettingsStatus {
         codex_installed: tool_available(AccountToolKind::Codex).map_err(IpcError::from)?,
@@ -267,7 +267,9 @@ pub async fn start_agent_run(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
     if request.kind == shared_types::agent_runtime::RunKind::Author {
-        request.required_isolation = services.effective_isolation().map_err(IpcError::from)?;
+        request.required_isolation = services
+            .effective_isolation_for(RunKind::Author, Some(&request.input))
+            .map_err(IpcError::from)?;
     }
     gitvane_core::agent_run_setup::submit_agent_run(services.inner(), request)
         .await

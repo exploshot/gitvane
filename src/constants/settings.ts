@@ -245,6 +245,7 @@ export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
 }
 
 const SANDBOX_LAUNCH_EXECUTABLE_UNREADABLE = 'The selected agent CLI cannot be read.'
+const SANDBOX_LAUNCH_PATH_DISCOVERY_FAILED = 'The selected agent CLI path could not be discovered.'
 const SANDBOX_SCRATCH_CACHE_LIMIT_REASON = 'The guest image cache cannot fit the requested scratch space.'
 const SANDBOX_UNKNOWN_FALLBACK_REASON = 'MicroVM isolation is unavailable on this host.'
 
@@ -252,6 +253,7 @@ export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReaso
   if (reason === null) return null
   if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? SANDBOX_UNKNOWN_FALLBACK_REASON
   if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+  if ('launchPathDiscoveryFailed' in reason) return SANDBOX_LAUNCH_PATH_DISCOVERY_FAILED
   if ('launchExecutableUnreadable' in reason) return SANDBOX_LAUNCH_EXECUTABLE_UNREADABLE
   if ('scratchCacheLimit' in reason) return SANDBOX_SCRATCH_CACHE_LIMIT_REASON
   return SANDBOX_UNKNOWN_FALLBACK_REASON

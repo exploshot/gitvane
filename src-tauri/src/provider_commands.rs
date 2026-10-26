@@ -99,8 +99,9 @@ impl ProviderService {
             .is_ok()
     }
 
-    fn finish_restore(&self) {
-        self.restore_state.store(RESTORE_FINISHED, Ordering::Release);
+    fn finish_restore(&self, succeeded: bool) {
+        let next = if succeeded { RESTORE_FINISHED } else { RESTORE_NOT_STARTED };
+        self.restore_state.store(next, Ordering::Release);
     }
 
     fn allow_retry(&self) {
@@ -233,7 +234,7 @@ pub async fn list_provider_accounts(
         let service = Arc::clone(service.inner());
         let queue = Arc::clone(queue.inner());
         tokio::spawn(async move {
-            match provider.restore().await {
+            let succeeded = match provider.restore().await {
                 Ok(accounts) => {
                     let emit = app_fact_refresh_emitter(app.clone());
                     for account in &accounts.accounts {
@@ -264,12 +265,18 @@ pub async fn list_provider_accounts(
                             }
                         })
                         .await;
+                    true
                 }
-                Err(error) => eprintln!("provider restoration failed: {error}"),
-            }
-            provider.finish_restore();
-            if let Err(error) = app.emit(PROVIDER_ACCOUNTS_RESTORED_EVENT, ()) {
-                eprintln!("provider restoration event failed: {error}");
+                Err(error) => {
+                    eprintln!("provider restoration failed: {error}");
+                    false
+                }
+            };
+            provider.finish_restore(succeeded);
+            if succeeded {
+                if let Err(error) = app.emit(PROVIDER_ACCOUNTS_RESTORED_EVENT, ()) {
+                    eprintln!("provider restoration event failed: {error}");
+                }
             }
         });
     }

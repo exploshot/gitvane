@@ -110,6 +110,87 @@ impl ApiCredentialStore for StalledCredentials {
     }
 }
 
+struct StalledDisconnectCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledDisconnectCredentials {
+    fn load(&self, _scope: &AccountScope) -> Result<ApiToken> {
+        Err(Error::CredentialStoreUnavailable {
+            reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+        })
+    }
+
+    fn save(&self, _scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _scope: &AccountScope) -> Result<()> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().unwrap().recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn stalled_keychain_deletion_does_not_delay_cached_account_or_inbox_listing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let saved = profile(1);
+    let connection_id = saved.account.connection_id.clone();
+    store::put_provider_profile(&database, &saved).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&saved).unwrap();
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &saved.account).unwrap();
+    database.register_provider_account(registration).await.unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let service = Arc::new(
+        ProviderService::with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            Arc::new(StalledDisconnectCredentials {
+                started: started_tx,
+                release: Mutex::new(release_rx),
+            }),
+        )
+        .unwrap(),
+    );
+    let disconnecting = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.disconnect(&connection_id).await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    let accounts = tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_accounts())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(accounts.unavailable.len(), population);
+    let (cached, reconnect) =
+        tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(cached.len(), population);
+    assert_eq!(reconnect.len(), population);
+    assert!(!disconnecting.is_finished());
+    release_tx.send(()).unwrap();
+    disconnecting.await.unwrap().unwrap();
+    assert!(store::list_provider_profiles(&database).unwrap().profiles.is_empty());
+}
+
 #[tokio::test]
 async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
     let directory = tempfile::tempdir().unwrap();

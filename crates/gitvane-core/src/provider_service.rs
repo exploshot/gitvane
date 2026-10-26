@@ -351,6 +351,7 @@ pub struct ProviderService {
     transport_factory: Arc<dyn ProviderTransportFactory>,
     sessions: Arc<SessionDependencies>,
     pub state: tokio::sync::Mutex<ProviderConnections>,
+    mutation_lock: tokio::sync::Mutex<()>,
     restore_lock: tokio::sync::Mutex<()>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
@@ -450,6 +451,7 @@ impl ProviderService {
                 credential_unavailable: HashMap::new(),
                 restore_mutations: None,
             }),
+            mutation_lock: tokio::sync::Mutex::new(()),
             restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
@@ -506,6 +508,7 @@ impl ProviderService {
             transport_factory,
             sessions,
             state: tokio::sync::Mutex::new(restored),
+            mutation_lock: tokio::sync::Mutex::new(()),
             restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
@@ -1113,6 +1116,7 @@ impl ProviderService {
         });
         seed_validators(&self.sql, &connection).await?;
         {
+            let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
                 && !state.connections.contains_key(&account.connection_id)
@@ -1189,6 +1193,7 @@ impl ProviderService {
         });
         seed_validators(&self.sql, &connection).await?;
         let publication = {
+            let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
                 && !state.connections.contains_key(&account.connection_id)
@@ -1235,17 +1240,22 @@ impl ProviderService {
     }
 
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
-        let mut state = self.state.lock().await;
-        let provider_account_id = state.account_ids.get(id).cloned();
-        if let Some(connection) = state.connections.get(id)
-            && let Some(session) = &connection.session
-            && let Err(error) = session.retire().await
-        {
-            return Err(error);
+        let _mutation = self.mutation_lock.lock().await;
+        let (provider_account_id, session) = {
+            let state = self.state.lock().await;
+            (
+                state.account_ids.get(id).cloned(),
+                state.connections.get(id).and_then(|connection| connection.session.clone()),
+            )
+        };
+        if let Some(session) = &session {
+            session.retire().await?;
         }
         if let Err(error) = self.sql.delete_conditional_validators_for_scope(id.to_string()).await {
-            if state.connections.get(id).is_some_and(|connection| connection.session.is_some()) {
+            if session.is_some() {
+                let mut state = self.state.lock().await;
                 mark_unavailable(&mut state, id, &error);
+                drop(state);
                 if let Some(account_id) = &provider_account_id {
                     self.fact_refresh.cancel(account_id).await;
                 }
@@ -1266,25 +1276,26 @@ impl ProviderService {
         })
         .await
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
+        let mut state = self.state.lock().await;
         state.connections.remove(id);
         state.account_ids.remove(id);
         state.credential_unavailable.remove(id);
         record_restore_mutation(&mut state, id);
-        if let Some(account_id) = &provider_account_id {
-            self.fact_refresh.cancel(account_id).await;
-        }
         state.unavailable.retain(|entry| entry.connection_id != id);
-        if let Err(error) = result {
+        if let Err(error) = &result {
             state.unavailable.push(ProviderAccountUnavailable {
                 connection_id: id.to_owned(),
                 detail: error.to_string(),
                 error_code: error.code().to_owned(),
                 can_disconnect: true,
-                credential_store_reason: credential_store_reason(&error),
+                credential_store_reason: credential_store_reason(error),
             });
-            return Err(error);
         }
-        Ok(())
+        drop(state);
+        if let Some(account_id) = &provider_account_id {
+            self.fact_refresh.cancel(account_id).await;
+        }
+        result
     }
 }
 

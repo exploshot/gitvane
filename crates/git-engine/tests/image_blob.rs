@@ -90,7 +90,7 @@ fn non_utf8_image_path_publishes_a_workdir_snapshot() {
     std::fs::write(directory.path().join(relative), &changed).expect("changed image");
     let path = directory.path().to_str().expect("repository path");
     let files = git_engine::get_diff(path, &DiffTarget::WorkdirToIndex).expect("workdir diff");
-    assert!(files.len() > 0);
+    assert!(!files.is_empty());
     assert_eq!(files.len(), 1);
     let identity = files[0].new_path.as_deref().expect("image identity");
     assert!(identity.starts_with("git-raw-path:"));

@@ -165,8 +165,8 @@ async setReviewNodesExpanded(request: SetReviewNodesExpandedRequest) : Promise<R
 async getReviewNodeExpansions(scope: ReviewAnalysisScope, ordinal: number) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
 async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
 async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string, job: JobId) : Promise<Result<DiffFile | null, IpcError>> {
-async getReviewImageDiff(review: WorkspaceReview, baseOid: string, headOid: string, path: string, previousPath: string | null) : Promise<Result<DiffFile | null, IpcError>> {
-async readReviewImageBlob(review: WorkspaceReview, baseOid: string, headOid: string, oid: string) : Promise<Result<ImageBlobRead, IpcError>> {
+async getReviewImageDiff(review: WorkspaceReview, baseOid: string | null, headOid: string, path: string, previousPath: string | null) : Promise<Result<DiffFile | null, IpcError>> {
+async readReviewImageBlob(review: WorkspaceReview, baseOid: string | null, headOid: string, oid: string) : Promise<Result<ImageBlobRead, IpcError>> {
 async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async clearReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
 async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Promise<Result<ReviewMarkSet, IpcError>> {
@@ -287,7 +287,6 @@ async listDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null) : P
 async resolveMergeBase(repoPath: string, baseSha: string, headSha: string) : Promise<Result<string, IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null) : Promise<Result<DiffFile, IpcError>> {
 async readImageBlob(repoPath: string, oid: string) : Promise<Result<ImageBlobRead, IpcError>> {
-async readWorkdirImage(repoPath: string, path: string, expectedHash: string) : Promise<Result<ImageBlobRead, IpcError>> {
 async getFileHistory(repoPath: string, path: string, revision: string | null) : Promise<Result<FileHistoryEntry[], IpcError>> {
 async getFileBlame(repoPath: string, path: string, revision: string | null, job: JobId) : Promise<Result<FileBlame, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {

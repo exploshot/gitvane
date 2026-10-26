@@ -1,15 +1,9 @@
-use std::fs::File;
-use std::io::Read;
-use std::path::{Component, Path};
-
-use git2::{ObjectType, Oid};
-use rustix::fs::{FileType, Mode, OFlags, fstat, open, openat};
-use rustix::io::Errno;
+use git2::ObjectType;
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
 use crate::repository::{git_err, open_repository};
-use crate::validation::{validated_diff_path, validated_oid};
+use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
 
@@ -108,103 +102,6 @@ pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Erro
     }
     let blob = repo.find_blob(oid).map_err(|error| git_err("image_blob_read", error))?;
     Ok(image_blob_read(blob.content()))
-}
-
-pub fn read_workdir_image(
-    repo_path: &str,
-    path: &str,
-    expected_hash: &str,
-) -> Result<ImageBlobRead, Error> {
-    let expected = validated_oid(expected_hash)?;
-    let relative = validated_diff_path(path)?;
-    if relative
-        .components()
-        .any(|component| component.as_os_str().as_encoded_bytes().eq_ignore_ascii_case(b".git"))
-    {
-        return Err(Error::GitDirectoryAccessRefused { path: path.to_string() });
-    }
-    let repo = open_repository(repo_path)?;
-    let root = repo.workdir().ok_or_else(|| Error::Validation {
-        reason: "repository has no working directory".to_string(),
-    })?;
-    if !root.is_absolute() {
-        return Err(Error::Validation { reason: "repository root is not absolute".to_string() });
-    }
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let mut directory = open(Path::new("/"), flags, Mode::empty())
-        .map_err(|error| image_open_error(path, error))?;
-    for component in root.components() {
-        if component == Component::RootDir {
-            continue;
-        }
-        let Component::Normal(name) = component else {
-            return Err(Error::Validation { reason: "invalid repository root".to_string() });
-        };
-        directory = openat(&directory, name, flags, Mode::empty())
-            .map_err(|error| image_open_error(path, error))?;
-    }
-    let mut components = relative.components().peekable();
-    let mut file = None;
-    while let Some(component) = components.next() {
-        let Component::Normal(name) = component else {
-            return Err(Error::Validation { reason: "invalid image path".to_string() });
-        };
-        if components.peek().is_some() {
-            directory = openat(&directory, name, flags, Mode::empty())
-                .map_err(|error| image_open_error(path, error))?;
-        } else {
-            file = Some(
-                openat(
-                    &directory,
-                    name,
-                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-                    Mode::empty(),
-                )
-                .map_err(|error| image_open_error(path, error))?,
-            );
-        }
-    }
-    let descriptor =
-        file.ok_or_else(|| Error::Validation { reason: "invalid image path".to_string() })?;
-    let metadata = fstat(&descriptor).map_err(|error| image_open_error(path, error))?;
-    if !FileType::from_raw_mode(metadata.st_mode).is_file() {
-        return Err(Error::NonRegularFileAccessRefused { path: path.to_string() });
-    }
-    let size = u64::try_from(metadata.st_size)
-        .map_err(|_| Error::Validation { reason: "image size is invalid".to_string() })?;
-    if size > MAX_IMAGE_BLOB_BYTES as u64 {
-        return Ok(ImageBlobRead::TooLarge { size });
-    }
-    let mut bytes = Vec::new();
-    File::from(descriptor).take(MAX_IMAGE_BLOB_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(
-        |error| Error::Repo {
-            operation: "read_workdir_image",
-            path: Some(Path::new(path).to_path_buf()),
-            detail: error.to_string(),
-        },
-    )?;
-    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
-        return Ok(ImageBlobRead::TooLarge { size: bytes.len() as u64 });
-    }
-    let actual = Oid::hash_object(ObjectType::Blob, &bytes)
-        .map_err(|error| git_err("hash_workdir_image", error))?;
-    if actual != expected {
-        return Ok(ImageBlobRead::Stale);
-    }
-    Ok(image_blob_read(&bytes))
-}
-
-fn image_open_error(path: &str, error: Errno) -> Error {
-    match error {
-        Errno::LOOP | Errno::NOTDIR | Errno::NOENT => {
-            Error::WorkdirFileReplaced { path: path.to_string() }
-        }
-        _ => Error::Repo {
-            operation: "open_workdir_image",
-            path: Some(Path::new(path).to_path_buf()),
-            detail: error.to_string(),
-        },
-    }
 }
 
 fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {

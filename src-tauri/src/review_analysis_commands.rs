@@ -1432,7 +1432,7 @@ fn image_provider_base_oid(captured: &CapturedReview) -> &str {
 
 async fn prepare_image_repository(
     review: &WorkspaceReview,
-    base_oid: &str,
+    base_oid: Option<&str>,
     head_oid: &str,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
@@ -1487,7 +1487,7 @@ async fn prepare_image_repository(
     if captured.before.head_oid != head_oid {
         return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)));
     }
-    if !base_oid.is_empty() && image_provider_base_oid(&captured) != base_oid {
+    if base_oid.is_some_and(|oid| image_provider_base_oid(&captured) != oid) {
         return Err(IpcError::from(invalid(REVIEW_IMAGE_REVISION_MISMATCH)));
     }
     let full_path = repository.locator().full_path();
@@ -1553,7 +1553,7 @@ async fn revalidate_image_repository(
 
 struct ReviewImageDiffInput {
     review: WorkspaceReview,
-    base_oid: String,
+    base_oid: Option<String>,
     head_oid: String,
     path: String,
     previous_path: Option<String>,
@@ -1566,7 +1566,8 @@ async fn get_review_image_diff_impl(
 ) -> Result<Option<DiffFile>, IpcError> {
     let ReviewImageDiffInput { review, base_oid, head_oid, path, previous_path } = input;
     let prepared =
-        prepare_image_repository(&review, &base_oid, &head_oid, provider, service).await?;
+        prepare_image_repository(&review, base_oid.as_deref(), &head_oid, provider, service)
+            .await?;
     let access = Arc::clone(&prepared.access);
     let request = (
         review.clone(),
@@ -1598,7 +1599,7 @@ async fn get_review_image_diff_impl(
 #[specta::specta]
 pub async fn get_review_image_diff(
     review: WorkspaceReview,
-    base_oid: String,
+    base_oid: Option<String>,
     head_oid: String,
     path: String,
     previous_path: Option<String>,
@@ -1615,14 +1616,15 @@ pub async fn get_review_image_diff(
 
 pub(crate) async fn read_review_image_blob_impl(
     review: WorkspaceReview,
-    base_oid: String,
+    base_oid: Option<String>,
     head_oid: String,
     oid: String,
     provider: &ProviderService,
     service: &ReviewRepositoryService,
 ) -> Result<ImageBlobRead, IpcError> {
     let prepared =
-        prepare_image_repository(&review, &base_oid, &head_oid, provider, service).await?;
+        prepare_image_repository(&review, base_oid.as_deref(), &head_oid, provider, service)
+            .await?;
     let access = Arc::clone(&prepared.access);
     let request = (review.clone(), base_oid.clone(), head_oid.clone(), oid.clone());
     let image = access
@@ -1640,7 +1642,7 @@ pub(crate) async fn read_review_image_blob_impl(
 #[specta::specta]
 pub async fn read_review_image_blob(
     review: WorkspaceReview,
-    base_oid: String,
+    base_oid: Option<String>,
     head_oid: String,
     oid: String,
     provider: State<'_, Arc<ProviderService>>,

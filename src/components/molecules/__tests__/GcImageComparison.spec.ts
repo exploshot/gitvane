@@ -6,12 +6,11 @@ import { IMAGE_PREVIEW_MAX_BYTES, imageMimeForPath, isImagePath } from '@/consta
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
-const { readImageBlob, readReviewImageBlob, readWorkdirImage, getDiffFile } = vi.hoisted(() => ({
-  readImageBlob: vi.fn(), readReviewImageBlob: vi.fn(), readWorkdirImage: vi.fn(), getDiffFile: vi.fn(),
+const { readImageBlob, readReviewImageBlob } = vi.hoisted(() => ({
+  readImageBlob: vi.fn(), readReviewImageBlob: vi.fn(),
 }))
 vi.mock('@/api/ipcCommands', () => ({
-  commands: { readImageBlob, readReviewImageBlob, readWorkdirImage },
-  commandsForOwner: () => ({ getDiffFile }),
+  commands: { readImageBlob, readReviewImageBlob },
 }))
 enableAutoUnmount(afterEach)
 
@@ -45,37 +44,27 @@ function assertPopulation(wrapper: ReturnType<typeof render>, diff: DiffFile): v
 beforeEach(() => {
   readImageBlob.mockReset()
   readReviewImageBlob.mockReset()
-  readWorkdirImage.mockReset()
-  getDiffFile.mockReset()
   readImageBlob.mockImplementation(async (_repoPath: string, oid: string) => {
     const bytes = oid === before.oid ? png : changedPng
     return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
   })
-  readReviewImageBlob.mockImplementation(async (_review: unknown, _base: string, _head: string, oid: string) => {
+  readReviewImageBlob.mockImplementation(async (_review: unknown, _base: string | null, _head: string, oid: string) => {
     const bytes = oid === before.oid ? png : changedPng
     return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
   })
-  readWorkdirImage.mockResolvedValue({ status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes: changedPng, size: changedPng.length } })
 })
 
 describe('GcImageComparison', () => {
-  it('shows a stale working image and refreshes its diff before reading again', async () => {
+  it('reads working images only by object id', async () => {
     const diff = { ...file(), context: { id: 'working-image', target: { kind: 'workdirToIndex' },
       oldPathBytes: null, newPathBytes: null, oldLineCount: 0, newLineCount: 0 } } as DiffFile
-    const newer = { ...diff, newBlob: { oid: 'c'.repeat(40), bytes: changedPng.length } }
-    readWorkdirImage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'stale' } })
-    getDiffFile.mockResolvedValue({ status: 'ok', data: newer })
     const wrapper = render(diff, 'split')
     await flushPromises()
     assertPopulation(wrapper, diff)
-    expect(wrapper.text()).toContain('Image changed since this diff was computed')
-    expect(wrapper.findAll('[data-image-refresh]')).toHaveLength(1)
-    expect(readWorkdirImage).toHaveBeenCalledWith('/repo', 'image.png', after.oid)
-    await wrapper.get('[data-image-refresh]').trigger('click')
-    await flushPromises()
-    expect(getDiffFile).toHaveBeenCalledWith('/repo', { kind: 'workdirToIndex' }, 'image.png', null)
-    expect(readWorkdirImage).toHaveBeenCalledWith('/repo', 'image.png', newer.newBlob.oid)
     expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(readImageBlob).toHaveBeenCalledTimes(2)
+    expect(readImageBlob).toHaveBeenCalledWith('/repo', before.oid)
+    expect(readImageBlob).toHaveBeenCalledWith('/repo', after.oid)
   })
   it('renders split images with both size and dimension changes', async () => {
     const diff = file()
@@ -143,6 +132,18 @@ describe('GcImageComparison', () => {
     expect(readReviewImageBlob).toHaveBeenCalledTimes(2)
     expect(readReviewImageBlob).toHaveBeenCalledWith(review, 'a'.repeat(40), 'b'.repeat(40), before.oid)
     expect(readReviewImageBlob).toHaveBeenCalledWith(review, 'a'.repeat(40), 'b'.repeat(40), after.oid)
+  })
+
+  it('passes an absent Review base as null', async () => {
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const diff = file()
+    const wrapper = mount(GcImageComparison, { props: { file: diff, repoPath: null,
+      review, baseOid: null, headOid: 'b'.repeat(40) }, global: { plugins: [createPinia()] } })
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(readReviewImageBlob).toHaveBeenCalledTimes(2)
+    expect(readReviewImageBlob).toHaveBeenCalledWith(review, null, 'b'.repeat(40), before.oid)
+    expect(readReviewImageBlob).toHaveBeenCalledWith(review, null, 'b'.repeat(40), after.oid)
   })
 
   it('reads managed Review blobs when a linked checkout is also available', async () => {

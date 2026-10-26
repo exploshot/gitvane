@@ -541,7 +541,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
     getLinkedRepositoryDiff(repoPath: string, mergeBaseOid: string, headOid: string, path: string) {
       return commandsForOwner(this).getDiffFile(repoPath, { kind: 'treeToTree', oldSha: mergeBaseOid, newSha: headOid }, path, null)
     },
-    getReviewImageDiff(review: WorkspaceReview, baseOid: string, headOid: string, path: string, previousPath: string | null) {
+    getReviewImageDiff(review: WorkspaceReview, baseOid: string | null, headOid: string, path: string, previousPath: string | null) {
       return commandsForOwner(this).getReviewImageDiff(review, baseOid, headOid, path, previousPath)
     },
     register(id: string, context: WorkspaceReview): void {

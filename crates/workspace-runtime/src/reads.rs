@@ -260,7 +260,6 @@ pub enum ReadOperation {
     },
     ImageBlob {
         oid: String,
-        path: Option<String>,
     },
     DiffPath {
         target: DiffTarget,
@@ -454,8 +453,7 @@ impl ReadOperation {
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
-            Self::ImageBlob { path: Some(_), .. } => "read_workdir_image",
-            Self::ImageBlob { path: None, .. } => "read_image_blob",
+            Self::ImageBlob { .. } => "read_image_blob",
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
@@ -1424,11 +1422,8 @@ fn dispatch_read(
         ReadOperation::DiffFile { target, path: file } => Ok(ReadResult::DiffFile(
             git_engine::get_diff_file_with_checkpoint(path, &target, &file, checkpoint)?,
         )),
-        ReadOperation::ImageBlob { oid, path: image_path } => {
-            Ok(ReadResult::ImageBlob(match image_path {
-                Some(image_path) => git_engine::read_workdir_image(path, &image_path, &oid)?,
-                None => git_engine::read_image_blob(path, &oid)?,
-            }))
+        ReadOperation::ImageBlob { oid } => {
+            Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
         }
         ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
             git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,

@@ -363,7 +363,6 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   resolveMergeBase: notFixtured('resolveMergeBase'),
   getDiffFile: notFixtured('getDiffFile'),
   readImageBlob: notFixtured('readImageBlob'),
-  readWorkdirImage: notFixtured('readWorkdirImage'),
   getDiffFileStats: notFixtured('getDiffFileStats'),
   getDiffContext: notFixtured('getDiffContext'),
   readWorkingFile: notFixtured('readWorkingFile'),

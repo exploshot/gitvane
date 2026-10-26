@@ -600,7 +600,7 @@ describe('GcPrDiffViewer', () => {
       selectedPath: 'archive.bin', review, baseOid: null, linkedMergeBaseOid: null, headOid } })
     await flushPromises()
     expect(binaryFiles.length).toBeGreaterThan(0)
-    expect(getReviewImageDiff).toHaveBeenCalledWith(review, '', headOid, 'archive.bin', null)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, null, headOid, 'archive.bin', null)
     expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
     expect(wrapper.text()).toContain('8 B → 12 B')
     wrapper.unmount()

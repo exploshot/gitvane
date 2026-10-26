@@ -624,7 +624,6 @@ pub enum ImageBlobRead {
     Unsupported {
         size: u64,
     },
-    Stale,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

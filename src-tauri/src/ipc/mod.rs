@@ -458,29 +458,7 @@ pub async fn read_image_blob(
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
-        ReadOperation::ImageBlob { oid, path: None },
-        ReadServices::default(),
-        None,
-    )
-    .await?
-    .into_image_blob()
-    .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn read_workdir_image(
-    repo_path: String,
-    path: String,
-    expected_hash: String,
-    window: tauri::Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
-) -> Result<ImageBlobRead, IpcError> {
-    run_repository_read(
-        route(&window, &remote, &windows),
-        repo_path,
-        ReadOperation::ImageBlob { oid: expected_hash, path: Some(path) },
+        ReadOperation::ImageBlob { oid },
         ReadServices::default(),
         None,
     )

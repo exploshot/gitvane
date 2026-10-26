@@ -2077,7 +2077,7 @@ async fn unlinked_review_image_diff_uses_managed_comparison_without_analysis() {
     let diff = get_review_image_diff_impl(
         ReviewImageDiffInput {
             review: workspace_review(),
-            base_oid: TARGET_TIP_OID.to_owned(),
+            base_oid: Some(TARGET_TIP_OID.to_owned()),
             head_oid: fixture.head.clone(),
             path: "src.rs".to_owned(),
             previous_path: None,
@@ -2103,7 +2103,7 @@ async fn review_image_diff_accepts_an_unspecified_base_with_a_fenced_head() {
     let diff = get_review_image_diff_impl(
         ReviewImageDiffInput {
             review: workspace_review(),
-            base_oid: String::new(),
+            base_oid: None,
             head_oid: fixture.head.clone(),
             path: "src.rs".to_owned(),
             previous_path: None,
@@ -2122,7 +2122,7 @@ async fn review_image_diff_accepts_an_unspecified_base_with_a_fenced_head() {
     fixture.prepare_image_capture();
     let read = read_review_image_blob_impl(
         workspace_review(),
-        String::new(),
+        None,
         fixture.head.clone(),
         oid,
         &fixture.provider,
@@ -2131,6 +2131,26 @@ async fn review_image_diff_accepts_an_unspecified_base_with_a_fenced_head() {
     .await
     .expect("managed review blob read");
     assert!(matches!(read, ImageBlobRead::Unsupported { size } if size > 0));
+}
+
+#[tokio::test]
+async fn review_image_diff_rejects_an_empty_present_base() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    fixture.prepare_managed_repository().await;
+    fixture.prepare_image_capture();
+    let result = get_review_image_diff_impl(
+        ReviewImageDiffInput {
+            review: workspace_review(),
+            base_oid: Some(String::new()),
+            head_oid: fixture.head.clone(),
+            path: "src.rs".to_owned(),
+            previous_path: None,
+        },
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await;
+    assert!(result.is_err());
 }
 
 #[tokio::test]
@@ -2144,7 +2164,7 @@ async fn unlinked_review_blob_read_uses_managed_repository_without_analysis() {
     let blob = tree.get_path(Path::new("src.rs")).expect("changed file blob");
     let result = read_review_image_blob_impl(
         workspace_review(),
-        TARGET_TIP_OID.to_owned(),
+        Some(TARGET_TIP_OID.to_owned()),
         fixture.head.clone(),
         blob.id().to_string(),
         &fixture.provider,

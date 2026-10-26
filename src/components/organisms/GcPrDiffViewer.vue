@@ -18,8 +18,7 @@ import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { IMAGE_BASE_UNAVAILABLE, IMAGE_DIFF_COPY, imageMimeForPath, isImagePath, isPreviewableImageDiff } from '@/constants/imageDiff'
-import type { ImageReadSource } from '@/constants/imageDiff'
+import { IMAGE_DIFF_COPY, imageMimeForPath, isImagePath, isPreviewableImageDiff } from '@/constants/imageDiff'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
@@ -140,11 +139,12 @@ const effectiveDiffLayout = computed(() => {
   const kind = selectedFile.value?.kind
   return kind === 'added' || kind === 'deleted' || kind === 'removed' ? 'unified' : settings.diffLayout
 })
-type PrDiffSource = ImageReadSource & { baseOid: string; headOid: string }
+type PrDiffSource = { kind: 'local'; repoPath: string; baseOid: string; headOid: string }
+  | { kind: 'review'; review: WorkspaceReview; baseOid: string | null; headOid: string }
 function beforeSource(repoPath: string | null | undefined, linkedMergeBaseOid: string | null | undefined,
   review: WorkspaceReview | null | undefined, baseOid: string | null | undefined, headOid: string): PrDiffSource | null {
   if (repoPath && linkedMergeBaseOid) return { kind: 'local', repoPath, baseOid: linkedMergeBaseOid, headOid }
-  if (review) return { kind: 'review', review, baseOid: baseOid ?? IMAGE_BASE_UNAVAILABLE, headOid }
+  if (review) return { kind: 'review', review, baseOid: baseOid ?? null, headOid }
   return null
 }
 const localDiff = ref<{ path: string; file: DiffFile; source: PrDiffSource } | null>(null)

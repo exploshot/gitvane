@@ -1261,24 +1261,26 @@ fn attach_selected_context(
             continue;
         };
         let mut size = metadata.len();
-        let oid = if crate::image_blob::is_image_path(path)
-            && size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64
-        {
-            let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-            let inspection = crate::working_file::inspect_working_file(
-                repo.workdir()
-                    .ok_or_else(missing_diff_file)?
-                    .to_str()
-                    .ok_or_else(missing_diff_file)?,
-                name,
-            )?;
-            size = inspection.bytes.len() as u64;
+        let oid = if crate::image_blob::is_image_path(path) {
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
-                Some(
-                    Oid::hash_object(ObjectType::Blob, &inspection.bytes)
-                        .map_err(|error| git_err("hash_workdir_image", error))?
-                        .to_string(),
-                )
+                let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
+                let inspection = crate::working_file::inspect_working_file(
+                    repo.workdir()
+                        .ok_or_else(missing_diff_file)?
+                        .to_str()
+                        .ok_or_else(missing_diff_file)?,
+                    name,
+                )?;
+                size = inspection.bytes.len() as u64;
+                if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
+                    Some(
+                        repo.blob(&inspection.bytes)
+                            .map_err(|error| git_err("publish_workdir_image", error))?
+                            .to_string(),
+                    )
+                } else {
+                    None
+                }
             } else {
                 None
             }

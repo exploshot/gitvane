@@ -26,8 +26,8 @@ use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
@@ -101,6 +101,7 @@ struct FakeVmRunner {
     starts: AtomicUsize,
     stops: Arc<AtomicUsize>,
     vm_exited: Arc<AtomicBool>,
+    guest_launches: Mutex<Vec<agents::GuestLaunchProfile>>,
 }
 
 struct FakeVmHandle {
@@ -171,6 +172,10 @@ impl AgentRunner for FakeVmRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
+        self.guest_launches
+            .lock()
+            .expect("guest launches")
+            .push(context.guest_launch.clone().expect("guest launch profile"));
         let stops = Arc::clone(&self.stops);
         let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
@@ -521,6 +526,14 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("start VM");
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
+    assert_eq!(
+        runner.guest_launches.lock().expect("guest launches").as_slice(),
+        &[agents::GuestLaunchProfile {
+            program: GUEST_PROGRAM.to_owned(),
+            arguments: vec![GUEST_ARGUMENT.to_owned()],
+            environment_names: vec![GUEST_ENVIRONMENT.to_owned()],
+        }]
+    );
     assert!(matches!(
         services.get_session_description(started.run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })

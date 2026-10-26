@@ -3702,6 +3702,12 @@ impl RunServices {
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
+        let guest_launch = if prepared.run.required_isolation == IsolationClass::MicroVm {
+            let cli = self.cli_for_run(prepared.run.kind, prepared.input.as_ref())?;
+            Some(self.launch.resolve_guest_local_task(cli)?)
+        } else {
+            None
+        };
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -3719,6 +3725,7 @@ impl RunServices {
             })?,
             timing: self.launch.timing(),
             launch,
+            guest_launch,
             lane_launch,
             guest_mcp,
             environment,

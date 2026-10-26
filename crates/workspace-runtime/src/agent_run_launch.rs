@@ -1,3 +1,4 @@
+pub use agents::GuestLaunchProfile;
 use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
@@ -60,13 +61,6 @@ struct HostProfile {
     guest_arguments: Vec<String>,
     #[serde(default)]
     guest_environment_names: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GuestLaunchProfile {
-    pub program: String,
-    pub arguments: Vec<String>,
-    pub environment_names: Vec<String>,
 }
 
 impl RunLaunchConfig {

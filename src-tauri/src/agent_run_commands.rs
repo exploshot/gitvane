@@ -4,7 +4,7 @@ use crate::ipc::dispatch;
 use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
 use gitvane_core::model_providers::{
-    ModelProviderLoginStatus, ModelProviderSnapshot, tool_available,
+    ModelProviderLoginStatus, ModelProviderSnapshot, tool_available_for_status,
 };
 use shared_errors::AgentRunError;
 use shared_errors::{Error, Result};
@@ -201,8 +201,9 @@ pub async fn get_agent_settings_status(
     let (effective_backend, fallback_reason) =
         services.isolation_status_for(RunKind::Author, None).map_err(IpcError::from)?;
     Ok(AgentSettingsStatus {
-        codex_installed: tool_available(AccountToolKind::Codex).map_err(IpcError::from)?,
-        claude_code_installed: tool_available(AccountToolKind::ClaudeCode)
+        codex_installed: tool_available_for_status(AccountToolKind::Codex)
+            .map_err(IpcError::from)?,
+        claude_code_installed: tool_available_for_status(AccountToolKind::ClaudeCode)
             .map_err(IpcError::from)?,
         effective_backend,
         fallback_reason,

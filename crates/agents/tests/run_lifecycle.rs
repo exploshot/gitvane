@@ -605,6 +605,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
                     output_updates: OUTPUT_CAPACITY,
                 },
             },
+            guest_launch: None,
             lane_launch: None,
             guest_mcp: None,
             environment: None,

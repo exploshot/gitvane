@@ -498,6 +498,22 @@ pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
     tool_available_from_resolution(tool_executable(tool))
 }
 
+pub fn tool_available_for_status(tool: AccountToolKind) -> Result<bool> {
+    tool_available_for_status_from_resolution(tool_executable(tool))
+}
+
+pub fn tool_available_for_status_from_resolution(
+    resolution: Result<Option<PathBuf>>,
+) -> Result<bool> {
+    match resolution {
+        Err(Error::MicroVmRefused {
+            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
+            ..
+        }) => Ok(false),
+        other => tool_available_from_resolution(other),
+    }
+}
+
 pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Result<bool> {
     resolution.map(|executable| executable.is_some())
 }

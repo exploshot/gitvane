@@ -668,6 +668,13 @@ enum PublicationState {
     Fenced,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestLaunchProfile {
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub environment_names: Vec<String>,
+}
+
 pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
@@ -683,6 +690,7 @@ pub struct RunContext {
     pub input: AgentRunInput,
     pub timing: WorkerTiming,
     pub launch: WorkerProcessLaunch,
+    pub guest_launch: Option<GuestLaunchProfile>,
     pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,

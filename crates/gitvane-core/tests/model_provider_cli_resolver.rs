@@ -1,5 +1,6 @@
 use gitvane_core::model_providers::{
-    cli_search_paths_in, resolve_cli_in, tool_available_from_resolution,
+    cli_search_paths_in, resolve_cli_in, tool_available_for_status_from_resolution,
+    tool_available_from_resolution,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use std::fs;
@@ -76,6 +77,24 @@ fn availability_propagates_shell_path_failure() {
     assert!(!tool_available_from_resolution(Ok(None)).expect("missing CLI"));
     assert!(matches!(
         tool_available_from_resolution(Err(Error::ModelProviderLoginFailed)),
+        Err(Error::ModelProviderLoginFailed)
+    ));
+}
+
+#[test]
+fn settings_availability_preserves_fallback_reason_after_shell_failure() {
+    let failure = Error::MicroVmRefused {
+        stage: MicroVmStage::Preflight,
+        reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
+    };
+    assert!(!tool_available_for_status_from_resolution(Err(failure)).expect("status probe"));
+    assert!(
+        tool_available_for_status_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
+            .expect("installed CLI")
+    );
+    assert!(!tool_available_for_status_from_resolution(Ok(None)).expect("missing CLI"));
+    assert!(matches!(
+        tool_available_for_status_from_resolution(Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
     ));
 }

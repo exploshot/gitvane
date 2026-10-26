@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
@@ -42,11 +43,11 @@ use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AccountLease, AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunner, ContainedFuture,
-    ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestMcpAdmission, GuestTask,
-    LaneLaunch, LeaseResult, LeaseService, LeaseStatus, RepositoryLeaseFence, RunContext,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch,
-    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
-    start_owned_contained_worker,
+    ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile,
+    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
+    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -406,6 +407,19 @@ const CONTAINED_DRAIN_EVENT_DELAY: Duration = Duration::from_millis(100);
 const CONTAINED_HEARTBEAT: Duration = Duration::from_millis(10);
 const CONTAINED_RUNTIME: Duration = Duration::from_secs(60);
 const CONTAINED_PROFILE: &str = "/bin/sh";
+const CONTAINED_GUEST_PROGRAM: &str = "codex";
+const OVERRIDE_GUEST_PROGRAM: &str = "claude";
+const OVERRIDE_GUEST_ARGUMENT: &str = "--review";
+const OVERRIDE_GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
+const OVERRIDE_GUEST_VALUE: &str = "review";
+
+fn contained_guest_launch() -> GuestLaunchProfile {
+    GuestLaunchProfile {
+        program: CONTAINED_GUEST_PROGRAM.to_owned(),
+        arguments: Vec::new(),
+        environment_names: Vec::new(),
+    }
+}
 const CONTAINED_OWNER: &str = "contained-owner";
 const CONTAINED_TASK: &str = "contained-task";
 const TEST_OUTPUT: &str = "guest stdout";
@@ -4930,6 +4944,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        guest_launch: Some(contained_guest_launch()),
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -5111,8 +5126,15 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
+                WorkerProcessProfile::new(
+                    PathBuf::from(CONTAINED_PROFILE),
+                    Vec::new(),
+                    vec![(
+                        OsString::from(OVERRIDE_GUEST_ENVIRONMENT),
+                        OsString::from(OVERRIDE_GUEST_VALUE),
+                    )],
+                )
+                .expect("profile"),
             ),
             input: None,
             limits: WorkerProcessLimits {
@@ -5122,6 +5144,11 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        guest_launch: Some(GuestLaunchProfile {
+            program: OVERRIDE_GUEST_PROGRAM.to_owned(),
+            arguments: vec![OVERRIDE_GUEST_ARGUMENT.to_owned()],
+            environment_names: vec![OVERRIDE_GUEST_ENVIRONMENT.to_owned()],
+        }),
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -5160,6 +5187,21 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         assert!(sent[0].windows(path.len()).any(|part| part == path));
         assert!(sent[1].windows(path.len()).any(|part| part == path));
         assert_eq!(sent[1][GUEST_REQUEST_WORKSPACE_INDEX], GUEST_REQUEST_AGENT_OVERLAY_MODE);
+        assert_eq!(
+            sent[1][GUEST_REQUEST_COMMAND_INDEX],
+            agents::microvm::task_protocol::supported_executable(Path::new("/bin/claude"))
+                .expect("guest override command")
+        );
+        assert!(
+            sent[1]
+                .windows(OVERRIDE_GUEST_ARGUMENT.len())
+                .any(|part| { part == OVERRIDE_GUEST_ARGUMENT.as_bytes() })
+        );
+        assert!(
+            sent[1]
+                .windows(OVERRIDE_GUEST_VALUE.len())
+                .any(|part| { part == OVERRIDE_GUEST_VALUE.as_bytes() })
+        );
     }
     let key = AgentEnvironmentRun {
         snapshot_key,
@@ -5315,6 +5357,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        guest_launch: Some(contained_guest_launch()),
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -5475,6 +5518,7 @@ async fn setup_start_refusal_with_budget(
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        guest_launch: Some(contained_guest_launch()),
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -5617,6 +5661,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     .expect("grant");
     let (_lease, worktree_handle) = contained_service(&fixture);
     let frames = Arc::clone(&fixture.profile_frames);
+    let requests = Arc::clone(&fixture.doorbell_requests);
     let early_exit = Arc::clone(&fixture.early_exit);
     let exit_notify = Arc::clone(&fixture.exit_notify);
     let context = RunContext {
@@ -5656,6 +5701,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
+        guest_launch: Some(contained_guest_launch()),
         lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
         environment: None,
@@ -5672,6 +5718,14 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     )
     .expect("runner");
     let handle = runner.start(context).await.expect("run start");
+    let sent = requests.lock().expect("requests");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0][GUEST_REQUEST_COMMAND_INDEX],
+        agents::microvm::task_protocol::supported_executable(Path::new("/bin/codex"))
+            .expect("guest command")
+    );
+    drop(sent);
     let _output = handle.take_output().await.expect("run output receiver");
     assert!(frames.lock().expect("frames").iter().any(|frame| frame.starts_with(b"mcp-install:")));
     early_exit.store(true, Ordering::Release);

@@ -4801,6 +4801,38 @@ impl AgentRunner for MicroVmRunner {
                 None => limits,
             };
             context.input.validate()?;
+            let guest_launch = context.guest_launch.clone().ok_or_else(|| {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile)
+            })?;
+            let guest_program = match guest_launch.program.as_str() {
+                CODEX_CLI => CODEX_PROGRAM,
+                CLAUDE_CLI => CLAUDE_PROGRAM,
+                _ => {
+                    return Err(refused(
+                        MicroVmStage::Preflight,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    ));
+                }
+            };
+            let guest_environment = guest_launch
+                .environment_names
+                .iter()
+                .map(|name| {
+                    context
+                        .launch
+                        .profile
+                        .environment()
+                        .iter()
+                        .find(|(key, _)| key.as_os_str() == std::ffi::OsStr::new(name.as_str()))
+                        .cloned()
+                        .ok_or_else(|| {
+                            refused(
+                                MicroVmStage::Preflight,
+                                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+                            )
+                        })
+                })
+                .collect::<Result<Vec<_>>>()?;
             if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
                 return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });
             }
@@ -4868,7 +4900,7 @@ impl AgentRunner for MicroVmRunner {
                         ));
                     }
                 };
-                if command.program != expected_program {
+                if command.program != expected_program || command.program != guest_program {
                     return Err(refused(
                         MicroVmStage::Preflight,
                         MicroVmRefusal::InvalidGuestProtocol,
@@ -4901,7 +4933,30 @@ impl AgentRunner for MicroVmRunner {
                     }
                     spec.artifacts.layers.push(layer);
                 }
-                guest_command = Some(guest_subscription_command(command, &profile.cli)?);
+                let mut command = guest_subscription_command(command, &profile.cli)?;
+                command.arguments.extend(guest_launch.arguments.iter().cloned());
+                for (name, value) in &guest_environment {
+                    let name = name.to_str().ok_or_else(|| {
+                        refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
+                        )
+                    })?;
+                    let value = value.to_str().ok_or_else(|| {
+                        refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
+                        )
+                    })?;
+                    if command.environment.iter().any(|(key, _)| key == name) {
+                        return Err(refused(
+                            MicroVmStage::Preflight,
+                            MicroVmRefusal::InvalidGuestLaunchEnvironment,
+                        ));
+                    }
+                    command.environment.push((name.to_owned(), value.to_owned()));
+                }
+                guest_command = Some(command);
                 if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
                     deferred_profile = Some(profile);
                 } else {
@@ -5008,6 +5063,7 @@ impl AgentRunner for MicroVmRunner {
             if let Some(path) = layer_path.as_ref()
                 && let Some(command) = guest_command.as_mut()
             {
+                command.environment.retain(|(name, _)| name.as_str() != ENVIRONMENT_PATH_KEY);
                 command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
             }
             let setup_required = match environment.as_ref() {
@@ -5154,9 +5210,8 @@ impl AgentRunner for MicroVmRunner {
                 if let Err(error) = session.launch_cli(command, environment_overlay).await {
                     return Err(stop_after_launch_failure(&session, error).await);
                 }
-            } else if layer_path.is_some() || environment_overlay {
-                let launch_profile = context.launch.profile.as_ref();
-                let mut environment = launch_profile.environment().to_vec();
+            } else {
+                let mut environment = guest_environment;
                 if let Some(path) = layer_path.as_ref() {
                     environment.retain(|(name, _)| {
                         name.as_os_str() != std::ffi::OsStr::new(ENVIRONMENT_PATH_KEY)
@@ -5164,8 +5219,12 @@ impl AgentRunner for MicroVmRunner {
                     environment.push((OsString::from(ENVIRONMENT_PATH_KEY), OsString::from(path)));
                 }
                 let profile = WorkerProcessProfile::new(
-                    launch_profile.executable().to_path_buf(),
-                    launch_profile.arguments().to_vec(),
+                    PathBuf::from(guest_program),
+                    guest_launch
+                        .arguments
+                        .iter()
+                        .map(|argument| OsString::from(argument.as_str()))
+                        .collect(),
                     environment,
                 )
                 .map_err(|_| {
@@ -5179,14 +5238,6 @@ impl AgentRunner for MicroVmRunner {
                 {
                     return Err(stop_after_launch_failure(&session, error).await);
                 }
-            } else {
-                let input = serde_json::to_vec(&context.input).map_err(|_| {
-                    refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol)
-                })?;
-                for chunk in input.chunks(FrameLimits::default().max_payload_bytes()) {
-                    session.write_stdin(chunk).await?;
-                }
-                session.close_stdin().await?;
             }
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;
             Ok(handle)

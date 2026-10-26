@@ -420,7 +420,7 @@ impl LiveFlowRunner {
             execution.package.repository_path.clone(),
             kind,
             task_ref,
-            self.runs.effective_isolation()?,
+            self.runs.effective_isolation_for(kind, Some(&input))?,
             input,
         )
     }

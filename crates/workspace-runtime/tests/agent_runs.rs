@@ -1735,7 +1735,7 @@ async fn os_sandbox_rejects_derived_cli_profile_before_admission() {
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
     assert!(matches!(
         services.effective_isolation(),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
@@ -1751,7 +1751,34 @@ async fn os_sandbox_rejects_derived_cli_profile_before_admission() {
     let submitted = services.submit(run_request).await;
     assert!(matches!(
         submitted,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn micro_vm_run_reports_missing_launch_profile_before_admission() {
+    let binaries = tempfile::tempdir().expect("binaries");
+    let mut launch = RunLaunchConfig::default().with_search_paths(vec![binaries.path().to_owned()]);
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentOverlayUnavailable,
+        cleanup_fails: false,
+    }));
+    assert!(matches!(
+        services.effective_isolation(),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    let mut requested = request(&fixture.path);
+    requested.required_isolation = IsolationClass::MicroVm;
+    let run_id = requested.run_id;
+    assert!(matches!(
+        services.submit(requested).await,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
     assert!(matches!(
         fixture.store.get_agent_run(run_id).await,
@@ -1843,6 +1870,61 @@ async fn flow_author_uses_available_os_sandbox_runner() {
     assert_eq!(runs.rows().len(), 1);
     assert_eq!(runs.rows()[0].kind, RunKind::Author);
     assert_eq!(runs.rows()[0].required_isolation, IsolationClass::OsSandbox);
+}
+
+#[tokio::test]
+async fn flow_author_uses_author_cli_when_reviewer_cli_is_missing() {
+    let binaries = tempfile::tempdir().expect("binaries");
+    let codex = binaries.path().join("codex");
+    std::fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("codex");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555))
+        .expect("codex permissions");
+    let launch = RunLaunchConfig::default().with_search_paths(vec![binaries.path().to_owned()]);
+    let fixture = fixture_with_launch(launch).await;
+    let services = Arc::new(fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentOverlayUnavailable,
+        cleanup_fails: false,
+    })));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
+            .expect("settings");
+    settings.agents.feature_cli = AgentCli::Codex;
+    settings.agents.reviewer_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save settings");
+    assert!(matches!(
+        services.effective_isolation(),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    assert!(!services.local_reviewer_available().expect("reviewer availability"));
+    let flow = FlowService::new(
+        Arc::clone(&fixture.store),
+        Arc::new(LiveFlowRunner::new(Arc::clone(&services), Arc::clone(&fixture.store), None)),
+    );
+    let repository_path = fixture.path.to_str().expect("repository path").to_owned();
+    let execution = tokio::time::timeout(
+        TEST_OPERATION_DEADLINE,
+        flow.start(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: repository_path.clone(),
+                title: AUTHOR_TITLE.to_owned(),
+                brief: "Plan the fixture task".to_owned(),
+                target_branch: FLOW_TARGET_BRANCH.to_owned(),
+                plan: Some(vec!["Implement the fixture task".to_owned()]),
+            },
+        ),
+    )
+    .await
+    .expect("flow deadline")
+    .expect("flow execution");
+    assert_eq!(execution.state, FlowExecutionState::Unavailable);
+    assert_eq!(execution.current_node_id, "implement");
+    let runs = services.list(repository_path, None, PAGE_LIMIT).await.expect("flow agent runs");
+    assert_eq!(runs.rows().len(), 1);
+    assert_eq!(runs.rows()[0].kind, RunKind::Author);
+    assert_eq!(runs.rows()[0].required_isolation, IsolationClass::MicroVm);
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {

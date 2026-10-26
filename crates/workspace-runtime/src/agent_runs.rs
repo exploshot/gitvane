@@ -1775,20 +1775,11 @@ impl RunServices {
     ) -> Result<IsolationClass> {
         if self.select_runner(IsolationClass::MicroVm).is_ok() {
             let cli = self.cli_for_run(kind, input)?;
-            match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
-                Ok(()) => return Ok(IsolationClass::MicroVm),
-                Err(Error::MicroVmRefused { .. }) => {}
-                Err(error) => return Err(error),
-            }
+            self.validate_guest_launch(IsolationClass::MicroVm, cli)?;
+            return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        match self.launch.resolve_os_sandbox_local_task() {
-            Ok(_) => {}
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                return Err(isolation_unavailable());
-            }
-            Err(error) => return Err(error),
-        }
+        self.launch.resolve_os_sandbox_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -1800,6 +1791,7 @@ impl RunServices {
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
                 return Ok(false);
             }
+            Err(Error::MicroVmRefused { .. }) => return Ok(false),
             Err(error) => return Err(error),
         };
         let cli = self.cli_for_run(RunKind::Reviewer, None)?;
@@ -1904,20 +1896,8 @@ impl RunServices {
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.validate_guest_launch(request.required_isolation, cli).map_err(
-            |error| match error {
-                Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. } => {
-                    launch_unavailable(request.required_isolation)
-                }
-                other => other,
-            },
-        )?;
-        self.resolve_run_launch(request.required_isolation, cli).map_err(|error| match error {
-            Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. } => {
-                launch_unavailable(request.required_isolation)
-            }
-            other => other,
-        })?;
+        self.validate_guest_launch(request.required_isolation, cli)?;
+        self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool
             && request.required_isolation == IsolationClass::MicroVm
             && self.current_account_pool()?.is_none()
@@ -6135,10 +6115,6 @@ fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
     })
-}
-
-fn launch_unavailable(isolation: IsolationClass) -> Error {
-    run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
 }
 
 fn invalid_transition(from: RunState, to: RunState) -> Error {

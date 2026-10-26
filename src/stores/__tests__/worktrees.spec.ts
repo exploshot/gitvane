@@ -706,7 +706,7 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
   })
 
-  it('does not confirm a created worktree from a repository refresh with failed linked rows', async () => {
+  it('reports creation even when a repository refresh has failed linked rows', async () => {
     const store = await readyStore()
     store.loadState = 'ready'
     const created = { ...linked, path: '/repo/created' }
@@ -727,10 +727,10 @@ describe('repository worktree slice', () => {
     expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(true)
 
     pendingList.resolve({ status: 'ok', data: records })
-    expect(await mutation).toBe(false)
+    expect(await mutation).toBe(true)
   })
 
-  it('does not report a created worktree when the superseding scan fails', async () => {
+  it('reports creation even when the superseding scan fails', async () => {
     const store = await readyStore()
     const pendingList = deferred<Result<Worktree[], IpcError>>()
     const pendingScan = deferred<Result<{ path: string; state: WorktreeState; error: null }[], IpcError>>()
@@ -745,13 +745,13 @@ describe('repository worktree slice', () => {
     const unavailable: IpcError = { code: 'repository_path_unavailable', message: 'Repository path is unavailable.' }
     pendingScan.resolve({ status: 'error', error: unavailable })
     await refresh
-    expect(await mutation).toBe(false)
+    expect(await mutation).toBe(true)
     expect(store.worktreeLoadState).toBe('error')
     expect(store.worktreeError).toEqual(unavailable)
     expect(store.worktreeMutationPending).toBe(false)
   })
 
-  it('does not report mutation success before a busy follow-up scan recovers', async () => {
+  it('reports creation after a busy follow-up scan exhausts and later recovers', async () => {
     const store = await readyStore()
     store.loadState = 'ready'
     const created = { ...linked, path: '/repo/created' }
@@ -774,7 +774,7 @@ describe('repository worktree slice', () => {
       const mutation = store.addWorktree('created', 'created', 'feature')
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
         * (1 + TRANSIENT_READ_RETRY.multiplier))
-      expect(await mutation).toBe(false)
+      expect(await mutation).toBe(true)
       expect(store.worktreeRows).toBe(priorRows)
       expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(false)
       expect(store.worktreeMutationPending).toBe(false)
@@ -788,12 +788,12 @@ describe('repository worktree slice', () => {
     }
   })
 
-  it('does not report a created worktree that a completed scan omits', async () => {
+  it('reports creation when a completed scan omits the new worktree', async () => {
     const store = await readyStore()
     const created = { ...linked, path: '/repo/created' }
     commands.addWorktree.mockResolvedValueOnce({ status: 'ok', data: state(created) })
 
-    expect(await store.addWorktree('created', 'created', 'feature')).toBe(false)
+    expect(await store.addWorktree('created', 'created', 'feature')).toBe(true)
     expect(store.worktreeLoadState).toBe('ready')
     expect(store.worktreeRows.length).toBeGreaterThan(0)
     expect(store.worktreeRows.some(row => row.worktree.path === created.path)).toBe(false)

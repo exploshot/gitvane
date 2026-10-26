@@ -137,28 +137,30 @@ async fn linked_worktree_commit_refreshes_selected_repository_and_loss_is_unavai
             .expect("restore linked checkout after read");
         failure
     });
-    execute_read_with_retry_hook(
+    let state_paths = vec![linked.to_str().expect("linked path").to_owned()];
+    let concurrent_states = execute_read_with_retry_hook(
         Arc::clone(&scope),
         &scheduler,
         ReadServices::default(),
         checkout.clone(),
-        ReadOperation::DiffFiles {
-            target: DiffTarget::TreeToTree {
-                old_sha: initial.to_string(),
-                new_sha: initial.to_string(),
-            },
-            tracked_only: true,
-        },
+        ReadOperation::WorktreeStates { paths: state_paths.clone() },
         git_engine::GitEnvironmentPolicy::ScrubInherited,
         before_read_attempt,
     )
     .await
     .expect("linked metadata retry in execute_read")
-    .into_diff_files()
-    .expect("concurrent diff result");
+    .into_get_worktree_states()
+    .expect("concurrent linked states");
     assert_eq!(read_attempts.load(Ordering::SeqCst), 2);
     let updated = updated_receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("linked commit");
     let updated_sha = updated.to_string();
+    assert_eq!(concurrent_states.len(), state_paths.len());
+    assert!(!concurrent_states.is_empty());
+    assert!(concurrent_states[0].error.is_none());
+    assert_eq!(
+        concurrent_states[0].state.as_ref().expect("linked state").worktree.head_oid.as_deref(),
+        Some(updated_sha.as_str())
+    );
     let event = receiver.recv_timeout(WATCH_EVENT_DEADLINE).expect("watch invalidation");
     assert!(event.error.is_none());
     assert!(event.unavailable_reason.is_none());

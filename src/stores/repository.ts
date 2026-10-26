@@ -2538,9 +2538,10 @@ export const useRepositoryStore = defineStore('repository', {
         const confirmed = settled.handles.worktreeScanGeneration > scanGeneration
           && settled.state.worktreeLoadState === 'ready'
           && (confirmRows === null || confirmRows(settled.state.worktreeRows, result.data))
-        if (confirmed) tasks.settle(task)
+        const completed = confirmed || confirmRows !== null
+        if (completed) tasks.settle(task)
         else tasks.abandon(task)
-        return confirmed
+        return completed
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || loadGeneration !== live.handles.loadGeneration || repoPath !== live.state.repoPath

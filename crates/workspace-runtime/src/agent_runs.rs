@@ -134,6 +134,7 @@ enum DoorbellOutcome {
 struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
+    relay_closed: Arc<AtomicBool>,
     setup_failed: AtomicBool,
     channel_opened_at: OnceLock<Instant>,
     notify: Notify,
@@ -218,7 +219,7 @@ async fn send_inbox_doorbell_live(
             }
             result = handle.terminal_waiter() => {
                 result?;
-                return Ok(DoorbellOutcome::RunEnded);
+                return terminal_doorbell_outcome(handle, mcp_host_exit, relay_unbound_seen).await;
             }
             _ = &mut notified => {
                 if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
@@ -239,7 +240,7 @@ async fn send_inbox_doorbell_live(
                 _ = &mut delay => break,
                 result = handle.terminal_waiter() => {
                     result?;
-                    return Ok(DoorbellOutcome::RunEnded);
+                    return terminal_doorbell_outcome(handle, mcp_host_exit, relay_unbound_seen).await;
                 }
                 _ = &mut notified => {
                     if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
@@ -249,6 +250,28 @@ async fn send_inbox_doorbell_live(
             }
         }
     }
+}
+
+async fn terminal_doorbell_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+    relay_unbound_seen: bool,
+) -> Result<DoorbellOutcome> {
+    if relay_unbound_seen
+        && matches!(
+            handle.inspect_micro_vm().await?,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code }))
+                if code != SUCCESS_GUEST_EXIT_CODE
+        )
+    {
+        let failure = if signal.relay_closed.load(Ordering::Acquire) {
+            RunFailure::InboxRelayExited
+        } else {
+            RunFailure::InboxRelayUnavailable
+        };
+        return Ok(DoorbellOutcome::Failed(failure));
+    }
+    Ok(DoorbellOutcome::RunEnded)
 }
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal, relay_unbound_seen: bool) -> bool {
@@ -2617,6 +2640,7 @@ impl RunServices {
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
+                    relay_closed: Arc::new(AtomicBool::new(false)),
                     setup_failed: AtomicBool::new(false),
                     channel_opened_at: OnceLock::new(),
                     notify: Notify::new(),
@@ -2774,22 +2798,23 @@ impl RunServices {
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
                             mcp_host_exit.mark_channel_opened();
-                            let relay_exited = Arc::new(AtomicBool::new(false));
                             tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective, Arc::clone(&relay_exited)) => {
-                                    if !relay_exited.load(Ordering::Acquire) {
+                                result = host.serve(channel, mcp_grant, effective, Arc::clone(&mcp_host_exit.relay_closed)) => {
+                                    if !mcp_host_exit.relay_closed.load(Ordering::Acquire) {
                                         mcp_host_exit.mark(false);
-                                    } else if result.is_err() {
-                                        mcp_host_exit.mark(true);
                                     } else {
-                                        if let Ok(terminal) = tokio::time::timeout(
+                                        let _ = tokio::time::timeout(
                                             MCP_RELAY_EXIT_GRACE,
                                             mcp_handle.terminal_waiter(),
-                                        ).await {
-                                            return terminal;
-                                        }
+                                        ).await;
                                         match mcp_handle.inspect_micro_vm().await {
-                                            Ok(RunnerLiveness::Alive) => mcp_host_exit.mark(true),
+                                            Ok(liveness @ (RunnerLiveness::Alive | RunnerLiveness::Exited(_)))
+                                                if !matches!(
+                                                    liveness,
+                                                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                                        GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                                                    ))
+                                                ) => mcp_host_exit.mark(true),
                                             Ok(_) => {},
                                             Err(error) => {
                                                 eprintln!("agent MCP host liveness failed: {error}");

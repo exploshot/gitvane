@@ -364,7 +364,7 @@ async fn relay_rejects_replayed_nonce() {
 }
 
 #[tokio::test]
-async fn relay_close_before_hello_requires_relay_bytes_for_exit() {
+async fn relay_close_before_hello_reports_early_relay_exit() {
     let authenticator = RelayAuthenticator::new();
     let exited = Arc::new(AtomicBool::new(false));
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
@@ -374,7 +374,9 @@ async fn relay_close_before_hello_requires_relay_bytes_for_exit() {
         authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
     );
     assert!(reader.closed());
-    assert!(!exited.load(Ordering::Acquire));
+    assert!(exited.load(Ordering::Acquire));
+
+    exited.store(false, Ordering::Release);
 
     let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()))
         .with_exit_signal(Some(Arc::clone(&exited)));

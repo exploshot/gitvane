@@ -8,12 +8,14 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 pub const MAX_RELAY_LINE_BYTES: usize = 65_536;
 pub const RELAY_READ_BYTES: usize = 4096;
 pub const RELAY_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const RELAY_ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
+const RELAY_ATTACH_CLOCK_MARGIN: Duration = Duration::from_secs(1);
 
 fn rejected() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected }
@@ -55,6 +57,7 @@ pub struct RelayReader<C> {
     rejection_evidence: Option<Vec<u8>>,
     closed: bool,
     relay_observed: bool,
+    opened_at: Instant,
     exit_signal: Option<Arc<AtomicBool>>,
 }
 
@@ -101,6 +104,7 @@ impl<C: RelayChannel> RelayReader<C> {
             rejection_evidence: None,
             closed: false,
             relay_observed: false,
+            opened_at: Instant::now(),
             exit_signal: None,
         }
     }
@@ -129,10 +133,13 @@ impl<C: RelayChannel> RelayReader<C> {
         self.closed
     }
 
-    fn mark_closed(&mut self) {
+    fn mark_closed(&mut self, eof: bool) {
         self.closed = true;
         if let Some(signal) = &self.exit_signal
-            && self.relay_observed
+            && (self.relay_observed
+                || (eof
+                    && self.opened_at.elapsed()
+                        < RELAY_ATTACH_TIMEOUT.saturating_sub(RELAY_ATTACH_CLOCK_MARGIN)))
         {
             signal.store(true, Ordering::Release);
         }
@@ -175,12 +182,12 @@ impl<C: RelayChannel> RelayReader<C> {
             let bytes = match read {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    self.mark_closed();
+                    self.mark_closed(false);
                     return Err(error);
                 }
             };
             if bytes.is_empty() {
-                self.mark_closed();
+                self.mark_closed(true);
                 return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }
             self.relay_observed = true;

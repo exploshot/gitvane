@@ -620,7 +620,8 @@ enum DoorbellFailure {
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
     RelayClosesCleanly(Arc<Notify>),
     RelayClosesThenGuestExits(Arc<Notify>, Arc<Notify>),
-    RelayAttachTimesOut(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
+    RelayWriteFailsThenGuestExits(Arc<Notify>, Arc<Notify>),
+    RelayAttachTimesOut(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>, bool),
     HostBusFails(Arc<Notify>),
     ChannelFails(Arc<AtomicUsize>, Arc<Notify>),
     Transient(Arc<AtomicUsize>, Arc<Mutex<Vec<Instant>>>),
@@ -731,7 +732,8 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     | DoorbellFailure::RelayExitsAfterDelivery(_, ready)
                     | DoorbellFailure::RelayClosesCleanly(ready)
                     | DoorbellFailure::RelayClosesThenGuestExits(ready, _)
-                    | DoorbellFailure::RelayAttachTimesOut(_, ready, _)
+                    | DoorbellFailure::RelayWriteFailsThenGuestExits(ready, _)
+                    | DoorbellFailure::RelayAttachTimesOut(_, ready, _, _)
                     | DoorbellFailure::HostBusFails(ready),
                 ) => {
                     ready.notified().await;
@@ -813,7 +815,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 Some(DoorbellFailure::RelayClosesCleanly(ready)) => {
                     ready.notify_one();
                 }
-                Some(DoorbellFailure::RelayClosesThenGuestExits(ready, closed)) => {
+                Some(
+                    DoorbellFailure::RelayClosesThenGuestExits(ready, closed)
+                    | DoorbellFailure::RelayWriteFailsThenGuestExits(ready, closed),
+                ) => {
                     ready.notify_one();
                     closed.notified().await;
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
@@ -821,13 +826,25 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     )));
                     return Ok(());
                 }
-                Some(DoorbellFailure::RelayAttachTimesOut(attempts, ready, opened)) => {
+                Some(DoorbellFailure::RelayAttachTimesOut(
+                    attempts,
+                    ready,
+                    opened,
+                    guest_exits,
+                )) => {
                     let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
                     if attempt == 1 {
                         ready.notify_one();
                         opened.notified().await;
                     } else if attempt == 2 {
                         ready.notify_one();
+                        if guest_exits {
+                            status.send_replace(RunnerLiveness::Exited(
+                                RunnerExitEvidence::MicroVm(GuestExit::Code {
+                                    code: DOORBELL_FAILURE_EXIT_CODE,
+                                }),
+                            ));
+                        }
                     }
                     return Err(Error::MicroVmRefused {
                         stage: MicroVmStage::Stream,
@@ -1590,7 +1607,7 @@ impl RunMcpHost for RecordingMcpHost {
     }
 }
 
-struct CleanClosingMcpHost(Option<Arc<Notify>>);
+struct CleanClosingMcpHost(Option<Arc<Notify>>, bool);
 
 struct EofMcpHost(Arc<Notify>, Arc<Notify>);
 struct PendingMcpHost;
@@ -1668,7 +1685,11 @@ impl RunMcpHost for CleanClosingMcpHost {
             if let Some(closed) = &self.0 {
                 closed.notify_one();
             }
-            Ok(())
+            if self.1 {
+                Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+            } else {
+                Ok(())
+            }
         })
     }
 }
@@ -4542,6 +4563,7 @@ async fn mcp_attach_timeout_is_not_reported_as_relay_exit() {
             Arc::clone(&attempts),
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
+            false,
         )),
         None,
         None,
@@ -4551,9 +4573,39 @@ async fn mcp_attach_timeout_is_not_reported_as_relay_exit() {
 }
 
 #[tokio::test]
+async fn mcp_attach_timeout_guest_exit_reports_relay_unavailable() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayAttachTimesOut(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+            true,
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 2);
+}
+
+#[tokio::test]
 async fn clean_mcp_close_followed_by_guest_exit_completes_run() {
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayClosesThenGuestExits(
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn relay_write_failure_during_guest_completion_completes_run() {
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayWriteFailsThenGuestExits(
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
         )),
@@ -4925,10 +4977,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         ) => Some(RunFailure::InboxRelayExited),
         Some(DoorbellFailure::RelayNeverBinds(_)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
-        Some(DoorbellFailure::RelayAttachTimesOut(_, _, _) | DoorbellFailure::HostBusFails(_)) => {
-            Some(RunFailure::InboxRelayUnavailable)
-        }
+        Some(
+            DoorbellFailure::RelayAttachTimesOut(_, _, _, _) | DoorbellFailure::HostBusFails(_),
+        ) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::RelayClosesCleanly(_)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::RelayWriteFailsThenGuestExits(_, _)) => None,
         Some(DoorbellFailure::TerminalArtifactBlocked(_)) => Some(RunFailure::RunnerLost),
         Some(DoorbellFailure::SuccessfulArtifactBlocked(_)) => None,
         _ => None,
@@ -4957,10 +5010,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         closed,
     )) = send_failure.as_ref()
     {
-        Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed))))
+        Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
+    } else if let Some(DoorbellFailure::RelayWriteFailsThenGuestExits(_, closed)) =
+        send_failure.as_ref()
+    {
+        Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), true))
     } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayClosesCleanly(_))) {
-        Arc::new(CleanClosingMcpHost(None))
-    } else if let Some(DoorbellFailure::RelayAttachTimesOut(_, ready, opened)) =
+        Arc::new(CleanClosingMcpHost(None, false))
+    } else if let Some(DoorbellFailure::RelayAttachTimesOut(_, ready, opened, _)) =
         send_failure.as_ref()
     {
         Arc::new(EofMcpHost(Arc::clone(ready), Arc::clone(opened)))
@@ -5051,7 +5108,13 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
     let running = services.submit(reviewer).await.expect("running guest");
     assert_eq!(running.state, RunState::Running);
-    if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayClosesThenGuestExits(_, _))) {
+    if matches!(
+        send_failure.as_ref(),
+        Some(
+            DoorbellFailure::RelayClosesThenGuestExits(_, _)
+                | DoorbellFailure::RelayWriteFailsThenGuestExits(_, _)
+        )
+    ) {
         let completed = wait_for_state(&services, running.run_id, RunState::Completed).await;
         assert_eq!(completed.failure, None);
         return;

@@ -64,6 +64,9 @@ jobs:
   linux_aarch64:
     name: Linux aarch64-unknown-linux-gnu
     runs-on: [arc-next-git-gui]
+    concurrency:
+      group: ngg-macbook-dagger-engine
+      cancel-in-progress: false
     timeout-minutes: 150
     outputs:
       bundle_digest: ${{ steps.publish_bundle.outputs.digest }}
@@ -100,6 +103,9 @@ jobs:
   macos:
     name: macOS aarch64-apple-darwin
     runs-on: [arc-next-git-gui]
+    concurrency:
+      group: ngg-macbook-dagger-engine
+      cancel-in-progress: false
     timeout-minutes: 180
     outputs:
       bundle_digest: ${{ steps.publish_bundle.outputs.digest }}
@@ -212,7 +218,7 @@ jobs:
             test "$(cat "$artifact/source-revision.txt")" = "$GITHUB_SHA"
             (cd "$artifact" && sha256sum -c SHA256SUMS)
             case "$artifact" in
-              *apple-darwin) test "$(cat "$artifact/signing.txt")" = notarized ;;
+              *apple-darwin) python3 tools/ci/macos_validate_package.py "$artifact" --require-notarized ;;
             esac
           done
           mkdir dist/release

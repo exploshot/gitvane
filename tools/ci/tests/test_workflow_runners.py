@@ -51,6 +51,27 @@ class WorkflowRunnerTests(unittest.TestCase):
         self.assertEqual(fetch['run'].count('macos_sdk_artifact.py fetch --repository gitvane-bundles --digest'), 3)
         self.assertNotIn(' --tag ', fetch['run'])
 
+    def test_macbook_engine_jobs_share_concurrency_group(self):
+        workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
+        jobs = workflow['jobs']
+        self.assertEqual(len(jobs), 4)
+        macbook_jobs = [name for name, job in jobs.items()
+                        if job.get('env', {}).get('_EXPERIMENTAL_DAGGER_RUNNER_HOST') ==
+                        'tcp://internal-host.example:1234']
+        self.assertEqual(sorted(macbook_jobs), ['linux_aarch64', 'macos'])
+        groups = {name: jobs[name].get('concurrency') for name in macbook_jobs}
+        self.assertEqual(groups, {
+            'linux_aarch64': {'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
+            'macos': {'group': 'ngg-macbook-dagger-engine', 'cancel-in-progress': False},
+        })
+
+    def test_release_validates_notarized_package(self):
+        workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
+        checks = [step for step in workflow['jobs']['publish']['steps']
+                  if step.get('name') == 'Verify artifacts']
+        self.assertEqual(len(checks), 1)
+        self.assertIn('macos_validate_package.py "$artifact" --require-notarized', checks[0]['run'])
+
     def test_release_job_installs_pinned_gh_before_fetching_bundles(self):
         workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
         steps = workflow['jobs']['publish']['steps']

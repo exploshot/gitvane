@@ -6,6 +6,7 @@ Targets: macOS `aarch64-apple-darwin` (`.app.zip`, `.dmg`), Linux
 The desktop workflow uses `arc-next-git-gui` for all four jobs. Linux x86_64
 builds on the build-host Dagger engine; Linux and macOS aarch64 build on the MacBook
 engine. The release job also runs on `arc-next-git-gui`.
+The two MacBook engine producer jobs share a GitHub concurrency group.
 
 Publish the macOS SDK once on the Mac with `make macos-sdk-publish`. Pin the
 printed manifest digest in `tools/ci/macos-sdk.digest`. CI refuses the
@@ -19,7 +20,8 @@ manifest digest through a job output; the release job fetches by those digests.
 `APPLE_APP_STORE_CONNECT_API_KEY` is also configured, it submits and staples
 the DMG. `signing.txt` contains `unsigned`, `signed`, or `notarized`.
 The release job requires `notarized`, matching source revisions, and valid
-checksums before it creates a draft GitHub Release.
+checksums before it creates a draft GitHub Release. The package validator
+checks the app archive, DMG signature structure, and both stapled tickets.
 
 The macOS app launch smoke and native git-engine tests are deferred to
 NGG-2071. Linux bundles retain the Dagger smoke tests.

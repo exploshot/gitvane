@@ -149,7 +149,6 @@ export const STACK_VIEW_COPY = {
   recoverSubmission: 'Recover',
   recoveringSubmission: 'Checking remote…',
   recoverSubmissionFailed: 'Could not recover this submission.',
-  recoverSubmissionLeaseHeld: 'Another agent holds the repository lease. Try again after it releases the lease.',
   parent: 'Parent',
   fork: 'Fork point',
   tip: 'Tip',

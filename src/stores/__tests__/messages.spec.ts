@@ -199,7 +199,7 @@ it('keeps another worktree failure after one worktree recovers', () => {
   expect(toasts.items).toHaveLength(0)
 })
 
-it('coalesces seven retries by source, code, and repository', () => {
+it('coalesces seven retries for one worktree and keeps another path separate', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const addFailure = (repository: string, subject: string) => messages.add({
@@ -210,18 +210,36 @@ it('coalesces seven retries by source, code, and repository', () => {
     severity: 'error', source: WORKTREE_COPY.heading,
     text: 'The repository changed on disk; reopen it.',
   })
-  for (let index = 0; index < 7; index += 1) addFailure('/first', `inspection:${index}`)
+  for (let index = 0; index < 7; index += 1) addFailure('/first', 'inspection:first')
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.count).toBe(7)
   expect(messages.unread.error).toBe(1)
-  addFailure('/second', 'inspection:other-repository')
+  addFailure('/first', 'inspection:second')
   expect(messages.unread.error).toBe(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
-  addFailure('/first', 'inspection:later')
+  addFailure('/first', 'inspection:first')
   expect(messages.unread.error).toBe(2)
-  expect(messages.items.find(item => item.failure?.repository === '/first')?.count).toBe(8)
+  expect(messages.items.find(item => item.identity.subject === 'inspection:first')?.count).toBe(8)
   messages.markRead()
   expect(messages.unread.error).toBe(0)
+})
+
+it('resolves worktree inspection failures by path in either recovery order', () => {
+  const messages = useMessagesStore()
+  const input = { failure: { kind: 'worktree-inspection', code: 'worktree', repository: '/repo' },
+    severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
+  const first = { kind: 'worktree-inspection' as const, subject: JSON.stringify(['/repo', '/first', 'worktree']) }
+  const second = { kind: 'worktree-inspection' as const, subject: JSON.stringify(['/repo', '/second', 'worktree']) }
+  messages.add({ ...input, key: 'first', identity: first })
+  messages.add({ ...input, key: 'second', identity: second })
+  expect(messages.items).toHaveLength(2)
+  expect(groupMessageRows(messages.items)).toHaveLength(2)
+  messages.dismissIdentity(second, input.failure)
+  expect(messages.items).toMatchObject([{ identity: first }])
+  messages.add({ ...input, key: 'second', identity: second })
+  messages.dismissIdentity(first, input.failure)
+  expect(messages.items).toMatchObject([{ identity: second }])
 })
 
 it('dismisses only the matching failure scope after its operation succeeds', () => {
@@ -693,9 +711,9 @@ it('groups a shared action identity while keeping its latest recovery', async ()
   const latest = vi.fn(async () => {})
   const common = { failure: { kind: 'worktree-inspection', repository: '/repo' },
     severity: 'error' as const, source: WORKTREE_COPY.heading, text: 'Inspection failed' }
-  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'sidebar' },
+  messages.add({ ...common, key: 'sidebar', identity: { kind: 'worktree-inspection', subject: 'inspection:/worktree' },
     action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: first } })
-  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'manager' },
+  const id = messages.add({ ...common, key: 'manager', identity: { kind: 'worktree-inspection', subject: 'inspection:/worktree' },
     action: { label: WORKTREE_COPY.refresh, identity: 'refresh:/repo', run: latest } })
 
   expect(messages.items).toHaveLength(2)

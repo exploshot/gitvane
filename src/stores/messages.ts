@@ -73,6 +73,8 @@ function sameCodedFailure(previous: Message, input: MessageInput): boolean {
     || previous.source !== input.source || previous.failure.provider !== input.failure.provider
     || previous.failure.repository !== input.failure.repository) return false
   if (input.failure.kind === 'worktree-inspection') return previous.failure.kind === input.failure.kind
+    && input.identity !== undefined && previous.identity.kind === input.identity.kind
+    && previous.identity.subject === input.identity.subject
     && sameMessageAction(previous.action, input.action)
   if (previous.action !== undefined || input.action !== undefined) return false
   return (input.failure.kind === 'component-progress' && previous.failure.kind === 'issues')
@@ -106,6 +108,8 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
       && sameMessageAction(candidate.item.action, item.action)
       && candidate.item.failure?.provider === item.failure?.provider
       && candidate.item.failure?.repository === item.failure?.repository
+      && (item.failure?.kind !== 'worktree-inspection'
+        || candidate.item.identity.kind === item.identity.kind && candidate.item.identity.subject === item.identity.subject)
       && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (row === undefined) grouped.push({ item, members: [item], count: item.count })
     else { row.members.push(item); row.count += item.count }

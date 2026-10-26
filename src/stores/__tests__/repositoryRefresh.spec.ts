@@ -190,6 +190,26 @@ describe('repository refresh reconciliation', () => {
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
+  it('keeps staging status queued beyond the short transient retry window', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository is busy.' }
+    const attempts = TRANSIENT_READ_RETRY.attempts + 1
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: clean })
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: busy })
+    }
+
+    const refresh = store.refreshStagingStatus()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs * attempts)
+    await refresh
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(attempts + 1)
+    expect(store.status).toEqual(clean)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+  })
+
   it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {
     const store = ready()
     const oldGraph = store.commitGraph
@@ -277,6 +297,24 @@ describe('repository refresh reconciliation', () => {
       expect(store.refreshState).toBe('ready')
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
       expect(useMessagesStore().items).toHaveLength(0)
+    })
+
+  it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
+    'surfaces a persistent %s refresh failure after bounded retries', async code => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const store = ready()
+      const failure: IpcError = { code, message: 'Repository changed.' }
+      commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: failure })
+
+      const refresh = store.refreshRepository()
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+        * REPOSITORY_REFRESH.identityRetryAttempts)
+      expect(await refresh).toBe(false)
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts)
+      expect(store.refreshState).toBe('error')
+      expect(useMessagesStore().items.filter(item => item.failure?.code === code)).toHaveLength(1)
     })
 
   it('waits through exhausted graph busy reads without publishing a failure', async () => {

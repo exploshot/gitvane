@@ -255,13 +255,18 @@ function isRefreshTransient(reason: unknown, retryBusy: boolean): boolean {
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
   current: () => boolean, options: { retryBusy: boolean } = { retryBusy: true }):
   Promise<Result<T, IpcError> | { status: 'superseded' }> {
+  let identityAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
       if (result.status !== 'error' || !isRefreshTransient(result.error, options.retryBusy)) return result
+      if (isRepositoryChangeCode(result.error.code)
+        && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
       if (!isRefreshTransient(reason, options.retryBusy)) throw reason
+      if (isRepositoryChangeCode(ipcErrorCode(reason))
+        && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve, REPOSITORY_REFRESH.watchRetryInitialMs))
   }
@@ -1158,12 +1163,6 @@ export const useRepositoryStore = defineStore('repository', {
     settleRepositoryRefreshFailure(tabId: TabId, path: string, failure: IpcError, retry: () => void): void {
       const tab = this.resolveTab(tabId)
       if (tab === null || tab.state.repoPath !== path) return
-      if (isRepositoryChangeCode(failure.code)) {
-        tab.state.refreshError = null
-        tab.state.refreshState = 'idle'
-        useBackgroundTasksStore().resolveFailure({ kind: 'refresh', repoPath: path, subject: null, identityKey: null })
-        return
-      }
       tab.state.refreshError = failure
       tab.state.refreshState = 'error'
       useBackgroundTasksStore().recordFailure({ kind: 'refresh', repoPath: path }, failure.message,
@@ -1794,10 +1793,7 @@ export const useRepositoryStore = defineStore('repository', {
         const slice = this.resolveTab(scope)
         const failure = slice !== null && generation === slice.handles.refreshGeneration
           && slice.state.refreshState === 'error' ? slice.state.refreshError : null
-        if (isRepositoryChangeCode(failure?.code)) {
-          tasks.abandon(task)
-          tasks.resolveFailure({ kind: 'refresh', repoPath, subject: null, identityKey: null })
-        } else if (isTransientBusy(failure)) tasks.abandon(task)
+        if (isTransientBusy(failure)) tasks.abandon(task)
         else if (failure !== null) {
           const retry = remoteRefusalRetry(repoPath, failure) ?? (slice?.state.loadState === 'ready'
             ? retryAlways(() => { void this.refreshRepository(scope) }) : null)
@@ -1885,13 +1881,18 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'refresh', repoPath, job })
       statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
-        const result = await retryTransientRead(async () => {
+        const result = await retryRefreshRead(async () => {
           if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
           statusAttempted = true
           tasks.setJob(task, job)
           return fetchRepositoryStatus(repoPath, job, toRaw(this))
+        }, () => {
+          const live = this.resolveTab(scope)
+          return live !== null && generation === live.handles.statusGeneration
+            && repositoryGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
         })
         const live = this.resolveTab(scope)
+        if (result.status === 'superseded') { tasks.abandon(task); return }
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
           && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job,
           () => { void this.refreshStagingStatus(scope) })
@@ -3143,8 +3144,14 @@ export const useRepositoryStore = defineStore('repository', {
           const loaded = this.resolveTab(scope)
           const failure = rejectedIdentity ?? loaded?.state.error ?? loaded?.state.graphLoadError
             ?? loaded?.state.branchLoadError ?? null
-          if (loaded?.state.repoPath !== repoPath || failure === null
+          if (loaded === null || loaded.state.repoPath !== repoPath || failure === null
             || !isRetryableTransient(failure)) return
+          if (isRepositoryChangeCode(failure.code)
+            && attempt + 1 >= REPOSITORY_REFRESH.identityRetryAttempts) {
+            loaded.state.error = failure
+            loaded.state.loadState = 'error'
+            return
+          }
           const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
             REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts))
           await new Promise(resolve => setTimeout(resolve, delay))
@@ -3185,7 +3192,6 @@ export const useRepositoryStore = defineStore('repository', {
           transitionRepositoryUnavailable(loaded.state, error)
         }
         if (error === null || sameRepositoryFailure(publication.reportedStatusFailure, error)
-          || isRepositoryChangeCode(error.code)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else if (!publishFailure) tasks.abandon(task)
         else {
@@ -3193,9 +3199,6 @@ export const useRepositoryStore = defineStore('repository', {
             repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
-        }
-        if (isRepositoryChangeCode(error?.code)) {
-          tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
       }).catch(async (reason: unknown): Promise<RepositoryLoadResult> => {
@@ -3221,16 +3224,12 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) transitionRepositoryUnavailable(loaded.state, error)
         }
         if (!publishFailure || sameRepositoryFailure(publication.reportedStatusFailure, error)
-          || isRepositoryChangeCode(error.code)
           || REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code) && publication.reportedPathFailure) tasks.abandon(task)
         else {
           tasks.fail(task, error.message,
             repositoryFailureRetry(repoPath, error, () => { void this.loadRepository(repoPath, scope, true) }), true, error.code)
           publication.reportedLoadFailure = error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) publication.reportedPathFailure = true
-        }
-        if (isRepositoryChangeCode(error.code)) {
-          tasks.resolveFailure({ kind: 'repository-load', repoPath, subject: null, identityKey: null })
         }
         return { status: 'unavailable', error }
       }).finally(() => {
@@ -3446,12 +3445,6 @@ export const useRepositoryStore = defineStore('repository', {
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const publishStatusFailure = (error: IpcError): void => {
-        if (isRepositoryChangeCode(error.code)) {
-          statusTasks.abandon(statusTask)
-          statusTasks.resolveFailure({ kind: 'repository-status', repoPath, subject: null, identityKey: null })
-          publication.reportedPathFailure = true
-          return
-        }
         if (!publishFailure) {
           statusTasks.abandon(statusTask)
           return
@@ -3482,10 +3475,12 @@ export const useRepositoryStore = defineStore('repository', {
             identity = isRepositoryChangeCode(result.error.code)
             if (!identity && !isTransientBusy(result.error)
               || current() === null) return result
+            if (identity && attempt >= REPOSITORY_REFRESH.identityRetryAttempts) return result
           } catch (reason: unknown) {
             identity = isRepositoryChangeCode(ipcErrorCode(reason))
             if (!identity && !isTransientBusy(reason)
               || current() === null) throw reason
+            if (identity && attempt >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
           }
           await new Promise(resolve => setTimeout(resolve,
             identity ? REPOSITORY_REFRESH.watchRetryInitialMs

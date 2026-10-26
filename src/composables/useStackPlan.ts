@@ -258,7 +258,7 @@ export type ForeignStackProbeResult =
   | { kind: 'failed'; tool: ForeignStackTool; error: IpcError }
 
 export interface StackForeignStackSource {
-  detect(repoPath: string): Promise<ForeignStackProbeResult[]>
+  detect(repoPath: string, current?: () => boolean): Promise<ForeignStackProbeResult[]>
 }
 
 export function isStackScopeExclusion(operation: StackOperation, step: StackOperationStep): boolean {

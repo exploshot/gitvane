@@ -25,6 +25,7 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
@@ -463,35 +464,40 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
 })
 
-it('shows a mapped error toast when a repository lease holder blocks recovery', async () => {
-  const stack = diamondStackFixture()
-  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
-  const uncertain = stackOperationFixture({
-    id: 'submission-recovery-lease-held', stackId: stack.id, kind: 'submit',
-    state: { kind: 'failed', detail: 'uncertain' },
-    steps: [{ ordinal: 0, branchName: layer.branchName,
-      action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
-      state: 'uncertain', resolution: null }],
-  })
-  mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-  mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
-  mockCommands.recoverUncertainStackSubmission.mockResolvedValue({
-    status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
-  })
-
-  const { wrapper, toasts } = panel(liveTips([stack]))
-  await flushPromises()
-  await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
-  await flushPromises()
-
-  const recoveryToast = toasts.items.find(item => item.message === STACK_VIEW_COPY.recoverSubmissionLeaseHeld)
-  expect(recoveryToast?.kind).toBe('error')
-  expect(recoveryToast?.message).not.toContain('/private/path')
-  expect(wrapper.text()).not.toContain('agent-private')
-  expect(wrapper.text()).not.toContain('task-private')
-  expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
-  expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
-  expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
+it('waits for a repository lease holder before recovering submission', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const stack = diamondStackFixture()
+    const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
+    const uncertain = stackOperationFixture({
+      id: 'submission-recovery-lease-held', stackId: stack.id, kind: 'submit',
+      state: { kind: 'failed', detail: 'uncertain' },
+      steps: [{ ordinal: 0, branchName: layer.branchName,
+        action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
+        state: 'uncertain', resolution: null }],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
+    mockCommands.recoverUncertainStackSubmission.mockResolvedValueOnce({
+      status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
+    }).mockResolvedValue(ok(uncertain))
+  
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
+    await flushPromises()
+  
+    expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items.filter(item => item.failure?.code === 'worktree_occupied_by_agent')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('agent-private')
+    expect(wrapper.text()).not.toContain('task-private')
+    expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
+    expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
+  } finally { vi.useRealTimers() }
 })
 
 let jobSequence = 0

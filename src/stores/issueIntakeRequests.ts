@@ -5,7 +5,7 @@ import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
-import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
@@ -36,6 +36,23 @@ async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(
     }
     await new Promise<void>(resolve => setTimeout(resolve,
       TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
+}
+const TRACKER_RETRY_SUPERSEDED = Symbol('tracker-retry-superseded')
+async function retryTrackerBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(
+  request: () => Promise<T>, current: () => boolean): Promise<T> {
+  let delayMs: number = TRANSIENT_READ_RETRY.initialDelayMs
+  for (;;) {
+    if (!current()) throw TRACKER_RETRY_SUPERSEDED
+    try {
+      const result = await request()
+      if (!current()) throw TRACKER_RETRY_SUPERSEDED
+      if (result.status !== 'error' || !isTransientBusy(result.error)) return result
+    } catch (reason: unknown) {
+      if (reason === TRACKER_RETRY_SUPERSEDED || !isTransientBusy(reason)) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+    delayMs = Math.min(ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, delayMs * TRANSIENT_READ_RETRY.multiplier)
   }
 }
 function publishIssueLink(path: string, message: string): void {
@@ -168,7 +185,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     return { kind: 'failed' as const, reason, code }
   }
   try {
-    const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
+    const result = await retryTrackerBusy(() => commands.getIssueTrackerPreview(path, connectionId, issueId), isCurrent)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
       if (isCredentialPending(ipcErrorCode(result.error))) return pending()
@@ -478,7 +495,9 @@ function create(context: IssueIntakeRequestsContext) {
         if (target === null) throw new Error(copy.providerUnavailable)
         return { kind: 'provider' as const, lookup, result: await retryBusy(() => useProvidersStore().getIssue(target, lookup.number)) }
       }
-      return { kind: 'tracker' as const, lookup, result: await retryBusy(() => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId)) }
+      return { kind: 'tracker' as const, lookup, result: await retryTrackerBusy(
+        () => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId),
+        () => owner === generation.value && requestId === issueLookupRequest.value && canRetryMention(path)) }
     }))
     if (owner !== generation.value || requestId !== issueLookupRequest.value || (filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed)) return
     if (results.some(settled => settled.status === 'rejected'
@@ -589,7 +608,10 @@ function create(context: IssueIntakeRequestsContext) {
     }
     try {
       const [connections, bindings] = await Promise.all([
-        retryBusy(() => useIssueTrackerStore().listConnections()), retryBusy(() => commands.getIssueTrackerBindings(path, refresh)),
+        retryTrackerBusy(() => useIssueTrackerStore().listConnections(),
+          () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
+        retryTrackerBusy(() => commands.getIssueTrackerBindings(path, refresh),
+          () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
       if ((connections.status === 'error' && isCredentialPending(ipcErrorCode(connections.error)))
@@ -644,8 +666,10 @@ function create(context: IssueIntakeRequestsContext) {
             .map(offset => ({ ...request, offset }))
         })
       const results = await Promise.allSettled(requests.map(async request => ({ request,
-        result: await retryBusy(() => assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
-          : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)),
+        result: await retryTrackerBusy(() => assigned
+          ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
+          : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset),
+        () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
       })))
       if (owner !== generation.value || requestId !== trackerRequest.value) return
       if (results.some(settled => settled.status === 'rejected'

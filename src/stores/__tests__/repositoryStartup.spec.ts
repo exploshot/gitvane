@@ -120,6 +120,28 @@ it.each(['returned', 'rejected', 'wrapped'] as const)('recaptures a %s startup g
   expect(useMessagesStore().items).toHaveLength(0)
 })
 
+it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
+  'ends a persistent %s startup race with a reported failure', async code => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    setActivePinia(createPinia())
+    const store = useRepositoryStore()
+    store.registerTab(TEST_TAB_ID)
+    commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+    commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+      detached: false, entries: [] } })
+    const failure = { code, message: 'Repository changed.' }
+    commands.getCommitGraph.mockResolvedValue({ status: 'error', error: failure })
+
+    const load = store.loadRepository('/repo')
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryMaxMs
+      * REPOSITORY_REFRESH.identityRetryAttempts)
+    expect(await load).toEqual({ status: 'unavailable', error: failure })
+    expect(commands.getCommitGraph).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts)
+    expect(store.loadState).toBe('error')
+    expect(useMessagesStore().items.filter(item => item.failure?.code === code)).toHaveLength(1)
+  })
+
 it('keeps scheduler capacity queued until the status task succeeds', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const pinia = createPinia()

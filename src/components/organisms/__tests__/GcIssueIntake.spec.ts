@@ -704,6 +704,30 @@ it('keeps GitHub issues visible when the YouTrack source fails', async () => {
   expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed && item.detail === copy.permissionDenied)).toBe(true)
 })
 
+it('keeps tracker binding requests queued beyond the short busy retry window', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const busy = { status: 'error', error: { code: 'repository_scope_busy', message: 'Tracker busy.' } }
+    const attempts = ISSUE_TRANSIENT_MAX_ATTEMPTS + 1
+    ipc.getIssueTrackerBindings.mockReset()
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      ipc.getIssueTrackerBindings.mockResolvedValueOnce(busy)
+    }
+    ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
+    const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+    const retryDelay = Array.from({ length: attempts }, (_, attempt) =>
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt)
+      .reduce((total, delay) => total + delay, 0)
+    await vi.advanceTimersByTimeAsync(retryDelay)
+    await flushPromises()
+
+    expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(attempts + 1)
+    expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'issues')).toHaveLength(0)
+    wrapper.unmount()
+  } finally { vi.useRealTimers() }
+})
+
 it('toasts a failed detected project lookup without a binding while keeping GitHub issues visible', async () => {
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
     { connectionId: 'work', baseUrl: 'https://tracker.example/', label: 'Work' },

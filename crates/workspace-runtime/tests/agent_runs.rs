@@ -5268,14 +5268,42 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             ));
         }
         if expect_partial_output {
-            let output = tokio::time::timeout(
-                LIVE_STATE_DEADLINE,
-                services.read_validated_output(running.run_id),
-            )
+            let (first, second) = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+                tokio::join!(
+                    services.read_validated_output(running.run_id),
+                    services.read_validated_output(running.run_id)
+                )
+            })
             .await
-            .expect("partial output deadline")
-            .expect("partial output");
-            assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            .expect("partial output deadline");
+            assert_eq!(first.expect("first partial output").text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(
+                second.expect("second partial output").text().as_str(),
+                GUEST_PARTIAL_OUTPUT
+            );
+            let restarted = RunServices::new(
+                Arc::clone(&fixture.scope),
+                Arc::clone(&fixture.store),
+                fixture.scheduler.clone(),
+                Arc::new(
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                        .expect("restart leases"),
+                ),
+                DEFAULT_RUN_CAPACITY,
+                microvm_config(),
+            )
+            .expect("restart services")
+            .with_history_root(fixture._scratch.path().to_path_buf());
+            let (first, second) = tokio::join!(
+                restarted.read_validated_output(running.run_id),
+                restarted.read_validated_output(running.run_id)
+            );
+            let first = first.expect("first persisted failed output");
+            let second = second.expect("second persisted failed output");
+            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+            assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
         }
         assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
         let page = bus

@@ -4421,17 +4421,12 @@ impl RunServices {
                 .get(&run_id)
                 .and_then(|slots| slots.front().cloned());
             match retained {
-                Some(slot) => slot,
-                None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
-                    if record.run.state == RunState::Failed {
-                        run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() })
-                    } else {
-                        run_error(AgentRunError::ArtifactReferenceRequired {
-                            run_id: run_id.to_hex(),
-                        })
-                    }
-                })?,
+                Some(slot) => Some(slot),
+                None => self.outputs.lock().await.get(&run_id).cloned(),
             }
+        };
+        let Some(slot) = slot else {
+            return self.read_failed_output_or_reference(run_id).await;
         };
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.read_after_selection {
@@ -4448,12 +4443,10 @@ impl RunServices {
                 drop(value);
                 if finished && self.store.get_agent_run(run_id).await?.run.state == RunState::Failed
                 {
-                    return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+                    return self.read_failed_output_or_reference(run_id).await;
                 }
                 if slot.consumed.load(Ordering::Acquire) {
-                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                        run_id: run_id.to_hex(),
-                    }));
+                    return self.read_failed_output_or_reference(run_id).await;
                 }
                 notified.await;
                 continue;
@@ -4464,9 +4457,9 @@ impl RunServices {
             let mut value = slot.value.lock().await;
             if value.is_none() {
                 if slot.consumed.load(Ordering::Acquire) {
-                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                        run_id: run_id.to_hex(),
-                    }));
+                    drop(value);
+                    drop(_dispatch);
+                    return self.read_failed_output_or_reference(run_id).await;
                 }
                 continue;
             }
@@ -4485,9 +4478,9 @@ impl RunServices {
                     .get(&run_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &slot))
             {
-                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                    run_id: run_id.to_hex(),
-                }));
+                drop(value);
+                drop(_dispatch);
+                return self.read_failed_output_or_reference(run_id).await;
             }
             if current_state == RunState::Failed
                 && let Some(Err(error)) = value.as_ref()
@@ -4569,6 +4562,27 @@ impl RunServices {
                 result => result,
             };
         }
+    }
+
+    async fn read_failed_output_or_reference(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
+        if self.store.get_agent_run(run_id).await?.run.state != RunState::Failed {
+            return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                run_id: run_id.to_hex(),
+            }));
+        }
+        let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
+        let Some(root) = self.history_root.clone() else {
+            return Err(no_output());
+        };
+        let history = AgentHistoryService::new(Arc::clone(&self.store), root);
+        let text = match history.run_output_text(run_id).await {
+            Ok(text) => text,
+            Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } }) => {
+                return Err(no_output());
+            }
+            Err(error) => return Err(error),
+        };
+        AgentRunOutput::new(BoundedText::new(text)?, Vec::new(), RunTerminal::Failed)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {

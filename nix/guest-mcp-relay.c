@@ -99,23 +99,8 @@ int main(int argc, char **argv)
 {
     (void)argv;
     if (argc != 1) { return 2; }
-    int doorbell = socket(AF_UNIX, SOCK_DGRAM, 0);
-    if (doorbell < 0) { return 1; }
-    struct sockaddr_un inbox_address = { .sun_family = AF_UNIX };
-    inbox_address.sun_path[0] = '\0';
-    memcpy(inbox_address.sun_path + 1, INBOX_SOCKET_NAME,
-        sizeof(INBOX_SOCKET_NAME) - 1);
-    socklen_t inbox_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
-        + sizeof(INBOX_SOCKET_NAME));
-    if (bind(doorbell, (struct sockaddr *)&inbox_address, inbox_length) != 0) {
-        close(doorbell);
-        return 1;
-    }
     int channel = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (channel < 0) {
-        close(doorbell);
-        return 1;
-    }
+    if (channel < 0) { return 1; }
     struct sockaddr_un address = { .sun_family = AF_UNIX };
     address.sun_path[0] = '\0';
     memcpy(address.sun_path + 1, MCP_SOCKET_NAME, sizeof(MCP_SOCKET_NAME) - 1);
@@ -124,7 +109,19 @@ int main(int argc, char **argv)
     if (connect(channel, (struct sockaddr *)&address, address_length) != 0
         || send_hello(channel) != 0) {
         close(channel);
+        return 1;
+    }
+    int doorbell = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (doorbell < 0) { close(channel); return 1; }
+    struct sockaddr_un inbox_address = { .sun_family = AF_UNIX };
+    inbox_address.sun_path[0] = '\0';
+    memcpy(inbox_address.sun_path + 1, INBOX_SOCKET_NAME,
+        sizeof(INBOX_SOCKET_NAME) - 1);
+    socklen_t inbox_length = (socklen_t)(offsetof(struct sockaddr_un, sun_path)
+        + sizeof(INBOX_SOCKET_NAME));
+    if (bind(doorbell, (struct sockaddr *)&inbox_address, inbox_length) != 0) {
         close(doorbell);
+        close(channel);
         return 1;
     }
     int input_open = 1;

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, mpsc};
+use std::time::Duration;
 
 use gitvane_core::provider_service::ProviderService;
 use gitvane_core::review_analysis::{
@@ -29,6 +31,7 @@ const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "reviewer/repository";
 const REVIEW_NUMBER: u64 = 7;
 const FILE_ID: &str = "review-file";
+const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct CountingCredentials {
@@ -44,6 +47,33 @@ impl ApiCredentialStore for CountingCredentials {
                 reason: CredentialStoreUnavailableReason::PromptPending,
             });
         }
+        ApiToken::new(CREDENTIAL)
+    }
+
+    fn save(&self, _: &AccountScope, _: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct StalledCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledCredentials {
+    fn load(&self, _: &AccountScope) -> Result<ApiToken> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().expect("release lock").recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
         ApiToken::new(CREDENTIAL)
     }
 
@@ -89,6 +119,57 @@ fn profile() -> ProviderProfile {
         trusted_root_pem: None,
         oauth: None,
     }
+}
+
+#[tokio::test]
+async fn connect_during_keychain_approval_survives_restore() {
+    let directory = tempfile::tempdir().expect("data directory");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("SQL store"));
+    store::put_provider_profile(&sql, &profile()).expect("provider profile");
+    let population = store::list_provider_profiles(&sql).expect("profiles").profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(Arc::clone(&sql), Arc::clone(&sql), credentials)
+            .expect("deferred provider service"),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .expect("start task")
+        .expect("credential access started");
+    let connected = tokio::time::timeout(
+        LOCAL_READ_DEADLINE,
+        service.connect_with_transport(
+            ProviderConnectRequest {
+                kind: ProviderKind::GitHub,
+                deployment: ProviderDeployment::Cloud,
+                api_origin: "https://api.github.com".to_owned(),
+                web_origin: "https://github.com".to_owned(),
+                token: CREDENTIAL.to_owned(),
+                token_kind: ProviderTokenKind::PersonalAccess,
+                proxy: None,
+                trusted_root_pem: None,
+            },
+            Arc::new(AccountTransport),
+        ),
+    )
+    .await
+    .expect("connect deadline")
+    .expect("connected account");
+    assert_eq!(connected.connection_id, CONNECTION_ID);
+    let before = service.review_capture_connection(CONNECTION_ID).await.expect("live connection");
+    release_tx.send(()).expect("release credential access");
+    let listing = restoring.await.expect("restore task").expect("restored listing");
+    assert_eq!(listing.accounts.len(), population);
+    let after = service.review_capture_connection(CONNECTION_ID).await.expect("live connection");
+    assert!(Arc::ptr_eq(&before, &after));
 }
 
 #[tokio::test]

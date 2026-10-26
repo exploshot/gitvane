@@ -73,7 +73,9 @@ function updatedLabel(timestamp: number | null): string | null {
   return copy.updated(relativeShort(timestamp, Date.now()))
 }
 
-watch(accountKey, key => { void store.initializeDashboard(key) }, { immediate: true })
+watch([accountKey, () => providers.accountRestorationRevision], ([key]) => {
+  void store.initializeDashboard(key)
+}, { immediate: true })
 watch(() => props.bucket, async bucket => {
   if (bucket === null) return
   await nextTick()
@@ -109,6 +111,7 @@ onBeforeUnmount(() => { alive = false; unlisten?.() })
     </GcToolbar>
 
     <div ref="groupsElement" class="dashboard-pr-groups">
+      <p v-if="groups.every(group => group.page === null) && !error" role="status" class="px-gc-16 pb-gc-12">{{ copy.loading }}</p>
       <section v-for="group in groups" :key="group.bucket" class="dashboard-pr-group" :data-pr-bucket="group.bucket">
         <GcSectionHeader tabindex="-1" variant="eyebrow" as="h3" :title="copy.heading[group.bucket]" class="dashboard-pr-heading px-gc-16 py-gc-12 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-ac" />
         <div class="dashboard-pr-list px-gc-16 pb-gc-12">

@@ -45,3 +45,24 @@ async fn startup_never_opens_the_keychain_before_explicit_account_restoration() 
     assert!(listing.unavailable.is_empty());
     assert_eq!(listing.accounts[0].connection_id, profile.account.connection_id);
 }
+
+#[test]
+fn failed_background_restore_is_rearmed_for_a_later_account_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let service = ProviderService::deferred_with_credentials(
+        Arc::clone(&database),
+        database,
+        Arc::new(Credentials(AtomicUsize::new(0))),
+    )
+    .unwrap();
+
+    assert!(service.begin_restore());
+    assert!(!service.begin_restore());
+    service.finish_restore(false);
+    assert!(service.begin_restore());
+    service.finish_restore(true);
+    assert!(!service.begin_restore());
+    service.allow_retry();
+    assert!(service.begin_restore());
+}

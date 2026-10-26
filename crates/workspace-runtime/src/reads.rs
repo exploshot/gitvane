@@ -17,7 +17,7 @@ use shared_types::{
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use git_engine::GitEnvironmentPolicy;
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,33 @@ const GRAPH_PAGES_POISONED: &str = "graph page service lock is poisoned";
 const READ_PROGRESS_TOO_LARGE: &str = "read progress exceeds supported units";
 const HISTORY_INDEX_UNAVAILABLE: &str = "indexed history service is unavailable for this read";
 const RESULT_MISMATCH: &str = "repository read response does not match its operation";
+const METADATA_REFRESH_RETRIES: usize = 3;
+const METADATA_REFRESH_SETTLE: Duration = Duration::from_millis(40);
+
+pub fn retry_automatic_refresh<T>(
+    mut read: impl FnMut() -> Result<T, Error>,
+    validate: impl Fn() -> Result<(), Error>,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<T, Error> {
+    let mut attempts = 0;
+    loop {
+        match read() {
+            Err(Error::RepositoryMetadataChanged { .. }) => {
+                match validate() {
+                    Ok(()) | Err(Error::RepositoryMetadataChanged { .. }) => {}
+                    Err(error) => return Err(error),
+                }
+                checkpoint()?;
+                if attempts >= METADATA_REFRESH_RETRIES {
+                    return Err(Error::RepositoryScopeBusy);
+                }
+                attempts += 1;
+                std::thread::sleep(METADATA_REFRESH_SETTLE);
+            }
+            result => return result,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -699,6 +726,8 @@ pub struct ReadServices {
     pub history_index: Option<Arc<HistoryIndexService>>,
 }
 
+pub type ReadAttemptHook = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+
 pub struct ReadAuthority {
     scope: Arc<RepositoryScope>,
     admission: Arc<RepositoryAdmission>,
@@ -761,6 +790,39 @@ pub async fn execute_read_in_lane(
     path: PathBuf,
     request: LaneReadRequest,
 ) -> Result<ReadResult, Error> {
+    execute_read_in_lane_with_hook(scope, scheduler, services, path, request, None).await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn execute_read_with_retry_hook(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    operation: ReadOperation,
+    environment: GitEnvironmentPolicy,
+    hook: ReadAttemptHook,
+) -> Result<ReadResult, Error> {
+    let lane = operation.kind().lane();
+    execute_read_in_lane_with_hook(
+        scope,
+        scheduler,
+        services,
+        path,
+        LaneReadRequest { operation, job: None, environment, lane },
+        Some(hook),
+    )
+    .await
+}
+
+async fn execute_read_in_lane_with_hook(
+    scope: Arc<RepositoryScope>,
+    scheduler: &GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    request: LaneReadRequest,
+    before_read_attempt: Option<ReadAttemptHook>,
+) -> Result<ReadResult, Error> {
     let issued_at = Instant::now();
     let LaneReadRequest { operation, job, environment, lane } = request;
     let lane = if operation.lane() == JobLane::Background { JobLane::Background } else { lane };
@@ -769,8 +831,22 @@ pub async fn execute_read_in_lane(
         None => named_job_for_request(operation.command_name(), &path, &operation)?,
     });
     operation.validate_indexed_history()?;
+    let automatic_refresh = matches!(
+        &operation,
+        ReadOperation::Branches {}
+            | ReadOperation::Status {}
+            | ReadOperation::Worktrees {}
+            | ReadOperation::WorktreeState { .. }
+            | ReadOperation::WorktreeStates { .. }
+            | ReadOperation::CommitGraph { .. }
+            | ReadOperation::ChangeToken {}
+            | ReadOperation::DiffFiles { .. }
+            | ReadOperation::DiffFile { .. }
+    );
     let refresh_admission = match operation.kind() {
-        GitOperationKind::Refresh => Some(scope.admit(&path)?),
+        GitOperationKind::Refresh => {
+            Some(retry_automatic_refresh(|| scope.admit(&path), || Ok(()), || Ok(()))?)
+        }
         _ => None,
     };
     let repository = match refresh_admission.as_ref() {
@@ -788,25 +864,45 @@ pub async fn execute_read_in_lane(
                 context.checkpoint()?;
                 let admission = Arc::new(match refresh_admission {
                     Some(admission) => admission,
+                    None if automatic_refresh => retry_automatic_refresh(
+                        || scope.admit(&path),
+                        || Ok(()),
+                        || context.checkpoint(),
+                    )?,
                     None => scope.admit(&path)?,
                 });
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
-                authority.scope.validate_repository_admission(&authority.admission)?;
-                context.checkpoint()?;
-                let path = authority.canonical_path()?;
-                let result = authority.admission.with_binding(|| {
-                    dispatch_read(
-                        path,
-                        operation,
-                        &services,
-                        &authority,
-                        environment,
-                        &|| context.checkpoint(),
-                        &|completed, total| context.report(completed, total),
-                    )
-                })?;
-                authority.scope.validate_repository_admission(&authority.admission)?;
-                context.checkpoint()?;
+                let mut read = || {
+                    authority.scope.validate_repository_admission(&authority.admission)?;
+                    context.checkpoint()?;
+                    if let Some(before_read_attempt) = &before_read_attempt {
+                        before_read_attempt()?;
+                    }
+                    let path = authority.canonical_path()?;
+                    let result = authority.admission.with_binding(|| {
+                        dispatch_read(
+                            path,
+                            operation.clone(),
+                            &services,
+                            &authority,
+                            environment,
+                            &|| context.checkpoint(),
+                            &|completed, total| context.report(completed, total),
+                        )
+                    })?;
+                    authority.scope.validate_repository_admission(&authority.admission)?;
+                    context.checkpoint()?;
+                    Ok(result)
+                };
+                let result = if automatic_refresh {
+                    retry_automatic_refresh(
+                        &mut read,
+                        || authority.scope.validate_repository_admission(&authority.admission),
+                        || context.checkpoint(),
+                    )?
+                } else {
+                    read()?
+                };
                 Ok(result)
             },
         )

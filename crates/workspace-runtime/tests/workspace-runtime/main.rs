@@ -78,6 +78,8 @@ mod jobs;
 mod lease_gate;
 #[path = "../lease_repair.rs"]
 mod lease_repair;
+#[path = "../linked_worktree_refresh.rs"]
+mod linked_worktree_refresh;
 #[path = "../live_control.rs"]
 mod live_control;
 #[path = "../local_agent_review.rs"]

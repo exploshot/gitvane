@@ -220,9 +220,9 @@ function createSession(adapter: WorktreeViewAdapter) {
     if (activePath === null || isRemoteRepository(activePath) || !queued.value.has(activePath)) return pendingWrites
     return drain([activePath])
   }
-  function waitForReady(current: () => boolean, deadline: number): Promise<boolean> {
+  function waitForReady(current: () => boolean, deadline: number | null): Promise<boolean> {
     if (!current() || adapter.failed.value) return Promise.resolve(false)
-    if (Date.now() >= deadline) return Promise.resolve(false)
+    if (deadline !== null && Date.now() >= deadline) return Promise.resolve(false)
     if (adapter.ready.value) return Promise.resolve(true)
     return new Promise(resolve => {
       let timeout: ReturnType<typeof setTimeout> | null = null
@@ -237,7 +237,7 @@ function createSession(adapter: WorktreeViewAdapter) {
         complete(current() && adapter.ready.value && !adapter.failed.value)
       }, { flush: 'sync' })
       releaseReadyWait = () => complete(false)
-      timeout = setTimeout(() => complete(false), deadline - Date.now())
+      if (deadline !== null) timeout = setTimeout(() => complete(false), deadline - Date.now())
     })
   }
   function capture(): void {
@@ -282,7 +282,13 @@ function createSession(adapter: WorktreeViewAdapter) {
       const readyNow = await waitForReady(current, readyDeadline)
       if (!readyNow && current()) {
         if (adapter.failed.value) failRestore(path, copy.restoreFailed)
-        else activeReady = false
+        else {
+          restoreOutcome.value = 'completed'
+          restoring.value = false
+          const resumed = await waitForReady(current, null)
+          if (!resumed && current() && adapter.failed.value) failRestore(path, copy.restoreFailed)
+          return resumed
+        }
       }
       return readyNow
     }

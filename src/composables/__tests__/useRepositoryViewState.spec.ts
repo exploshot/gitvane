@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { commands } from '@/api/ipcCommands'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_RENDER_TIMEOUT_MS } from '@/constants/worktreeViewPersistence'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
@@ -167,6 +167,33 @@ describe('useRepositoryViewState', () => {
     expect(state.base.graphScrollAnchor.value).toEqual(anchor)
     release()
     state.wrapper.unmount()
+  })
+
+  it('ends an indexed history scroll wait when animation frames pause', async () => {
+    const state = mountState()
+    const anchor = { sha: commit(40).sha, offset: OFFSET_PX }
+    state.graph.dataset.ui = 'indexed-history-scroll'
+    state.graph.scrollTop = 8 * COMMIT_ROW_HEIGHT_PX
+    vi.useFakeTimers()
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1)
+    const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    try {
+      let completed = false
+      const restore = state.persistence.restoreScroll({ graphScrollAnchor: anchor, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
+        .then(() => { completed = true })
+      await nextTick()
+      expect(completed).toBe(false)
+      await vi.advanceTimersByTimeAsync(VIEW_STATE_RENDER_TIMEOUT_MS)
+      await restore
+      expect(completed).toBe(true)
+      expect(state.graph.scrollTop).toBe(8 * COMMIT_ROW_HEIGHT_PX)
+      expect(state.base.graphScrollAnchor.value).toEqual(anchor)
+    } finally {
+      animation.mockRestore()
+      cancel.mockRestore()
+      vi.useRealTimers()
+      state.wrapper.unmount()
+    }
   })
 
   it('publishes no reveal for a reload that retains the selection and one for a settled loss (NGG-2065)', async () => {

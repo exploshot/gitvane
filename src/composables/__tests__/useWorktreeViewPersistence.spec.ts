@@ -42,25 +42,36 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view patches', () => {
-  it('resumes a restore after readiness exceeds its bounded wait', async () => {
+  it('resumes the original restore without another read or job after readiness times out', async () => {
     let finish!: (value: unknown) => void
     getWorktreeViewState.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
-    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: null } })
     const { ready, persistence, restore } = setup()
     await settle()
+    const task = persistence.restoreTask.value
+    expect(task).not.toBeNull()
     ready.value = false
     finish({ status: 'ok', data: { state: fixture(), recovery: null } })
     await settle()
     expect(persistence.restoring.value).toBe(true)
     await vi.advanceTimersByTimeAsync(VIEW_STATE_RESTORE_READY_TIMEOUT_MS)
     expect(persistence.restoring.value).toBe(false)
+    expect(persistence.restoreTask.value).toBe(task)
     expect(persistence.restoreFailure.value).toBeNull()
     expect(restore).not.toHaveBeenCalled()
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.filter(item => item.key === 'workspace-view:restore:/repo')).toHaveLength(0)
     ready.value = true
     await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce())
-    expect(getWorktreeViewState).toHaveBeenCalledTimes(2)
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(persistence.restoreTask.value).toBe(task)
+    expect(persistence.restoring.value).toBe(false)
     expect(persistence.restoreFailure.value).toBeNull()
+    ready.value = false
+    ready.value = true
+    await settle()
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(persistence.restoreTask.value).toBe(task)
+    expect(restore).toHaveBeenCalledOnce()
   })
 
   it('keeps recovery details private while retaining a selection notice', async () => {

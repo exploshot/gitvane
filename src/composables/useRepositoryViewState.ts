@@ -4,7 +4,7 @@ import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersist
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
-import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_RENDER_TIMEOUT_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_LOSS_ERROR_CODES, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -131,23 +131,35 @@ function captureView(): WorktreeViewState {
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
 }
+function waitForRenderFrame(deadline: number): Promise<void> {
+  return new Promise<void>(resolve => {
+    const complete = () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timeout)
+      resolve()
+    }
+    const frame = requestAnimationFrame(complete)
+    const timeout = setTimeout(complete, Math.max(0, deadline - Date.now()))
+  })
+}
 async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean): Promise<void> {
   graphScrollAnchor.value = state.graphScrollAnchor
   diffScrollTop.value = state.diffScrollTop
   diffScrollLeft.value = state.diffScrollLeft
-  for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && current(); frame += 1) {
+  const deadline = Date.now() + VIEW_STATE_RENDER_TIMEOUT_MS
+  for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && Date.now() < deadline && current(); frame += 1) {
     await nextTick()
     if (!current()) return
     if (workspaceElement.value?.querySelector(VIEW_STATE_SELECTORS.preparing)) {
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      await waitForRenderFrame(deadline)
       continue
     }
     const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
     const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
     if (graph && graph.clientHeight > 0) {
       const surface = historyScrollSurface(graph)
-      if (surface === undefined && graph.matches('[data-ui="indexed-history-scroll"]')) {
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      if (surface === undefined && graph.matches(VIEW_STATE_SELECTORS.indexedGraph)) {
+        await waitForRenderFrame(deadline)
         continue
       }
       const position = surface === undefined

@@ -8,7 +8,7 @@ use crate::common::commit_all;
 #[path = "../src/image_snapshot_store.rs"]
 mod image_snapshot_store;
 
-use image_snapshot_store::{ImageSnapshots, SnapshotBudget};
+use image_snapshot_store::ImageSnapshots;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -74,14 +74,15 @@ fn workdir_image_diff_publishes_a_bounded_blob_id() {
 
 #[test]
 fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
-    const IMAGE_COUNT: usize = 33;
+    const IMAGE_COUNT: usize = 257;
+    const PRIOR_ENTRY_LIMIT: usize = 256;
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut index = repo.index().expect("index");
     for number in 0..IMAGE_COUNT {
         let name = format!("image-{number}.png");
         let mut initial = PNG_SIGNATURE.to_vec();
-        initial.extend_from_slice(&[0, number as u8]);
+        initial.extend_from_slice(&number.to_le_bytes());
         std::fs::write(directory.path().join(&name), initial).expect("initial image");
         index.add_path(std::path::Path::new(&name)).expect("stage image");
     }
@@ -89,7 +90,8 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
     commit_all(&repo, "initial", None);
     for number in 0..IMAGE_COUNT {
         let mut changed = PNG_SIGNATURE.to_vec();
-        changed.extend_from_slice(&[0, number as u8, 1]);
+        changed.extend_from_slice(&number.to_le_bytes());
+        changed.push(1);
         std::fs::write(directory.path().join(format!("image-{number}.png")), changed)
             .expect("changed image");
     }
@@ -98,10 +100,16 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
         .map(|entry| entry.expect("repository entry"))
         .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "png"))
         .count();
-    assert!(expected_count > 32);
+    assert!(expected_count > PRIOR_ENTRY_LIMIT);
     let path = directory.path().to_str().expect("repository path");
     let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("worktree WIP diff");
     assert_eq!(files.len(), expected_count);
+    let unique_oids = files
+        .iter()
+        .filter_map(|file| file.new_blob.as_ref().and_then(|blob| blob.oid.as_deref()))
+        .collect::<std::collections::HashSet<_>>();
+    assert!(unique_oids.len() > PRIOR_ENTRY_LIMIT);
+    assert_eq!(unique_oids.len(), expected_count);
     let expected = files
         .iter()
         .map(|file| {
@@ -121,26 +129,19 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
 }
 
 #[test]
-fn workdir_snapshot_store_reclaims_superseded_edits_and_holds_budget() {
+fn workdir_snapshot_store_reclaims_superseded_edits() {
     const SNAPSHOT_BYTES: usize = 1024;
-    const SNAPSHOT_BUDGET_BYTES: usize = SNAPSHOT_BYTES * 3;
-    const SNAPSHOT_ENTRY_BUDGET: usize = 3;
     const EDIT_COUNT: usize = 12;
     const MIN_EDIT_POPULATION: usize = 10;
-    const MIN_CACHE_POPULATION: usize = 3;
     let directory = tempfile::tempdir().expect("temporary directory");
-    let mut snapshots =
-        ImageSnapshots::new(SnapshotBudget::new(SNAPSHOT_BUDGET_BYTES, SNAPSHOT_ENTRY_BUDGET));
+    let mut snapshots = ImageSnapshots::default();
     let mut previous = None;
     let mut edits = 0;
     for number in 0..EDIT_COUNT {
         let mut bytes = vec![0; SNAPSHOT_BYTES];
         bytes[0] = number as u8;
         let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
-        let (total_bytes, entries) =
-            snapshots.insert(directory.path(), b"edited.png", oid, &bytes).expect("snapshot edit");
-        assert!(total_bytes <= SNAPSHOT_BUDGET_BYTES);
-        assert!(entries <= SNAPSHOT_ENTRY_BUDGET);
+        snapshots.insert(directory.path(), b"edited.png", oid, &bytes).expect("snapshot edit");
         let current = snapshots.read(directory.path(), oid).expect("current snapshot");
         if current.is_some() {
             edits += 1;
@@ -154,29 +155,36 @@ fn workdir_snapshot_store_reclaims_superseded_edits_and_holds_budget() {
         previous = Some(oid);
     }
     assert!(edits >= MIN_EDIT_POPULATION);
+}
 
-    let mut surviving = 0;
-    let mut population = 0;
-    for number in 0..SNAPSHOT_ENTRY_BUDGET + 1 {
-        let mut bytes = vec![0; SNAPSHOT_BYTES];
-        bytes[0] = (number + EDIT_COUNT) as u8;
+#[test]
+fn workdir_snapshot_store_retains_images_above_prior_total_byte_limit() {
+    const IMAGE_COUNT: usize = 17;
+    const PRIOR_TOTAL_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let mut snapshots = ImageSnapshots::default();
+    let mut bytes = vec![0; git_engine::MAX_IMAGE_BLOB_BYTES];
+    let mut oids = Vec::new();
+    for number in 0..IMAGE_COUNT {
+        bytes[0] = number as u8;
         let oid = Oid::hash_object(ObjectType::Blob, &bytes).expect("snapshot oid");
-        let (total_bytes, entries) = snapshots
+        snapshots
             .insert(directory.path(), format!("image-{number}.png").as_bytes(), oid, &bytes)
             .expect("snapshot insert");
-        assert!(total_bytes <= SNAPSHOT_BUDGET_BYTES);
-        assert!(entries <= SNAPSHOT_ENTRY_BUDGET);
-        population += 1;
-        if snapshots.read(directory.path(), oid).expect("recent snapshot").is_some() {
-            surviving += 1;
-        }
+        oids.push(oid);
     }
-    assert!(surviving >= MIN_CACHE_POPULATION);
-    assert_eq!(surviving, population);
-    assert!(
-        snapshots
-            .read(directory.path(), previous.expect("last edit"))
-            .expect("evicted edit")
-            .is_none()
-    );
+    let total_bytes = bytes.len().checked_mul(oids.len()).expect("snapshot population size");
+    assert!(total_bytes > PRIOR_TOTAL_BYTE_LIMIT);
+    let mut retained = 0;
+    for (number, oid) in oids.iter().enumerate() {
+        let snapshot = snapshots.read(directory.path(), *oid).expect("image snapshot");
+        assert!(
+            snapshot
+                .as_ref()
+                .is_some_and(|value| { value.len() == bytes.len() && value[0] == number as u8 })
+        );
+        retained += usize::from(snapshot.is_some());
+    }
+    assert!(retained > 16);
+    assert_eq!(retained, oids.len());
 }

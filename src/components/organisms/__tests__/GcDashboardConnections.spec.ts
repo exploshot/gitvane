@@ -42,7 +42,7 @@ function mountConnections() {
   const open = vi.spyOn(inbox, 'openRow').mockImplementation(() => undefined)
   const shell = useShellStore(pinia)
   const wrapper = mount(GcDashboardConnections, { global: { plugins: [pinia] } })
-  return { wrapper, store: inbox, inbox, open, shell }
+  return { wrapper, store: inbox, inbox, open, shell, providers }
 }
 
 describe('GcDashboardConnections', () => {
@@ -64,6 +64,20 @@ describe('GcDashboardConnections', () => {
       expect(bucket.find('[role="region"]').exists()).toBe(false)
     }
     expect(wrapper.get('.dashboard-pr-footer').text()).toBe(DASHBOARD_PR_COPY.viewAll)
+  })
+
+  it('reloads dashboard status after restoration with unchanged connected accounts', async () => {
+    const { store, providers } = mountConnections()
+    providers.accounts = []
+    await flushPromises()
+    const initialize = vi.mocked(store.initializeDashboard)
+    const priorCalls = initialize.mock.calls.length
+    expect(priorCalls).toBeGreaterThan(0)
+    providers.accountRestorationRevision += 1
+    await flushPromises()
+    expect(initialize).toHaveBeenCalledTimes(priorCalls + 1)
+    expect(initialize.mock.lastCall?.[0]).toBe('[]')
+    expect(providers.accounts).toHaveLength(0)
   })
 
   it('keeps unknown results distinct from a completed empty inbox', async () => {

@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 use std::time::Duration;
 
@@ -13,8 +14,15 @@ use providers::contract::{
     identity::AccountScope,
 };
 use shared_errors::{Error, Result};
+use shared_types::WorktreeViewPatch;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use workspace_runtime::history_index::{HistoryAdmission, HistoryIndexService, HistoryOwner};
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, named_job_for_scope};
+use workspace_runtime::repository_scope::{
+    GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const SQL_APP_DIRECTORY: &str = "app";
@@ -27,6 +35,16 @@ const RECONCILIATION_WAIT: Duration = Duration::from_secs(5);
 const FIRST_RECONCILIATION: u8 = 1;
 const SUPERSEDED_RECONCILIATION: u8 = 2;
 const LATEST_RECONCILIATION: u8 = 3;
+const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const RECENT_REPOSITORY_FIXTURE_COUNT: i64 = 3;
+const LOCAL_REPOSITORY_POPULATION_FLOOR: usize = 2;
+const RESTORED_SEARCH: &str = "saved workspace search";
+const WORKSPACE_RESTORE_JOB: &str = "workspace-restore";
+const MISSING_RESTORED_WORKSPACE: &str = "saved workspace view is missing";
+const HISTORY_FIXTURE_COMMITS: usize = 3;
+const HISTORY_INDEX_POPULATION_FLOOR: usize = 2;
+const HISTORY_INDEX_DEADLINE: Duration = Duration::from_secs(5);
+const HISTORY_INDEX_POLL: Duration = Duration::from_millis(20);
 
 fn sql_store(directory: &tempfile::TempDir) -> Arc<store::SqlStore> {
     Arc::new(store::open_peer_sql_store(&directory.path().join(SQL_APP_DIRECTORY)).unwrap())
@@ -63,6 +81,367 @@ impl ApiCredentialStore for Credentials {
         self.present.lock().unwrap().remove(&scope.id());
         Ok(())
     }
+}
+
+struct StalledCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledCredentials {
+    fn load(&self, _scope: &AccountScope) -> Result<ApiToken> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().unwrap().recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        ApiToken::new("fixture-credential-never-in-profile")
+    }
+
+    fn save(&self, _scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _scope: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+struct StalledDisconnectCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledDisconnectCredentials {
+    fn load(&self, _scope: &AccountScope) -> Result<ApiToken> {
+        Err(Error::CredentialStoreUnavailable {
+            reason: shared_errors::CredentialStoreUnavailableReason::PromptPending,
+        })
+    }
+
+    fn save(&self, _scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _scope: &AccountScope) -> Result<()> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().unwrap().recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn stalled_keychain_deletion_does_not_delay_cached_account_or_inbox_listing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let saved = profile(1);
+    let connection_id = saved.account.connection_id.clone();
+    store::put_provider_profile(&database, &saved).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&saved).unwrap();
+    let registration =
+        gitvane_core::provider_adapter::account_registration(&scope, &saved.account).unwrap();
+    database.register_provider_account(registration).await.unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let service = Arc::new(
+        ProviderService::with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            Arc::new(StalledDisconnectCredentials {
+                started: started_tx,
+                release: Mutex::new(release_rx),
+            }),
+        )
+        .unwrap(),
+    );
+    let disconnecting = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.disconnect(&connection_id).await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    let accounts = tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_accounts())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(accounts.unavailable.len(), population);
+    let (cached, reconnect) =
+        tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(cached.len(), population);
+    assert_eq!(reconnect.len(), population);
+    assert!(!disconnecting.is_finished());
+    release_tx.send(()).unwrap();
+    disconnecting.await.unwrap().unwrap();
+    assert!(store::list_provider_profiles(&database).unwrap().profiles.is_empty());
+}
+
+#[tokio::test]
+async fn stalled_keychain_does_not_delay_cached_account_or_inbox_listing() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    store::put_provider_profile(&database, &profile(1)).unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    let accounts = tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_accounts())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(accounts.unavailable.len(), population);
+    assert_eq!(
+        accounts.unavailable[0].credential_store_reason,
+        Some(shared_errors::CredentialStoreUnavailableReason::PromptPending)
+    );
+    let (cached, reconnect) =
+        tokio::time::timeout(LOCAL_READ_DEADLINE, service.cached_inbox_accounts())
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(cached.is_empty());
+    assert_eq!(reconnect.len(), population);
+    assert!(reconnect[0].credential_pending);
+    release_tx.send(()).unwrap();
+    restoring.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn stalled_keychain_does_not_queue_recent_repository_workspace_or_history_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let recent_profile = RecentRepositoryProfile::Development;
+    let entries = (1..=RECENT_REPOSITORY_FIXTURE_COUNT)
+        .map(|index| RecentRepositoryEntry {
+            path: directory
+                .path()
+                .join(format!("repository-{index}"))
+                .to_string_lossy()
+                .into_owned(),
+            opened_at: index,
+            availability: None,
+        })
+        .collect::<Vec<_>>();
+    workspace_runtime::recent_repositories::replace(&database, recent_profile, entries)
+        .await
+        .unwrap();
+    let stored =
+        workspace_runtime::recent_repositories::list(&database, recent_profile).await.unwrap();
+    let population = stored.len();
+    assert!(population >= LOCAL_REPOSITORY_POPULATION_FLOOR);
+    let worktree = directory.path().join("workspace-checkout");
+    let history_population = {
+        let repository = git2::Repository::init(&worktree).unwrap();
+        let tree_id = repository.treebuilder(None).unwrap().write().unwrap();
+        let tree = repository.find_tree(tree_id).unwrap();
+        let signature = git2::Signature::now("history fixture", "history@example.test").unwrap();
+        let mut parent = None;
+        for index in 0..HISTORY_FIXTURE_COMMITS {
+            let parents =
+                parent.iter().map(|id| repository.find_commit(*id).unwrap()).collect::<Vec<_>>();
+            let references = parents.iter().collect::<Vec<_>>();
+            parent = Some(
+                repository
+                    .commit(
+                        Some("HEAD"),
+                        &signature,
+                        &signature,
+                        &format!("history commit {index}"),
+                        &tree,
+                        &references,
+                    )
+                    .unwrap(),
+            );
+        }
+        let mut revisions = repository.revwalk().unwrap();
+        revisions.push_head().unwrap();
+        revisions.collect::<std::result::Result<Vec<_>, _>>().unwrap().len()
+    };
+    assert!(history_population >= HISTORY_INDEX_POPULATION_FLOOR);
+    store::patch_worktree_view_state(
+        &database,
+        &WorktreeViewPatch {
+            worktree_path: worktree.to_string_lossy().into_owned(),
+            changes: [("search".into(), serde_json::json!(RESTORED_SEARCH))].into(),
+        },
+    )
+    .unwrap();
+    store::put_provider_profile(&database, &profile(1)).unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!restoring.is_finished());
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let restore_job = named_job_for_scope(WORKSPACE_RESTORE_JOB, &worktree).unwrap();
+    let restore_scope = worktree.clone();
+    let view_store = Arc::clone(&database);
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&worktree).unwrap(),
+            &worktree,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = HistoryAdmission::new(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&worktree).unwrap()),
+        HistoryOwner::in_process(),
+    )
+    .unwrap();
+    let history = Arc::new(HistoryIndexService::new(
+        Arc::new(store::open_in_memory().unwrap()),
+        scope,
+        scheduler.clone(),
+        tokio::runtime::Handle::current(),
+        Arc::new(|_| Ok(())),
+    ));
+    let index_history = Arc::clone(&history);
+    let index_admission = admission.clone();
+    let index_repo = worktree.to_string_lossy().into_owned();
+    let (recent, view, indexed) = tokio::join!(
+        tokio::time::timeout(
+            LOCAL_READ_DEADLINE,
+            workspace_runtime::recent_repositories::load(&database, recent_profile, Vec::new()),
+        ),
+        tokio::time::timeout(
+            LOCAL_READ_DEADLINE,
+            scheduler.run(
+                GitOperationKind::Read,
+                Some(restore_scope),
+                Some(restore_job.clone()),
+                move |_| {
+                    let read = store::get_worktree_view_state(&view_store, &worktree)?;
+                    let state = read.state.ok_or_else(|| Error::Validation {
+                        reason: MISSING_RESTORED_WORKSPACE.into(),
+                    })?;
+                    Ok(state.search)
+                },
+            ),
+        ),
+        tokio::time::timeout(
+            HISTORY_INDEX_DEADLINE,
+            tokio::task::spawn_blocking(move || {
+                index_history.start_admitted_history(index_repo, None, index_admission, false)
+            }),
+        ),
+    );
+    let started_history = indexed.unwrap().unwrap().unwrap();
+    let completed_history = tokio::time::timeout(HISTORY_INDEX_DEADLINE, async {
+        loop {
+            let status = history.progress(&admission, &started_history.snapshot)?;
+            if status.is_complete {
+                break Ok::<_, Error>(status);
+            }
+            tokio::time::sleep(HISTORY_INDEX_POLL).await;
+        }
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(completed_history.indexed_count as usize, history_population);
+    let recent = recent.unwrap().unwrap();
+    assert_eq!(recent.len(), population);
+    assert_eq!(recent, stored);
+    assert_eq!(view.unwrap().unwrap(), RESTORED_SEARCH);
+    assert!(matches!(
+        scheduler.poll(&restore_job).unwrap().phase,
+        shared_types::JobPhase::Succeeded
+    ));
+    assert!(!restoring.is_finished());
+    release_tx.send(()).unwrap();
+    restoring.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn disconnect_during_keychain_approval_is_not_reversed_by_restore() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = sql_store(&directory);
+    let saved = profile(1);
+    let connection_id = saved.account.connection_id.clone();
+    store::put_provider_profile(&database, &saved).unwrap();
+    let population = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert!(population >= 1);
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            credentials,
+        )
+        .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(LOCAL_READ_DEADLINE, service.disconnect(&connection_id))
+        .await
+        .unwrap()
+        .unwrap();
+    release_tx.send(()).unwrap();
+    let listing = restoring.await.unwrap().unwrap();
+    let remaining = store::list_provider_profiles(&database).unwrap().profiles.len();
+    assert_eq!(remaining, 0);
+    assert_eq!(listing.accounts.len(), remaining);
+    assert_eq!(listing.unavailable.len(), remaining);
 }
 fn profile(id: u64) -> ProviderProfile {
     ProviderProfile {

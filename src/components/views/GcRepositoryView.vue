@@ -121,7 +121,7 @@ const stashTabs = computed(() => [
       <GcButton data-ui="repo.remove-unavailable" @click="removeUnavailableRepository">{{ REPOSITORY_COPY.removeUnavailable }}</GcButton>
     </div>
   </div>
-  <template v-else-if="remoteRepository && (repository.loadState === 'loading' || repository.loadState === 'idle')"></template>
+  <GcEmptyState v-else-if="remoteRepository && (repository.loadState === 'loading' || repository.loadState === 'idle')" icon="repository" :line="REPOSITORY_COPY.loading" />
   <GcEmptyState v-else-if="repository.loadState === 'loading' || repository.loadState === 'idle'" icon="repository" :line="REPOSITORY_COPY.loading" />
   <div v-else ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" :data-load-generation="repository.loadGeneration" :data-refresh-state="repository.refreshState" :data-refresh-revision="repository.refreshRevision" :data-staging-state="Object.values(stagingPending).some(Boolean) ? 'pending' : 'idle'" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @click.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcToolbar class="repo-toolbar" :label="REPOSITORY_HEADER_COPY.views" surface data-ui="workspace.toolbar">

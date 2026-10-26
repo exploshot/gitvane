@@ -334,6 +334,9 @@ pub(crate) async fn account_statuses(
     let mut statuses =
         Vec::with_capacity(connected.len() * PR_INBOX_BUCKETS.len() + reconnect.len());
     for account in connected {
+        if reconnect.iter().any(|entry| entry.connection_id == account.connection_id) {
+            continue;
+        }
         for bucket in PR_INBOX_BUCKETS {
             let (state, last_complete_at) =
                 match find_state(connected_states, &account.provider_account_id, bucket) {
@@ -837,10 +840,9 @@ pub async fn list_pull_request_inbox_service_scoped(
     clock: &dyn Clock,
 ) -> Result<PrInboxPage, Error> {
     let scope = provider_account_id.map(store::RecordId::parse).transpose()?;
-    let listing = provider.accounts().await?;
-    let mut connected = select_connected_ids(connected_ids(&listing)?, scope.as_ref());
-    let mut reconnect =
-        select_reconnect_accounts(provider.reconnect_required().await?, scope.as_ref());
+    let (cached, unavailable) = provider.cached_inbox_accounts().await?;
+    let mut connected = select_connected_ids(cached, scope.as_ref());
+    let mut reconnect = select_reconnect_accounts(unavailable, scope.as_ref());
     if let Some(connection_id) = request.connection_id.as_deref() {
         connected.retain(|account| account.connection_id == connection_id);
         reconnect.retain(|account| account.connection_id == connection_id);

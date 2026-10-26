@@ -1,4 +1,4 @@
-use reqwest::{Client, StatusCode, header};
+use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
@@ -10,10 +10,11 @@ use std::io::Write;
 use std::time::Duration;
 use store::guest_layer_cache::GuestLayerStaging;
 
-const REGISTRY: &str = "https://ghcr.io";
-const REPOSITORY: &str = "exploshot/gitvane-agent-guest";
 const TOKEN_ENDPOINT: &str =
     "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
+const RELEASE_REGISTRY_HOST: &str = "ghcr.io";
+const RELEASE_REPOSITORY_PATH: &str = "/v2/exploshot/gitvane-agent-guest/";
+const MAX_RELEASE_REDIRECTS: usize = 3;
 const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
 const OCI_MANIFEST_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
@@ -61,8 +62,7 @@ pub struct GuestLayerFetcher {
 
 impl GuestLayerFetcher {
     pub fn new() -> Result<Self> {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(3))
+        let builder = Client::builder()
             .retry(reqwest::retry::never())
             .https_only(true)
             .no_gzip()
@@ -72,14 +72,28 @@ impl GuestLayerFetcher {
             .no_proxy()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(USER_AGENT)
+            .user_agent(USER_AGENT);
+        Self::with_client_builder(builder)
+    }
+
+    pub fn with_client_builder(builder: ClientBuilder) -> Result<Self> {
+        let client = builder
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let release_request = attempt.previous().first().is_some_and(|initial| {
+                    initial.scheme() == "https"
+                        && initial.host_str() == Some(RELEASE_REGISTRY_HOST)
+                        && (initial.path() == "/token"
+                            || initial.path().starts_with(RELEASE_REPOSITORY_PATH))
+                });
+                if release_request && attempt.url().scheme() == "https" {
+                    reqwest::redirect::Policy::limited(MAX_RELEASE_REDIRECTS).redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }))
             .build()
             .map_err(|_| unavailable())?;
         Ok(Self { client })
-    }
-
-    pub fn with_client(client: Client) -> Self {
-        Self { client }
     }
 
     pub async fn fetch(
@@ -90,37 +104,41 @@ impl GuestLayerFetcher {
     ) -> Result<u64> {
         let expected_files: &[&str] = if name == "base" {
             &BASE_FILES
-        } else if matches!(name, "codex" | "claude-code" | "rust-toolchain") {
+        } else if matches!(name, "codex" | "claude-code" | "rust-toolchain" | "nix-builder") {
             &LAYER_FILES
         } else {
             return Err(invalid());
         };
-        let token_response =
-            self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| unavailable())?;
-        if token_response.status() != StatusCode::OK
-            || token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES)
-        {
-            return Err(unavailable());
-        }
-        let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
-        if token_bytes.len() as u64 > MAX_TOKEN_BYTES {
-            return Err(unavailable());
-        }
-        let token: TokenResponse =
-            serde_json::from_slice(&token_bytes).map_err(|_| unavailable())?;
-        if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
-            return Err(unavailable());
-        }
+        let token = if pin.is_dev() {
+            String::new()
+        } else {
+            let token_response =
+                self.client.get(TOKEN_ENDPOINT).send().await.map_err(|_| unavailable())?;
+            if token_response.status() != StatusCode::OK
+                || token_response.content_length().is_some_and(|size| size > MAX_TOKEN_BYTES)
+            {
+                return Err(unavailable());
+            }
+            let token_bytes = read_response_bounded(token_response, MAX_TOKEN_BYTES).await?;
+            if token_bytes.len() as u64 > MAX_TOKEN_BYTES {
+                return Err(unavailable());
+            }
+            let token: TokenResponse =
+                serde_json::from_slice(&token_bytes).map_err(|_| unavailable())?;
+            if token.token.is_empty() || token.token.len() as u64 > MAX_TOKEN_BYTES {
+                return Err(unavailable());
+            }
+            token.token
+        };
+        let registry = pin.registry_origin();
+        let repository = pin.repository_path();
         let manifest_url =
-            format!("{REGISTRY}/v2/{REPOSITORY}/manifests/sha256:{}", pin.oci_digest());
-        let response = self
-            .client
-            .get(manifest_url)
-            .bearer_auth(&token.token)
-            .header(header::ACCEPT, OCI_MANIFEST_TYPE)
-            .send()
-            .await
-            .map_err(|_| unavailable())?;
+            format!("{registry}/v2/{repository}/manifests/sha256:{}", pin.oci_digest());
+        let mut request = self.client.get(manifest_url).header(header::ACCEPT, OCI_MANIFEST_TYPE);
+        if !token.is_empty() {
+            request = request.bearer_auth(&token);
+        }
+        let response = request.send().await.map_err(|_| unavailable())?;
         if response.status() != StatusCode::OK
             || response.content_length().is_some_and(|size| size > MAX_MANIFEST_BYTES)
         {
@@ -176,8 +194,8 @@ impl GuestLayerFetcher {
                 }
                 pinned_manifest_bytes = Some(layer.size);
             }
-            let blob_url = format!("{REGISTRY}/v2/{REPOSITORY}/blobs/sha256:{digest}");
-            self.download_blob(&blob_url, &token.token, digest, layer.size, title, staging).await?;
+            let blob_url = format!("{registry}/v2/{repository}/blobs/sha256:{digest}");
+            self.download_blob(&blob_url, &token, digest, layer.size, title, staging).await?;
         }
         if seen.len() != expected_files.len() {
             return Err(invalid());
@@ -220,11 +238,10 @@ impl GuestLayerFetcher {
             return complete_partial_off_runtime(staging, name, digest, size).await;
         }
         let mut file = file;
-        let mut request = self
-            .client
-            .get(blob_url)
-            .bearer_auth(token)
-            .header(header::ACCEPT_ENCODING, "identity");
+        let mut request = self.client.get(blob_url).header(header::ACCEPT_ENCODING, "identity");
+        if !token.is_empty() {
+            request = request.bearer_auth(token);
+        }
         if offset > 0 && offset < size {
             request = request.header(header::RANGE, format!("bytes={offset}-"));
         }

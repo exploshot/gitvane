@@ -116,7 +116,7 @@ async fn resumed_wrong_prefix_retries_once_from_zero() {
         std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("wrong prefix");
         let (url, server) = serve_blob(valid_retry);
         let fetcher =
-            GuestLayerFetcher::with_client(Client::builder().no_proxy().build().expect("client"));
+            GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("client");
         let result = fetcher
             .download_blob(
                 &url,
@@ -162,7 +162,7 @@ async fn ignored_or_rejected_range_resets_partial() {
         std::fs::write(staging.path().join("layer.part"), WRONG_PREFIX).expect("prefix");
         let (url, server) = serve_single_blob(status, body);
         let fetcher =
-            GuestLayerFetcher::with_client(Client::builder().no_proxy().build().expect("client"));
+            GuestLayerFetcher::with_client_builder(Client::builder().no_proxy()).expect("client");
         let result = fetcher
             .download_blob(
                 &url,
@@ -192,4 +192,59 @@ async fn ignored_or_rejected_range_resets_partial() {
     }
     assert!(cases > 0);
     assert_eq!(cases, outcomes.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registry_blob_redirect_is_refused_before_target_request() {
+    let target = std::net::TcpListener::bind(TEST_HOST).expect("target bind");
+    target.set_nonblocking(true).expect("target nonblocking");
+    let target_address = target.local_addr().expect("target address");
+    let source = std::net::TcpListener::bind(TEST_HOST).expect("source bind");
+    let source_address = source.local_addr().expect("source address");
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = source.accept().expect("source request");
+        stream.set_read_timeout(Some(SERVER_WAIT)).expect("read timeout");
+        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+        let mut requests = 0;
+        loop {
+            let mut line = String::new();
+            let count = std::io::BufRead::read_line(&mut reader, &mut line).expect("header");
+            assert!(count > 0, "closed request");
+            if line == "\r\n" {
+                requests += 1;
+                break;
+            }
+        }
+        let response = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{target_address}/blob\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(response.as_bytes()).expect("redirect");
+        requests
+    });
+    let root = tempfile::tempdir().expect("root");
+    let digest = format!("{:x}", Sha256::digest(TEST_BYTES));
+    let cache = store::guest_layer_cache::GuestLayerCache::new(root.path()).expect("cache");
+    let staging = cache.staging(&digest).expect("staging");
+    let fetcher =
+        GuestLayerFetcher::with_client_builder(Client::builder().no_proxy().timeout(SERVER_WAIT))
+            .expect("client");
+    let result = fetcher
+        .download_blob(
+            &format!("http://{source_address}/blob"),
+            "",
+            &digest,
+            TEST_BYTES.len() as u64,
+            "layer.squashfs",
+            &staging,
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
+    assert_eq!(server.join().expect("source server"), 1);
+    assert!(matches!(
+        target.accept(),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+    ));
 }

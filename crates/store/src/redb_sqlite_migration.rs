@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
@@ -41,6 +42,8 @@ const LEGACY_SCHEMA_VERSION: u32 = 11;
 const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
+const MIGRATION_WRITE_BUDGET: Duration = Duration::from_secs(3);
+const MIGRATION_WRITE_TIMEOUT: &str = "legacy SQL import exceeded its writer reservation budget";
 const COMPLETION_SINGLETON: i32 = 1;
 pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 
@@ -177,6 +180,7 @@ pub(crate) fn import_legacy_rows(
         MIGRATION_OPERATION,
         DURABLE_IMPORT_COMPLETION_TABLE,
         |connection| {
+            let started = Instant::now();
             if completion_kind_connection(connection, source_path)?.is_some() {
                 return Ok(LegacySqlImport::AlreadyImported);
             }
@@ -186,11 +190,17 @@ pub(crate) fn import_legacy_rows(
                 return Err(migration_error("legacy durable table registry is incomplete"));
             }
             loop {
-                let row = match receiver.recv() {
+                let remaining = MIGRATION_WRITE_BUDGET
+                    .checked_sub(started.elapsed())
+                    .ok_or_else(|| migration_error(MIGRATION_WRITE_TIMEOUT))?;
+                let row = match receiver.recv_timeout(remaining) {
                     Ok(LegacyRowMessage::Row(row)) => row,
                     Ok(LegacyRowMessage::Failed(error)) => return Err(error),
                     Ok(LegacyRowMessage::Complete) => break,
-                    Err(_) => {
+                    Err(RecvTimeoutError::Timeout) => {
+                        return Err(migration_error(MIGRATION_WRITE_TIMEOUT));
+                    }
+                    Err(RecvTimeoutError::Disconnected) => {
                         return Err(migration_error("legacy row reader stopped unexpectedly"));
                     }
                 };
@@ -218,6 +228,9 @@ pub(crate) fn import_legacy_rows(
                 *count = count
                     .checked_add(1)
                     .ok_or_else(|| migration_error("legacy row count overflow"))?;
+            }
+            if started.elapsed() >= MIGRATION_WRITE_BUDGET {
+                return Err(migration_error(MIGRATION_WRITE_TIMEOUT));
             }
             let counts_json = serde_json::to_string(&counts)
                 .map_err(|error| migration_error(&error.to_string()))?;

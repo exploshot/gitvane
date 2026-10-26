@@ -1,3 +1,4 @@
+use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Text};
 use diesel_migrations::MigrationHarness;
@@ -7,7 +8,9 @@ use shared_types::account_registry::{
     AccountToolKind, ToolAccountSelection,
 };
 use std::sync::{Arc, Barrier};
-use store::{AccountRegistryMutation, MIGRATIONS, open_app_sql_store, open_peer_sql_store};
+use store::{
+    AccountRegistryMutation, MIGRATIONS, open_app_sql_store, open_peer_sql_store, sql_database_path,
+};
 
 use crate::sql_support::{open_in, revert_after, scratch};
 
@@ -21,6 +24,34 @@ const REGISTRY_ENCODING_VERSION: u8 = 1;
 const REGISTRY_KEY: &str = "current";
 const CONCURRENCY_MIGRATION: &str = "00000000000079";
 const CARRY_MIGRATION: &str = "00000000000080";
+const EMPTY_POOL_STATE: &str = "{\"accounts\":[],\"leases\":{}}";
+
+#[test]
+fn model_pool_compare_reports_busy_and_recovers_after_writer_releases() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("sql store");
+    let path = sql_database_path(directory.path());
+    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("writer connection");
+    writer.batch_execute("PRAGMA busy_timeout = 0").expect("busy timeout");
+    writer
+        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
+            let error = store
+                .compare_model_account_pool_state(None, EMPTY_POOL_STATE.to_owned())
+                .expect_err("second writer must be busy");
+            assert!(matches!(error, Error::StoreBusy { .. }));
+            assert_eq!(error.code(), "store_busy");
+            assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
+            assert!(!error.to_string().contains("constraint"));
+            Ok(())
+        })
+        .expect("writer release");
+    assert!(
+        store
+            .compare_model_account_pool_state(None, EMPTY_POOL_STATE.to_owned())
+            .expect("compare after release")
+    );
+}
 
 fn id(value: &str) -> AccountId {
     AccountId::try_from(value.to_owned()).expect("canonical account id")

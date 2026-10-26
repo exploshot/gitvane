@@ -58,7 +58,7 @@ use providers_remote::{
     WorkerFrameSink, clone_progress_channel, invalidation_channel, worker_frame_channel,
 };
 use serde::Serialize;
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, Result, RunHostUnavailableReason};
 use shared_types::endpoint::{FILE_SCHEME, parse_repository_endpoint};
 use shared_types::remote_catalog::{
     CatalogMethod, GrantedRepository, MAX_GRANTED_REPOSITORIES, RepositoryGrants,
@@ -120,6 +120,65 @@ const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
 const PERSISTENT_CONFLICT_HOST: &str = "persistent conflict agent run host";
 
 const OWNER_SEPARATOR: char = ':';
+
+pub struct AgentRunHost {
+    state: std::sync::RwLock<AgentRunHostState>,
+}
+
+enum AgentRunHostState {
+    Unavailable(RunHostUnavailableReason),
+    Ready(Arc<RunServices>, Arc<SqlStore>),
+}
+
+impl Default for AgentRunHost {
+    fn default() -> Self {
+        Self {
+            state: std::sync::RwLock::new(AgentRunHostState::Unavailable(
+                RunHostUnavailableReason::Starting,
+            )),
+        }
+    }
+}
+
+impl AgentRunHost {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn unavailable(&self, error: &Error) -> Result<()> {
+        let reason = match error {
+            Error::StoreBusy { .. } => RunHostUnavailableReason::StoreBusy,
+            _ => RunHostUnavailableReason::InitializationFailed,
+        };
+        let mut state = self.state.write().map_err(|_| Error::AgentRunHostUnavailable {
+            reason: RunHostUnavailableReason::InitializationFailed,
+        })?;
+        *state = AgentRunHostState::Unavailable(reason);
+        Ok(())
+    }
+
+    pub fn ready(&self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Result<()> {
+        let mut state = self.state.write().map_err(|_| Error::AgentRunHostUnavailable {
+            reason: RunHostUnavailableReason::InitializationFailed,
+        })?;
+        *state = AgentRunHostState::Ready(services, store);
+        Ok(())
+    }
+
+    pub fn current(&self) -> Result<(Arc<RunServices>, Arc<SqlStore>)> {
+        let state = self.state.read().map_err(|_| Error::AgentRunHostUnavailable {
+            reason: RunHostUnavailableReason::InitializationFailed,
+        })?;
+        match &*state {
+            AgentRunHostState::Unavailable(reason) => {
+                Err(Error::AgentRunHostUnavailable { reason: *reason })
+            }
+            AgentRunHostState::Ready(services, store) => {
+                Ok((Arc::clone(services), Arc::clone(store)))
+            }
+        }
+    }
+}
 
 fn history_owner(
     session: &RemoteSessionId,
@@ -724,6 +783,7 @@ pub struct DaemonReadBinding {
     transport_credentials: Option<Arc<dyn git_engine::CredentialSource>>,
     agent_runs: Option<Arc<RunServices>>,
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
+    agent_run_host: Option<Arc<AgentRunHost>>,
     preview_mapping_store: Option<Result<Arc<SqlStore>>>,
 }
 
@@ -900,6 +960,7 @@ impl DaemonReadBinding {
             transport_credentials: None,
             agent_runs: None,
             conflict_host: None,
+            agent_run_host: None,
             preview_mapping_store: None,
         }
     }
@@ -924,6 +985,11 @@ impl DaemonReadBinding {
 
     pub fn with_conflict_host(mut self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Self {
         self.conflict_host = Some((services, store));
+        self
+    }
+
+    pub fn with_agent_run_host(mut self, host: Arc<AgentRunHost>) -> Self {
+        self.agent_run_host = Some(host);
         self
     }
 
@@ -2682,13 +2748,18 @@ impl ReadHandler for DaemonReadBinding {
             }
             RepositoryOperation::AgentRun(operation) => {
                 stop.checkpoint()?;
-                let services = self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
-                    reason: shared_errors::AgentRunError::IsolationUnavailable {
-                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
-                    },
-                })?;
+                let services = match &self.agent_run_host {
+                    Some(host) => host.current()?.0,
+                    None => {
+                        Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
+                            reason: shared_errors::AgentRunError::IsolationUnavailable {
+                                required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                            },
+                        })?)
+                    }
+                };
                 let result: AgentRunResult =
-                    agent_run_remote::execute(services, &grant.admission, operation).await?;
+                    agent_run_remote::execute(&services, &grant.admission, operation).await?;
                 return Ok(RepositoryResult::AgentRun(result));
             }
             RepositoryOperation::ConflictDispatch {
@@ -2698,18 +2769,24 @@ impl ReadHandler for DaemonReadBinding {
                 model_id,
             } => {
                 stop.checkpoint()?;
-                let (services, store) =
-                    self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {
-                        reason: AgentRunError::IsolationUnavailable {
-                            required: PERSISTENT_CONFLICT_HOST.to_owned(),
-                        },
-                    })?;
+                let (services, store) = match &self.agent_run_host {
+                    Some(host) => host.current()?,
+                    None => {
+                        let (services, store) =
+                            self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {
+                                reason: AgentRunError::IsolationUnavailable {
+                                    required: PERSISTENT_CONFLICT_HOST.to_owned(),
+                                },
+                            })?;
+                        (Arc::clone(services), Arc::clone(store))
+                    }
+                };
                 let admission = self.scope.admit(grant.admission.local())?;
                 let repository = ConflictAgentAdmission::new(Arc::clone(&self.scope), admission)?;
                 let checkpoint = || conflict_dispatch_checkpoint(&session, &operation_guard, &stop);
                 let run = conflict_agent::dispatch(
                     store.as_ref(),
-                    services,
+                    &services,
                     PausedNodeTarget {
                         repository: &repository,
                         operation_id,

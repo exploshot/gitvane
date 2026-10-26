@@ -12,7 +12,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime}
 
 use crate::account_registry;
 use crate::sql::agent_history::AGENT_RETENTION_BATCH_MAX;
-use crate::sql::error::write_transaction;
+use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::pool_history_retention;
 use crate::sql::schema::{
     durable_account_registry, model_account_pool_state, model_pool_bindings,
@@ -114,7 +114,7 @@ fn ensure_account_idle(
         .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
         .select(PoolStateRow::as_select())
         .load(connection)
-        .map_err(|_| persistence())?;
+        .map_err(pool_backend_error)?;
     if rows.len() > 1 {
         return Err(persistence());
     }
@@ -146,7 +146,7 @@ fn registry_rows(connection: &mut diesel::SqliteConnection) -> Result<Vec<Regist
     let rows: Vec<RegistryRow> = durable_account_registry::table
         .select(RegistryRow::as_select())
         .load(connection)
-        .map_err(|_| persistence())?;
+        .map_err(pool_backend_error)?;
     if rows.len() > 1 || rows.first().is_some_and(|row| row.record_key != REGISTRY_KEY) {
         return Err(persistence());
     }
@@ -273,6 +273,14 @@ fn persistence() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
+fn pool_backend_error(error: diesel::result::Error) -> Error {
+    let mapped = map_backend_error("model_account_pool", MODEL_ACCOUNT_POOL_TABLE, error);
+    match mapped {
+        Error::StoreBusy { .. } => mapped,
+        _ => persistence(),
+    }
+}
+
 fn limit_kind(kind: LimitKind) -> &'static str {
     match kind {
         LimitKind::Rate => "rate",
@@ -327,7 +335,7 @@ fn record_pool_transition(
             model_pool_bindings::reset_at_ms.eq(reset_at_ms),
         ))
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(pool_backend_error)?;
         if changed != 1 {
             return Err(persistence());
         }
@@ -348,7 +356,7 @@ fn record_pool_transition(
                 model_pool_bindings::taken_at_ms.eq(context.observed_at_ms),
             ))
             .execute(connection)
-            .map_err(|_| persistence())?;
+            .map_err(pool_backend_error)?;
     }
     let (eligible, cooling) = proposed.accounts.iter().filter(|entry| entry.enabled).try_fold(
         (0usize, 0usize),
@@ -370,7 +378,7 @@ fn record_pool_transition(
                 .eq(i64::try_from(cooling).map_err(|_| persistence())?),
         ))
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(pool_backend_error)?;
     let (retained, expired) = diesel::alias!(
         crate::sql::schema::model_pool_capacity_samples as retained,
         crate::sql::schema::model_pool_capacity_samples as expired
@@ -389,7 +397,7 @@ fn record_pool_transition(
             .filter(model_pool_capacity_samples::id.eq_any(expired_ids)),
     )
     .execute(connection)
-    .map_err(|_| persistence())?;
+    .map_err(pool_backend_error)?;
     Ok(())
 }
 
@@ -428,7 +436,7 @@ impl SqlStore {
                 model_pool_bindings::version.eq(&version),
             ))
             .execute(connection)
-            .map_err(|_| persistence())?;
+            .map_err(pool_backend_error)?;
             if changed == 0 {
                 let existing: LaneRow = model_pool_bindings::table
                     .filter(model_pool_bindings::run_id.eq(run_id.to_hex()))
@@ -436,7 +444,7 @@ impl SqlStore {
                     .filter(model_pool_bindings::account_id.eq(account_id.as_str()))
                     .select(LaneRow::as_select())
                     .first(connection)
-                    .map_err(|_| persistence())?;
+                    .map_err(pool_backend_error)?;
                 if existing.lane.as_deref() != Some(lane)
                     || existing.vendor.as_deref() != Some(vendor.as_str())
                     || existing.model.as_deref() != Some(model.as_str())
@@ -511,7 +519,7 @@ impl SqlStore {
                             .do_nothing()
                             .execute(connection),
                     }
-                    .map_err(|_| persistence())?;
+                    .map_err(pool_backend_error)?;
                     if changed != 1 {
                         return Err(refusal(Rejection::RevisionConflict));
                     }
@@ -521,7 +529,7 @@ impl SqlStore {
                                 .filter(model_account_pool_state::record_key.eq(RECORD_KEY)),
                         )
                         .execute(connection)
-                        .map_err(|_| persistence())?;
+                        .map_err(pool_backend_error)?;
                     }
                     Ok((next, revision(&payload)))
                 },
@@ -535,7 +543,7 @@ impl SqlStore {
                 .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
                 .select(PoolStateRow::as_select())
                 .load(connection)
-                .map_err(|_| persistence())?;
+                .map_err(pool_backend_error)?;
             if rows.len() > 1 {
                 return Err(persistence());
             }
@@ -663,7 +671,7 @@ impl SqlStore {
                             .do_nothing()
                             .execute(connection),
                     }
-                    .map_err(|_| persistence())?;
+                    .map_err(pool_backend_error)?;
                     if changed == 1
                         && let Some(context) = &context
                     {

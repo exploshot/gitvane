@@ -12,16 +12,38 @@ const FOREIGN_KEY_VIOLATION: &str = "row references a parent that does not exist
 const UNIQUE_VIOLATION: &str = "row violates a uniqueness constraint";
 const CHECK_VIOLATION: &str = "row violates a column check constraint";
 const NOT_NULL_VIOLATION: &str = "row leaves a required column null";
-const CONSTRAINT_VIOLATION: &str = "row violates a database constraint";
+const DATABASE_FAILURE: &str = "database operation failed";
+const DATABASE_BUSY: &str = "database is locked";
+const TABLE_LOCKED: &str = "database table is locked";
+const SCHEMA_LOCKED: &str = "database schema is locked";
+
+fn busy_error(operation: &'static str, subject: &'static str, message: &str) -> Option<Error> {
+    if message == DATABASE_BUSY
+        || message == TABLE_LOCKED
+        || message.starts_with("database table is locked: ")
+        || message == SCHEMA_LOCKED
+        || message.starts_with("database schema is locked: ")
+    {
+        Some(Error::StoreBusy { operation, table: subject.to_string() })
+    } else {
+        None
+    }
+}
 
 pub(crate) fn sql_err<E: Display>(
     operation: &'static str,
     subject: &'static str,
 ) -> impl FnOnce(E) -> Error + use<E> {
-    move |error| Error::Store {
-        operation,
-        table: subject.to_string(),
-        detail: bounded_value(&error.to_string()),
+    move |error| {
+        let message = error.to_string();
+        match busy_error(operation, subject, &message) {
+            Some(error) => error,
+            None => Error::Store {
+                operation,
+                table: subject.to_string(),
+                detail: bounded_value(&message),
+            },
+        }
     }
 }
 
@@ -62,12 +84,15 @@ pub(crate) fn map_backend_error(
             sql_failure(operation, subject, RECORD_NOT_FOUND.to_string())
         }
         diesel::result::Error::DatabaseError(kind, information) => {
+            if let Some(error) = busy_error(operation, subject, information.message()) {
+                return error;
+            }
             let reason = match kind {
                 DatabaseErrorKind::ForeignKeyViolation => FOREIGN_KEY_VIOLATION,
                 DatabaseErrorKind::UniqueViolation => UNIQUE_VIOLATION,
                 DatabaseErrorKind::CheckViolation => CHECK_VIOLATION,
                 DatabaseErrorKind::NotNullViolation => NOT_NULL_VIOLATION,
-                _ => CONSTRAINT_VIOLATION,
+                _ => DATABASE_FAILURE,
             };
             sql_failure(
                 operation,

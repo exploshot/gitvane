@@ -10,7 +10,7 @@ mod test_worker_backend;
 mod worker_backend;
 mod worker_catalog;
 
-use daemon_binding::{DaemonReadBinding, WorkerHost};
+use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
 use providers_remote::{
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
     RemoteServer, TransportLimits, daemon_ready_line,
@@ -26,6 +26,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::net::UnixListener;
 use tokio::task::JoinSet;
 use workspace_runtime::agent_bus::BusService;
@@ -47,6 +48,9 @@ const BOOTSTRAP_FAILED: &str = "GitVane daemon refused bootstrap preparation";
 const PROBE_ARGUMENT: &str = "--probe";
 const VERSION_ARGUMENT: &str = "--version";
 const MAX_AGENT_WORKERS: usize = 4;
+const RUN_HOST_STARTUP_RETRIES: u32 = 4;
+const RUN_HOST_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+const RUN_HOST_MAX_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_CONNECTIONS: usize = 32;
 const SOCKET_MODE: u32 = 0o600;
 const APP_DATA_MODE: u32 = 0o700;
@@ -275,21 +279,15 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
-    let run_host = match initialize_agent_runs(
+    let run_host = Arc::new(AgentRunHost::new());
+    let run_host_task = tokio::spawn(recover_agent_run_host(
+        Arc::clone(&run_host),
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&leases),
-        &runtime.config.path,
+        runtime.config.path.clone(),
         owned,
-    )
-    .await
-    {
-        Ok(host) => Some(host),
-        Err(error) => {
-            eprintln!("agent run host unavailable: {error}");
-            None
-        }
-    };
+    ));
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -304,14 +302,10 @@ async fn serve_claimed(
                 .and_then(|data_dir| store::open_peer_sql_store(&data_dir))
                 .map(Arc::new);
             binding = binding.with_preview_mapping_storage(mapping_store);
-            match run_host {
-                Some((services, store)) => binding
-                    .with_agent_runs(Arc::clone(&services))
-                    .with_conflict_host(services, store),
-                None => binding,
-            }
+            binding.with_agent_run_host(run_host)
         }
         Err(primary) => {
+            run_host_task.abort();
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(
                 Err(owned_runtime::lifecycle(primary)),
@@ -325,6 +319,7 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let index_joined = join_history_index(&history_index).await;
@@ -346,6 +341,50 @@ async fn serve_claimed(
             ),
         ),
     )
+}
+
+async fn recover_agent_run_host(
+    host: Arc<AgentRunHost>,
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    leases: Arc<agents::LeaseService>,
+    config_directory: PathBuf,
+    owned: bool,
+) {
+    let mut attempts = 0_u32;
+    loop {
+        match initialize_agent_runs(
+            Arc::clone(&scope),
+            scheduler.clone(),
+            Arc::clone(&leases),
+            &config_directory,
+            owned,
+        )
+        .await
+        {
+            Ok((services, store)) => {
+                if let Err(error) = host.ready(services, store) {
+                    eprintln!("agent run host unavailable: {error}");
+                }
+                return;
+            }
+            Err(error) => {
+                eprintln!("agent run host unavailable: {error}");
+                if let Err(error) = host.unavailable(&error) {
+                    eprintln!("agent run host unavailable: {error}");
+                    return;
+                }
+            }
+        }
+        attempts = attempts.saturating_add(1);
+        let delay = if attempts >= RUN_HOST_STARTUP_RETRIES {
+            RUN_HOST_MAX_BACKOFF
+        } else {
+            let multiplier = 1_u32 << attempts.saturating_sub(1);
+            RUN_HOST_INITIAL_BACKOFF.saturating_mul(multiplier)
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 async fn initialize_agent_runs(

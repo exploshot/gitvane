@@ -187,6 +187,16 @@ pub enum HistoryIndexRetry {
     CapacityFull,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RunHostUnavailableReason {
+    #[error("run host is starting")]
+    Starting,
+    #[error("state store is busy")]
+    StoreBusy,
+    #[error("run host initialization failed")]
+    InitializationFailed,
+}
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
     #[error("model provider login is unavailable")]
@@ -213,6 +223,8 @@ pub enum Error {
     MicroVmTeardown { session_id: MicroVmSessionId, residue: Vec<TeardownResidue> },
     #[error("agent run refused: {reason}")]
     AgentRun { reason: AgentRunError },
+    #[error("agent run host unavailable: {reason}")]
+    AgentRunHostUnavailable { reason: RunHostUnavailableReason },
     #[error("flow refused: {reason}")]
     Flow { reason: FlowRejection },
     #[error("conflict agent refused: {reason}")]
@@ -434,6 +446,9 @@ pub enum Error {
 
     #[error("store operation '{operation}' on table '{table}' failed: {detail}")]
     Store { operation: &'static str, table: String, detail: String },
+
+    #[error("store operation '{operation}' on table '{table}' is busy")]
+    StoreBusy { operation: &'static str, table: String },
 
     #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },

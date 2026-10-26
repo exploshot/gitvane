@@ -14,14 +14,15 @@ import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
 
-const { getToken, stackRevision, listStacks, reconcileStack } = vi.hoisted(() => ({
-  getToken: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), reconcileStack: vi.fn(),
+const { getToken, stackRevision, listStacks, reconcileStack, getWorktreeOverlaps } = vi.hoisted(() => ({
+  getToken: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), reconcileStack: vi.fn(), getWorktreeOverlaps: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {
   getRepositoryChangeToken: getToken,
   stackRevision,
   listStacksForRepository: listStacks,
   reconcileStack,
+  getWorktreeOverlaps,
 } }))
 
 interface WatchInstance { rebuild: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; invalidate: () => void }
@@ -47,6 +48,9 @@ beforeEach(() => {
   stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
   listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [], discoveryState: 'available' } })
   reconcileStack.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  getWorktreeOverlaps.mockReset().mockResolvedValue({ status: 'ok', data: {
+    generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
+  } })
   clearGraphSeedFilters()
   watchInstances.clear()
   visibility = 'visible'
@@ -416,6 +420,7 @@ describe('automatic repository refresh', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     expect(getToken).toHaveBeenCalledTimes(2)
     expect(refresh).toHaveBeenCalledOnce()
+    expect(getWorktreeOverlaps).toHaveBeenCalledOnce()
     expect(store.loadState).toBe('ready')
     expect(useMessagesStore().items).toHaveLength(0)
   })

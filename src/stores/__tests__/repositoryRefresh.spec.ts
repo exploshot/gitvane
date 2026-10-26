@@ -10,6 +10,7 @@ import { childCommit, rootCommit, makeBranch } from '@/components/molecules/__te
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { SHELL_COPY } from '@/constants/copy'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { PULL_REFUSAL_COPY, REPOSITORY_COMMAND_LOCK } from '@/constants/repositoryCommands'
 import { READ_LANE, REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { WORKTREE_COPY } from '@/constants/worktrees'
@@ -236,7 +237,7 @@ describe('repository refresh reconciliation', () => {
   it('waits through exhausted graph busy reads without publishing a failure', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()
-    const busy: IpcError = { code: 'history_index_retry', message: 'History workers are busy.' }
+    const busy: IpcError = { code: INDEX_BUSY_ERROR_CODE, message: 'History workers are busy.' }
     commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: busy })
       .mockResolvedValueOnce({ status: 'error', error: busy })
       .mockResolvedValueOnce({ status: 'error', error: busy })

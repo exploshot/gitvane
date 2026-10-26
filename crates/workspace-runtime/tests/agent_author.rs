@@ -613,18 +613,18 @@ async fn refused_publish_keeps_its_reason_when_projection_store_is_closed() {
         head_oid: head.to_string(),
     };
     assert!(matches!(
-        publish_author_artifact(
-            repository_path,
-            new.clone(),
-            &sql,
-            GitEnvironmentPolicy::ScrubInherited,
-        )
-        .await
-        .expect("create"),
+        publish_author_artifact(repository_path, new, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("create"),
         AuthorPublishOutcome::Published { .. }
     ));
     sql.close().await.expect("close store");
-    let conflict = AuthorArtifact::New { head_oid: revised.to_string(), ..new };
+    let conflict = AuthorArtifact::New {
+        id: ID.to_owned(),
+        title: "Review".to_owned(),
+        base_oid: base.to_string(),
+        head_oid: revised.to_string(),
+    };
     assert_eq!(
         publish_author_artifact(
             repository_path,

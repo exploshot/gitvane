@@ -21,41 +21,31 @@ concurrency:
 env:
   DAGGER_VERSION: 0.21.9
   DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
-  DAGGER_SHA256_LINUX_ARM64: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
-  DAGGER_SHA256_DARWIN_AMD64: 2ed6e998d820bfb4800ed5644e1b9586f03078b14243c7fdf3bdd9e0eb0d5bfe
-  DAGGER_SHA256_DARWIN_ARM64: 551a4d5432860547bf4f088181cbd0902668289171959de97568ea0f0ecb35ee
 
 jobs:
   linux:
     name: Linux ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: [arc-next-git-gui]
     timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-24.04
+            engine: tcp://192.0.2.147:1234
           - target: aarch64-unknown-linux-gnu
-            runner: ubuntu-24.04-arm
+            engine: tcp://internal-host.example:1234
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install Dagger
         run: |
           set -euo pipefail
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) platform=linux_amd64; digest="$DAGGER_SHA256_LINUX_AMD64" ;;
-            Linux-ARM64) platform=linux_arm64; digest="$DAGGER_SHA256_LINUX_ARM64" ;;
-            macOS-X64) platform=darwin_amd64; digest="$DAGGER_SHA256_DARWIN_AMD64" ;;
-            macOS-ARM64) platform=darwin_arm64; digest="$DAGGER_SHA256_DARWIN_ARM64" ;;
-            *) echo "no pinned Dagger build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
-          esac
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_${platform}.tar.gz" -o "$archive"
-          test "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" = "$digest"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           sudo tar -xzf "$archive" -C /usr/local/bin dagger
           dagger version
 
@@ -67,137 +57,97 @@ jobs:
           test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-${{ matrix.target }}
-          path: dist/bundle
-          if-no-files-found: error
+      - name: Store bundle in tailnet registry
+        run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-${{ matrix.target }}" --directory dist/bundle
 
   macos:
-    name: macOS ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    name: macOS aarch64-apple-darwin
+    runs-on: [arc-next-git-gui]
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            runner: macos-15
-          - target: x86_64-apple-darwin
-            runner: macos-15-intel
     env:
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: Setup Tailscale
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-bundle-${{ github.run_id }}-${{ strategy.job-index }}
-          args: --accept-dns=true
 
       - name: Install Dagger
         run: |
           set -euo pipefail
-          case "$RUNNER_OS-$RUNNER_ARCH" in
-            Linux-X64) platform=linux_amd64; digest="$DAGGER_SHA256_LINUX_AMD64" ;;
-            Linux-ARM64) platform=linux_arm64; digest="$DAGGER_SHA256_LINUX_ARM64" ;;
-            macOS-X64) platform=darwin_amd64; digest="$DAGGER_SHA256_DARWIN_AMD64" ;;
-            macOS-ARM64) platform=darwin_arm64; digest="$DAGGER_SHA256_DARWIN_ARM64" ;;
-            *) echo "no pinned Dagger build for $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
-          esac
           archive="$RUNNER_TEMP/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_${platform}.tar.gz" -o "$archive"
-          test "$(shasum -a 256 "$archive" | cut -d ' ' -f1)" = "$digest"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           sudo tar -xzf "$archive" -C /usr/local/bin dagger
           dagger version
 
-      - name: Cross-build the app bundle
-        env:
-          _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
+      - name: Fetch pinned macOS SDK
         run: |
           set -euo pipefail
-          sdk=$(xcrun --sdk macosx --show-sdk-path)
-          make tauri-bundle TAURI_BUNDLE_TARGET="${{ matrix.target }}" MACOS_SDK="$sdk" DAGGER_RUN='dagger --mod ci call --progress plain'
-          mv "dist/tauri-bundles/${{ matrix.target }}" dist/bundle
-          test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
+          sdk_digest=$(cat tools/ci/macos-sdk.digest)
+          if [ "$sdk_digest" = sha256:pending ]; then
+            echo '::error::macOS SDK digest is pending; publish the SDK from the Mac and pin tools/ci/macos-sdk.digest' >&2
+            exit 1
+          fi
+          python3 tools/ci/macos_sdk_artifact.py fetch --digest "$sdk_digest" --directory dist/macos-sdk
+          test -f dist/macos-sdk/usr/include/stdio.h
+          test -f dist/macos-sdk/usr/lib/libSystem.tbd
 
-      - name: Import signing certificate
-        if: env.APPLE_CERTIFICATE != ''
+      - name: Cross-build, sign and package the app
         env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APP_STORE_CONNECT_API_KEY: ${{ secrets.APPLE_APP_STORE_CONNECT_API_KEY }}
         run: |
           set -euo pipefail
-          keychain="$RUNNER_TEMP/ngg-signing.keychain-db"
-          password=$(openssl rand -hex 32)
-          certificate="$RUNNER_TEMP/ngg-signing.p12"
-          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign
-          rm -f "$certificate"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
+          secret_args=()
+          if [ -n "$APPLE_CERTIFICATE" ]; then
+            test -n "$APPLE_CERTIFICATE_PASSWORD" || { echo '::error::Apple certificate password is required' >&2; exit 1; }
+            secret_args+=(--certificate=env:APPLE_CERTIFICATE --certificate-password=env:APPLE_CERTIFICATE_PASSWORD)
+            if [ -n "$APPLE_APP_STORE_CONNECT_API_KEY" ]; then
+              secret_args+=(--app-store-connect-api-key=env:APPLE_APP_STORE_CONNECT_API_KEY)
+            fi
+          fi
+          dagger --mod ci call --progress plain tauri-macos-release-bundle --source=. --macos-sdk=dist/macos-sdk --target=aarch64-apple-darwin --source-revision="$GITHUB_SHA" "${secret_args[@]}" export --path=dist/bundle
+          test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
+          (cd dist/bundle && sha256sum -c SHA256SUMS)
 
-      - name: Sign, smoke-test and package
-        env:
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: tools/ci/macos_package.sh dist/bundle dist/package "${{ matrix.target }}"
-
-      - name: Remove signing keychain
-        if: always() && env.APPLE_CERTIFICATE != ''
-        run: security delete-keychain "$RUNNER_TEMP/ngg-signing.keychain-db"
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-${{ matrix.target }}
-          path: dist/package
-          if-no-files-found: error
+      - name: Store bundle in tailnet registry
+        run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle
 
   publish:
     name: Draft GitHub Release
     needs: [linux, macos]
     if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
-    runs-on: ubuntu-24.04
+    runs-on: [arc-next-git-gui]
     timeout-minutes: 30
     environment: release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
       - name: Require release signing secrets
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_STORE_CONNECT_API_KEY: ${{ secrets.APPLE_APP_STORE_CONNECT_API_KEY }}
         run: |
           set -euo pipefail
           missing=0
-          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_APP_STORE_CONNECT_API_KEY; do
             if [ -z "${!name:-}" ]; then echo "::error::release secret $name is not configured"; missing=1; fi
           done
           exit "$missing"
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          pattern: gitvane-*
-          path: dist
+      - name: Fetch bundles from tailnet registry
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
+            python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$GITHUB_SHA-$target" --directory "dist/gitvane-$target"
+          done
 
       - name: Verify artifacts
         run: |
           set -euo pipefail
-          expected=4
+          expected=3
           artifacts=(dist/gitvane-*)
           test "${#artifacts[@]}" -eq "$expected" || { echo "::error::expected $expected artifacts, found ${#artifacts[@]}"; exit 1; }
           for artifact in "${artifacts[@]}"; do
@@ -209,7 +159,7 @@ jobs:
           done
           mkdir dist/release
           find dist/gitvane-* -maxdepth 1 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.app.zip' \) -exec cp {} dist/release/ \;
-          test "$(find dist/release -type f | wc -l)" -eq 8
+          test "$(find dist/release -type f | wc -l)" -eq 6
           (cd dist/release && sha256sum -- * > SHA256SUMS)
 
       - name: Create draft release

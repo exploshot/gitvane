@@ -49,8 +49,8 @@ const MUSL_DAEMON_TEST_DEBUG = '0'
 const MUSL_DAEMON_TEST_STRIP = 'symbols'
 const DAEMON_MACOS_OUTPUT = '/daemon-macos-output'
 const DAEMON_LINUX_TARGETS = ['x86_64-unknown-linux-musl', 'aarch64-unknown-linux-musl']
-const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
-const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64/x86_64 apple-darwin targets'
+const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)' }
+const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64-apple-darwin'
 const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
 const TAURI_LINUX_SIDECAR_ARCH: Record<string, string | undefined> = {
   'aarch64-unknown-linux-gnu': 'aarch64-linux',
@@ -65,6 +65,9 @@ const TAURI_CLI_BUNDLE = `/src/src-tauri/binaries/${CLI_BINARY}`
 const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
 const TAURI_ICONS = 'src-tauri/icons'
 const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
+const MACOS_CODESIGN_VERSION = '0.29.0'
+const MACOS_CODESIGN_SHA256 = '4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f'
+const MACOS_DMG_COMMIT = '3d3581c3dfa304a59b0a91915229285805b43ff6'
 const TAURI_SMOKE_IMAGE = 'debian:bookworm'
 const TAURI_SMOKE_PACKAGES = ['xvfb', 'xauth', 'dbus', 'python3']
 const TAURI_E2E_PROFILE_ENV = 'GITVANE_E2E_PROFILE'
@@ -131,7 +134,7 @@ const ROOT_ONLY_TESTS = [
   { package: 'git-engine', target: 'git_engine_integration', name: `ssh_transport::${ROOT_SSH_OWNERSHIP_TEST}` },
 ]
 const ROOT_ONLY_SKIP_ARGS = ROOT_ONLY_TESTS.flatMap(test => ['--skip', test.name])
-const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/verify.yml', 'Makefile']
+const RUST_SOURCE = ['CLAUDE.md', 'src/stores/**', 'src/components/organisms/*.vue', 'src/components/views/*.vue', 'src/composables/*.ts', 'ci/tests/test_consolidated_integration_targets.py', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt', 'deny.toml', 'ci/tests/fixtures/gpl3/**', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'nix/guest-layer-build.py', 'nix/guest-commands.json', 'nix/guest-egress.py', 'nix/egress-timeouts.json', 'nix/guest-inbox.h', 'nix/guest-input.h', 'nix/guest-mcp-channel.h', 'nix/guest-profile-control.h', 'nix/guest-sha256.h', 'nix/guest-mcp-relay.c', 'nix/guest-preview-proxy.c', 'nix/guest-task-service.c', 'nix/agent-guest-image.nix', 'nix/verify-guest-kernel.py', 'src-tauri/**', 'tools/benchmarks/microvm/**', 'tools/e2e/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'tools/agent-queue/agentq_gate.py', 'tools/macos-dev-codesign-runner.sh', 'ci/src/index.ts', 'ci/src/sharded_cargo_paths.json', 'ci/src/guest_image.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', '.github/rulesets/verified-protected-branches.json', '.github/workflows/*.yml', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['crates/shared-errors/src/code.rs', 'crates/store/src/schema.rs', 'crates/workspace-runtime/src/preview_react_adapter.js', 'crates/workspace-runtime/src/vue_preview_adapter.js', 'crates/agents/src/microvm/preview_svelte_adapter.js', 'crates/agents/src/microvm/preview_svelte_plugin.mjs', 'crates/shared-types/src/**', 'src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/remote_path.rs', 'crates/shared-types/src/review_order.rs', 'crates/shared-types/src/ipc_refusal.rs', 'crates/shared-types/src/dependency_insights.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
@@ -1466,6 +1469,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     let rust = this.withLaneRunId(this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME)), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-yaml'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
     let acceptanceBase: Container | undefined
@@ -2104,6 +2108,52 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       ])
     return assembler.directory(TAURI_BUNDLE_OUTPUT)
       .withFile(TAURI_MACOS_SOURCE_REVISION_FILE, executable.file(TAURI_MACOS_SOURCE_REVISION_FILE))
+  }
+
+  @func()
+  async tauriMacosReleaseBundle(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    target: string,
+    sourceRevision: string,
+    certificate?: Secret,
+    certificatePassword?: Secret,
+    appStoreConnectApiKey?: Secret,
+  ): Promise<Directory> {
+    if (certificate !== undefined && certificatePassword === undefined) throw new Error('Apple certificate password is required')
+    if (appStoreConnectApiKey !== undefined && certificate === undefined) throw new Error('Apple notarization requires a signing certificate')
+    await this.fetchCargoRegistry(source)
+    const bundle = await this.tauriMacosBundleBody(source, macosSdk, target, sourceRevision)
+    const release = `apple-codesign-${MACOS_CODESIGN_VERSION}-aarch64-unknown-linux-musl`
+    const url = `https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${MACOS_CODESIGN_VERSION}/${release}.tar.gz`
+    const signer = dag.container().from(YOUTRACK_IMAGE)
+      .withDirectory('/bundle', bundle)
+      .withFile('/src/Cargo.toml', source.file('Cargo.toml'))
+      .withFile('/src/src-tauri/entitlements.plist', source.file('src-tauri/entitlements.plist'))
+      .withFile('/src/tools/ci/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
+      .withFile('/src/tools/ci/macos_sign_package.sh', source.file('tools/ci/macos_sign_package.sh'))
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'curl', 'zip'])
+      .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
+    let secrets = signer
+    if (certificate !== undefined && certificatePassword !== undefined) {
+      secrets = secrets
+        .withMountedSecret('/run/secrets/apple-certificate-base64', certificate)
+        .withMountedSecret('/run/secrets/apple-certificate-password', certificatePassword)
+        .withEnvVariable('APPLE_CERTIFICATE_FILE', '/run/secrets/apple-certificate-base64')
+        .withEnvVariable('APPLE_CERTIFICATE_PASSWORD_FILE', '/run/secrets/apple-certificate-password')
+    }
+    if (appStoreConnectApiKey !== undefined) {
+      secrets = secrets
+        .withMountedSecret('/run/secrets/app-store-connect-api-key', appStoreConnectApiKey)
+        .withEnvVariable('APPLE_APP_STORE_CONNECT_API_KEY_FILE', '/run/secrets/app-store-connect-api-key')
+    }
+    const dmg = dag.container().from('golang:1.25-bookworm')
+      .withExec(['sh', '-ec', `go install github.com/leaanthony/dmg/cmd/mkdmg@${MACOS_DMG_COMMIT}`])
+    const packager = secrets
+      .withFile('/usr/local/bin/mkdmg', dmg.file('/go/bin/mkdmg'))
+      .withExec(['bash', '/src/tools/ci/macos_sign_package.sh', '/bundle', '/package', target])
+    return packager.directory('/package')
   }
 
   @func()

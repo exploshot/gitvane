@@ -5,7 +5,7 @@ use std::process::Command;
 #[test]
 fn resolved_core_dependency_closure_excludes_tauri() {
     let target = if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "aarch64") { "aarch64-apple-darwin" } else { "x86_64-apple-darwin" }
+        "aarch64-apple-darwin"
     } else if cfg!(target_env = "musl") {
         if cfg!(target_arch = "aarch64") {
             "aarch64-unknown-linux-musl"

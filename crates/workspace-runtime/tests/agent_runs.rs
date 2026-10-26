@@ -1722,7 +1722,7 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 }
 
 #[tokio::test]
-async fn os_sandbox_uses_derived_cli_profile_for_admission() {
+async fn os_sandbox_rejects_derived_cli_profile_before_admission() {
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     launch
@@ -1733,10 +1733,10 @@ async fn os_sandbox_uses_derived_cli_profile_for_admission() {
         .expect("installed CLI profile");
     let fixture = fixture_with_launch(launch).await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    assert_eq!(
-        services.effective_isolation().expect("effective isolation"),
-        IsolationClass::OsSandbox
-    );
+    assert!(matches!(
+        services.effective_isolation(),
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
     workspace_runtime::repository_settings::set_os_sandbox_agents(
@@ -1751,14 +1751,55 @@ async fn os_sandbox_uses_derived_cli_profile_for_admission() {
     let submitted = services.submit(run_request).await;
     assert!(matches!(
         submitted,
-        Err(Error::AgentRun {
-            reason: AgentRunError::RunnerLost { run_id: rejected_run }
-        }) if rejected_run == run_id.to_hex()
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
-    let stored = fixture.store.get_agent_run(run_id).await.expect("run admitted");
-    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
-    assert_eq!(stored.run.state, RunState::Failed);
-    assert_eq!(stored.run.failure, Some(RunFailure::RunnerLost));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
+}
+
+#[tokio::test]
+async fn author_submission_selects_backend_for_persisted_cli() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let binaries = scratch.path().join("bin");
+    std::fs::create_dir(&binaries).expect("binaries");
+    let codex = binaries.join("codex");
+    std::fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("codex");
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555))
+        .expect("codex permissions");
+    let mut launch = RunLaunchConfig::default().with_search_paths(vec![binaries]);
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    let fixture = fixture_with_launch(launch).await;
+    let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+        reason: AgentRunError::EnvironmentOverlayUnavailable,
+        cleanup_fails: false,
+    }));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
+            .expect("settings");
+    settings.agents.feature_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save settings");
+    let mut requested = request(&fixture.path);
+    requested.kind = RunKind::Author;
+    requested.required_isolation = IsolationClass::MicroVm;
+    requested.input = requested.input.with_selected_cli(AgentCli::Codex);
+    assert_eq!(
+        services
+            .effective_isolation_for(RunKind::Author, Some(&requested.input))
+            .expect("spoofed CLI isolation"),
+        IsolationClass::MicroVm
+    );
+    let run_id = requested.run_id;
+    assert!(matches!(
+        services.submit_external_author(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
+    ));
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
 }
 
 #[tokio::test]

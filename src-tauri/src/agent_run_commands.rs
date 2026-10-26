@@ -264,13 +264,11 @@ pub fn initialize(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_agent_run(
-    mut request: AgentRunRequest,
+    request: AgentRunRequest,
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
     if request.kind == shared_types::agent_runtime::RunKind::Author {
-        request.required_isolation = services
-            .effective_isolation_for(RunKind::Author, Some(&request.input))
-            .map_err(IpcError::from)?;
+        return services.submit_external_author(request).await.map_err(IpcError::from);
     }
     gitvane_core::agent_run_setup::submit_agent_run(services.inner(), request)
         .await

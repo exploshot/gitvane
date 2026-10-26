@@ -499,14 +499,7 @@ pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
 }
 
 pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Result<bool> {
-    match resolution {
-        Ok(executable) => Ok(executable.is_some()),
-        Err(Error::MicroVmRefused {
-            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
-            ..
-        }) => Ok(false),
-        Err(error) => Err(error),
-    }
+    resolution.map(|executable| executable.is_some())
 }
 
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
@@ -551,7 +544,7 @@ pub fn login_environment(
     }
     let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
     let mut directories = vec![directory.to_path_buf()];
-    directories.extend(cli_search_paths_without_shell());
+    directories.extend(cli_search_paths()?);
     let path =
         std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)?;
     let profile = profile.as_os_str().to_os_string();

@@ -614,6 +614,5 @@ async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-    assert_eq!(outcomes[0], (true, false, expected_backend));
+    assert_eq!(outcomes[0], (true, false, None));
 }

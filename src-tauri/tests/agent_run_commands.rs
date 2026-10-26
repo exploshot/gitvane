@@ -635,13 +635,8 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend = if expected_reason.is_none() {
-            Some(IsolationClass::MicroVm)
-        } else if install_cli && agents::os_sandbox::available() {
-            Some(IsolationClass::OsSandbox)
-        } else {
-            None
-        };
+        let expected_backend =
+            if expected_reason.is_none() { Some(IsolationClass::MicroVm) } else { None };
         assert_eq!(status.effective_backend, expected_backend);
     }
 }
@@ -679,10 +674,7 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
                 .await
                 .expect("agent settings status");
-        assert_eq!(
-            status.effective_backend,
-            agents::os_sandbox::available().then_some(IsolationClass::OsSandbox)
-        );
+        assert_eq!(status.effective_backend, None);
         assert_eq!(status.fallback_reason, Some(reason));
     }
 }
@@ -722,7 +714,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn os_sandbox_uses_installed_cli_after_install() {
+async fn installed_cli_without_worker_profile_does_not_enable_os_sandbox() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -737,10 +729,7 @@ async fn os_sandbox_uses_installed_cli_after_install() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    assert_eq!(
-        after.effective_backend,
-        agents::os_sandbox::available().then_some(IsolationClass::OsSandbox)
-    );
+    assert_eq!(after.effective_backend, None);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

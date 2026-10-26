@@ -1758,8 +1758,7 @@ impl RunServices {
             }
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        let cli = self.cli_for_run(kind, input)?;
-        match self.launch.resolve_local_task(cli) {
+        match self.launch.resolve_os_sandbox_local_task() {
             Ok(_) => {}
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
                 return Err(isolation_unavailable());
@@ -1772,15 +1771,15 @@ impl RunServices {
     pub fn local_reviewer_available(&self) -> Result<bool> {
         let account_pool_available =
             !self.require_account_pool || self.current_account_pool()?.is_some();
-        match self.effective_isolation() {
-            Ok(_) => {}
+        let isolation = match self.effective_isolation() {
+            Ok(isolation) => isolation,
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
                 return Ok(false);
             }
             Err(error) => return Err(error),
-        }
+        };
         let cli = self.cli_for_run(RunKind::Reviewer, None)?;
-        match self.launch.resolve_local_task(cli) {
+        match self.resolve_run_launch(isolation, cli) {
             Ok(_) => {}
             Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
                 return Ok(false);
@@ -1806,8 +1805,29 @@ impl RunServices {
         Ok(())
     }
 
+    fn resolve_run_launch(
+        &self,
+        isolation: IsolationClass,
+        cli: AgentCli,
+    ) -> Result<agents::WorkerProcessLaunch> {
+        if isolation == IsolationClass::OsSandbox {
+            self.launch.resolve_os_sandbox_local_task()
+        } else {
+            self.launch.resolve_local_task(cli)
+        }
+    }
+
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let mut request = self.authorize_request(request)?;
+        self.submit_with_author_isolation(request, false).await
+    }
+
+    async fn submit_with_author_isolation(
+        &self,
+        request: AgentRunRequest,
+        automatic_author_isolation: bool,
+    ) -> Result<AgentRun> {
+        let mut request =
+            if automatic_author_isolation { request } else { self.authorize_request(request)? };
         let stored_input = match self.store.get_agent_run(request.run_id).await {
             Ok(record) => {
                 Some(record.input.ok_or_else(|| run_error(AgentRunError::InvalidRequest))?)
@@ -1823,10 +1843,16 @@ impl RunServices {
             }
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
+            } else if automatic_author_isolation {
+                let cli = self.cli_for_run(request.kind, None)?;
+                request.input = request.input.with_selected_cli(cli);
             }
         } else {
             let account_lanes_active = self.account_lanes_active()?;
-            if account_lanes_active || request.required_isolation == IsolationClass::MicroVm {
+            if account_lanes_active
+                || request.required_isolation == IsolationClass::MicroVm
+                || automatic_author_isolation
+            {
                 let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
                 let cli = match request.kind {
                     RunKind::Author
@@ -1847,6 +1873,11 @@ impl RunServices {
                 request.input = request.input.with_selected_cli(cli);
             }
         }
+        if automatic_author_isolation && request.kind == RunKind::Author {
+            request.required_isolation =
+                self.effective_isolation_for(request.kind, Some(&request.input))?;
+            request = self.authorize_request(request)?;
+        }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
         self.validate_guest_launch(request.required_isolation, cli).map_err(
@@ -1857,7 +1888,7 @@ impl RunServices {
                 other => other,
             },
         )?;
-        self.launch.resolve_local_task(cli).map_err(|error| match error {
+        self.resolve_run_launch(request.required_isolation, cli).map_err(|error| match error {
             Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. } => {
                 launch_unavailable(request.required_isolation)
             }
@@ -1895,6 +1926,13 @@ impl RunServices {
             });
         }
         Box::pin(self.submit(request)).await
+    }
+
+    pub async fn submit_external_author(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        if request.kind != RunKind::Author {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        Box::pin(self.submit_with_author_isolation(request, true)).await
     }
 
     #[cfg(feature = "test-support")]
@@ -4348,7 +4386,7 @@ impl RunServices {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-        self.launch.resolve_local_task(cli)?;
+        self.resolve_run_launch(record.run.required_isolation, cli)?;
         self.validate_guest_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
@@ -4929,7 +4967,7 @@ impl RunServices {
                 continue;
             }
             let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
-            let launch = match self.launch.resolve_local_task(cli) {
+            let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
                 Err(Error::MicroVmRefused {
                     reason: MicroVmRefusal::MissingLaunchProfile, ..

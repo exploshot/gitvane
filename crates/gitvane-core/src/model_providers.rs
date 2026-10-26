@@ -553,7 +553,14 @@ pub fn login_path_from_discovery(
 ) -> Result<OsString> {
     let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
     let mut directories = vec![directory.to_path_buf()];
-    directories.extend(discovery?);
+    match discovery {
+        Ok(paths) => directories.extend(paths),
+        Err(Error::MicroVmRefused {
+            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
+            ..
+        }) => directories.extend(cli_search_paths_without_shell()),
+        Err(error) => return Err(error),
+    }
     std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)
 }
 

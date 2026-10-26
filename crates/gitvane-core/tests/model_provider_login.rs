@@ -1,6 +1,6 @@
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, cli_search_paths, login_environment,
-    login_path_from_discovery, printed_login_url,
+    allowed_login_url, automatic_login_url, cli_search_paths, cli_search_paths_without_shell,
+    login_environment, login_path_from_discovery, printed_login_url,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
@@ -124,18 +124,20 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
 }
 
 #[test]
-fn resolved_login_program_propagates_shell_discovery_failure() {
-    let failure = Error::MicroVmRefused {
-        stage: MicroVmStage::Preflight,
-        reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-    };
-    assert!(matches!(
-        login_path_from_discovery(Path::new("/bin/sh"), Err(failure)),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-            ..
-        })
-    ));
+fn resolved_login_program_survives_shell_discovery_failure() {
+    let mut expected_path = vec![Path::new("/bin").to_path_buf()];
+    expected_path.extend(cli_search_paths_without_shell());
+    for failure in [GuestImageProbeFailure::TimedOut, GuestImageProbeFailure::InvalidInput] {
+        let path = login_path_from_discovery(
+            Path::new("/bin/sh"),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
+            }),
+        )
+        .expect("resolved login program");
+        assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), expected_path);
+    }
     assert!(matches!(
         login_path_from_discovery(Path::new("/bin/sh"), Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)

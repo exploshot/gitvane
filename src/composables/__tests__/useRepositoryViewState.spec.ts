@@ -8,6 +8,7 @@ import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { VIEW_STATE_COPY } from '@/constants/worktreeViewPersistence'
 import { useRepositoryViewBase } from '@/composables/useRepositoryViewBase'
 import { useRepositoryViewState } from '@/composables/useRepositoryViewState'
+import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import type { CommitNode } from '@/types/generated/bindings'
 
@@ -113,6 +114,22 @@ describe('useRepositoryViewState', () => {
     state.graph.scrollTop = COMMIT_ROW_HEIGHT_PX
     await state.persistence.restoreScroll({ graphScrollAnchor: { sha: commit(2).sha, offset: OFFSET_PX }, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
     expect(state.graph.scrollTop).toBe(0)
+    state.wrapper.unmount()
+  })
+
+  it('preserves a pending indexed anchor and the current scroll position', async () => {
+    const state = mountState()
+    const anchor = { sha: commit(40).sha, offset: OFFSET_PX }
+    state.graph.dataset.ui = 'indexed-history-scroll'
+    state.graph.scrollTop = 8 * COMMIT_ROW_HEIGHT_PX
+    const release = registerHistoryScrollSurface(state.graph, {
+      capture: () => null,
+      restore: () => null,
+    })
+    await state.persistence.restoreScroll({ graphScrollAnchor: anchor, diffScrollTop: 0, diffScrollLeft: 0 }, () => true)
+    expect(state.graph.scrollTop).toBe(8 * COMMIT_ROW_HEIGHT_PX)
+    expect(state.base.graphScrollAnchor.value).toEqual(anchor)
+    release()
     state.wrapper.unmount()
   })
 })

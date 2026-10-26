@@ -240,7 +240,9 @@ export function useGraphPages() {
       initialized.value = false; more.value = true; truncated.value = false
       cursor.value = null; snapshot = null; snapshotRefs = null
       loadedPages = 0; pendingEdges = new Map()
-      return snapshotRestarts <= GRAPH_PAGES.snapshotRestarts
+      if (snapshotRestarts <= GRAPH_PAGES.snapshotRestarts) return true
+      reportFailure(GRAPH_PAGES.moved, context)
+      return false
     }
     busy.value = true; error.value = null
     try {

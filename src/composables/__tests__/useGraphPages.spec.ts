@@ -619,7 +619,7 @@ describe('history snapshot paging', () => {
     expect(pages.error.value).toBeNull()
     expect(addMessage).not.toHaveBeenCalled()
   })
-  it('bounds snapshot restarts without clearing the last rendered page', async () => {
+  it('reports a bounded snapshot move and retries without clearing the last rendered page', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()
     const addMessage = vi.spyOn(messages, 'add')
@@ -629,13 +629,19 @@ describe('history snapshot paging', () => {
         .mockResolvedValueOnce(respond(page([node(move + 10)], 'page-2', `snapshot-${move}`)))
     }
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(99)], null, 'snapshot-overflow')))
+      .mockResolvedValueOnce(respond(page([node(100)], null, 'snapshot-stable')))
     expect(await pages.loadMore()).toBe(true)
     expect(await pages.loadMore()).toBe(false)
     expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(GRAPH_PAGES.snapshotRestarts + 2)
     expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestarts + 2)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestarts + 10).sha])
+    expect(pages.error.value).toBe(GRAPH_PAGES.moved)
+    expect(messages.items).toHaveLength(1)
+    expect(addMessage).toHaveBeenCalledOnce()
+    await messages.act(messages.items[0]!.id)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(100).sha])
     expect(pages.error.value).toBeNull()
-    expect(addMessage).not.toHaveBeenCalled()
+    expect(messages.items).toHaveLength(0)
   })
   it('restarts when a refs page belongs to a moved snapshot', async () => {
     const { repository, pages } = setup()

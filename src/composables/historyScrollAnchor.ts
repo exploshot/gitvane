@@ -4,7 +4,7 @@ import type { CommitNode } from '@/types/generated/bindings'
 export interface HistoryScrollAnchor { sha: string; offset: number }
 interface HistoryScrollSurface {
   capture: (scrollTop: number) => HistoryScrollAnchor | null
-  restore: (anchor: HistoryScrollAnchor | null) => number
+  restore: (anchor: HistoryScrollAnchor | null) => number | null
 }
 const surfaces = new WeakMap<HTMLElement, HistoryScrollSurface>()
 

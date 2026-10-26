@@ -144,8 +144,16 @@ async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScro
     }
     const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
     const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
-    if (graph && graph.clientHeight > 0) { graph.scrollTop = historyScrollSurface(graph)?.restore(state.graphScrollAnchor)
-      ?? historyScrollTop(repository.commitGraph, state.graphScrollAnchor); graph.dispatchEvent(new Event('scroll')) }
+    if (graph && graph.clientHeight > 0) {
+      const surface = historyScrollSurface(graph)
+      if (surface === undefined && graph.matches('[data-ui="indexed-history-scroll"]')) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        continue
+      }
+      const position = surface === undefined
+        ? historyScrollTop(repository.commitGraph, state.graphScrollAnchor) : surface.restore(state.graphScrollAnchor)
+      if (position !== null) { graph.scrollTop = position; graph.dispatchEvent(new Event('scroll')) }
+    }
     if (diff && diff.clientHeight > 0) { diff.scrollTop = state.diffScrollTop; diff.scrollLeft = state.diffScrollLeft; diff.dispatchEvent(new Event('scroll')) }
     return
   }
@@ -347,10 +355,8 @@ watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as co
 })
 watch(tab, async value => {
   if (value !== 'history' || restoringView.value) return
-  await nextTick()
-  const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
-  if (graph) { graph.scrollTop = historyScrollSurface(graph)?.restore(graphScrollAnchor.value)
-    ?? historyScrollTop(repository.commitGraph, graphScrollAnchor.value); graph.dispatchEvent(new Event('scroll')) }
+  await restoreScroll({ graphScrollAnchor: graphScrollAnchor.value, diffScrollTop: diffScrollTop.value,
+    diffScrollLeft: diffScrollLeft.value }, () => tab.value === 'history' && !restoringView.value)
 })
 return {
   viewPersistence, restoreScroll, captureScroll,

@@ -42,9 +42,10 @@ beforeEach(() => {
 afterEach(async () => { for (const scope of scopes.splice(0)) scope.stop(); await settle(); vi.useRealTimers() })
 
 describe('worktree view patches', () => {
-  it('ends a restore that remains unready after its saved state arrives', async () => {
+  it('resumes a restore after readiness exceeds its bounded wait', async () => {
     let finish!: (value: unknown) => void
     getWorktreeViewState.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: fixture(), recovery: null } })
     const { ready, persistence, restore } = setup()
     await settle()
     ready.value = false
@@ -53,9 +54,13 @@ describe('worktree view patches', () => {
     expect(persistence.restoring.value).toBe(true)
     await vi.advanceTimersByTimeAsync(VIEW_STATE_RESTORE_READY_TIMEOUT_MS)
     expect(persistence.restoring.value).toBe(false)
-    expect(persistence.restoreFailure.value).toBe(VIEW_STATE_COPY.restoreFailed)
+    expect(persistence.restoreFailure.value).toBeNull()
     expect(restore).not.toHaveBeenCalled()
-    expect(useMessagesStore().items.filter(item => item.key === 'workspace-view:restore:/repo')).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === 'workspace-view:restore:/repo')).toHaveLength(0)
+    ready.value = true
+    await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce())
+    expect(getWorktreeViewState).toHaveBeenCalledTimes(2)
+    expect(persistence.restoreFailure.value).toBeNull()
   })
 
   it('keeps recovery details private while retaining a selection notice', async () => {

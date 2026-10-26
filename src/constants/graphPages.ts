@@ -10,6 +10,7 @@ export const GRAPH_PAGES = {
   complete: 'All commits in this snapshot loaded',
   limited: 'Snapshot limit reached; some history is not included',
   invalid: 'The history page did not match its snapshot.',
+  moved: 'Repository history changed repeatedly while loading. Retry history.',
   missing: 'Commit not found in the captured history.',
   unavailable: 'Commit may be outside the snapshot limit.',
 } as const

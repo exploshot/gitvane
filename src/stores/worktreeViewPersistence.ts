@@ -280,7 +280,10 @@ function createSession(adapter: WorktreeViewAdapter) {
     const awaitReady = async () => {
       readyDeadline ??= Date.now() + VIEW_STATE_RESTORE_READY_TIMEOUT_MS
       const readyNow = await waitForReady(current, readyDeadline)
-      if (!readyNow && current()) failRestore(path, copy.restoreFailed)
+      if (!readyNow && current()) {
+        if (adapter.failed.value) failRestore(path, copy.restoreFailed)
+        else activeReady = false
+      }
       return readyNow
     }
     try {

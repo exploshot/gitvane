@@ -2844,8 +2844,6 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     { global: { plugins: [pinia] } })
   repository.setTabWatchStatus(tabId, { kind: 'active', message: '' })
   await flushPromises()
-  const invalidate = watchInvalidations.get(tabId)
-  if (invalidate === undefined) throw new Error('Missing repository invalidation listener')
   const initialRestores = begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore').length
   const viewMessageCalls = () => addMessage.mock.calls.filter(([item]) => item.key.startsWith('workspace-view:'))
   expect(initialRestores).toBe(1)
@@ -2857,6 +2855,7 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
   const initialViewMessageCalls = viewMessageCalls().length
   const initialRefreshCalls = refresh.mock.calls.length
   const revisions: number[] = []
+  const generations: number[] = []
   for (const sha of ['c', 'd', 'e']) {
     const head = { ...childCommit, sha: sha.repeat(40), parents: [linkedHead.sha] }
     linkedCommits.unshift(head)
@@ -2868,6 +2867,8 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: {
       head: 'main', headSha: childCommit.sha, detached: false, entries: [],
     } })
+    const invalidate = watchInvalidations.get(tabId)
+    if (invalidate === undefined) throw new Error('Missing repository invalidation listener')
     invalidate()
     await flushPromises()
     revisions.push(repository.refreshRevision)
@@ -2885,9 +2886,23 @@ it('keeps the current view and adds no restore jobs or messages through linked-w
     expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
     expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
     expect(viewMessageCalls()).toHaveLength(initialViewMessageCalls)
+    readyRepositoryReads()
+    commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([...linkedCommits]) })
+    commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [
+      { ...makeBranch('main', childCommit.sha), isHead: true }, makeBranch('linked', head.sha),
+    ] })
+    expect(await repository.loadRepository('/restore-repo', tabId)).toEqual({ status: 'ready' })
+    generations.push(repository.loadGeneration)
+    await flushPromises()
+    expect(begin.mock.calls.filter(([start]) => start.kind === 'workspace-restore')).toHaveLength(initialRestores)
+    expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
+    expect(messages.items.map(item => ({ key: item.key, id: item.id, count: item.count }))).toEqual(initialMessages)
+    expect(addMessage.mock.calls).toHaveLength(initialMessageCalls)
   }
   expect(refresh.mock.calls.length - initialRefreshCalls).toBeGreaterThanOrEqual(3)
   expect(new Set(revisions).size).toBeGreaterThanOrEqual(3)
+  expect(generations.length).toBeGreaterThanOrEqual(3)
+  expect(new Set(generations).size).toBeGreaterThanOrEqual(3)
   expect(commands.getWorktreeViewState).toHaveBeenCalledTimes(1)
   controller.unmount()
   wrapper.unmount()

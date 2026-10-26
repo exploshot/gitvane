@@ -70,7 +70,8 @@ use std::pin::Pin;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use store::{
     AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord,
     SqlStore, list_server_activations, matching_tool_approvals,
@@ -134,6 +135,7 @@ struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
     setup_failed: AtomicBool,
+    channel_opened_at: OnceLock<Instant>,
     notify: Notify,
 }
 
@@ -147,6 +149,10 @@ impl McpHostExitSignal {
     fn mark_setup_failed(&self) {
         self.setup_failed.store(true, Ordering::Release);
         self.mark(false);
+    }
+
+    fn mark_channel_opened(&self) {
+        self.channel_opened_at.get_or_init(Instant::now);
     }
 }
 
@@ -165,6 +171,8 @@ async fn send_inbox_doorbell_live(
 ) -> Result<DoorbellOutcome> {
     let mut attempts = 0;
     let mut relay_unbound_seen = false;
+    let relay_retry_window: std::time::Duration =
+        (1..relay_max_attempts).map(inbox_doorbell_retry_interval).sum();
     loop {
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
@@ -186,15 +194,18 @@ async fn send_inbox_doorbell_live(
                                 return Ok(mcp_host_terminal_outcome(mcp_host_exit));
                             }
                         }
+                        let relay_attempts_exhausted = relay_unbound_seen
+                            && attempts >= relay_max_attempts
+                            && match mcp_host_exit.channel_opened_at.get() {
+                                Some(opened_at) => opened_at.elapsed() >= relay_retry_window,
+                                None => true,
+                            };
                         if !transient_inbox_doorbell_error(&error)
-                            || (relay_unbound_seen && attempts >= relay_max_attempts)
+                            || relay_attempts_exhausted
                             || (!relay_unbound_seen && attempts >= INBOX_DOORBELL_MAX_ATTEMPTS)
                         {
                             eprintln!("agent inbox doorbell stopped: {error}");
-                            let failure = if relay_unbound_seen
-                                && attempts >= relay_max_attempts
-                                && relay_pending
-                            {
+                            let failure = if relay_attempts_exhausted && relay_pending {
                                 RunFailure::InboxRelayUnavailable
                             } else {
                                 inbox_run_failure(&error)
@@ -2597,6 +2608,7 @@ impl RunServices {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     setup_failed: AtomicBool::new(false),
+                    channel_opened_at: OnceLock::new(),
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
@@ -2751,6 +2763,7 @@ impl RunServices {
                                 },
                                 result = mcp_handle.terminal_waiter() => return result,
                             };
+                            mcp_host_exit.mark_channel_opened();
                             let relay_exited = Arc::new(AtomicBool::new(false));
                             tokio::select! {
                                 result = host.serve(channel, mcp_grant, effective, Arc::clone(&relay_exited)) => {

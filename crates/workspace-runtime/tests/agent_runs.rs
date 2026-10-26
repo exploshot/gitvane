@@ -108,6 +108,8 @@ const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const INBOX_RELAY_TEST_BIND_ATTEMPT: usize = 7;
 const INBOX_RELAY_TEST_MAX_ATTEMPTS: usize = 8;
+const INBOX_RELAY_TEST_LATE_OPEN_ATTEMPT: usize = 4;
+const INBOX_RELAY_TEST_LATE_BIND_ATTEMPT: usize = 9;
 const CORRUPT_OUTPUT_SEQUENCE: u64 = 1;
 const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
@@ -612,6 +614,7 @@ struct DoorbellGuest {
 #[derive(Clone)]
 enum DoorbellFailure {
     BindsAfter(Arc<AtomicUsize>, usize),
+    OpensLate(Arc<AtomicUsize>, Arc<Notify>, usize, usize),
     RelayNeverBinds(Arc<AtomicUsize>),
     RelayExits(Arc<AtomicUsize>, Arc<Notify>),
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
@@ -734,6 +737,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     ready.notified().await;
                     McpHostChannel::for_test(run_id)
                 }
+                Some(DoorbellFailure::OpensLate(_, ready, _, _)) => {
+                    ready.notified().await;
+                    McpHostChannel::for_test(run_id)
+                }
                 _ => std::future::pending().await,
             }
         })
@@ -757,6 +764,20 @@ impl MicroVmBackendHandle for DoorbellGuest {
             match failure {
                 Some(DoorbellFailure::BindsAfter(attempts, bind_attempt)) => {
                     let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+                    if attempt < bind_attempt {
+                        return Err(Error::MicroVmRefused {
+                            stage: MicroVmStage::Stream,
+                            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                                exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
+                            },
+                        });
+                    }
+                }
+                Some(DoorbellFailure::OpensLate(attempts, ready, open_attempt, bind_attempt)) => {
+                    let attempt = attempts.fetch_add(1, Ordering::AcqRel) + 1;
+                    if attempt == open_attempt {
+                        ready.notify_one();
+                    }
                     if attempt < bind_attempt {
                         return Err(Error::MicroVmRefused {
                             stage: MicroVmStage::Stream,
@@ -1565,6 +1586,57 @@ impl RunMcpHost for RecordingMcpHost {
 }
 
 struct CleanClosingMcpHost(Option<Arc<Notify>>);
+
+struct EofMcpHost;
+struct PendingMcpHost;
+
+impl RunMcpHost for EofMcpHost {
+    fn register<'a>(
+        &'a self,
+        _grant: RunToolGrant,
+        _role: AgentRole,
+        _repository_identity: String,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        channel: McpHostChannel,
+        _grant: RunToolGrant,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+        _relay_exited: Arc<AtomicBool>,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            let bytes = channel.read(4096).await?;
+            assert!(bytes.is_empty());
+            Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+        })
+    }
+}
+
+impl RunMcpHost for PendingMcpHost {
+    fn register<'a>(
+        &'a self,
+        _grant: RunToolGrant,
+        _role: AgentRole,
+        _repository_identity: String,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn serve<'a>(
+        &'a self,
+        _channel: McpHostChannel,
+        _grant: RunToolGrant,
+        _effective: shared_types::repository_configuration::EffectiveConfiguration,
+        _relay_exited: Arc<AtomicBool>,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(std::future::pending::<shared_errors::Result<()>>())
+    }
+}
 
 impl RunMcpHost for CleanClosingMcpHost {
     fn register<'a>(
@@ -4337,6 +4409,27 @@ async fn queued_guest_mail_retries_until_relay_binds_and_run_proceeds() {
 }
 
 #[tokio::test]
+async fn queued_guest_mail_uses_attach_window_after_late_channel_open() {
+    let open_delay: Duration =
+        (1..INBOX_RELAY_TEST_LATE_OPEN_ATTEMPT).map(inbox_doorbell_retry_interval_for_test).sum();
+    assert!(open_delay > Duration::from_millis(300));
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::OpensLate(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            INBOX_RELAY_TEST_LATE_OPEN_ATTEMPT,
+            INBOX_RELAY_TEST_LATE_BIND_ATTEMPT,
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), INBOX_RELAY_TEST_LATE_BIND_ATTEMPT);
+    assert!(attempts.load(Ordering::Acquire) > INBOX_RELAY_TEST_MAX_ATTEMPTS);
+}
+
+#[tokio::test]
 async fn queued_guest_mail_permanent_doorbell_refusal_fails_run_without_retry() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
@@ -4856,10 +4949,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed))))
     } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayClosesCleanly(_))) {
         Arc::new(CleanClosingMcpHost(None))
-    } else if matches!(
-        send_failure.as_ref(),
-        Some(DoorbellFailure::RelayAttachTimesOut(_, _) | DoorbellFailure::HostBusFails(_))
-    ) {
+    } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayAttachTimesOut(_, _))) {
+        Arc::new(EofMcpHost)
+    } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::OpensLate(_, _, _, _))) {
+        Arc::new(PendingMcpHost)
+    } else if matches!(send_failure.as_ref(), Some(DoorbellFailure::HostBusFails(_))) {
         Arc::new(RecordingMcpHost(Mutex::new(Vec::new()), false))
     } else {
         Arc::new(RecordingMcpHost::default())

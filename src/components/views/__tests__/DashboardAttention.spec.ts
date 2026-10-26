@@ -245,6 +245,36 @@ describe('Dashboard attention', () => {
     expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
   })
 
+  it.each(['status-result', 'status-rejection', 'branches-result', 'branches-rejection'] as const)(
+    'keeps a recent path lost after the probe in its row for %s', async stage => {
+      const path = '/deleted/after-probe'
+      const pinia = createActivePinia()
+      useRecentRepositories(pinia).recordRepository(path, 1)
+      vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+        { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1,
+          active: true, identityChanged: false },
+      ], unreadableCount: 0 } })
+      vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+      const gone = { code: 'repository_path_unavailable' as const, message: 'Repository folder disappeared' }
+      const status = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({ status: 'ok', data: {
+        head: 'main', headSha: null, detached: false, entries: [],
+      } })
+      const branches = vi.spyOn(commands, 'listBranches').mockResolvedValue({ status: 'ok', data: [makeBranch('main', commitSha)] })
+      if (stage === 'status-result') status.mockResolvedValueOnce({ status: 'error', error: gone })
+      if (stage === 'status-rejection') status.mockRejectedValueOnce(gone)
+      if (stage === 'branches-result') branches.mockResolvedValueOnce({ status: 'error', error: gone })
+      if (stage === 'branches-rejection') branches.mockRejectedValueOnce(gone)
+      const dashboard = useDashboardRepositoriesStore(pinia)
+      dashboard.activate()
+      await dashboard.refresh()
+
+      expect(dashboard.rows).toHaveLength(1)
+      expect(dashboard.rows[0]?.phase).toBe('unavailable')
+      expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
+      expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+      expect(useMessagesStore(pinia).items).toHaveLength(0)
+    })
+
   it('keeps a changed repository identity distinct after refresh', async () => {
     const path = '/replaced/repository'
     const pinia = createActivePinia()

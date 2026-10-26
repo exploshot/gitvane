@@ -649,6 +649,20 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function setJob(id: BackgroundTaskId, job: JobId): void {
     const task = find(id)
     if (task === undefined) return
+    if (task.job !== null && (task.job.queryKey !== job.queryKey || task.job.sequence !== job.sequence)) {
+      const timer = jobTimers.get(id)
+      if (timer !== undefined) clearInterval(timer)
+      jobTimers.delete(id)
+      const retryTimer = busyRetryTimers.get(task.id)
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      busyRetryTimers.delete(task.id)
+      busyRetries.delete(task.id)
+      busyPolls.delete(id)
+      task.progress = null
+      task.phase = 'queued'
+      task.queuedAt = Date.now()
+      task.queuedWaitMs = null
+    }
     task.job = job
   }
 

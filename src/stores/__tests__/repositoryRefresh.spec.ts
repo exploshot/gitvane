@@ -20,7 +20,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
-import type { IpcError, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
+import type { IpcError, JobId, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), getCommitGraphPage: vi.fn(), getCommitGraphRefsPage: vi.fn(), cancelJob: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
@@ -144,6 +144,29 @@ describe('repository refresh reconciliation', () => {
     pending.resolve({ status: 'ok', data: clean })
     await refresh
     expect(submitted).toHaveBeenCalledOnce()
+  })
+
+  it('reissues the staging status job after a busy scheduler response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = ready()
+    const submitted = new Set<number>()
+    const busy: IpcError = { code: 'scheduler_saturated', message: 'Status scheduler full' }
+    commands.getRepositoryStatus.mockImplementation(async (_path: string, job: JobId | null) => {
+      if (job === null || submitted.has(job.sequence)) return { status: 'error', error: {
+        code: 'ipc', message: 'job identity has already been submitted',
+      } }
+      submitted.add(job.sequence)
+      return submitted.size === 1 ? { status: 'error', error: busy } : { status: 'ok', data: clean }
+    })
+
+    const refresh = store.refreshStagingStatus()
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await refresh
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(submitted.size).toBe(2)
+    expect(store.status).toEqual(clean)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
 
   it.each(refreshCommands)('marks the repository unavailable when refresh %s returns a missing path', async command => {
@@ -742,8 +765,14 @@ describe('repository refresh reconciliation', () => {
     const identity: IpcError = { code: 'repository_identity_changed', message: 'Repository changed.' }
     commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
       .mockResolvedValueOnce({ status: 'ok', data: [makeBranch('main', rootCommit.sha)] })
-    commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: clean })
-      .mockResolvedValueOnce({ status: 'ok', data: dirty })
+    const submitted = new Set<number>()
+    commands.getRepositoryStatus.mockImplementation(async (_path: string, job: JobId | null) => {
+      if (job === null || submitted.has(job.sequence)) return { status: 'error', error: {
+        code: 'ipc', message: 'job identity has already been submitted',
+      } }
+      submitted.add(job.sequence)
+      return { status: 'ok', data: submitted.size === 1 ? clean : dirty }
+    })
     commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: identity })
       .mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit, rootCommit]) })
 
@@ -759,6 +788,7 @@ describe('repository refresh reconciliation', () => {
     expect(await refresh).toBe(true)
     expect(commands.listBranches).toHaveBeenCalledTimes(2)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(2)
+    expect(submitted.size).toBe(2)
     expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
     expect(store.status).toEqual(dirty)
     expect(store.commitGraph).toEqual([childCommit, rootCommit])

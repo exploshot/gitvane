@@ -424,7 +424,8 @@ function create(context: IssueIntakeRequestsContext) {
         else void loadTrackers(path, generation.value, false, true) } }, false, undefined, toast, key)
     if (messages.items.some(item => item.identity.kind === identity.kind
       && item.identity.subject === identity.subject && item.detail !== detail)) messages.dismissIdentity(identity)
-    if (messages.items.some(item => item.ownerKey === key && item.detail === detail)) return
+    if (messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.detail === detail)) return
     messages.add({ key, identity,
       severity: 'error', source: copy.title,
       text: copy.trackerFailed, detail,

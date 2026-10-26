@@ -19,7 +19,7 @@ import { fetchBranches, fetchRepositoryStatus } from '@/composables/useRepositor
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { isRecord } from '@/composables/validation'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_SUMMARY_CONCURRENCY, WORKSPACE_COPY } from '@/constants/dashboard'
-import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES,
+import { REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_UNAVAILABLE_ERROR_CODES,
   REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY,
   TRANSIENT_READ_RETRY, isRepositoryChangeCode } from '@/constants/repositoryRefresh'
 import { REPOSITORY_TAB_KIND } from '@/constants/workspace'
@@ -511,6 +511,12 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         || !recent.repositories.some(entry => entry.path === path), run: () => refresh() } })
   }
 
+  function markRecentPathMissing(path: string): void {
+    messages.dismissKey(`repository-status:${path}`)
+    messages.dismissKey(`repository-branches:${path}`)
+    snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
+  }
+
   async function readSnapshot(path: string, generation: number): Promise<void> {
     const current = () => !disposed && active.value && epoch === generation
       && recent.repositories.some((entry) => entry.path === path)
@@ -526,7 +532,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         return
       }
       if (status.status === 'error') {
-        if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {
+        if (REPOSITORY_GONE_ERROR_CODES.has(status.error.code)) markRecentPathMissing(path)
+        else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(status.error.code)) {
           publishDashboardFailure(path, WORKSPACE_COPY.unavailable, status.error.message)
           snapshots.value[path] = unavailable(WORKSPACE_COPY.unavailable, status.error.message)
         } else publishDashboardFailure(path, WORKSPACE_COPY.unavailable, status.error.message)
@@ -548,6 +555,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
           return
         }
         if (branches.status === 'error') {
+          if (REPOSITORY_GONE_ERROR_CODES.has(branches.error.code)) {
+            markRecentPathMissing(path)
+            return
+          }
           snapshots.value[path] = { ...snapshot, phase: 'ready', detail: branches.error.message }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
             source: WORKSPACE_COPY.identityChangedSource, text: branches.error.message,
@@ -565,6 +576,10 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         }
       } catch (reason: unknown) {
         if (current()) {
+          if (REPOSITORY_GONE_ERROR_CODES.has(ipcErrorCode(reason) ?? '')) {
+            markRecentPathMissing(path)
+            return
+          }
           const detail = errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidBranchesResponse)
           snapshots.value[path] = { ...snapshot, phase: 'ready', detail }
           messages.add({ key: `repository-branches:${path}`, severity: 'error',
@@ -574,8 +589,11 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         }
       }
     } catch (reason: unknown) {
-      if (current()) publishDashboardFailure(path, WORKSPACE_COPY.unavailable,
-        errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidStatusResponse))
+      if (current()) {
+        if (REPOSITORY_GONE_ERROR_CODES.has(ipcErrorCode(reason) ?? '')) markRecentPathMissing(path)
+        else publishDashboardFailure(path, WORKSPACE_COPY.unavailable,
+          errorMessage(reason, typeof reason === 'string' ? reason : WORKSPACE_COPY.invalidStatusResponse))
+      }
     }
   }
 
@@ -617,8 +635,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       if (disposed || !active.value || epoch !== generation
         || !recent.repositories.some((entry) => entry.path === path)) continue
       if (exists === false) {
-        messages.dismissKey(`repository-status:${path}`)
-        snapshots.value[path] = unavailable(WORKSPACE_COPY.missingPath)
+        markRecentPathMissing(path)
         continue
       }
       if (exists === null) {

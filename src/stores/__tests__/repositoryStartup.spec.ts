@@ -19,7 +19,7 @@ import { REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { commands as observedCommands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
-import type { IpcError } from '@/types/generated/bindings'
+import type { IpcError, JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn(), loadRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(), replaceRecentRepositories: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -370,14 +370,20 @@ it('keeps startup status queued beyond the old busy retry bound', async () => {
   store.registerTab(TEST_TAB_ID)
   const saturated = { code: 'scheduler_saturated' as const, message: 'Status scheduler full' }
   let settle: ((result: { status: 'error'; error: typeof saturated }) => void) | undefined
+  const submitted = new Set<number>()
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
-  commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
-    .mockResolvedValueOnce({ status: 'error', error: saturated })
-    .mockResolvedValueOnce({ status: 'error', error: saturated })
-    .mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+  commands.getRepositoryStatus.mockImplementation((_path: string, job: JobId | null) => {
+    if (job === null || submitted.has(job.sequence)) return Promise.resolve({ status: 'error', error: {
+      code: 'ipc', message: 'job identity has already been submitted',
+    } })
+    submitted.add(job.sequence)
+    if (submitted.size === 1) return new Promise(resolve => { settle = resolve })
+    if (submitted.size <= TRANSIENT_READ_RETRY.attempts) return Promise.resolve({ status: 'error', error: saturated })
+    return Promise.resolve({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
       detached: false, entries: [] } })
+  })
 
   expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
   expect(settle).toBeTypeOf('function')
@@ -392,6 +398,7 @@ it('keeps startup status queued beyond the old busy retry bound', async () => {
 
   await flushPromises()
   expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+  expect(submitted.size).toBe(TRANSIENT_READ_RETRY.attempts + 1)
   expect(store.status?.head).toBe('main')
   expect(store.loadState).toBe('ready')
   expect(useMessagesStore().items).toHaveLength(0)

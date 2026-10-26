@@ -12,7 +12,7 @@ import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -723,7 +723,7 @@ it('toasts a failed detected project lookup without a binding while keeping GitH
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed && item.detail === copy.network)).toHaveLength(1)
 })
 
-it('collapses identical tracker connection failures and clears them after retry', async () => {
+it('keeps distinct tracker connection failures and clears them after retry', async () => {
   const path = '/repos/next-git-gui'
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [
     { connectionId: 'first', baseUrl: 'https://first.example/', label: 'First' },
@@ -739,8 +739,17 @@ it('collapses identical tracker connection failures and clears them after retry'
   await flushPromises()
 
   expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(1)
-  expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toMatchObject([
-    { detail: copy.network, count: 1 },
+  const failures = useMessagesStore().items.filter(item => item.text === copy.trackerFailed)
+  expect(failures).toHaveLength(2)
+  expect(failures.map(item => item.identity.subject)).toEqual([
+    JSON.stringify([path, 'tracker-list', 'first', '']),
+    JSON.stringify([path, 'tracker-list', 'second', '']),
+  ])
+  expect(failures.map(item => item.action?.identity)).toEqual([
+    trackerIssueToastKey(path, 'first'), trackerIssueToastKey(path, 'second'),
+  ])
+  expect(failures.map(item => [item.detail, item.count])).toEqual([
+    [copy.network, 1], [copy.network, 1],
   ])
   await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
   await flushPromises()
@@ -768,8 +777,11 @@ it('replaces a recovered tracker connection failure with the still failing conne
   await flushPromises()
 
   const initial = useMessagesStore().items.filter(item => item.text === copy.trackerFailed)
-  expect(initial).toHaveLength(1)
-  expect(initial[0]?.identity.subject).toBe(JSON.stringify([path, 'tracker-list', 'first', '']))
+  expect(initial).toHaveLength(2)
+  expect(initial.map(item => item.identity.subject)).toEqual([
+    JSON.stringify([path, 'tracker-list', 'first', '']),
+    JSON.stringify([path, 'tracker-list', 'second', '']),
+  ])
   await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
   await flushPromises()
 

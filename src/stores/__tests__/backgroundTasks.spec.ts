@@ -366,6 +366,28 @@ describe('background tasks store', () => {
     tasks.settle(id)
   })
 
+  it('replaces polling when a retried status read receives a fresh job', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'repository-status', sequence: 1 }
+    const secondJob = { queryKey: 'repository-status', sequence: 2 }
+    getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO })
+    tasks.submitted(id, firstJob)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(1)
+    tasks.setJob(id, secondJob)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(1)
+    tasks.submitted(id, secondJob)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(2)
+    expect(getJobProgress).toHaveBeenLastCalledWith(secondJob)
+    expect(tasks.tasks).toHaveLength(1)
+    tasks.settle(id)
+  })
+
   it('tracks a replacement page job without applying a stale poll', async () => {
     const tasks = useBackgroundTasksStore()
     const firstJob = { queryKey: 'history-page', sequence: 1 }

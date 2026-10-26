@@ -1618,17 +1618,22 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshState = 'loading'
       tab.state.refreshError = null
       const tasks = useBackgroundTasksStore()
-      const jobPromise = ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
       const task = tasks.begin({ kind: 'refresh', repoPath })
       const promise = (async (): Promise<boolean> => {
         try {
-          const job = await jobPromise
+          let job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+          let statusAttempted = false
           if (current() === null) { tasks.abandon(task); return false }
           tasks.setJob(task, job)
           const captured = await retryRefreshRead(async () => {
             const [branches, status, worktrees] = await Promise.all([
               fetchBranches(repoPath),
-              retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this))),
+              retryTransientRead(async () => {
+                if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+                statusAttempted = true
+                tasks.setJob(task, job)
+                return fetchRepositoryStatus(repoPath, job, toRaw(this))
+              }),
               retryTransientRead(() => commands.listWorktrees(repoPath)),
             ])
             if (isSuperseded(status)) return { status: 'superseded' as const }
@@ -1844,11 +1849,17 @@ export const useRepositoryStore = defineStore('repository', {
       const repositoryGeneration = tab.handles.loadGeneration
       if (repoPath === null) return
       const tasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+      let job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+      let statusAttempted = false
       const task = tasks.begin({ kind: 'refresh', repoPath, job })
       statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
-        const result = await retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this)))
+        const result = await retryTransientRead(async () => {
+          if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+          statusAttempted = true
+          tasks.setJob(task, job)
+          return fetchRepositoryStatus(repoPath, job, toRaw(this))
+        })
         const live = this.resolveTab(scope)
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
           && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job)
@@ -3399,7 +3410,8 @@ export const useRepositoryStore = defineStore('repository', {
         }
       })
       const statusTasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+      let job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+      let statusAttempted = false
       const statusTask = statusTasks.begin({ kind: 'repository-status', repoPath, job })
       statusTaskEntries(toRaw(this)).set(scope, statusTask)
       const publishStatusFailure = (error: IpcError): void => {
@@ -3431,6 +3443,9 @@ export const useRepositoryStore = defineStore('repository', {
         for (let attempt = 1; ; attempt += 1) {
           let identity = false
           try {
+            if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
+            statusAttempted = true
+            statusTasks.setJob(statusTask, job)
             const result = await fetchRepositoryStatus(repoPath, job, toRaw(this))
             if (result.status !== 'error') return result
             identity = isRepositoryChangeCode(result.error.code)

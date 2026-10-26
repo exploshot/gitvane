@@ -419,10 +419,13 @@ class GuestImageDefinitionTests(unittest.TestCase):
                 if 'setresuid' in source:
                     self.assertLess(line.index('-D_GNU_SOURCE'), line.index('-include'))
 
-    def test_relay_connects_to_the_host_over_vsock(self):
+    def test_relay_connects_to_the_host_over_abstract_unix_socket(self):
         source = RELAY.read_text()
-        self.assertIn('AF_VSOCK', source)
-        self.assertIn('VMADDR_CID_HOST', source)
+        self.assertIn('socket(AF_UNIX, SOCK_STREAM, 0)', source)
+        self.assertIn('struct sockaddr_un address = { .sun_family = AF_UNIX };', source)
+        self.assertIn("address.sun_path[0] = '\\0'", source)
+        self.assertIn('MCP_SOCKET_NAME', source)
+        self.assertIn('connect(channel, (struct sockaddr *)&address, address_length)', source)
         self.assertIn('STDIN_FILENO', source)
         self.assertIn('STDOUT_FILENO', source)
         self.assertIn('shutdown(channel, SHUT_WR)', source)
@@ -574,7 +577,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
             'python3 tools/ci/verify_guest_release_index.py "$pins" "$RUNNER_TEMP/guest-image-release-index.json"',
         ])
 
-    def test_release_tag_is_written_after_all_artifacts_and_signatures(self):
+    def test_release_tag_is_written_after_index_validation_and_signatures(self):
         publish = WORKFLOW.read_text().split('\n  publish:', 1)[1]
         self.assertIn('"$RUNNER_TEMP/oras" push --oci-layout', publish)
         self.assertIn('"$RUNNER_TEMP/oras" manifest index create --oci-layout', publish)
@@ -590,8 +593,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
                         publish.index('"$RUNNER_TEMP/oras" cp --from-oci-layout'))
         self.assertLess(publish.index('"$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"'),
                         publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
-        self.assertLess(publish.index('name: guest-image-digest-pins'),
-                        publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'))
+        self.assertLess(publish.index('"$RUNNER_TEMP/oras" tag "$repository@$release_digest"'),
+                        publish.index('name: Expose release records'))
 
 
 if __name__ == '__main__':

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import tempfile
 import threading
 import unittest
@@ -157,6 +158,11 @@ class PublishGuestImageDevTests(unittest.TestCase):
                                         'mountPoint': '/run/gitvane/layers/user'}}
         (base / 'manifest.json').write_text(json.dumps(manifest))
         (base / 'size-report.json').write_text('{}')
+        other_architecture = guest_image_pins.ARCHITECTURES[1]
+        other_root = self.root / other_architecture
+        shutil.copytree(self.arch_root, other_root)
+        manifest['arch'] = other_architecture
+        (other_root / 'base' / 'manifest.json').write_text(json.dumps(manifest))
 
     def redirect_target(self):
         target = ThreadingHTTPServer(('127.0.0.1', 0), RedirectTargetHandler)
@@ -171,14 +177,17 @@ class PublishGuestImageDevTests(unittest.TestCase):
     def publish(self):
         output = publish_guest_image_dev.publish(ARCHITECTURE, self.root)
         rows = output.read_text().splitlines()
-        self.assertGreaterEqual(len(rows), 5)
-        self.assertEqual(len(rows), len(guest_image_pins.ARTIFACTS))
+        self.assertEqual(len(rows), len(guest_image_pins.ARCHITECTURES) * len(guest_image_pins.ARTIFACTS))
         return output
 
     def test_push_pins_and_dev_install_round_trip(self):
         pins = self.publish()
         self.assertGreaterEqual(len(self.server.manifests), 5)
-        self.assertEqual(len(self.server.manifests), len(guest_image_pins.ARTIFACTS))
+        self.assertEqual(len(self.server.tags), len(guest_image_pins.ARCHITECTURES) * len(guest_image_pins.ARTIFACTS))
+        rows = pins.read_text().splitlines()
+        for architecture in guest_image_pins.ARCHITECTURES:
+            for artifact in guest_image_pins.ARTIFACTS:
+                self.assertTrue(any(row.startswith(f'{architecture}/{artifact}=') for row in rows))
         parsed = install_guest_image.read_pins(pins.read_text(), ARCHITECTURE, 'dev')
         self.assertGreaterEqual(len(parsed), 5)
         self.assertEqual(set(parsed), set(guest_image_pins.ARTIFACTS))
@@ -234,6 +243,12 @@ class PublishGuestImageDevTests(unittest.TestCase):
             with mock.patch.object(install_guest_image.platform, 'machine', return_value='x86_64'):
                 with self.assertRaisesRegex(ValueError, 'GUEST_IMAGE_DEV_REGISTRY is required'):
                     install_guest_image.install(pins, 'base', 'dev')
+
+    def test_missing_other_architecture_refuses_before_publish(self):
+        shutil.rmtree(self.root / guest_image_pins.ARCHITECTURES[1])
+        with self.assertRaisesRegex(ValueError, 'guest image directory is missing'):
+            publish_guest_image_dev.publish(ARCHITECTURE, self.root)
+        self.assertEqual(len(self.server.tags), 0)
 
     def test_publisher_refuses_redirect_before_contacting_target(self):
         target, location = self.redirect_target()

@@ -1,4 +1,4 @@
-use reqwest::{Client, StatusCode, header};
+use reqwest::{Client, ClientBuilder, StatusCode, header};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
@@ -12,6 +12,9 @@ use store::guest_layer_cache::GuestLayerStaging;
 
 const TOKEN_ENDPOINT: &str =
     "https://ghcr.io/token?scope=repository:exploshot/gitvane-agent-guest:pull&service=ghcr.io";
+const RELEASE_REGISTRY_HOST: &str = "ghcr.io";
+const RELEASE_REPOSITORY_PATH: &str = "/v2/exploshot/gitvane-agent-guest/";
+const MAX_RELEASE_REDIRECTS: usize = 3;
 const ARTIFACT_TYPE: &str = "application/vnd.gitvane.agent-guest.v2";
 const OCI_MANIFEST_TYPE: &str = "application/vnd.oci.image.manifest.v1+json";
 const TITLE_ANNOTATION: &str = "org.opencontainers.image.title";
@@ -59,8 +62,7 @@ pub struct GuestLayerFetcher {
 
 impl GuestLayerFetcher {
     pub fn new() -> Result<Self> {
-        let client = Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(3))
+        let builder = Client::builder()
             .retry(reqwest::retry::never())
             .https_only(true)
             .no_gzip()
@@ -70,14 +72,28 @@ impl GuestLayerFetcher {
             .no_proxy()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(USER_AGENT)
+            .user_agent(USER_AGENT);
+        Self::with_client_builder(builder)
+    }
+
+    pub fn with_client_builder(builder: ClientBuilder) -> Result<Self> {
+        let client = builder
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                let release_request = attempt.previous().first().is_some_and(|initial| {
+                    initial.scheme() == "https"
+                        && initial.host_str() == Some(RELEASE_REGISTRY_HOST)
+                        && (initial.path() == "/token"
+                            || initial.path().starts_with(RELEASE_REPOSITORY_PATH))
+                });
+                if release_request && attempt.url().scheme() == "https" {
+                    reqwest::redirect::Policy::limited(MAX_RELEASE_REDIRECTS).redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }))
             .build()
             .map_err(|_| unavailable())?;
         Ok(Self { client })
-    }
-
-    pub fn with_client(client: Client) -> Self {
-        Self { client }
     }
 
     pub async fn fetch(

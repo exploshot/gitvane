@@ -22,6 +22,9 @@ use workspace_runtime::guest_layers::{
 use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
 
+#[path = "../src/guest_pin_records.rs"]
+mod guest_pin_records;
+
 const KERNEL_BYTES: &[u8] = b"kernel fixture";
 const DISK_BYTES: &[u8] = b"base disk fixture";
 const LAYER_BYTES: &[u8] = b"cli layer fixture";
@@ -806,26 +809,11 @@ async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
     assert_eq!(pin_count, COMMITTED_PIN_COUNT);
     assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
     let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
-    assert!(embedded.lines().count() >= STATUS_ARTIFACTS.len());
+    assert_eq!(embedded.lines().count(), pin_count);
     if option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none() {
         assert_eq!(embedded, include_str!("../src/guest_image_pins.txt"));
     }
-    let present: Vec<_> = ARCHITECTURES
-        .into_iter()
-        .filter(|architecture| {
-            let name = match architecture {
-                GuestArchitecture::X86_64 => "x86_64-linux",
-                GuestArchitecture::Aarch64 => "aarch64-linux",
-            };
-            embedded.lines().any(|line| line.starts_with(&format!("{name}/")))
-        })
-        .collect();
-    assert!(!present.is_empty());
-    assert_eq!(present.len() * STATUS_ARTIFACTS.len(), embedded.lines().count());
-    if option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none() {
-        assert_eq!(present.len(), ARCHITECTURES.len());
-    }
-    for architecture in present {
+    for architecture in ARCHITECTURES {
         for artifact in STATUS_ARTIFACTS {
             let pin = pinned_artifact(architecture, artifact).expect("published pin");
             assert!(pin.manifest_bytes() > 0);
@@ -923,25 +911,37 @@ fn published_builder_pins_are_available_on_both_architectures() {
         assert!(committed_builders.iter().any(|line| line.starts_with(&format!("{name}/"))));
     }
     let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
-    let present: Vec<_> = ARCHITECTURES
-        .into_iter()
-        .filter(|architecture| {
-            let name = match architecture {
-                GuestArchitecture::X86_64 => "x86_64-linux",
-                GuestArchitecture::Aarch64 => "aarch64-linux",
-            };
-            embedded.lines().any(|line| line.starts_with(&format!("{name}/")))
-        })
-        .collect();
-    assert!(!present.is_empty());
-    assert_eq!(present.len() * STATUS_ARTIFACTS.len(), embedded.lines().count());
-    if option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none() {
-        assert_eq!(present.len(), ARCHITECTURES.len());
-    }
-    for architecture in present {
+    assert_eq!(embedded.lines().count(), ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
+    for architecture in ARCHITECTURES {
         let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
         assert_eq!(pin.oci_digest().len(), 64);
         assert!(pin.manifest_bytes() > 0);
+    }
+}
+
+#[test]
+fn pin_parser_rejects_missing_architecture() {
+    let committed = include_str!("../src/guest_image_pins.txt");
+    assert_eq!(committed.lines().count(), COMMITTED_PIN_COUNT);
+    let full = guest_pin_records::parse(committed, Some(guest_pin_records::RELEASE_REPOSITORY))
+        .expect("committed pins");
+    assert_eq!(full.repository, guest_pin_records::RELEASE_REPOSITORY);
+    assert_eq!(full.records.len(), COMMITTED_PIN_COUNT);
+    for record in full.records {
+        assert!(guest_pin_records::ARCHITECTURES.contains(&record.architecture));
+        assert!(guest_pin_records::ARTIFACTS.contains(&record.artifact));
+        assert!(record.reference.starts_with(guest_pin_records::RELEASE_REPOSITORY));
+        assert_eq!(record.manifest_digest.len(), 64);
+        assert!(record.manifest_bytes > 0);
+    }
+    for architecture in ["x86_64-linux", "aarch64-linux"] {
+        let partial = committed
+            .lines()
+            .filter(|line| line.starts_with(&format!("{architecture}/")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(partial.lines().count(), STATUS_ARTIFACTS.len());
+        assert!(guest_pin_records::parse(&partial, None).is_err());
     }
 }
 
@@ -949,7 +949,7 @@ fn published_builder_pins_are_available_on_both_architectures() {
 #[test]
 fn release_build_embeds_only_committed_guest_pins() {
     let committed = include_str!("../src/guest_image_pins.txt");
-    assert!(committed.lines().count() >= COMMITTED_PIN_COUNT);
+    assert_eq!(committed.lines().count(), COMMITTED_PIN_COUNT);
     assert!(option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none());
     assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), committed);
 }

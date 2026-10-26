@@ -93,9 +93,9 @@ pub fn parse<'a>(
             manifest_bytes,
         });
     }
-    if architectures.is_empty()
-        || records.len() != architectures.len() * ARTIFACTS.len()
-        || architectures.iter().any(|architecture| {
+    if architectures.len() != ARCHITECTURES.len()
+        || records.len() != ARCHITECTURES.len() * ARTIFACTS.len()
+        || ARCHITECTURES.iter().any(|architecture| {
             ARTIFACTS
                 .iter()
                 .any(|artifact| !seen.contains(format!("{architecture}/{artifact}").as_str()))

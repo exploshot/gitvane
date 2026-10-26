@@ -122,7 +122,8 @@ export function useGraphPages() {
     repository.loadGeneration, graphSeedFilterFor(repository.repoPath), graphPinFor(repository.repoPath), pinnedSha()])
   useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
     repoPath: () => repository.repoPath, subject: () => GRAPH_PAGES.loading,
-    identityKey: () => failureKey(scope()), job: () => activeJob.value, publishMessage: false,
+    identityKey: () => failureKey(scope()), job: () => activeJob.value,
+    retryJob: () => { void restart() }, publishMessage: false,
     failure: () => error.value })
   let ownedScope = scope()
 

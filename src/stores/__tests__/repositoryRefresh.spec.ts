@@ -129,6 +129,27 @@ describe('repository refresh reconciliation', () => {
     expect(submitted).toHaveBeenCalledOnce()
   })
 
+  it('submits the refresh status job after worktree and graph reads complete', async () => {
+    const store = ready()
+    const submitted = vi.spyOn(useBackgroundTasksStore(), 'submitted')
+    const worktrees = deferred<Result<unknown[], IpcError>>()
+    const graph = deferred<Result<ReturnType<typeof graphData>, IpcError>>()
+    commands.getWorktreeStates.mockReturnValueOnce(worktrees.promise)
+    commands.getCommitGraph.mockReturnValueOnce(graph.promise)
+    const refresh = store.refreshRepository()
+    await flushPromises()
+    expect(commands.getWorktreeStates).toHaveBeenCalledOnce()
+    expect(submitted).not.toHaveBeenCalled()
+    worktrees.resolve({ status: 'ok', data: [{ path: linked.path,
+      state: { worktree: linked, isCurrent: false, status: clean }, error: null }] })
+    await flushPromises()
+    expect(commands.getCommitGraph).toHaveBeenCalledOnce()
+    expect(submitted).not.toHaveBeenCalled()
+    graph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
+    expect(await refresh).toBe(true)
+    expect(submitted).toHaveBeenCalledOnce()
+  })
+
   it('waits for staging status submission before starting its poll timer', async () => {
     const store = ready()
     const tasks = useBackgroundTasksStore()

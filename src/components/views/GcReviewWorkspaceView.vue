@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCredentialPending } from '@/utils/transientErrors'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import GcReviewWorkspaceContent from '@/components/organisms/GcReviewWorkspaceContent.vue'
 import GcPageTemplate from '@/components/templates/GcPageTemplate.vue'
@@ -22,7 +23,7 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { COUPLING_COPY, COUPLING_RENAMED_FILE_KIND } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
 import { PROVIDER_COPY } from '@/constants/providers'
-import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { BACKGROUND_TASK_PERCENT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { reviewTaskProgress, reviewProgressTaskDetail } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -64,7 +65,7 @@ const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.ac
 const providerTab = computed(() => tab.value?.reviewSource === 'provider' ? tab.value : null)
 const record = computed(() => providerTab.value === null ? null : reviews.records[providerTab.value.id] ?? null)
 useCredentialApprovalTask(() => providerTab.value !== null
-  && (analysis.active.errorCode === CREDENTIAL_STORE_PENDING_CODE
+  && (isCredentialPending(analysis.active.errorCode)
     || Object.values(analysis.active.pageWaiting).some(Boolean)
     || record.value?.unavailable?.kind === 'credentialPending'),
   () => providerTab.value?.repoPath ?? null,
@@ -478,7 +479,7 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 }, { immediate: true })
 watch(() => [account.value?.connectionId, providers.accountsLoading, providers.accountLoadGeneration,
   analysis.active.errorCode] as const, ([connectionId, loading, generation, errorCode]) => {
-  if (connectionId === undefined || loading || errorCode !== CREDENTIAL_STORE_PENDING_CODE
+  if (connectionId === undefined || loading || !isCredentialPending(errorCode)
     || lastCredentialRetryGeneration.value === generation) return
   lastCredentialRetryGeneration.value = generation
   loadAnalysis()

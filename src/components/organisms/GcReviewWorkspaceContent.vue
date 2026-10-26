@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCredentialPending } from '@/utils/transientErrors'
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
@@ -14,7 +15,7 @@ import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.
 import GcPreviewComparisonPanel from '@/components/organisms/GcPreviewComparisonPanel.vue'
 import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
-import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
@@ -71,7 +72,7 @@ const drafts = useReviewDraftsStore()
 const analysis = useReviewAnalysisStore()
 const providerCredentialUnavailable = computed(() => props.providerTab !== null
   && (props.record?.unavailable?.kind === 'credentialPending'
-    || props.account === null && (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+    || props.account === null && (isCredentialPending(providers.accountLoadCode)
       || providers.unavailable.some(account => account.connectionId === props.providerTab?.review.connectionId
         && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending'))))
 useCredentialStoreFocusRetry(() => providerCredentialUnavailable.value || Object.values(analysis.active.pageWaiting).some(Boolean),
@@ -199,7 +200,7 @@ defineExpose({
           >
             <template #constellation>
               <GcReviewConstellation
-                v-if="analysis.active.analysis !== null || analysis.active.errorCode !== CREDENTIAL_STORE_PENDING_CODE"
+                v-if="analysis.active.analysis !== null || !isCredentialPending(analysis.active.errorCode)"
                 ref="constellation"
                 :analysis="analysis.active.analysis"
                 :manifest="analysis.active.manifest"

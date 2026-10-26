@@ -12,6 +12,7 @@ export interface DiffContextGap {
   loading: boolean
   job?: JobId | null
   submitted?: boolean
+  direction?: DiffContextDirection
   error: string | null
   allowUp: boolean
   allowDown: boolean

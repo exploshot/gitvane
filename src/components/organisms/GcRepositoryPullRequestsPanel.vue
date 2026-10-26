@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCredentialPending } from '@/utils/transientErrors'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
@@ -67,7 +68,7 @@ const state = computed<PanelState>(() => {
 useCredentialApprovalTask(() => state.value.kind === 'credentialStoreUnavailable', () => props.repoPath)
 const revalidating = ref(false)
 function mappingFailure(reason: unknown): PanelState {
-  if (ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE) {
+  if (isCredentialPending(ipcErrorCode(reason))) {
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
   }
   if (typeof reason === 'object' && reason !== null && 'code' in reason
@@ -167,7 +168,8 @@ async function load(repoPath: string | null): Promise<void> {
     repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature),
   () => owner === generation && repositoryIdentity(repoPath) === identity)
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
-  if (cachedProviderMapping(repoPath, identity, key, signature) !== null) {
+  if (isCredentialPending(value)) showMapping(repoPath, value)
+  else if (cachedProviderMapping(repoPath, identity, key, signature) !== null) {
     showMapping(repoPath, value)
     scheduleExpiry(repoPath, identity, key, signature)
   }

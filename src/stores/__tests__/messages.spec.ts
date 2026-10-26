@@ -93,16 +93,16 @@ it('keeps identical coded repository failures separate and repeats only within o
   expect(useToastStore().items).toHaveLength(2)
 })
 
-it('groups identical Worktrees failures from separate call sites without merging their identities', () => {
+it('coalesces typed Worktrees failures from separate call sites', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
-  const input = { failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+  const input = { failure: { kind: 'worktree-inspection', code: 'git', repository: '/repo' },
     severity: 'error' as const, source: 'Worktrees', text: 'The repository changed on disk; reopen it.' }
   const first = messages.add({ ...input, key: 'worktrees:sidebar' })
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS - 1)
   messages.add({ ...input, key: 'worktrees:manager' })
-  expect(messages.items).toHaveLength(2)
-  expect(messages.items[0]).toMatchObject({ id: first, count: 1, source: 'Worktrees' })
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ id: first, count: 2, source: 'Worktrees' })
   expect(groupMessageRows(messages.items)).toMatchObject([{ count: 2 }])
 })
 
@@ -136,11 +136,11 @@ it('keeps Worktrees failures with different kinds and action labels in separate 
   const text = 'The repository changed on disk; reopen it.'
   messages.add({ key: 'worktree-inspection:/repo',
     identity: { kind: 'worktree-inspection', subject: '/repo:/worktree' },
-    failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    failure: { kind: 'worktree-inspection', code: 'worktree', repository: '/repo' },
     severity: 'error', source: WORKTREE_COPY.heading, text,
     action: { label: WORKTREE_COPY.refresh, run: async () => {} } })
   messages.add({ key: 'worktree-status:/repo',
-    failure: { kind: 'worktree-status', code: 'repository_metadata_changed', repository: '/repo' },
+    failure: { kind: 'worktree-status', code: 'git', repository: '/repo' },
     severity: 'error', source: WORKTREE_COPY.heading, text })
   expect(messages.items).toHaveLength(2)
   const rows = groupMessageRows(messages.items)
@@ -199,25 +199,27 @@ it('keeps another worktree failure after one worktree recovers', () => {
   expect(toasts.items).toHaveLength(0)
 })
 
-it('counts one unread Worktrees row for seven distinct inspection failures', () => {
+it('coalesces seven retries by source, code, and repository', () => {
   vi.useFakeTimers()
   const messages = useMessagesStore()
   const addFailure = (repository: string, subject: string) => messages.add({
     key: subject,
     identity: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind, subject },
     failure: { kind: WORKTREE_INSPECTION_MESSAGE_IDENTITY.kind,
-      code: 'repository_metadata_changed', repository },
+      code: 'worktree', repository },
     severity: 'error', source: WORKTREE_COPY.heading,
     text: 'The repository changed on disk; reopen it.',
   })
   for (let index = 0; index < 7; index += 1) addFailure('/first', `inspection:${index}`)
-  expect(messages.items).toHaveLength(7)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]?.count).toBe(7)
   expect(messages.unread.error).toBe(1)
   addFailure('/second', 'inspection:other-repository')
   expect(messages.unread.error).toBe(2)
   vi.advanceTimersByTime(MESSAGE_DEDUPE_WINDOW_MS)
   addFailure('/first', 'inspection:later')
-  expect(messages.unread.error).toBe(3)
+  expect(messages.unread.error).toBe(2)
+  expect(messages.items.find(item => item.failure?.repository === '/first')?.count).toBe(8)
   messages.markRead()
   expect(messages.unread.error).toBe(0)
 })
@@ -239,10 +241,13 @@ it('dismisses only the matching failure scope after its operation succeeds', () 
 })
 
 it.each([REPOSITORY_PROVIDER_LEASE_BUSY_CODE])(
-  'does not globally discard a forwarded operation refusal %s', code => {
+  'queues a forwarded busy refusal until the retry budget is exhausted: %s', code => {
     const messages = useMessagesStore()
     messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',
       source: 'Repository', text: 'worker busy' })
+    expect(messages.items).toHaveLength(0)
+    messages.add({ key: code, failure: { kind: 'repository-load', code }, severity: 'error',
+      source: 'Repository', text: 'worker busy' }, { exhaustedTransient: true })
     expect(messages.items).toMatchObject([{ failure: { code } }])
     expect(useToastStore().items).toHaveLength(1)
   },
@@ -547,6 +552,38 @@ it('keeps changed failure text distinct from its earlier recovery', () => {
   expect(messages.items[1]?.action).toBeUndefined()
   expect(run).not.toHaveBeenCalled()
 })
+
+it('deduplicates typed failures by source, code and connection instead of wording', () => {
+  const messages = useMessagesStore()
+  const input = { severity: 'error' as const, source: 'Repository issues',
+    failure: { kind: 'issues', code: 'tracker', provider: 'connection-1', repository: '/repo' } }
+  const first = messages.add({ ...input, key: 'issues:background', text: 'Tracker read failed.' })
+  const repeated = messages.add({ ...input, key: 'issues:operation', text: 'Tracker request failed.',
+    failure: { ...input.failure, kind: 'component-progress' } })
+  messages.add({ ...input, key: 'issues:other-connection', text: 'Tracker request failed.',
+    failure: { ...input.failure, provider: 'connection-2' } })
+  messages.add({ ...input, key: 'issues:authorization', text: 'Tracker request failed.',
+    failure: { ...input.failure, code: 'authorization' } })
+  expect(repeated).toBe(first)
+  expect(messages.items).toHaveLength(3)
+  expect(messages.items[0]).toMatchObject({ count: 2, text: 'Tracker request failed.' })
+  expect(messages.items.slice(1).map(item => item.failure?.code)).toEqual(['tracker', 'authorization'])
+  messages.dismissKey('issues:operation')
+  expect(messages.items).toHaveLength(2)
+})
+
+it.each(['repository_identity_changed', 'repository_metadata_changed', 'repository_scope_busy',
+  'scheduler_saturated', 'credential_store_pending'] as const)(
+  'keeps an unexhausted %s response out of Messages', code => {
+    const messages = useMessagesStore()
+    messages.add({ key: code, severity: 'error', source: 'Repository', text: 'Temporarily unavailable',
+      failure: { kind: 'repository-load', code, repository: '/repo' } })
+    expect(messages.items).toHaveLength(0)
+    messages.add({ key: code, severity: 'error', source: 'Repository', text: 'Retry limit reached',
+      failure: { kind: 'repository-load', code, repository: '/repo' } }, { exhaustedTransient: true })
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.failure?.code).toBe(code)
+  })
 
 it('keeps an actionless failure separate from an actionable failure', () => {
   const messages = useMessagesStore()

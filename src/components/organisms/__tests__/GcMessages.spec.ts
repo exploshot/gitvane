@@ -27,7 +27,7 @@ it('shows a provider failure title without trailing punctuation', async () => {
   expect(title?.textContent?.endsWith('.')).toBe(false)
 })
 
-it('shows a typed metadata message under its owning repository tab without a Debug cause', async () => {
+it('omits a transient metadata failure from the repository tab', () => {
   const pinia = createPinia()
   const workspace = useWorkspaceStore(pinia)
   workspace.openRepositoryTab('/repos/qwertycoin')
@@ -35,13 +35,7 @@ it('shows a typed metadata message under its owning repository tab without a Deb
   useMessagesStore(pinia).add({ key: 'stack:background', severity: 'error', source: 'Stacks',
     failure: { kind: 'stack', code: 'repository_metadata_changed', repository: '/repos/qwertycoin' },
     text: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity' })
-  const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
-  await wrapper.get('[data-ui="messages.trigger"]').trigger('click')
-  await nextTick()
-  const entry = document.body.querySelector<HTMLElement>('[data-ui="messages.item"]')
-  expect(entry?.querySelector('.font-semibold')?.textContent).toBe('Stacks · qwertycoin')
-  expect(entry?.textContent).toContain('The repository changed on disk; reopen it.')
-  expect(entry?.textContent).not.toContain('RegisteredWorktreeCommonIdentity')
+  expect(useMessagesStore(pinia).items).toHaveLength(0)
   expect(workspace.activeTab?.repoPath).toBe('/repos/sample-repo')
 })
 
@@ -55,9 +49,9 @@ it('groups identical Worktrees rows while each repository failure retains its id
   for (const [repository, subject] of [['/first', 'sidebar'], ['/first', 'manager'], ['/second', 'sidebar']] as const) {
     messages.add({ ...input, key: `${repository}:${subject}`,
       identity: { kind: 'worktree-inspection', subject: `${repository}:${subject}` },
-      failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository } })
+       failure: { kind: 'worktree-inspection', code: 'git', repository } })
   }
-  expect(messages.items).toHaveLength(3)
+  expect(messages.items).toHaveLength(2)
   expect(messages.unread.error).toBe(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })
   expect(wrapper.get('[data-ui="messages.badge"]').text()).toBe('2')
@@ -69,11 +63,11 @@ it('groups identical Worktrees rows while each repository failure retains its id
     ?.querySelector<HTMLButtonElement>('[data-ui="messages.action"]')?.click()
   await flushPromises()
   expect(retry).toHaveBeenCalledOnce()
-  messages.dismissIdentity({ kind: 'worktree-inspection', subject: '/first:sidebar' },
+  messages.dismissIdentity({ kind: 'worktree-inspection', subject: '/first:manager' },
     { kind: 'worktree-inspection', repository: '/first' })
   await nextTick()
-  expect(messages.items).toHaveLength(2)
-  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(2)
+  expect(messages.items).toHaveLength(1)
+  expect(document.body.querySelectorAll('[data-ui="messages.item"]')).toHaveLength(1)
   expect(document.body.textContent).not.toContain('2×')
 })
 
@@ -83,10 +77,10 @@ it('keeps inspection recovery separate from a lazy Worktrees failure', async () 
   const retry = vi.fn(async () => {})
   const text = 'The repository changed on disk; reopen it.'
   messages.add({ key: 'inspection', identity: { kind: 'worktree-inspection', subject: '/repo:/worktree' },
-    failure: { kind: 'worktree-inspection', code: 'repository_metadata_changed', repository: '/repo' },
+    failure: { kind: 'worktree-inspection', code: 'worktree', repository: '/repo' },
     severity: 'error', source: WORKTREE_COPY.heading, text,
     action: { label: WORKTREE_COPY.refresh, run: retry } })
-  messages.add({ key: 'lazy', failure: { kind: 'worktree-status', code: 'repository_metadata_changed', repository: '/repo' },
+  messages.add({ key: 'lazy', failure: { kind: 'worktree-status', code: 'git', repository: '/repo' },
     severity: 'error', source: WORKTREE_COPY.heading, text })
   expect(messages.items).toHaveLength(2)
   const wrapper = mount(GcMessages, { global: { plugins: [pinia] }, attachTo: document.body })

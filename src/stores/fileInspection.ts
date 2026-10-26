@@ -50,7 +50,7 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
     const submitJob = (job: JobId): boolean => {
       if (cancelled) return false
       activeJob = job
-      tasks.submitted(id, job)
+      tasks.submitted(id, job, () => retry.run())
       return true
     }
     const retry = { available: () => !cancelled && (retryAvailable?.() ?? true),

@@ -92,6 +92,7 @@ export interface BackgroundTaskTracking<T> {
   toast?: boolean
   pollDuringRun?: boolean
   retainCompleted?: boolean
+  retryJob?: () => void
 }
 
 interface BackgroundStatusDetails {
@@ -103,10 +104,15 @@ interface BackgroundStatusDetails {
   retry?: () => BackgroundTaskRetry | null
   publishMessage?: boolean
   toast?: boolean
-  job?: () => JobId | null
 }
 
 export type BackgroundStatusSource = BackgroundStatusDetails & ({
+  job: () => JobId | null
+  retryJob: () => void
+} | {
+  job?: never
+  retryJob?: never
+}) & ({
   status: () => { state: boolean; error: string | null; code?: string | null; cancelled?: boolean }
   active?: never
   failure?: never
@@ -141,6 +147,7 @@ export interface BackgroundGapTask {
   error: string | null
   job: JobId | null
   submitted: boolean
+  replay: () => void
 }
 
 interface HistoryProgress {
@@ -361,10 +368,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           current.phase = 'queued'
           current.progress = null
           const retry = busyRetries.get(current.id)
-          if (retry === undefined) {
-            remove(current.id)
-            return
-          }
+          if (retry === undefined) return
           if (!busyRetryTimers.has(current.id)) {
             const delay = (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now()
             busyRetryTimers.set(current.id, setTimeout(() => {
@@ -479,14 +483,19 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     source.subject?.() ?? null, source.identityKey?.() ?? null, source.job?.() ?? null] as const, ([status, repoPath, subject, identityKey, job]) => {
       const key = JSON.stringify([repoPath, subject, identityKey])
       if (active !== null && active.key !== key) {
+        trackedOwners.delete(active.id)
         store.abandon(active.id)
         active = null
       }
       if (status.state) {
-        if (active === null) active = { id: store.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
-          kind: source.kind, repoPath, subject, identityKey }), key }
-        if (job !== null) store.submitted(active.id, job)
+        if (active === null) {
+          active = { id: store.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+            kind: source.kind, repoPath, subject, identityKey }), key }
+          trackedOwners.add(active.id)
+        }
+        if (job !== null && source.job !== undefined) store.submitted(active.id, job, source.retryJob)
       } else if (active !== null) {
+        trackedOwners.delete(active.id)
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
@@ -497,7 +506,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }, { immediate: true, flush: 'sync' })
     return () => {
       stop()
-      if (active !== null) store.abandon(active.id)
+      if (active !== null) {
+        trackedOwners.delete(active.id)
+        store.abandon(active.id)
+      }
     }
   }
 
@@ -627,7 +639,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const task = gapTasks.get(gap.key)
         if (gap.loading && gap.job !== null && task !== undefined) {
           store.setJob(task, gap.job)
-          if (gap.submitted) store.submitted(task, gap.job)
+          if (gap.submitted) store.submitted(task, gap.job, gap.replay)
         }
       }
     }, { immediate: true, flush: 'sync' })
@@ -666,10 +678,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     task.job = job
   }
 
-  function submitted(id: BackgroundTaskId, job: JobId, retryBusy?: () => void): void {
+  function submitted(id: BackgroundTaskId, job: JobId, retryBusy: () => void): void {
     const task = find(id)
     if (task === undefined) return
-    if (retryBusy !== undefined) busyRetries.set(task.id, retryBusy)
     const sameJob = task.job?.queryKey === job.queryKey && task.job?.sequence === job.sequence
     if (jobTimers.has(id) && sameJob) return
     if (!sameJob) {
@@ -683,6 +694,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.queuedWaitMs = null
     }
     setJob(id, job)
+    busyRetries.set(task.id, retryBusy)
     watchJob(id, job)
   }
 
@@ -812,7 +824,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast, continueExact: repositoryIndexing })
+        } }, { toast, continueExact: repositoryIndexing, exhaustedTransient: true })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -952,17 +964,28 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     entry.retry.run()
   }
 
-  async function track<T>(start: BackgroundTaskStart, run: (submitJob: (job: JobId) => void) => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
+  function track<T>(start: BackgroundTaskStart & { job: JobId },
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking: BackgroundTaskTracking<T> & { retryJob: () => void }): Promise<T>
+  function track<T>(start: BackgroundTaskStart & { job?: never },
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking?: BackgroundTaskTracking<T>): Promise<T>
+  async function track<T>(start: BackgroundTaskStart,
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
     const store = useBackgroundTasksStore()
     const id = begin(start)
     trackedOwners.add(id)
     try {
-      const pending = run(job => submitted(id, job, tracking.retry?.run))
-      if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job, tracking.retry?.run)
+      const pending = run((job, replay) => submitted(id, job, replay))
+      if (tracking.pollDuringRun && start.job !== undefined && tracking.retryJob !== undefined) {
+        submitted(id, start.job, tracking.retryJob)
+      }
       const value = await pending
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) {
-        submitted(id, start.job, tracking.retry?.run)
+      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun
+        && tracking.retryJob !== undefined) {
+        submitted(id, start.job, tracking.retryJob)
       }
       if (outcome.kind === 'settled' && tracking.retainCompleted === true) store.finishClone(id, 'finished')
       else if (outcome.kind === 'settled') settle(id)

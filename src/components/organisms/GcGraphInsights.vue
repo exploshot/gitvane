@@ -111,7 +111,8 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
   const task = backgroundTasks.begin({ ...start, job })
   try {
     const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
-    if (!cancelled && generation === insightsGeneration && outcome.status === 'ready') backgroundTasks.submitted(task, job)
+    if (!cancelled && generation === insightsGeneration && outcome.status === 'ready') backgroundTasks.submitted(task, job,
+      () => { if (retry.available()) retry.run() })
     if (cancelled || generation !== insightsGeneration) return
     if (isSuperseded(outcome)) { insightsState.value = 'off'; return }
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
@@ -169,7 +170,8 @@ async function applyDateBrush(): Promise<void> {
   try {
     const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
     if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
-      && outcome.status === 'ready') backgroundTasks.submitted(task, job)
+      && outcome.status === 'ready') backgroundTasks.submitted(task, job,
+      () => { if (retry.available()) retry.run() })
     if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot || isSuperseded(outcome)) return
     if (outcome.status === 'unavailable') { setInsightsUnavailable(); return }
     const selection = outcome.data
@@ -262,7 +264,8 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
     try {
       const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
       if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
-        && metric === heatMetric.value && outcome.status === 'ready') backgroundTasks.submitted(task, job)
+        && metric === heatMetric.value && outcome.status === 'ready') backgroundTasks.submitted(task, job,
+        () => { if (retry.available()) retry.run() })
       if (generation !== insightsGeneration || repository !== props.repositoryKey || snapshot !== props.snapshot
         || metric !== heatMetric.value || insightsState.value !== 'ready' || isSuperseded(outcome)) return
       if (outcome.status === 'unavailable') {

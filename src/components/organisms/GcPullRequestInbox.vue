@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isCredentialPending } from '@/utils/transientErrors'
 import GcCountBadge from '@/components/atoms/GcCountBadge.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcFormField from '@/components/molecules/GcFormField.vue'
@@ -17,7 +18,7 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -61,10 +62,10 @@ const inboxCredentialPending = computed(() => accountStatuses.value.some(status 
 const credentialStoreWaiting = computed(() => (
   (accounts.value.length === 0 && providerCredentialUnavailable.value)
   || (rows.value.length === 0 && inboxCredentialPending.value)
-  || store.errorCode === CREDENTIAL_STORE_PENDING_CODE
+  || isCredentialPending(store.errorCode)
 ))
 useCredentialApprovalTask(() => credentialStoreWaiting.value && !accountsLoading.value && !providerCredentialUnavailable.value
-  && providerStore.accountLoadCode !== CREDENTIAL_STORE_PENDING_CODE, () => null,
+  && !isCredentialPending(providerStore.accountLoadCode), () => null,
   () => 'pull-request-inbox')
 useCredentialStoreFocusRetry(() => credentialStoreWaiting.value && !accountsLoading.value, () => store.retryLoad())
 const selectedTab = computed(() => localSelected.value ? 'local' : bucket.value ?? 'all')

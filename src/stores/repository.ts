@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
 import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isRetryableTransient } from '@/utils/transientErrors'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -1340,7 +1341,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'diff', repoPath, job })
       try {
         const pending = retryTransientRead(() => commandsForOwner(this).listDiffFiles(repoPath, target, job))
-        tasks.submitted(task, job)
+        tasks.submitted(task, job, () => { void this.listDiffFiles(repoPath, target) })
         const result = await pending
         if (result.status === 'error' && (isJobSuperseded(result.error)
           || isTransientBusy(result.error) && !isSchedulerSaturated(result.error))) tasks.abandon(task)
@@ -1362,7 +1363,7 @@ export const useRepositoryStore = defineStore('repository', {
         subject: WORKTREE_COPY.compareLoading, identityKey: worktreePath, job })
       try {
         const pending = commands.getWorktreeWipDiff(worktreePath, target, job)
-        tasks.submitted(task, job)
+        tasks.submitted(task, job, () => { void this.getWorktreeWipDiff(worktreePath, target, current) })
         const result = await pending
         if (!current()) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
@@ -1651,10 +1652,6 @@ export const useRepositoryStore = defineStore('repository', {
             if (target === null) return { status: 'superseded' as const }
             const readGraph = !skipGraph || target.state.graphLoadError !== null || target.handles.graphStale
               || !sameMetadata(target.state.branches, branches.data)
-            tasks.submitted(task, job, () => {
-              this.cancelRepositoryRefresh(scope)
-              void this.refreshRepository(scope, skipGraph, options)
-            })
             const existingPaths = new Set(target.state.worktreeRows
               .filter(row => row.state !== null).map(row => row.worktree.path))
             const refreshTargets = worktrees.data.filter(worktree => worktree.path !== repoPath
@@ -1678,6 +1675,10 @@ export const useRepositoryStore = defineStore('repository', {
             if (graph !== null && !isRefreshGraph(graph.data)) {
               return { status: 'error' as const, error: { code: 'validation', message: SHELL_COPY.invalidDto } }
             }
+            tasks.submitted(task, job, () => {
+              this.cancelRepositoryRefresh(scope)
+              void this.refreshRepository(scope, skipGraph, options)
+            })
             return { status: 'ok' as const, data: { branches: branches.data, status: status.data,
               graph: graph?.status === 'ok' ? graph.data : null, rows } }
           }, () => current() !== null)
@@ -1862,7 +1863,8 @@ export const useRepositoryStore = defineStore('repository', {
         })
         const live = this.resolveTab(scope)
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
-          && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job)
+          && repositoryGeneration === live.handles.loadGeneration && !isSuperseded(result)) tasks.submitted(task, job,
+          () => { void this.refreshStagingStatus(scope) })
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration || isSuperseded(result)) { tasks.abandon(task); return }
         if (result.status === 'error') {
@@ -2839,7 +2841,7 @@ export const useRepositoryStore = defineStore('repository', {
         const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, commitDiffTarget(commit)])
         if (current() === null) return
         const pending = fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
-        tasks.submitted(task, job)
+        tasks.submitted(task, job, () => { void this.loadCommitDiff(scope) })
         const result = await pending
         const live = current()
         if (live === null) return
@@ -2954,7 +2956,7 @@ export const useRepositoryStore = defineStore('repository', {
       const read = async (): Promise<void> => {
         try {
           const pending = fetchDiffFiles(repoPath, target, job, toRaw(this))
-          tasks.submitted(task, job)
+          tasks.submitted(task, job, () => { void this.loadDiff(true, scope) })
           const result = await pending
           const live = current()
           if (live === null) return
@@ -3112,8 +3114,7 @@ export const useRepositoryStore = defineStore('repository', {
           const failure = rejectedIdentity ?? loaded?.state.error ?? loaded?.state.graphLoadError
             ?? loaded?.state.branchLoadError ?? null
           if (loaded?.state.repoPath !== repoPath || failure === null
-            || !isTransientBusy(failure) && !isRepositoryChangeCode(failure.code)
-            || isSchedulerSaturated(failure)) return
+            || !isRetryableTransient(failure)) return
           const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
             REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts))
           await new Promise(resolve => setTimeout(resolve, delay))
@@ -3526,8 +3527,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         if (result.status === 'error') {
           live.state.graphLoadError = result.error
-          if (isRepositoryChangeCode(result.error.code)
-            || isTransientBusy(result.error) && !isSchedulerSaturated(result.error)) {
+          if (isRetryableTransient(result.error)) {
             live.state.loadState = 'loading'
           } else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             transitionRepositoryUnavailable(live.state, result.error)
@@ -3550,8 +3550,7 @@ export const useRepositoryStore = defineStore('repository', {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
         live.state.graphLoadError = error
         if (markBindingsOutOfDate(live.state, error)) return
-        if (isRepositoryChangeCode(error.code)
-          || isTransientBusy(error) && !isSchedulerSaturated(error)) {
+        if (isRetryableTransient(error)) {
           live.state.loadState = 'loading'
         } else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           transitionRepositoryUnavailable(live.state, error)

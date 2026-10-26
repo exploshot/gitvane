@@ -333,7 +333,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
       try {
         const result = await commandsForOwner(this).listLocalPullRequests({ repository_path: repoPath }, job)
         if (result.status === 'ok' && generation === this.generation && repoPath === this.repoPath
-          && !isSuperseded(result)) tasks.submitted(taskId, job)
+          && !isSuperseded(result)) tasks.submitted(taskId, job, () => { void this.load(repoPath) })
         if (generation !== this.generation || repoPath !== this.repoPath) {
           tasks.abandon(taskId)
           return false
@@ -468,7 +468,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         subject: review.identity.localPullRequestId, identityKey })
       try {
         const opened = await commands.openLocalPullRequest(request, job)
-        if (opened.status === 'ok' && this.reviews[tabId] === review && review.generation === generation) tasks.submitted(taskId, job)
+        if (opened.status === 'ok' && this.reviews[tabId] === review && review.generation === generation) tasks.submitted(taskId, job,
+          () => { void this.loadReview(tabId) })
         if (this.reviews[tabId] !== review || review.generation !== generation) return false
         if (opened.status === 'error') {
           if (isJobSuperseded(opened.error)) { tasks.abandon(taskId); return false }
@@ -554,7 +555,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           localPullRequestId: review.identity.localPullRequestId,
           expectedRevisionOid: revisionOid,
         }, job)
-        if (result.status === 'ok' && this.reviews[tabId] === review && review.threads === threadsBeforeLoad) tasks.submitted(taskId, job)
+        if (result.status === 'ok' && this.reviews[tabId] === review && review.threads === threadsBeforeLoad) tasks.submitted(taskId, job,
+          () => { void this.loadThreads(tabId) })
         if (this.reviews[tabId] !== review || review.threads !== threadsBeforeLoad) return false
         if (result.status === 'error') {
           if (isJobSuperseded(result.error)) { tasks.abandon(taskId); return false }

@@ -1,8 +1,9 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
-import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -709,7 +710,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
-        const credentialPending = () => providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+        const credentialPending = () => isCredentialPending(providers.accountLoadCode)
           || providers.unavailable.some(account => account.connectionId === record.context.connectionId
             && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')
         if (providers.accountsLoading) {
@@ -758,7 +759,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             record.error = null
-            record.unavailable = result.error.code === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            record.unavailable = isCredentialPending(result.error.code) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
             return false
           }
@@ -845,7 +846,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (this.current(id, record, generation)) {
           if (isNonFailureOperation(error)) {
             record.error = null
-            record.unavailable = ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            record.unavailable = isCredentialPending(ipcErrorCode(error)) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
             return false
           }

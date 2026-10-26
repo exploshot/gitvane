@@ -172,9 +172,14 @@ describe('native repository invalidations', () => {
     expect(tab?.state.refreshError?.code).toBe('repository_path_unavailable')
   })
 
-  it.each(['returned', 'rejected'] as const)('retries a %s watch identity race without losing repository access', async kind => {
+  it.each([
+    ['returned', 'repository_identity_changed'],
+    ['rejected', 'repository_identity_changed'],
+    ['returned', 'repository_metadata_changed'],
+    ['rejected', 'repository_metadata_changed'],
+  ] as const)('retries a %s watch %s race without losing repository access', async (kind, code) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const changed = { code: 'repository_identity_changed', message: 'Repository changed during registration' }
+    const changed = { code, message: 'Repository changed during registration' }
     if (kind === 'returned') mocks.watch.mockResolvedValueOnce({ status: 'error', error: changed })
     else mocks.watch.mockRejectedValueOnce(changed)
     setup()

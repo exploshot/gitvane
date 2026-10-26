@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 
 import { ipcErrorCode, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isWorktreeLeaseBusy } from '@/utils/transientErrors'
 import { isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import {
@@ -379,7 +380,7 @@ function publishUpstreamMergeReparentFailure(repoPath: string, stackId: string, 
 function publishStackFailure(repoPath: string, subject: string, source: string, error: IpcError,
   action?: MessageInput['action'], identity?: MessageInput['identity']): void {
   if (isNonFailureOperation(error) || isTransientBusy(error)
-    && !isSchedulerSaturated(error) && error.code !== 'worktree_occupied_by_agent') return
+      && !isSchedulerSaturated(error) && !isWorktreeLeaseBusy(error)) return
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
     identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
@@ -416,7 +417,7 @@ function publishRestoreFailure(repoPath: string, operationId: string, error: Ipc
 }
 
 function submissionRecoveryErrorMessage(error: IpcError): string {
-  if (error.code === 'worktree_occupied_by_agent') return STACK_VIEW_COPY.recoverSubmissionLeaseHeld
+  if (isWorktreeLeaseBusy(error)) return STACK_VIEW_COPY.recoverSubmissionLeaseHeld
   if (error.refusal?.kind === 'stack') return stackRefusalMessage(error)
   return STACK_VIEW_COPY.recoverSubmissionFailed
 }

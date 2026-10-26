@@ -154,7 +154,7 @@ export function useDiffContext(
     try {
       const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
       if (!current()) return
-      replace(id, item => ({ ...item, loading: true, job, error: null, submitted: false }))
+      replace(id, item => ({ ...item, loading: true, job, error: null, submitted: false, direction }))
       const result = await retryTransientRead(() => commands.getDiffContext(path, { context, oldStart, newStart, count }, job))
       if (!current() || isSuperseded(result)) return
       if (result.status === 'ok') {

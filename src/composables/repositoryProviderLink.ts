@@ -1,3 +1,4 @@
+import { isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
 import { onScopeDispose, ref, watch } from 'vue'
 
 import { bootstrapProviderAccounts } from '@/composables/useProviderAccountsBootstrap'
@@ -7,7 +8,7 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_GONE_ERROR_CODES, REPOSITORY_SESSION_ERROR_CODE } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { usePullRequestProviderLinksStore } from '@/stores/pullRequestProviderLinks'
@@ -29,7 +30,7 @@ export type RepositoryProviderLink =
 
 async function connectedLink(linked: LinkedProviderRepository, providers: ReturnType<typeof useProvidersStore>, linkedRemoteId?: string): Promise<RepositoryProviderLink> {
   await bootstrapProviderAccounts(providers)
-  if (providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+  if (isCredentialPending(providers.accountLoadCode)
     || providers.unavailable.some(account => 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE
       && account.credentialStoreReason === 'promptPending')) {
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable,
@@ -47,7 +48,7 @@ async function connectedLink(linked: LinkedProviderRepository, providers: Return
 }
 
 function unavailableForCode(code: string): RepositoryProviderLink | null {
-  if (code === CREDENTIAL_STORE_PENDING_CODE) {
+  if (isCredentialPending(code)) {
     return { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code }
   }
   if (code === REPOSITORY_SESSION_ERROR_CODE) {
@@ -153,7 +154,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     try {
       const link = await links.resolve(path, () => resolveRepositoryProviderLink(path), () => owner === generation, 'account')
       if (owner !== generation) return
-      if (link.kind === 'error' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
+      if (link.kind === 'error' && isTransientBusy(link.code)) {
         waitForLease(path, owner, attempt)
         return
       }
@@ -171,7 +172,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     } catch (reason: unknown) {
       if (owner === generation) {
         if (isNonFailureOperation(reason)) { clearLease(); return }
-        if (ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE) {
+        if (isTransientBusy(ipcErrorCode(reason))) {
           waitForLease(path, owner, attempt)
           return
         }

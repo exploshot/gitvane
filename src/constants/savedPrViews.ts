@@ -1,4 +1,5 @@
 import type { PrQueryState } from '@/types/generated/bindings'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 
 // see NGG-237
 export const SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS = 200
@@ -8,7 +9,7 @@ export const REPOSITORY_PROVIDER_LEASE_RETRY_MS = 500
 export const REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS = 5_000
 export const REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER = 2
 export const REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT = 10
-export const REPOSITORY_PROVIDER_LEASE_BUSY_CODE = 'worktree_occupied_by_agent'
+export const REPOSITORY_PROVIDER_LEASE_BUSY_CODE = TRANSIENT_ERROR_CODE.providerLeaseBusy
 
 export type SavedPrViewClauseField =
   | 'state'

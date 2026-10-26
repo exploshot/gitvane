@@ -1,3 +1,4 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 import { listen } from '@tauri-apps/api/event'
@@ -57,7 +58,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import type {
   PrInboxAccountStatus,
@@ -553,7 +554,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       } catch (reason: unknown) {
         if (generation === this.generation) {
           const code = ipcErrorCode(reason)
-          if (code === CREDENTIAL_STORE_PENDING_CODE) {
+          if (isCredentialPending(code)) {
             this.error = null
             this.errorCode = code
             return

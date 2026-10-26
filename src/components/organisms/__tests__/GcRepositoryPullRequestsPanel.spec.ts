@@ -653,6 +653,24 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await vi.waitFor(() => expect(revalidationTasks.filter(task => tasks.tasks.some(active => active.id === task.id))).toHaveLength(0))
   })
 
+  it('does not cache keychain approval as a fresh mapping and retries it on focus', async () => {
+    const path = '/repos/pending-mapping'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } }).mockResolvedValueOnce(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, pinia } = mountPanel(path)
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('credentialStoreUnavailable'))
+    const identity = JSON.stringify([path, 'tab-1', 1])
+    expect(cachedProviderMapping(path, identity, providerMappingKey(account.connectionId, linked))).toBeNull()
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved'))
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('replaces a warm mapping with unavailable when background revalidation returns 404', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))

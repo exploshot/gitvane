@@ -161,28 +161,35 @@ it('keeps scheduler capacity queued until the status task succeeds', async () =>
   graph.unmount()
 })
 
-it('publishes one graph-only scheduler rejection from the repository task', async () => {
+it('keeps graph scheduler capacity queued until history loads', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   setActivePinia(createPinia())
   const store = useRepositoryStore()
   store.registerTab(TEST_TAB_ID)
   const saturated = { code: 'scheduler_saturated' as const, message: 'Graph scheduler full' }
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
-  commands.getCommitGraph.mockResolvedValue({ status: 'error', error: saturated })
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
 
-  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
+  const load = store.loadRepository('/repo')
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
   const messages = useMessagesStore()
-  expect(commands.getCommitGraph.mock.calls.length).toBeGreaterThan(0)
-  expect(tasks.failures.filter(failure => failure.kind === 'repository-load' && failure.message === saturated.message)).toHaveLength(1)
+  expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs + TRANSIENT_READ_RETRY.initialDelayMs
+    * (1 + TRANSIENT_READ_RETRY.multiplier))
+  expect(await load).toEqual({ status: 'ready' })
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(0)
   expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
-  expect(messages.items).toHaveLength(1)
-  expect(messages.items[0]?.count).toBe(1)
-  expect(messages.items[0]?.failure?.code).toBe(saturated.code)
+  expect(messages.items).toHaveLength(0)
 })
 
 it.each(['cached', 'loaded'] as const)('keeps one %s unavailable recent repository out of Messages', async phase => {

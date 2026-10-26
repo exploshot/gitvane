@@ -189,6 +189,7 @@ describe('omitted diff context', () => {
     const request = state.expand(1, 'down')
     await vi.waitFor(() => expect(getDiffContext).toHaveBeenCalledOnce())
     expect(state.gaps.value[1]?.loading).toBe(true)
+    expect(state.gaps.value[1]?.direction).toBe('down')
     expect(state.gaps.value[1]?.submitted).toBe(false)
     expect(transitions).not.toContain(true)
     pending.resolve({ status: 'ok', data: lines(34, 35, 20) })

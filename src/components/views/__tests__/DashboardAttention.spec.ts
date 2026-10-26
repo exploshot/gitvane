@@ -275,6 +275,33 @@ describe('Dashboard attention', () => {
       expect(useMessagesStore(pinia).items).toHaveLength(0)
     })
 
+  it.each(['status', 'branches'] as const)('marks a path vanished during a %s read unavailable without a Message', async stage => {
+    const path = '/deleted/during-read'
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1, active: true },
+    ], unreadableCount: 0 } })
+    const probe = vi.spyOn(commands, 'probeRepositoryPath')
+      .mockResolvedValueOnce({ status: 'ok', data: true })
+      .mockResolvedValue({ status: 'ok', data: false })
+    const failed = { status: 'error' as const, error: { code: 'git' as const, message: 'No such directory' } }
+    vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(stage === 'status' ? failed : {
+      status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] },
+    })
+    vi.spyOn(commands, 'listBranches').mockResolvedValue(stage === 'branches' ? failed : {
+      status: 'ok', data: [makeBranch('main', commitSha)],
+    })
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await dashboard.refresh()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.phase).toBe('unavailable')
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('keeps a changed repository identity distinct after refresh', async () => {
     const path = '/replaced/repository'
     const pinia = createActivePinia()

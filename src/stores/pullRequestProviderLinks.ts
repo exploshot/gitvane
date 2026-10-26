@@ -6,14 +6,15 @@ import type { NotLinkedReason } from '@/constants/repositoryPullRequestsPanel'
 import { PROVIDER_STALE_REMOTE_TASK_IDENTITY, REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import { REMOTE_SESSION_ERROR_CODES, REMOTE_SESSION_UNAVAILABLE_ERROR_CODE, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
-import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
 import type { StaleRemoteUrl } from '@/types/generated/bindings'
 import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
+import { isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
 
 const REPOSITORY_PROVIDER_LINK_MESSAGE_PREFIX = 'repository-provider-link'
 const PANEL_REPOSITORY_MESSAGE_PREFIX = 'pull-request-panel-repository'
@@ -105,10 +106,10 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
           for (let attempt = 0; ; attempt = Math.min(attempt + 1, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT)) {
             try {
               link = await request()
-              if (link.kind !== 'error' || link.code !== REPOSITORY_PROVIDER_LEASE_BUSY_CODE
+              if (link.kind !== 'error' || !isTransientBusy(link.code)
                 || !current()) break
             } catch (reason: unknown) {
-              if (ipcErrorCode(reason) !== REPOSITORY_PROVIDER_LEASE_BUSY_CODE
+              if (!isTransientBusy(ipcErrorCode(reason))
                 || !current()) throw reason
             }
             leaseTask ??= tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath,
@@ -121,11 +122,11 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
         } else link = await request()
         if (!current()) return link
         if (link.kind === 'credentialStoreUnavailable' && link.publishedBy !== 'providers'
-          && link.code !== CREDENTIAL_STORE_PENDING_CODE) publishCredentialUnavailable()
+          && !isCredentialPending(link.code)) publishCredentialUnavailable()
         if (context === 'panel' && link.kind === 'notLinked') recordNotLinked(repoPath, link.reason)
         if (link.kind === 'error' && link.publishedBy === 'providers') messages.dismissKey(linkMessageKey(repoPath))
         else if (link.kind === 'error' || link.kind === 'unavailable' || link.kind === 'authorization') {
-          if (context === 'account' && link.code === REPOSITORY_PROVIDER_LEASE_BUSY_CODE
+          if (context === 'account' && isTransientBusy(link.code)
             || isNonFailureOperation({ code: link.code })) return link
           if (context === 'account') return link
           messages.add({ key: linkMessageKey(repoPath),
@@ -139,7 +140,7 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
         } else messages.dismissKey(linkMessageKey(repoPath))
         return link
       } catch (reason: unknown) {
-        if (context === 'account' && ipcErrorCode(reason) === REPOSITORY_PROVIDER_LEASE_BUSY_CODE
+        if (context === 'account' && isTransientBusy(ipcErrorCode(reason))
           || isNonFailureOperation(reason)) throw reason
         if (context === 'account') throw reason
         if (current() && ipcErrorCode(reason) === CREDENTIAL_STORE_UNAVAILABLE_CODE) {
@@ -163,7 +164,7 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
     },
     async revalidate(repoPath: string, request: () => Promise<ProviderMapping>, current: () => boolean): Promise<ProviderMapping> {
       const value = await request()
-      if (current() && value.kind === 'credentialStoreUnavailable') publishCredentialUnavailable()
+      if (current() && value.kind === 'credentialStoreUnavailable' && !isCredentialPending(value)) publishCredentialUnavailable()
       if (current() && value.kind === 'notLinked') recordNotLinked(repoPath, value.reason)
       if (current() && value.kind === 'resolved' && value.mapped.staleRemoteUrl !== null
         && value.mapped.staleRemoteUrl !== undefined) recordStaleRemoteUrl(repoPath, value.mapped.staleRemoteUrl)

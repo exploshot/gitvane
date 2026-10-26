@@ -6,8 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, ForeignStackProbeResult, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
-import { MESSAGE_COPY } from '@/constants/messages'
-import { STACK_VIEW_COPY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
+import { STACK_VIEW_COPY } from '@/constants/stackView'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -207,7 +206,7 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
-  it('attributes a background stack projection failure to its repository', async () => {
+  it('omits a transient background stack projection failure from Messages', async () => {
     const stack = diamondStackFixture()
     mockCommands.getStackProviderProjection.mockResolvedValue({ status: 'error', error: {
       code: 'repository_metadata_changed',
@@ -217,15 +216,10 @@ describe('useStacksStore', () => {
 
     expect(await store.getStackProviderProjection(repoPath, stack, () => true)).toBeNull()
     expect(mockCommands.getStackProviderProjection).toHaveBeenCalledWith(repoPath, stack)
-    const messages = useMessagesStore()
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ source: STACK_VIEW_COPY.stacks,
-      failure: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, code: 'repository_metadata_changed', repository: repoPath },
-      text: 'The repository changed on disk; reopen it.',
-    })
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('attributes a stack creation refusal to its repository', async () => {
+  it('omits a transient stack creation refusal from Messages', async () => {
     const store = useStacksStore()
     store.repoState(repoPath).loadState = 'ready'
     useRepositoryStore().$patch({ repoPath, loadState: 'ready' })
@@ -235,11 +229,7 @@ describe('useStacksStore', () => {
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{
-      source: STACK_VIEW_COPY.createStack,
-      failure: { kind: 'stack-create', code: 'repository_metadata_changed', repository: repoPath },
-      text: MESSAGE_COPY.repositoryMetadataChanged,
-    }])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('attributes an invalid stack rename to its repository', async () => {
@@ -256,7 +246,7 @@ describe('useStacksStore', () => {
     }])
   })
 
-  it('attributes a stack rename refusal to its repository', async () => {
+  it('omits a transient stack rename refusal from Messages', async () => {
     const stack = linearStackFixture()
     const store = useStacksStore()
     store.repoState(repoPath).loadState = 'ready'
@@ -267,11 +257,7 @@ describe('useStacksStore', () => {
 
     expect(await store.renameStack(repoPath, stack, 'Renamed')).toBe(false)
     expect(mockCommands.updateStack).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{
-      source: STACK_VIEW_COPY.renameStack, text: MESSAGE_COPY.repositoryMetadataChanged,
-      failure: { kind: 'stack-rename', code: 'repository_metadata_changed', repository: repoPath },
-    }])
-    expect(useMessagesStore().items[0]?.detail).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('drops three consecutive superseded overlap requests before Messages', async () => {

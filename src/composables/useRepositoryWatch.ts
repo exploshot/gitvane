@@ -5,7 +5,8 @@ import type { Ref } from 'vue'
 
 import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
-import { REPOSITORY_IDENTITY_CHANGED_ERROR_CODE, REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryWatchStatus } from '@/stores/repository'
@@ -112,7 +113,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       const result = await commands.watchRepository(path, generation, tabId)
       if (result.status === 'error') {
         if (active && requestEpoch === epoch) {
-          if (result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
+          if (isRepositoryChangeCode(result.error.code)) retry()
           else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) markRepositoryUnavailable(null, result.error.message)
           else unavailable(result.error)
         }
@@ -132,7 +133,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       setStatus({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     } catch (reason: unknown) {
       if (active && requestEpoch === epoch) {
-        if (ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
+        if (isRepositoryChangeCode(ipcErrorCode(reason))) retry()
         else unavailable(reason)
       }
     }

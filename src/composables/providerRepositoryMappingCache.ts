@@ -5,7 +5,8 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { commands } from '@/types/generated/bindings'
 import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage } from '@/utils/ipcError'
+import { isCredentialPending } from '@/utils/transientErrors'
 
 export const PROVIDER_REPOSITORY_REVALIDATION_TTL_MS = 60_000
 
@@ -41,7 +42,8 @@ function bindIdentity(repoPath: string, identity: string): string {
 export function cachedProviderMapping(repoPath: string, identity: string, key?: string, remoteSignature: string | null = null): Entry | null {
   const entry = entries.get(bindIdentity(repoPath, identity))
   return entry !== undefined && (key === undefined || key === entry.key)
-    && (remoteSignature === null || remoteSignature === entry.remoteSignature) ? entry : null
+    && (remoteSignature === null || remoteSignature === entry.remoteSignature)
+    && !isCredentialPending(entry.value) ? entry : null
 }
 
 export function providerMappingDue(repoPath: string, identity: string, key: string, remoteSignature: string | null): boolean {
@@ -105,19 +107,19 @@ export function revalidateProviderMapping(
       )
       value = result.status === 'ok'
         ? { kind: 'resolved', mapped: result.data }
-        : ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE
+        : isCredentialPending(result.error)
           ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(result.error) === 'unavailable'
           ? { kind: 'notLinked', reason: 'unavailable' }
           : { kind: 'unavailable', scope: 'provider', message: result.error.message }
     } catch (reason: unknown) {
-      value = ipcErrorCode(reason) === CREDENTIAL_STORE_PENDING_CODE
+      value = isCredentialPending(reason)
         ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(reason) === 'unavailable'
         ? { kind: 'notLinked', reason: 'unavailable' }
         : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }
     }
-    if ((generations.get(repoPath) ?? 0) === generation) {
+    if ((generations.get(repoPath) ?? 0) === generation && !isCredentialPending(value)) {
       entries.set(cacheKey, { key, value, checkedAt: Date.now(), remoteSignature })
     }
     return value

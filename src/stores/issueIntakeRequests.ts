@@ -1,3 +1,4 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { type Ref, watch } from 'vue';
@@ -170,7 +171,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
-      if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) return pending()
+      if (isCredentialPending(ipcErrorCode(result.error))) return pending()
       if (classifyProviderRepositoryError(result.error) === 'unavailable') return { kind: 'unavailableRepository', reason: result.error }
       return fail(copy.connectionUnavailable, ipcErrorCode(result.error) ?? null)
     }
@@ -185,7 +186,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason), null)
   } catch (error) {
     if (!isCurrent()) return { kind: 'stale' }
-    if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) return pending()
+    if (isCredentialPending(ipcErrorCode(error))) return pending()
     if (classifyProviderRepositoryError(error) === 'unavailable') return { kind: 'unavailableRepository', reason: error }
     return fail(copy.connectionUnavailable, ipcErrorCode(error) ?? null)
   }
@@ -378,7 +379,7 @@ function create(context: IssueIntakeRequestsContext) {
       )
       if (owner !== generation.value) return
       if (mapped.status === 'error') {
-        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(mapped.error))) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, mapped.error)
@@ -395,7 +396,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
       if (owner === generation.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(error))) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, error)
@@ -481,9 +482,9 @@ function create(context: IssueIntakeRequestsContext) {
     }))
     if (owner !== generation.value || requestId !== issueLookupRequest.value || (filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed)) return
     if (results.some(settled => settled.status === 'rejected'
-      ? ipcErrorCode(settled.reason) === CREDENTIAL_STORE_PENDING_CODE
+      ? isCredentialPending(ipcErrorCode(settled.reason))
       : settled.value.result.status === 'error'
-        && ipcErrorCode(settled.value.result.error) === CREDENTIAL_STORE_PENDING_CODE)) {
+        && isCredentialPending(ipcErrorCode(settled.value.result.error)))) {
       credentialStoreUnavailable()
       return
     }
@@ -591,8 +592,8 @@ function create(context: IssueIntakeRequestsContext) {
         retryBusy(() => useIssueTrackerStore().listConnections()), retryBusy(() => commands.getIssueTrackerBindings(path, refresh)),
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
-      if ((connections.status === 'error' && ipcErrorCode(connections.error) === CREDENTIAL_STORE_PENDING_CODE)
-        || (bindings.status === 'error' && ipcErrorCode(bindings.error) === CREDENTIAL_STORE_PENDING_CODE)) {
+      if ((connections.status === 'error' && isCredentialPending(ipcErrorCode(connections.error)))
+        || (bindings.status === 'error' && isCredentialPending(ipcErrorCode(bindings.error)))) {
         credentialUnavailable = true
         credentialStoreUnavailable()
         return
@@ -648,9 +649,9 @@ function create(context: IssueIntakeRequestsContext) {
       })))
       if (owner !== generation.value || requestId !== trackerRequest.value) return
       if (results.some(settled => settled.status === 'rejected'
-        ? ipcErrorCode(settled.reason) === CREDENTIAL_STORE_PENDING_CODE
+        ? isCredentialPending(ipcErrorCode(settled.reason))
         : settled.value.result.status === 'error'
-          && ipcErrorCode(settled.value.result.error) === CREDENTIAL_STORE_PENDING_CODE)) {
+          && isCredentialPending(ipcErrorCode(settled.value.result.error)))) {
         credentialUnavailable = true
         credentialStoreUnavailable()
         return
@@ -715,7 +716,7 @@ function create(context: IssueIntakeRequestsContext) {
       }
     } catch (error) {
       if (owner === generation.value && requestId === trackerRequest.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(error))) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository(error) }
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
       }
@@ -803,7 +804,7 @@ function create(context: IssueIntakeRequestsContext) {
       )
       if (owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
       if (result.status === 'error') {
-        if (ipcErrorCode(result.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(result.error))) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -824,7 +825,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (navigation === 'previous') history.value.pop()
     } catch (error) {
       if (owner === generation.value && requestId === providerRequest.value && path === props.repoPath) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(error))) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
         loadError.value = copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)

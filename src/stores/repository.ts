@@ -219,24 +219,25 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
   return toIpcError(reason, fallback)
 }
 
-function isRefreshTransient(reason: unknown): boolean {
+function isRefreshTransient(reason: unknown, retryBusy: boolean): boolean {
   const code = ipcErrorCode(reason)
   return code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
-    || isTransientBusy(reason)
+    || retryBusy && isTransientBusy(reason)
 }
 
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
-  current: () => boolean): Promise<Result<T, IpcError> | { status: 'superseded' }> {
+  current: () => boolean, options: { retryBusy: boolean } = { retryBusy: true }):
+  Promise<Result<T, IpcError> | { status: 'superseded' }> {
   let scopeBusyAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
-      if (result.status !== 'error' || !isRefreshTransient(result.error)) return result
+      if (result.status !== 'error' || !isRefreshTransient(result.error, options.retryBusy)) return result
       if (ipcErrorCode(result.error) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
         && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
-      if (!isRefreshTransient(reason)) throw reason
+      if (!isRefreshTransient(reason, options.retryBusy)) throw reason
       if (ipcErrorCode(reason) === REPOSITORY_SCOPE_BUSY_ERROR_CODE
         && ++scopeBusyAttempts >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
@@ -1144,7 +1145,8 @@ export const useRepositoryStore = defineStore('repository', {
         retryAlways(retry), true, failure.code)
     },
     async readAutomaticRefreshToken(path: string, current: () => boolean): Promise<string | null> {
-      const result = await retryRefreshRead(() => commands.getRepositoryChangeToken(path), current)
+      const result = await retryRefreshRead(() => commands.getRepositoryChangeToken(path), current,
+        { retryBusy: false })
       if (result.status === 'superseded') return null
       if (result.status === 'error') throw result.error
       if (!isRepositoryChangeToken(result.data)) {

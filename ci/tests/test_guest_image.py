@@ -450,32 +450,28 @@ class GuestImageDefinitionTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         self.assertIn('python3 tools/ci/validate_guest_image.py', workflow)
         self.assertIn('tools/ci/validate_guest_image.py', workflow)
-        self.assertIn('runs-on: ${{ matrix.runner }}', workflow)
-        runner_pairs = re.findall(
-            r'- arch: (aarch64-linux|x86_64-linux)\n\s+runner: (ubuntu-24\.04(?:-arm)?)\n\s+runner_arch: (ARM64|X64)',
+        engine_pairs = re.findall(
+            r'- arch: (aarch64-linux|x86_64-linux)\n\s+engine: (tcp://[^\n]+)',
             workflow,
         )
-        self.assertEqual(len(runner_pairs), 2)
-        self.assertEqual(set(runner_pairs), {
-            ('x86_64-linux', 'ubuntu-24.04', 'X64'),
-            ('aarch64-linux', 'ubuntu-24.04-arm', 'ARM64'),
+        self.assertEqual(len(engine_pairs), 2)
+        self.assertEqual(set(engine_pairs), {
+            ('x86_64-linux', 'tcp://192.0.2.147:1234'),
+            ('aarch64-linux', 'tcp://internal-host.example:1234'),
         })
-        self.assertIn('test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"', workflow)
+        self.assertEqual(workflow.count('runs-on: [arc-next-git-gui]'), 2)
 
-    def test_hosted_runner_disk_cleanup_precedes_native_build(self):
+    def test_registry_publish_follows_native_build_and_validation(self):
         guest_job = WORKFLOW.read_text().split('\n  publish:', 1)[0]
-        cleanup_name = '      - name: Free hosted runner disk\n'
         build_name = '      - name: Build native guest image\n'
-        self.assertEqual(guest_job.count(cleanup_name), 1)
+        verify_name = '      - name: Verify guest image\n'
+        registry_name = '      - name: Push guest image to tailnet registry\n'
         self.assertEqual(guest_job.count(build_name), 1)
-        self.assertLess(guest_job.index(cleanup_name), guest_job.index(build_name))
-        cleanup = guest_job.split(cleanup_name, 1)[1].split(build_name, 1)[0]
-        self.assertIn("if: runner.environment == 'github-hosted'", cleanup)
-        self.assertEqual(cleanup.count('df -h'), 2)
-        removal = 'sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"'
-        self.assertIn(removal, cleanup)
-        self.assertLess(cleanup.index('df -h'), cleanup.index(removal))
-        self.assertLess(cleanup.index(removal), cleanup.rindex('df -h'))
+        self.assertEqual(guest_job.count(verify_name), 1)
+        self.assertEqual(guest_job.count(registry_name), 1)
+        self.assertLess(guest_job.index(build_name), guest_job.index(verify_name))
+        self.assertLess(guest_job.index(verify_name), guest_job.index(registry_name))
+        self.assertIn('python3 tools/ci/publish_guest_image_dev.py', guest_job)
 
     def test_dagger_image_and_report_closures_use_locked_binary_cache(self):
         source = DAGGER.read_text()
@@ -554,16 +550,15 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('name: Verify guest image', guest_job)
         self.assertIn('python3 tools/ci/validate_guest_image.py', guest_job)
         self.assertLess(guest_job.index('name: Verify guest image'),
-                        guest_job.index('name: gitvane-agent-guest-${{ matrix.arch }}-base'))
+                        guest_job.index('name: Push guest image to tailnet registry'))
         self.assertNotIn('accept_guest_image.py', guest_job)
         self.assertNotIn('guest-acceptance', guest_job)
         self.assertNotIn('manifestProbe', definition)
         publish = workflow.split('\n  publish:', 1)[1]
         self.assertIn('needs: guest-image', publish)
-        self.assertEqual(publish.count('name: gitvane-agent-guest-x86_64-linux-'), 5)
-        self.assertEqual(publish.count('name: gitvane-agent-guest-aarch64-linux-'), 5)
-        self.assertIn('name: Verify x86_64 guest image', publish)
-        self.assertIn('name: Verify aarch64 guest image', publish)
+        self.assertIn('needs.guest-image.outputs.x86_64_pins', publish)
+        self.assertIn('needs.guest-image.outputs.aarch64_pins', publish)
+        self.assertIn('python3 tools/ci/pull_guest_image_dev.py', publish)
         self.assertNotIn('guest-acceptance', publish)
         self.assertIn('for arch in x86_64-linux aarch64-linux; do', publish)
         pin_commands = [line.strip() for line in publish.splitlines()

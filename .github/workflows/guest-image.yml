@@ -22,9 +22,13 @@ on:
       - tools/ci/guest_image_pins.py
       - tools/ci/guest_image_media.py
       - tools/ci/guest_image_registry.py
+      - tools/ci/publish_guest_image_dev.py
+      - tools/ci/pull_guest_image_dev.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
+      - tools/ci/tests/test_publish_guest_image_dev.py
+      - tools/ci/tests/test_guest_image_workflow.py
       - .github/workflows/guest-image.yml
   pull_request:
     paths:
@@ -44,13 +48,20 @@ on:
       - tools/ci/guest_image_pins.py
       - tools/ci/guest_image_media.py
       - tools/ci/guest_image_registry.py
+      - tools/ci/publish_guest_image_dev.py
+      - tools/ci/pull_guest_image_dev.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
+      - tools/ci/tests/test_publish_guest_image_dev.py
+      - tools/ci/tests/test_guest_image_workflow.py
       - .github/workflows/guest-image.yml
 
 permissions:
   contents: read
+
+env:
+  GUEST_IMAGE_DEV_REGISTRY: https://registry.example
 
 jobs:
   guest-image:
@@ -61,20 +72,20 @@ jobs:
       matrix:
         include:
           - arch: x86_64-linux
-            runner: ubuntu-24.04
-            runner_arch: X64
-            dagger_arch: amd64
-            dagger_sha256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+            engine: tcp://192.0.2.147:1234
+            output: x86_64_pins
           - arch: aarch64-linux
-            runner: ubuntu-24.04-arm
-            runner_arch: ARM64
-            dagger_arch: arm64
-            dagger_sha256: 3bc8334ccde404f66f0a8e29807e4327c7893990c3211691680c5f07f8273f3a
-    runs-on: ${{ matrix.runner }}
+            engine: tcp://internal-host.example:1234
+            output: aarch64_pins
+    runs-on: [arc-next-git-gui]
     timeout-minutes: 360
+    outputs:
+      x86_64_pins: ${{ steps.registry.outputs.x86_64_pins }}
+      aarch64_pins: ${{ steps.registry.outputs.aarch64_pins }}
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.9
+      DAGGER_SHA256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
@@ -84,21 +95,10 @@ jobs:
           tools="$GITHUB_WORKSPACE/.guest-ci-tools"
           mkdir -p "$tools"
           archive="$tools/dagger.tar.gz"
-          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_${{ matrix.dagger_arch }}.tar.gz" -o "$archive"
-          test "$(sha256sum "$archive" | cut -d ' ' -f1)" = "${{ matrix.dagger_sha256 }}"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          test "$(sha256sum "$archive" | cut -d ' ' -f1)" = "$DAGGER_SHA256"
           tar -xzf "$archive" -C "$tools" dagger
           "$tools/dagger" version
-
-      - name: Require native runner architecture
-        run: test "$RUNNER_OS-$RUNNER_ARCH" = "Linux-${{ matrix.runner_arch }}"
-
-      - name: Free hosted runner disk
-        if: runner.environment == 'github-hosted'
-        run: |
-          set -euo pipefail
-          df -h
-          sudo rm -rf -- /usr/share/dotnet /usr/local/lib/android /opt/ghc "$RUNNER_TOOL_CACHE"
-          df -h
 
       - name: Build native guest image
         run: |
@@ -110,41 +110,25 @@ jobs:
           GUEST_IMAGE_ARCH: ${{ matrix.arch }}
         run: python3 tools/ci/validate_guest_image.py
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-base
-          path: dist/guest-images/${{ matrix.arch }}/base
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-codex
-          path: dist/guest-images/${{ matrix.arch }}/layers/codex
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-claude-code
-          path: dist/guest-images/${{ matrix.arch }}/layers/claude-code
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-rust-toolchain
-          path: dist/guest-images/${{ matrix.arch }}/layers/rust-toolchain
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: gitvane-agent-guest-${{ matrix.arch }}-nix-builder
-          path: dist/guest-images/${{ matrix.arch }}/layers/nix-builder
-          if-no-files-found: error
-
+      - name: Push guest image to tailnet registry
+        id: registry
+        env:
+          GUEST_IMAGE_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/publish_guest_image_dev.py
+          pins="dist/guest-images/$GUEST_IMAGE_ARCH/dev-pins.txt"
+          printf '%s=%s\n' '${{ matrix.output }}' "$(base64 -w0 "$pins")" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: guest-image
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: [arc-next-git-gui]
+    outputs:
+      pins: ${{ steps.release.outputs.pins }}
+      digest_pins: ${{ steps.release.outputs.digest_pins }}
+      release_index: ${{ steps.release.outputs.release_index }}
+      release_digest: ${{ steps.release.outputs.release_digest }}
     permissions:
       contents: read
       packages: write
@@ -158,65 +142,18 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-base
-          path: dist/guest-images/x86_64-linux/base
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-codex
-          path: dist/guest-images/x86_64-linux/layers/codex
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-claude-code
-          path: dist/guest-images/x86_64-linux/layers/claude-code
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-rust-toolchain
-          path: dist/guest-images/x86_64-linux/layers/rust-toolchain
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-x86_64-linux-nix-builder
-          path: dist/guest-images/x86_64-linux/layers/nix-builder
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-base
-          path: dist/guest-images/aarch64-linux/base
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-codex
-          path: dist/guest-images/aarch64-linux/layers/codex
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-claude-code
-          path: dist/guest-images/aarch64-linux/layers/claude-code
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-rust-toolchain
-          path: dist/guest-images/aarch64-linux/layers/rust-toolchain
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gitvane-agent-guest-aarch64-linux-nix-builder
-          path: dist/guest-images/aarch64-linux/layers/nix-builder
-
-      - name: Verify x86_64 guest image
+      - name: Pull and verify guest images by digest
         env:
-          GUEST_IMAGE_ARCH: x86_64-linux
-        run: python3 tools/ci/validate_guest_image.py
-
-      - name: Verify aarch64 guest image
-        env:
-          GUEST_IMAGE_ARCH: aarch64-linux
-        run: python3 tools/ci/validate_guest_image.py
+          X86_64_PINS: ${{ needs.guest-image.outputs.x86_64_pins }}
+          AARCH64_PINS: ${{ needs.guest-image.outputs.aarch64_pins }}
+        run: |
+          set -euo pipefail
+          test -n "$X86_64_PINS"
+          test -n "$AARCH64_PINS"
+          pins="$RUNNER_TEMP/guest-image-dev-pins.txt"
+          printf '%s' "$X86_64_PINS" | base64 -d > "$pins"
+          printf '%s' "$AARCH64_PINS" | base64 -d >> "$pins"
+          GUEST_IMAGE_PINS_FILE="$pins" python3 tools/ci/pull_guest_image_dev.py
 
       - name: Install publishing tools
         run: |
@@ -298,18 +235,6 @@ jobs:
           "$RUNNER_TEMP/cosign" sign --yes "$repository@$release_digest"
           printf '%s\n' "$release_digest" > "$RUNNER_TEMP/guest-image-release-digest"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: guest-image-pins
-          path: ${{ runner.temp }}/guest-image-pins.txt
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: guest-image-digest-pins
-          path: ${{ runner.temp }}/guest_image_pins.txt
-          if-no-files-found: error
-
       - name: Commit signed guest image release
         run: |
           set -euo pipefail
@@ -319,3 +244,12 @@ jobs:
           release_digest="$(cat "$RUNNER_TEMP/guest-image-release-digest")"
           "$RUNNER_TEMP/oras" tag "$repository@$release_digest" "$short_sha"
           cat "$RUNNER_TEMP/guest-image-pins.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Expose release records
+        id: release
+        run: |
+          set -euo pipefail
+          printf 'pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-pins.txt")" >> "$GITHUB_OUTPUT"
+          printf 'digest_pins=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest_image_pins.txt")" >> "$GITHUB_OUTPUT"
+          printf 'release_index=%s\n' "$(base64 -w0 "$RUNNER_TEMP/guest-image-release-index.json")" >> "$GITHUB_OUTPUT"
+          printf 'release_digest=%s\n' "$(cat "$RUNNER_TEMP/guest-image-release-digest")" >> "$GITHUB_OUTPUT"

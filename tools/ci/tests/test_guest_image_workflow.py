@@ -1,0 +1,75 @@
+import unittest
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOW = ROOT / '.github' / 'workflows' / 'guest-image.yml'
+EXPECTED_JOB_COUNT = 2
+EXPECTED_ARCHITECTURES = {
+    'x86_64-linux': ('tcp://192.0.2.147:1234', 'x86_64_pins'),
+    'aarch64-linux': ('tcp://internal-host.example:1234', 'aarch64_pins'),
+}
+
+
+class GuestImageWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = yaml.safe_load(WORKFLOW.read_text())
+
+    def test_all_jobs_use_tailnet_runner(self):
+        jobs = self.workflow['jobs']
+        self.assertEqual(len(jobs), EXPECTED_JOB_COUNT)
+        self.assertGreater(len(jobs), 0)
+        for job in jobs.values():
+            self.assertEqual(job['runs-on'], ['arc-next-git-gui'])
+
+    def test_build_matrix_uses_pinned_amd64_dagger_and_engines(self):
+        build = self.workflow['jobs']['guest-image']
+        entries = build['strategy']['matrix']['include']
+        self.assertEqual(len(entries), len(EXPECTED_ARCHITECTURES))
+        self.assertGreater(len(entries), 0)
+        actual = {entry['arch']: (entry['engine'], entry['output']) for entry in entries}
+        self.assertEqual(actual, EXPECTED_ARCHITECTURES)
+        install = next(step for step in build['steps'] if step.get('name') == 'Install Dagger')
+        self.assertIn('dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz', install['run'])
+        self.assertIn('$DAGGER_SHA256', install['run'])
+        self.assertEqual(build['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'], '${{ matrix.engine }}')
+        make = next(step for step in build['steps'] if step.get('name') == 'Build native guest image')
+        self.assertIn('guest-image GUEST_IMAGE_ARCH=', make['run'])
+
+    def test_no_actions_artifact_transfer(self):
+        jobs = self.workflow['jobs']
+        self.assertEqual(len(jobs), EXPECTED_JOB_COUNT)
+        self.assertGreater(len(jobs), 0)
+        steps = [step for job in jobs.values() for step in job['steps']]
+        self.assertGreater(len(steps), 0)
+        for step in steps:
+            action = step.get('uses', '')
+            self.assertNotIn('actions/upload-artifact', action)
+            self.assertNotIn('actions/download-artifact', action)
+
+    def test_publish_consumes_build_digest_outputs(self):
+        jobs = self.workflow['jobs']
+        self.assertEqual(len(jobs), EXPECTED_JOB_COUNT)
+        build = jobs['guest-image']
+        publish = jobs['publish']
+        self.assertEqual(publish['needs'], 'guest-image')
+        registry = next(step for step in build['steps'] if step.get('id') == 'registry')
+        self.assertIn('publish_guest_image_dev.py', registry['run'])
+        self.assertIn('dev-pins.txt', registry['run'])
+        self.assertIn('$GITHUB_OUTPUT', registry['run'])
+        for output in ('x86_64_pins', 'aarch64_pins'):
+            self.assertEqual(build['outputs'][output], f'${{{{ steps.registry.outputs.{output} }}}}')
+        pull = next(step for step in publish['steps'] if step.get('name') == 'Pull and verify guest images by digest')
+        self.assertEqual(pull['env']['X86_64_PINS'], '${{ needs.guest-image.outputs.x86_64_pins }}')
+        self.assertEqual(pull['env']['AARCH64_PINS'], '${{ needs.guest-image.outputs.aarch64_pins }}')
+        self.assertIn('pull_guest_image_dev.py', pull['run'])
+        self.assertIn('base64 -d', pull['run'])
+        self.assertEqual(self.workflow['env']['GUEST_IMAGE_DEV_REGISTRY'],
+                         'https://registry.example')
+
+
+if __name__ == '__main__':
+    unittest.main()

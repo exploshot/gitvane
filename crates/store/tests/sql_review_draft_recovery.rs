@@ -417,8 +417,10 @@ async fn deferred_recovery_failure_preserves_store_access_and_retries() {
 
     tokio::time::timeout(BUSY_RECOVERY_WAIT, async {
         loop {
-            if let Err(Error::Store { .. }) = reopened.review_draft_recovery_status() {
-                break;
+            match reopened.review_draft_recovery_status() {
+                Ok(false) => {}
+                Err(Error::StoreBusy { .. }) => break,
+                other => panic!("unexpected recovery status while writer is held: {other:?}"),
             }
             tokio::time::sleep(RECOVERY_POLL).await;
         }

@@ -644,7 +644,7 @@ impl AgentRunRepository {
             .order(agent_run_process_identity::run_id.asc())
             .limit(page_limit(limit)? - i64::from(PAGE_PROBE))
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         rows.into_iter()
             .map(|(run_id, attempt, fence)| {
                 Ok((

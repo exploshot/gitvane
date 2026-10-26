@@ -353,14 +353,15 @@ fn durable_view_rows(root: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn assert_durable_table_population(connection: &rusqlite::Connection) {
-    let population: i64 = connection
-        .query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name GLOB 'durable_*'",
-            [],
-            |row| row.get(0),
-        )
+    let mut query = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'durable_*' AND name != 'durable_import_completion'")
         .unwrap();
-    assert!(population >= TABLES.len() as i64);
+    let actual: std::collections::BTreeSet<String> =
+        query.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert!(!actual.is_empty());
+    let expected: std::collections::BTreeSet<String> =
+        TABLES.into_iter().map(str::to_owned).collect();
+    assert_eq!(actual, expected);
 }
 
 fn assert_unverifiable_worktree_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {

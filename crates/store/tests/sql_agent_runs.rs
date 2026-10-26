@@ -81,6 +81,10 @@ fn locked_reconcile_read_reports_typed_store_busy() {
     let error = AgentRunRepository::list_reconcile(&mut reader, None, AGENT_RUN_PAGE_LIMIT)
         .expect_err("exclusive writer must block reconciliation");
     assert!(matches!(error, Error::StoreBusy { .. }));
+    let terminal =
+        AgentRunRepository::list_terminal_direct_process_identities(&mut reader, None, 1)
+            .expect_err("exclusive writer must block process identity recovery");
+    assert!(matches!(terminal, Error::StoreBusy { .. }));
     writer.batch_execute("COMMIT").expect("writer release");
 }
 

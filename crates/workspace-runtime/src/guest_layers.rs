@@ -1,3 +1,4 @@
+use crate::guest_pin_records;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
@@ -8,17 +9,18 @@ use shared_types::guest_manifest::{
     GuestLayer, GuestManifest, MAX_GUEST_MANIFEST_BYTES, decode_guest_manifest,
 };
 use shared_types::microvm::GuestArchitecture;
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerOperation, GuestLayerStaging, InstalledGuestLayer,
 };
 
+#[cfg(debug_assertions)]
+const PINS: &str = include_str!(concat!(env!("OUT_DIR"), "/guest_image_pins.txt"));
+#[cfg(not(debug_assertions))]
 const PINS: &str = include_str!("guest_image_pins.txt");
-const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
-const ARTIFACTS: [&str; 5] = ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
-const REQUIRED_ARTIFACTS: usize = ARTIFACTS.len() - 1;
+const ARCHITECTURES: [&str; 2] = guest_pin_records::ARCHITECTURES;
+const ARTIFACTS: [&str; 5] = guest_pin_records::ARTIFACTS;
 pub const NIX_BUILDER_LAYER_NAME: &str = "nix-builder";
 const MANIFEST_FILE: &str = "manifest.json";
 const LAYER_DISK_FILE: &str = "layer.squashfs";
@@ -140,36 +142,36 @@ pub fn pinned_artifact(
     if !ARTIFACTS.contains(&artifact) {
         return Err(refused(MicroVmRefusal::GuestLayerUnavailable));
     }
-    let mut pins = HashMap::new();
-    let mut seen = HashSet::new();
-    for line in PINS.lines() {
-        let (key, value) = line.split_once('=').ok_or_else(invalid)?;
-        let (arch, name) = key.split_once('/').ok_or_else(invalid)?;
-        if !ARCHITECTURES.contains(&arch) || !ARTIFACTS.contains(&name) || !seen.insert(key) {
+    let expected_repository = if cfg!(debug_assertions) {
+        option_env!("GITVANE_DEV_GUEST_REPOSITORY").or(Some(guest_pin_records::RELEASE_REPOSITORY))
+    } else {
+        Some(guest_pin_records::RELEASE_REPOSITORY)
+    };
+    let pins = guest_pin_records::parse(PINS, expected_repository).map_err(|_| invalid())?;
+    let record = pins
+        .records
+        .iter()
+        .find(|record| {
+            record.architecture == architecture_name(architecture) && record.artifact == artifact
+        })
+        .ok_or_else(unavailable)?;
+    #[cfg(debug_assertions)]
+    if let Some(repository) = option_env!("GITVANE_DEV_GUEST_REPOSITORY") {
+        if pins.repository != repository {
             return Err(invalid());
         }
-        let mut fields = value.split(' ');
-        let reference = fields.next().ok_or_else(invalid)?;
-        let manifest_digest = fields.next().ok_or_else(invalid)?;
-        let manifest_bytes = fields.next().ok_or_else(invalid)?.parse().map_err(|_| invalid())?;
-        if fields.next().is_some() {
-            return Err(invalid());
-        }
-        pins.insert(
-            key.to_owned(),
-            GuestArtifactPin::new(reference, manifest_digest, manifest_bytes)?,
+        return GuestArtifactPin::new_dev(
+            record.reference,
+            record.manifest_digest,
+            record.manifest_bytes,
+            repository,
         );
     }
-    for arch in ARCHITECTURES {
-        for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
-            if !seen.contains(format!("{arch}/{name}").as_str()) {
-                return Err(invalid());
-            }
-        }
-    }
-    let key = format!("{}/{}", architecture_name(architecture), artifact);
-    pins.remove(&key)
-        .ok_or_else(|| if artifact == NIX_BUILDER_LAYER_NAME { unavailable() } else { invalid() })
+    GuestArtifactPin::new(record.reference, record.manifest_digest, record.manifest_bytes)
+}
+
+pub fn embedded_guest_pins() -> &'static str {
+    PINS
 }
 
 pub async fn status(data_dir: &Path) -> Result<Vec<GuestLayerStatus>> {
@@ -565,7 +567,7 @@ pub async fn fetch_all(
     fetcher: &dyn GuestLayerFetch<GuestLayerStaging>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let mut result = Vec::new();
-    for name in ARTIFACTS.into_iter().take(REQUIRED_ARTIFACTS) {
+    for name in ARTIFACTS.into_iter().filter(|name| *name != NIX_BUILDER_LAYER_NAME) {
         result.push(fetch(data_dir, name, fetcher).await?);
     }
     Ok(result)

@@ -343,6 +343,8 @@ test-ci:
 
 GUEST_IMAGE_ARCH ?=
 GUEST_IMAGE_REBUILD ?= false
+GUEST_IMAGE_DEV_REGISTRY ?= $(shell $(GATE_PRECOMMAND) python3 tools/ci/read_guest_registry.py .env.guest-registry)
+export GUEST_IMAGE_DEV_REGISTRY
 .PHONY: guest-image
 guest-image:
 	@set -eu; \
@@ -357,6 +359,13 @@ export GUEST_IMAGE_ARTIFACT
 .PHONY: guest-image-install
 guest-image-install:
 	$(GATE_PRECOMMAND) python3 tools/ci/install_guest_image.py
+
+.PHONY: guest-image-dev-publish guest-image-dev-install
+guest-image-dev-publish:
+	@GUEST_IMAGE_ARCH="$(GUEST_IMAGE_ARCH)" $(GATE_PRECOMMAND) python3 tools/ci/publish_guest_image_dev.py
+
+guest-image-dev-install:
+	@GUEST_IMAGE_TRUST=dev GUEST_IMAGE_PINS_FILE="dist/guest-images/$(GUEST_IMAGE_ARCH)/dev-pins.txt" GUEST_IMAGE_ARTIFACT="$(GUEST_IMAGE_ARTIFACT)" $(GATE_PRECOMMAND) python3 tools/ci/install_guest_image.py
 
 SIDECAR_ARCH ?=
 .PHONY: sidecars

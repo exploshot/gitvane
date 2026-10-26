@@ -20,6 +20,8 @@ on:
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
+      - tools/ci/guest_image_media.py
+      - tools/ci/guest_image_registry.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
@@ -40,6 +42,8 @@ on:
       - tools/ci/validate_guest_image.py
       - tools/ci/tests/test_validate_guest_image.py
       - tools/ci/guest_image_pins.py
+      - tools/ci/guest_image_media.py
+      - tools/ci/guest_image_registry.py
       - tools/ci/install_guest_image.py
       - tools/ci/tests/test_guest_image_pins.py
       - tools/ci/tests/test_install_guest_image.py
@@ -151,12 +155,6 @@ jobs:
       COSIGN_VERSION: 2.6.2
       COSIGN_SHA256: d437b8f0d30f5dec169337607fcfa0238de1348503e175f1bb5b94330b1ee409
       SHORT_SHA_LENGTH: 12
-      GUEST_ARTIFACT_TYPE: application/vnd.gitvane.agent-guest.v2
-      GUEST_KERNEL_MEDIA_TYPE: application/vnd.gitvane.agent-guest.kernel.v1
-      GUEST_ROOTFS_MEDIA_TYPE: application/vnd.gitvane.agent-guest.squashfs.v1
-      GUEST_LAYER_MEDIA_TYPE: application/vnd.gitvane.agent-guest.layer-squashfs.v1
-      GUEST_MANIFEST_MEDIA_TYPE: application/vnd.gitvane.agent-guest.manifest.v1+json
-      GUEST_REPORT_MEDIA_TYPE: application/vnd.gitvane.agent-guest.size-report.v1+json
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
@@ -235,6 +233,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          python3 tools/ci/guest_image_media.py > "$RUNNER_TEMP/guest-image-media.sh"
+          source "$RUNNER_TEMP/guest-image-media.sh"
           printf '%s' "$GH_TOKEN" | "$RUNNER_TEMP/oras" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           repository="ghcr.io/$owner/gitvane-agent-guest"

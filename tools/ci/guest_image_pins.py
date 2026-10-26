@@ -2,6 +2,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.ci.guest_image_registry import dev_registry
+
 
 ARCHITECTURES = ('x86_64-linux', 'aarch64-linux')
 ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain', 'nix-builder')
@@ -9,7 +12,6 @@ OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
 SHA256_HEX_LENGTH = 64
 MAX_MANIFEST_BYTES = 1024 * 1024
 SHA256_HEX = rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}'
-REFERENCE_PATTERN = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:{SHA256_HEX}')
 DIGEST_PATTERN = re.compile(SHA256_HEX)
 FIELDS_PER_LINE = 5
 CLI_ARGUMENT_COUNT = 3
@@ -17,12 +19,13 @@ ARCHITECTURE_ARGUMENT_COUNT = 5
 EMIT_ARGUMENT_COUNT = 7
 
 
-def format_record(architecture, artifact, reference, manifest_digest, manifest_bytes):
+def format_record(architecture, artifact, reference, manifest_digest, manifest_bytes,
+                  repository=OCI_REPOSITORY):
     if architecture not in ARCHITECTURES:
         raise ValueError(f'unsupported architecture: {architecture}')
     if artifact not in ARTIFACTS:
         raise ValueError(f'unsupported artifact: {artifact}')
-    if REFERENCE_PATTERN.fullmatch(reference) is None:
+    if re.fullmatch(rf'{re.escape(repository)}@sha256:{SHA256_HEX}', reference) is None:
         raise ValueError(f'malformed OCI reference: {reference}')
     if DIGEST_PATTERN.fullmatch(manifest_digest) is None:
         raise ValueError(f'malformed manifest digest: {manifest_digest}')
@@ -31,7 +34,7 @@ def format_record(architecture, artifact, reference, manifest_digest, manifest_b
     return f'{architecture} {artifact} {reference} {manifest_digest} {manifest_bytes}\n'
 
 
-def convert(source, architectures=ARCHITECTURES):
+def convert(source, architectures=ARCHITECTURES, repository=OCI_REPOSITORY):
     if not architectures or len(set(architectures)) != len(architectures):
         raise ValueError('invalid architecture selection')
     if any(architecture not in ARCHITECTURES for architecture in architectures):
@@ -45,7 +48,8 @@ def convert(source, architectures=ARCHITECTURES):
         if len(fields) != FIELDS_PER_LINE or ' '.join(fields) != line:
             raise ValueError('malformed pins artifact line')
         architecture, artifact, reference, manifest_digest, manifest_bytes = fields
-        format_record(architecture, artifact, reference, manifest_digest, manifest_bytes)
+        format_record(architecture, artifact, reference, manifest_digest, manifest_bytes,
+                      repository)
         key = (architecture, artifact)
         if key in pins:
             raise ValueError(f'duplicate artifact: {architecture}/{artifact}')
@@ -58,21 +62,26 @@ def convert(source, architectures=ARCHITECTURES):
 
 
 def main():
-    if len(sys.argv) == EMIT_ARGUMENT_COUNT and sys.argv[1] == 'emit':
+    arguments = sys.argv[1:]
+    dev = bool(arguments and arguments[0] == '--dev')
+    if dev:
+        arguments = arguments[1:]
+    repository = dev_registry()[1] if dev else OCI_REPOSITORY
+    if len(arguments) == EMIT_ARGUMENT_COUNT - 1 and arguments[0] == 'emit':
         try:
-            sys.stdout.write(format_record(*sys.argv[2:]))
+            sys.stdout.write(format_record(*arguments[1:], repository=repository))
         except ValueError as error:
             raise SystemExit(f'guest image pins: {error}') from error
         return
-    if len(sys.argv) == CLI_ARGUMENT_COUNT:
+    if len(arguments) == CLI_ARGUMENT_COUNT - 1:
         architectures = ARCHITECTURES
-    elif len(sys.argv) == ARCHITECTURE_ARGUMENT_COUNT and sys.argv[3] == '--architecture':
-        architectures = (sys.argv[4],)
+    elif len(arguments) == ARCHITECTURE_ARGUMENT_COUNT - 1 and arguments[2] == '--architecture':
+        architectures = (arguments[3],)
     else:
         raise SystemExit('usage: guest_image_pins.py PINS_ARTIFACT OUTPUT [--architecture ARCH]')
     try:
-        converted = convert(Path(sys.argv[1]).read_text(), architectures)
-        Path(sys.argv[2]).write_text(converted)
+        converted = convert(Path(arguments[0]).read_text(), architectures, repository)
+        Path(arguments[1]).write_text(converted)
     except (OSError, ValueError) as error:
         raise SystemExit(f'guest image pins: {error}') from error
 

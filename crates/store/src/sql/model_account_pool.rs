@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 use diesel::prelude::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -12,7 +15,7 @@ use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime}
 
 use crate::account_registry;
 use crate::sql::agent_history::AGENT_RETENTION_BATCH_MAX;
-use crate::sql::error::{map_backend_error, write_transaction};
+use crate::sql::error::{map_backend_error, sql_failure, write_transaction};
 use crate::sql::pool_history_retention;
 use crate::sql::schema::{
     durable_account_registry, model_account_pool_state, model_pool_bindings,
@@ -29,6 +32,9 @@ const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
 const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
+const POOL_WRITER_BUDGET: Duration = Duration::from_secs(3);
+const POOL_WRITER_BUDGET_EXCEEDED: &str = "model account pool writer budget exceeded";
+const REGISTRY_RECHECK_LIMIT: usize = 3;
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
 
@@ -105,6 +111,18 @@ struct PoolModelAccountGuard {
 struct PoolStateGuard {
     accounts: Vec<PoolAccountGuard>,
     leases: std::collections::HashMap<String, PoolLeaseGuard>,
+}
+
+struct PoolTransitionPlan {
+    released: Vec<(String, i64)>,
+    acquired: Vec<(String, i64, AccountId)>,
+    eligible_slots: i64,
+    cooling_slots: i64,
+}
+
+enum PoolCompareOutcome {
+    RegistryChanged,
+    Compared(Option<bool>),
 }
 
 fn ensure_account_idle(
@@ -299,31 +317,81 @@ fn reset_kind(reset: ResetTime) -> &'static str {
     }
 }
 
-fn record_pool_transition(
-    connection: &mut diesel::SqliteConnection,
+fn prepare_pool_transition(
     prior: Option<&PoolStateGuard>,
     proposed: &PoolStateGuard,
     context: &PoolTransitionContext,
-) -> Result<()> {
+) -> Result<PoolTransitionPlan> {
     if context.observed_at_ms <= 0
         || context.max_capacity_samples == 0
         || context.max_capacity_samples > MAX_POOL_CAPACITY_SAMPLE_LIMIT
     {
         return Err(persistence());
     }
-    let reset_at_ms = context.signal.as_ref().and_then(|signal| match signal.reset() {
-        ResetTime::Stated { at_ms } | ResetTime::Estimated { at_ms } => Some(at_ms.value()),
-        ResetTime::Absent => None,
-    });
+    let mut released = Vec::new();
     for (run_id, lease) in prior.into_iter().flat_map(|state| &state.leases) {
         if proposed.leases.get(run_id) == Some(lease) {
             continue;
         }
         let generation = i64::try_from(lease.generation).map_err(|_| persistence())?;
+        released.push((run_id.clone(), generation));
+    }
+    let mut acquired = Vec::new();
+    for (run_id, lease) in &proposed.leases {
+        if prior.is_some_and(|state| state.leases.get(run_id) == Some(lease)) {
+            continue;
+        }
+        let model = context.model.as_ref().ok_or_else(persistence)?;
+        ModelField::new(model.clone())?;
+        let generation = i64::try_from(lease.generation).map_err(|_| persistence())?;
+        acquired.push((run_id.clone(), generation, lease.account_id.clone()));
+    }
+    let (eligible, cooling) = proposed.accounts.iter().filter(|entry| entry.enabled).try_fold(
+        (0usize, 0usize),
+        |(eligible, cooling), entry| {
+            let free = entry.account.concurrency_cap.saturating_sub(entry.held);
+            if entry.cooling.is_some() {
+                Ok::<_, Error>((eligible, cooling.checked_add(free).ok_or_else(persistence)?))
+            } else {
+                Ok::<_, Error>((eligible.checked_add(free).ok_or_else(persistence)?, cooling))
+            }
+        },
+    )?;
+    Ok(PoolTransitionPlan {
+        released,
+        acquired,
+        eligible_slots: i64::try_from(eligible).map_err(|_| persistence())?,
+        cooling_slots: i64::try_from(cooling).map_err(|_| persistence())?,
+    })
+}
+
+fn check_pool_writer_budget(started: Instant) -> Result<()> {
+    if started.elapsed() >= POOL_WRITER_BUDGET {
+        return Err(sql_failure(
+            MODEL_ACCOUNT_POOL_OPERATION,
+            MODEL_ACCOUNT_POOL_TABLE,
+            POOL_WRITER_BUDGET_EXCEEDED.to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn record_pool_transition(
+    connection: &mut diesel::SqliteConnection,
+    plan: &PoolTransitionPlan,
+    context: &PoolTransitionContext,
+    started: Instant,
+) -> Result<()> {
+    let reset_at_ms = context.signal.as_ref().and_then(|signal| match signal.reset() {
+        ResetTime::Stated { at_ms } | ResetTime::Estimated { at_ms } => Some(at_ms.value()),
+        ResetTime::Absent => None,
+    });
+    for (run_id, generation) in &plan.released {
+        check_pool_writer_budget(started)?;
         let changed = diesel::update(
             model_pool_bindings::table
                 .filter(model_pool_bindings::run_id.eq(run_id))
-                .filter(model_pool_bindings::generation.eq(generation))
+                .filter(model_pool_bindings::generation.eq(*generation))
                 .filter(model_pool_bindings::released_at_ms.is_null()),
         )
         .set((
@@ -341,42 +409,26 @@ fn record_pool_transition(
             return Err(persistence());
         }
     }
-    for (run_id, lease) in &proposed.leases {
-        if prior.is_some_and(|state| state.leases.get(run_id) == Some(lease)) {
-            continue;
-        }
+    for (run_id, generation, account_id) in &plan.acquired {
+        check_pool_writer_budget(started)?;
         let model = context.model.as_ref().ok_or_else(persistence)?;
-        ModelField::new(model.clone())?;
-        let generation = i64::try_from(lease.generation).map_err(|_| persistence())?;
         diesel::insert_into(model_pool_bindings::table)
             .values((
                 model_pool_bindings::run_id.eq(run_id),
-                model_pool_bindings::generation.eq(generation),
-                model_pool_bindings::account_id.eq(lease.account_id.as_str()),
+                model_pool_bindings::generation.eq(*generation),
+                model_pool_bindings::account_id.eq(account_id.as_str()),
                 model_pool_bindings::model.eq(model),
                 model_pool_bindings::taken_at_ms.eq(context.observed_at_ms),
             ))
             .execute(connection)
             .map_err(pool_backend_error)?;
     }
-    let (eligible, cooling) = proposed.accounts.iter().filter(|entry| entry.enabled).try_fold(
-        (0usize, 0usize),
-        |(eligible, cooling), entry| {
-            let free = entry.account.concurrency_cap.saturating_sub(entry.held);
-            if entry.cooling.is_some() {
-                Ok::<_, Error>((eligible, cooling.checked_add(free).ok_or_else(persistence)?))
-            } else {
-                Ok::<_, Error>((eligible.checked_add(free).ok_or_else(persistence)?, cooling))
-            }
-        },
-    )?;
+    check_pool_writer_budget(started)?;
     diesel::insert_into(model_pool_capacity_samples::table)
         .values((
             model_pool_capacity_samples::observed_at_ms.eq(context.observed_at_ms),
-            model_pool_capacity_samples::eligible_slots
-                .eq(i64::try_from(eligible).map_err(|_| persistence())?),
-            model_pool_capacity_samples::cooling_slots
-                .eq(i64::try_from(cooling).map_err(|_| persistence())?),
+            model_pool_capacity_samples::eligible_slots.eq(plan.eligible_slots),
+            model_pool_capacity_samples::cooling_slots.eq(plan.cooling_slots),
         ))
         .execute(connection)
         .map_err(pool_backend_error)?;
@@ -399,6 +451,7 @@ fn record_pool_transition(
     )
     .execute(connection)
     .map_err(pool_backend_error)?;
+    check_pool_writer_budget(started)?;
     Ok(())
 }
 
@@ -595,103 +648,135 @@ impl SqlStore {
         context: Option<PoolTransitionContext>,
         registry_revision: Option<String>,
     ) -> Result<Option<bool>> {
-        if state_json.is_empty() || state_json.len() > MAX_STATE_BYTES {
+        if state_json.is_empty()
+            || state_json.len() > MAX_STATE_BYTES
+            || expected.as_ref().is_some_and(|value| value.len() > MAX_STATE_BYTES)
+        {
             return Err(persistence());
         }
+        let proposed: PoolStateGuard =
+            serde_json::from_str(&state_json).map_err(|_| persistence())?;
+        let prior = expected
+            .as_ref()
+            .map(|value| serde_json::from_str::<PoolStateGuard>(value).map_err(|_| persistence()))
+            .transpose()?;
+        let mut lease_counts: HashMap<AccountId, usize> = HashMap::new();
+        for lease in proposed.leases.values() {
+            let count = lease_counts.entry(lease.account_id.clone()).or_default();
+            *count = count.checked_add(1).ok_or_else(persistence)?;
+        }
+        let new_accounts: Vec<AccountId> = proposed
+            .leases
+            .iter()
+            .filter(|(run_id, lease)| {
+                prior.as_ref().is_none_or(|state| {
+                    state.leases.get(*run_id).is_none_or(|prior_lease| prior_lease != *lease)
+                })
+            })
+            .map(|(_, lease)| lease.account_id.clone())
+            .collect();
+        let transition = context
+            .as_ref()
+            .map(|context| prepare_pool_transition(prior.as_ref(), &proposed, context))
+            .transpose()?;
         self.call_blocking(move |connection| {
-            write_transaction(
-                connection,
-                "model_account_pool_compare",
-                MODEL_ACCOUNT_POOL_TABLE,
-                |connection| {
-                    if let Some(expected_revision) = &registry_revision {
-                        let current_revision = match registry_rows(connection)?.into_iter().next() {
-                            Some(row) => revision(&row.payload),
-                            None => revision(&[]),
-                        };
-                        if &current_revision != expected_revision {
-                            return Ok(None);
-                        }
-                    }
-                    let proposed: PoolStateGuard =
-                        serde_json::from_str(&state_json).map_err(|_| persistence())?;
-                    let prior = expected
-                        .as_ref()
-                        .map(|value| {
-                            serde_json::from_str::<PoolStateGuard>(value).map_err(|_| persistence())
-                        })
-                        .transpose()?;
-                    let new_accounts: Vec<&AccountId> = proposed
-                        .leases
-                        .iter()
-                        .filter(|(run_id, lease)| {
-                            prior.as_ref().is_none_or(|state| {
-                                state.leases.get(*run_id).is_none_or(|prior_lease| {
-                                    prior_lease.generation != lease.generation
-                                        || prior_lease.account_id != lease.account_id
+            for _ in 0..REGISTRY_RECHECK_LIMIT {
+                let registry_row = registry_rows(connection)?.into_iter().next();
+                let registry_payload = registry_row.as_ref().map(|row| row.payload.as_slice());
+                let current_revision = match registry_payload {
+                    Some(payload) => revision(payload),
+                    None => revision(&[]),
+                };
+                let eligible = if !new_accounts.is_empty() {
+                    match registry_row.as_ref() {
+                        Some(row) => {
+                            let registry = account_registry::decode(&row.payload)?;
+                            !new_accounts.iter().any(|account| {
+                                !registry.accounts().iter().any(|profile| {
+                                    &profile.id == account
+                                        && profile.enabled
+                                        && lease_counts
+                                            .get(&profile.id)
+                                            .is_some_and(|count| *count <= profile.concurrency_cap)
                                 })
                             })
-                        })
-                        .map(|(_, lease)| &lease.account_id)
-                        .collect();
-                    if !new_accounts.is_empty() {
-                        let registry = registry_rows(connection)?
-                            .into_iter()
-                            .next()
-                            .ok_or_else(persistence)?;
-                        let registry = account_registry::decode(&registry.payload)?;
-                        if new_accounts.iter().any(|account| {
-                            !registry.accounts().iter().any(|profile| {
-                                &profile.id == *account
-                                    && profile.enabled
-                                    && proposed
-                                        .leases
-                                        .values()
-                                        .filter(|lease| lease.account_id == profile.id)
-                                        .count()
-                                        <= profile.concurrency_cap
-                            })
-                        }) {
+                        }
+                        None => false,
+                    }
+                } else {
+                    true
+                };
+                let outcome = write_transaction(
+                    connection,
+                    "model_account_pool_compare",
+                    MODEL_ACCOUNT_POOL_TABLE,
+                    |connection| {
+                        let started = Instant::now();
+                        let current_row = registry_rows(connection)?.into_iter().next();
+                        if current_row.as_ref().map(|row| row.payload.as_slice())
+                            != registry_payload
+                        {
+                            return Ok(PoolCompareOutcome::RegistryChanged);
+                        }
+                        if registry_revision
+                            .as_ref()
+                            .is_some_and(|expected_revision| expected_revision != &current_revision)
+                        {
+                            return Ok(PoolCompareOutcome::Compared(None));
+                        }
+                        if !eligible {
                             return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
                         }
-                    }
-                    let changed = match expected.as_ref() {
-                        Some(previous) => diesel::update(
-                            model_account_pool_state::table
-                                .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
-                                .filter(model_account_pool_state::state_json.eq(previous)),
-                        )
-                        .set(model_account_pool_state::state_json.eq(&state_json))
-                        .execute(connection),
-                        None => diesel::insert_into(model_account_pool_state::table)
-                            .values((
-                                model_account_pool_state::record_key.eq(RECORD_KEY),
-                                model_account_pool_state::state_json.eq(&state_json),
-                            ))
-                            .on_conflict(model_account_pool_state::record_key)
-                            .do_nothing()
+                        check_pool_writer_budget(started)?;
+                        let changed = match expected.as_ref() {
+                            Some(previous) => diesel::update(
+                                model_account_pool_state::table
+                                    .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
+                                    .filter(model_account_pool_state::state_json.eq(previous)),
+                            )
+                            .set(model_account_pool_state::state_json.eq(&state_json))
                             .execute(connection),
-                    }
-                    .map_err(pool_backend_error)?;
-                    if changed == 1
-                        && let Some(context) = &context
-                    {
-                        let configured_limit =
-                            match pool_history_retention::load_optional_on_connection(connection)? {
-                                Some(settings) => settings.capacity_sample_limit,
-                                None => context.max_capacity_samples,
+                            None => diesel::insert_into(model_account_pool_state::table)
+                                .values((
+                                    model_account_pool_state::record_key.eq(RECORD_KEY),
+                                    model_account_pool_state::state_json.eq(&state_json),
+                                ))
+                                .on_conflict(model_account_pool_state::record_key)
+                                .do_nothing()
+                                .execute(connection),
+                        }
+                        .map_err(pool_backend_error)?;
+                        if changed == 1
+                            && let (Some(context), Some(plan)) = (&context, &transition)
+                        {
+                            let configured_limit =
+                                match pool_history_retention::load_optional_on_connection(
+                                    connection,
+                                )? {
+                                    Some(settings) => settings.capacity_sample_limit,
+                                    None => context.max_capacity_samples,
+                                };
+                            let configured = PoolTransitionContext {
+                                observed_at_ms: context.observed_at_ms,
+                                model: context.model.clone(),
+                                signal: context.signal.clone(),
+                                max_capacity_samples: configured_limit,
                             };
-                        let configured = PoolTransitionContext {
-                            observed_at_ms: context.observed_at_ms,
-                            model: context.model.clone(),
-                            signal: context.signal.clone(),
-                            max_capacity_samples: configured_limit,
-                        };
-                        record_pool_transition(connection, prior.as_ref(), &proposed, &configured)?;
-                    }
-                    Ok(Some(changed == 1))
-                },
-            )
+                            record_pool_transition(connection, plan, &configured, started)?;
+                        }
+                        check_pool_writer_budget(started)?;
+                        Ok(PoolCompareOutcome::Compared(Some(changed == 1)))
+                    },
+                )?;
+                if let PoolCompareOutcome::Compared(result) = outcome {
+                    return Ok(result);
+                }
+            }
+            Err(sql_failure(
+                MODEL_ACCOUNT_POOL_OPERATION,
+                MODEL_ACCOUNT_POOL_TABLE,
+                "account registry changed during pool compare".to_owned(),
+            ))
         })
     }
 }

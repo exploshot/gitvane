@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use std::io::{Seek, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
+use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 use shared_types::repository_configuration::SCOPE_KEY_SEPARATOR;
 
@@ -47,9 +48,6 @@ const IMPORT_SECURITY_RECORD_OPERATION: &str = "durable_security_put_if_absent_o
 const IMPORT_CONFLICT: &str = "existing durable record conflicts with legacy migration";
 const IMPORT_SECURITY_CONFLICT: &str =
     "existing durable security record conflicts with legacy migration";
-pub(crate) const LEGACY_IMPORT_INITIAL_ROW_CAPACITY: usize = 32;
-const LEGACY_IMPORT_WRITER_BUDGET: Duration = Duration::from_secs(3);
-const LEGACY_IMPORT_WRITER_BUDGET_EXCEEDED: &str = "legacy durable import writer budget exceeded";
 const COMPLETION_SINGLETON: i32 = 1;
 pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 
@@ -58,6 +56,14 @@ pub(crate) struct LegacyRow {
     pub(crate) security: bool,
     pub(crate) key: String,
     pub(crate) payload: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SpoolRow {
+    table_index: usize,
+    security: bool,
+    key: String,
+    payload: Vec<u8>,
 }
 
 pub(crate) enum LegacyRowMessage {
@@ -189,7 +195,8 @@ pub(crate) fn import_legacy_rows(
     if counts.len() != LEGACY_DURABLE_TABLE_COUNT {
         return Err(migration_error("legacy durable table registry is incomplete"));
     }
-    let mut rows: Vec<LegacyRow> = Vec::with_capacity(LEGACY_IMPORT_INITIAL_ROW_CAPACITY);
+    let mut spool = tempfile::tempfile().map_err(|error| migration_error(&error.to_string()))?;
+    let mut row_count = 0_u64;
     loop {
         let row = match receiver.recv() {
             Ok(LegacyRowMessage::Row(row)) => row,
@@ -220,8 +227,19 @@ pub(crate) fn import_legacy_rows(
             .ok_or_else(|| migration_error("legacy durable table registry is incomplete"))?;
         *count =
             count.checked_add(1).ok_or_else(|| migration_error("legacy row count overflow"))?;
-        rows.push(LegacyRow { payload, ..row });
+        let table_index = durable_table_names()
+            .iter()
+            .position(|table| *table == row.table)
+            .ok_or_else(|| migration_error("legacy durable table registry is incomplete"))?;
+        bincode::serialize_into(
+            &mut spool,
+            &SpoolRow { table_index, security: row.security, key: row.key, payload },
+        )
+        .map_err(|error| migration_error(&error.to_string()))?;
+        row_count =
+            row_count.checked_add(1).ok_or_else(|| migration_error("legacy row count overflow"))?;
     }
+    spool.seek(SeekFrom::Start(0)).map_err(|error| migration_error(&error.to_string()))?;
     let counts_json =
         serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
     let source_version = i32::try_from(LEGACY_SCHEMA_VERSION)
@@ -231,15 +249,17 @@ pub(crate) fn import_legacy_rows(
         MIGRATION_OPERATION,
         DURABLE_IMPORT_COMPLETION_TABLE,
         |connection| {
-            let started = Instant::now();
-            for row in rows {
-                if started.elapsed() >= LEGACY_IMPORT_WRITER_BUDGET {
-                    return Err(migration_error(LEGACY_IMPORT_WRITER_BUDGET_EXCEEDED));
-                }
+            for _ in 0..row_count {
+                let row: SpoolRow = bincode::deserialize_from(&mut spool)
+                    .map_err(|error| migration_error(&error.to_string()))?;
+                let table =
+                    durable_table_names().get(row.table_index).copied().ok_or_else(|| {
+                        migration_error("legacy durable table registry is incomplete")
+                    })?;
                 if row.security {
                     durable_records::security_put_if_absent_or_same(
                         connection,
-                        row.table,
+                        table,
                         GUI_GRANTEE,
                         &row.key,
                         &row.payload,
@@ -247,14 +267,11 @@ pub(crate) fn import_legacy_rows(
                 } else {
                     durable_records::put_if_absent_or_same(
                         connection,
-                        row.table,
+                        table,
                         &row.key,
                         &row.payload,
                     )?;
                 }
-            }
-            if started.elapsed() >= LEGACY_IMPORT_WRITER_BUDGET {
-                return Err(migration_error(LEGACY_IMPORT_WRITER_BUDGET_EXCEEDED));
             }
             diesel::insert_into(durable_import_completion::table)
                 .values(NewCompletionRow {
@@ -267,9 +284,6 @@ pub(crate) fn import_legacy_rows(
                 .execute(connection)
                 .map(drop)
                 .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
-            if started.elapsed() >= LEGACY_IMPORT_WRITER_BUDGET {
-                return Err(migration_error(LEGACY_IMPORT_WRITER_BUDGET_EXCEEDED));
-            }
             Ok(())
         },
     )?;

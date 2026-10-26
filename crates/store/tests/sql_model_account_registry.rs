@@ -53,6 +53,28 @@ fn model_pool_compare_reports_busy_and_recovers_after_writer_releases() {
     );
 }
 
+#[test]
+fn malformed_pool_state_is_rejected_before_writer_reservation() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("sql store");
+    let path = sql_database_path(directory.path());
+    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("writer connection");
+    writer.batch_execute("PRAGMA busy_timeout = 0").expect("busy timeout");
+    writer
+        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
+            let error = store
+                .compare_model_account_pool_state(None, "{".to_owned())
+                .expect_err("malformed pool state");
+            assert!(matches!(
+                error,
+                Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }
+            ));
+            Ok(())
+        })
+        .expect("writer release");
+}
+
 fn id(value: &str) -> AccountId {
     AccountId::try_from(value.to_owned()).expect("canonical account id")
 }

@@ -1230,7 +1230,7 @@ fn attach_selected_context(
         let Some(metadata) = existing_repo_file_metadata_raw(repo, path)? else {
             continue;
         };
-        let size = metadata.len();
+        let mut size = metadata.len();
         let oid = if file.new_path.as_deref().is_some_and(crate::image_blob::is_image_path)
             && size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64
         {
@@ -1242,7 +1242,12 @@ fn attach_selected_context(
                     .ok_or_else(missing_diff_file)?,
                 name,
             )?;
-            Some(crate::image_blob::snapshot_workdir_image(repo, inspection.bytes)?)
+            size = inspection.bytes.len() as u64;
+            if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
+                Some(crate::image_blob::snapshot_workdir_image(repo, inspection.bytes)?)
+            } else {
+                None
+            }
         } else {
             file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
         };

@@ -142,14 +142,30 @@ describe('GcImageComparison', () => {
     expect(wrapper.findAll('svg, script, iframe')).toHaveLength(0)
   })
 
-  it('rejects a content type outside the image allowlist', async () => {
+  it('rejects a content type outside the image allowlist with a binary notice', async () => {
     readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'ready', mimeType: 'text/html', bytes: svg, size: svg.length } })
     const diff = file(null, { ...after, bytes: svg.length }, 'image.svg')
     const wrapper = render(diff, 'split')
     await flushPromises()
-    assertPopulation(wrapper, diff)
+    expect([diff.oldBlob, diff.newBlob].filter(side => side != null).length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
     expect(wrapper.findAll('img')).toHaveLength(0)
-    expect(wrapper.text()).toContain('Image preview unavailable')
+    expect(wrapper.text()).toContain('Binary file — text diff unavailable.')
+    expect(wrapper.text()).toContain(`— → ${svg.length} B`)
+  })
+
+  it('shows binary sizes for unsupported bytes in an image-named binary', async () => {
+    readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'unsupported', size: png.length } })
+    const diff = file()
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    const sourceSides = [diff.oldBlob, diff.newBlob].filter(side => side != null)
+    expect(sourceSides.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Binary file — text diff unavailable.')
+    expect(wrapper.text()).toContain('8 B → 12 B')
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(0)
+    expect(wrapper.emitted('unsupported')).toBeUndefined()
   })
 
   it('requests text fallback when SVG bytes are unsupported and hunks exist', async () => {

@@ -1,4 +1,6 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -10,13 +12,12 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
-const MAX_WORKDIR_IMAGE_SNAPSHOTS: usize = 32;
 const SNAPSHOT_LOCK_OPERATION: &str = "image_snapshot_lock";
 
 #[derive(Default)]
 struct ImageSnapshots {
-    order: VecDeque<(PathBuf, Oid)>,
-    bytes: HashMap<(PathBuf, Oid), Vec<u8>>,
+    file: Option<File>,
+    entries: HashMap<(PathBuf, Oid), (u64, usize)>,
 }
 
 static IMAGE_SNAPSHOTS: OnceLock<Mutex<ImageSnapshots>> = OnceLock::new();
@@ -32,19 +33,34 @@ fn snapshot_error() -> Error {
     }
 }
 
+fn snapshot_io_error(operation: &'static str, error: std::io::Error) -> Error {
+    Error::Git { operation, detail: error.to_string() }
+}
+
 pub(crate) fn snapshot_workdir_image(repo: &Repository, bytes: Vec<u8>) -> Result<String, Error> {
+    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
+        return Err(Error::Validation {
+            reason: "image snapshot exceeds preview size".to_string(),
+        });
+    }
     let oid = Oid::hash_object(ObjectType::Blob, &bytes)
         .map_err(|error| git_err("image_snapshot_hash", error))?;
     let key = (repo.path().to_path_buf(), oid);
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    if !cache.bytes.contains_key(&key) {
-        if cache.order.len() == MAX_WORKDIR_IMAGE_SNAPSHOTS {
-            let oldest = cache.order.pop_front().ok_or_else(snapshot_error)?;
-            cache.bytes.remove(&oldest);
+    if !cache.entries.contains_key(&key) {
+        if cache.file.is_none() {
+            cache.file = Some(
+                tempfile::tempfile()
+                    .map_err(|error| snapshot_io_error("image_snapshot_create", error))?,
+            );
         }
-        cache.order.push_back(key.clone());
+        let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
+        let offset = file
+            .seek(SeekFrom::End(0))
+            .map_err(|error| snapshot_io_error("image_snapshot_seek", error))?;
+        file.write_all(&bytes).map_err(|error| snapshot_io_error("image_snapshot_write", error))?;
+        cache.entries.insert(key, (offset, bytes.len()));
     }
-    cache.bytes.insert(key, bytes);
     Ok(oid.to_string())
 }
 
@@ -83,15 +99,17 @@ fn image_mime(bytes: &[u8]) -> Option<&'static str> {
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
-    let cached = snapshots()
-        .lock()
-        .map_err(|_| snapshot_error())?
-        .bytes
-        .get(&(repo.path().to_path_buf(), oid))
-        .cloned();
-    if let Some(bytes) = cached {
+    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    if let Some((offset, size)) = cache.entries.get(&(repo.path().to_path_buf(), oid)).copied() {
+        let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|error| snapshot_io_error("image_snapshot_seek", error))?;
+        let mut bytes = vec![0; size];
+        file.read_exact(&mut bytes)
+            .map_err(|error| snapshot_io_error("image_snapshot_read", error))?;
         return Ok(image_blob_read(&bytes));
     }
+    drop(cache);
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
     let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;
     if kind != ObjectType::Blob {

@@ -22,6 +22,12 @@ const sides = reactive<Record<Side, Preview>>({
   after: { blob: null, read: null, src: null, loading: false, failed: false, width: null, height: null },
 })
 const activeSides = computed(() => (['before', 'after'] as const).filter(side => sides[side].blob !== null))
+const binaryFallback = computed(() => image.value && props.file.binary && activeSides.value.length > 0
+  && activeSides.value.every(side => {
+    const preview = sides[side]
+    return !preview.loading && (preview.read?.kind === 'unsupported'
+      || preview.read?.kind === 'ready' && (preview.src === null || preview.failed))
+  }))
 let generation = 0
 
 function reportUnsupported(): void {
@@ -115,7 +121,7 @@ function dimensionLabel(side: Side): string {
 </script>
 
 <template>
-  <section v-if="image" data-image-comparison class="min-w-0 p-gc-12 text-gc-12 text-tx">
+  <section v-if="image && !binaryFallback" data-image-comparison class="min-w-0 p-gc-12 text-gc-12 text-tx">
     <p v-if="activeSides.length === 0">{{ copy.unavailable }}</p>
     <div v-else-if="layout === 'unified' && both" data-image-unified class="flex flex-col gap-gc-8">
       <div class="relative h-80 overflow-hidden rounded-gc-6 bg-elev">

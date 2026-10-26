@@ -66,3 +66,51 @@ fn workdir_image_diff_publishes_a_bounded_blob_id() {
     assert!(matches!(git_engine::read_image_blob(path, &oid).expect("preview"),
         ImageBlobRead::Ready { bytes, size, .. } if bytes == changed && size == changed.len() as u64));
 }
+
+#[test]
+fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
+    const IMAGE_COUNT: usize = 33;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let mut index = repo.index().expect("index");
+    for number in 0..IMAGE_COUNT {
+        let name = format!("image-{number}.png");
+        let mut initial = PNG_SIGNATURE.to_vec();
+        initial.extend_from_slice(&[0, number as u8]);
+        std::fs::write(directory.path().join(&name), initial).expect("initial image");
+        index.add_path(std::path::Path::new(&name)).expect("stage image");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    for number in 0..IMAGE_COUNT {
+        let mut changed = PNG_SIGNATURE.to_vec();
+        changed.extend_from_slice(&[0, number as u8, 1]);
+        std::fs::write(directory.path().join(format!("image-{number}.png")), changed)
+            .expect("changed image");
+    }
+    let expected_count = std::fs::read_dir(directory.path())
+        .expect("repository entries")
+        .map(|entry| entry.expect("repository entry"))
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "png"))
+        .count();
+    assert!(expected_count > 32);
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("worktree WIP diff");
+    assert_eq!(files.len(), expected_count);
+    let expected = files
+        .iter()
+        .map(|file| {
+            let name = file.new_path.as_deref().expect("image path");
+            std::fs::read(directory.path().join(name)).expect("snapshot bytes")
+        })
+        .collect::<Vec<_>>();
+    let first_path = files[0].new_path.as_deref().expect("first image path");
+    std::fs::write(directory.path().join(first_path), b"changed after diff")
+        .expect("replace worktree image");
+    for (file, bytes) in files.iter().zip(expected) {
+        let oid = file.new_blob.as_ref().and_then(|blob| blob.oid.as_deref()).expect("snapshot id");
+        assert!(matches!(git_engine::read_image_blob(path, oid).expect("preview"),
+            ImageBlobRead::Ready { bytes: snapshot, size, .. }
+                if snapshot == bytes && size == bytes.len() as u64));
+    }
+}

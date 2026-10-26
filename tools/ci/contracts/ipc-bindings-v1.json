@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "23e6cf2ea842f592ec7da8ff6a595076f34b8d29",
-  "commandCount": 418,
+  "baselineCommit": "32e3bb078a4796df6b17ae532b599e2de3d342aa",
+  "commandCount": 419,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -46,6 +46,7 @@
     "unsubscribe_bus_changes",
     "start_agent_run",
     "get_agent_author_artifact",
+    "publish_agent_author",
     "conflict_agent_available",
     "get_conflict_agent_bundle",
     "dispatch_conflict_agent",
@@ -422,6 +423,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 294820,
-  "sha256": "24eae17665ad4fd8761cce792b7defedccb461f8014b61ae7be0838a820f3f3f"
+  "byteLength": 295551,
+  "sha256": "2fdc9d2fc4cc0b1070a8136dfa20cbcee17cae6fa23c3fe2a49de8a2624fa7aa"
 }

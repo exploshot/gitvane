@@ -167,8 +167,16 @@ fn committed_author_head_requires_a_clean_descendant_and_can_be_repositioned() {
             .expect("clean descendant is publishable"),
         head.to_string()
     );
-    git_engine::position_agent_worktree(fixture.repo(), &identity, &base)
-        .expect("clean worktree repositions");
+    let metadata = git_engine::repository_metadata(fixture.repo()).expect("repository metadata");
+    let bound_head = git_engine::with_repository_binding(&fixture.repo_path, &metadata, || {
+        git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base)
+    })
+    .expect("bound clean descendant is publishable");
+    assert_eq!(bound_head, head.to_string());
+    git_engine::with_repository_binding(&fixture.repo_path, &metadata, || {
+        git_engine::position_agent_worktree(fixture.repo(), &identity, &base)
+    })
+    .expect("bound clean worktree repositions");
     assert!(git_engine::committed_agent_worktree_head(fixture.repo(), &identity, &base).is_err());
     let current = repo.head().expect("head exists").peel_to_commit().expect("head commit");
     let empty_tree = current.tree().expect("base tree opens");

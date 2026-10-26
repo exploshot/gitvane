@@ -345,6 +345,7 @@ export const AGENT_RUN_COPY = {
   publishTitle: 'Pull request title',
   publishFailed: 'The committed agent result is unavailable or the pull request changed.',
   publishUnavailable: 'The committed agent result is no longer available.',
+  publishProjectionPending: 'The pull request was updated, but its review index could not be saved. Publish again to repair it.',
   invalidArtifact: 'The agent result could not be verified.',
   publishSucceeded: 'Local pull request opened or revised.',
   pause: 'Pause',

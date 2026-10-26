@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use git2::{ObjectType, Oid, Repository};
@@ -50,18 +51,31 @@ pub(crate) fn retain_workdir_images(
     cache.retain_paths(repo.path(), paths)
 }
 
+pub(crate) fn retain_workdir_image_scope(
+    repo: &Repository,
+    scope: &Path,
+    directory: bool,
+    paths: &HashSet<Vec<u8>>,
+) -> Result<(), Error> {
+    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    cache.retain_scope(repo.path(), scope, directory, paths)
+}
+
 pub fn image_snapshot_count(repo_path: &str) -> Result<usize, Error> {
     let repo = open_repository(repo_path)?;
     let cache = snapshots().lock().map_err(|_| snapshot_error())?;
     Ok(cache.path_count(repo.path()))
 }
 
-pub fn is_image_path(path: &str) -> bool {
-    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
-    extension.is_some_and(|value| {
-        ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"]
+pub(crate) fn is_image_path(path: &[u8]) -> bool {
+    let extension = path
+        .iter()
+        .rposition(|byte| *byte == b'.')
+        .filter(|dot| path.iter().rposition(|byte| *byte == b'/').is_none_or(|slash| *dot > slash));
+    extension.is_some_and(|dot| {
+        [b"png".as_slice(), b"jpg", b"jpeg", b"gif", b"webp", b"bmp", b"ico", b"svg"]
             .iter()
-            .any(|allowed| value.eq_ignore_ascii_case(allowed))
+            .any(|allowed| path[dot + 1..].eq_ignore_ascii_case(allowed))
     })
 }
 

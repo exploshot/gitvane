@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::os::unix::ffi::OsStrExt;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -72,6 +73,33 @@ fn workdir_image_diff_publishes_a_bounded_blob_id() {
     );
     assert!(matches!(git_engine::read_image_blob(path, &oid).expect("preview"),
         ImageBlobRead::Ready { bytes, size, .. } if bytes == changed && size == changed.len() as u64));
+}
+
+#[test]
+fn non_utf8_image_path_publishes_a_workdir_snapshot() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let relative = std::path::Path::new(std::ffi::OsStr::from_bytes(b"image-\xff.png"));
+    std::fs::write(directory.path().join(relative), PNG_SIGNATURE).expect("initial image");
+    let mut index = repo.index().expect("index");
+    index.add_path(relative).expect("stage image");
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    let mut changed = PNG_SIGNATURE.to_vec();
+    changed.push(1);
+    std::fs::write(directory.path().join(relative), &changed).expect("changed image");
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_diff(path, &DiffTarget::WorkdirToIndex).expect("workdir diff");
+    assert!(files.len() > 0);
+    assert_eq!(files.len(), 1);
+    let identity = files[0].new_path.as_deref().expect("image identity");
+    assert!(identity.starts_with("git-raw-path:"));
+    let selected = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, identity)
+        .expect("selected image");
+    let oid = selected.new_blob.expect("new blob").oid.expect("snapshot id");
+    assert!(matches!(git_engine::read_image_blob(path, &oid).expect("image preview"),
+        ImageBlobRead::Ready { bytes, mime_type, .. }
+            if bytes == changed && mime_type == "image/png"));
 }
 
 #[test]
@@ -196,8 +224,8 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
 
 #[test]
 fn worktree_wip_diff_keeps_near_cap_images_until_the_next_diff() {
-    const IMAGE_COUNT: usize = 17;
-    const PRIOR_TOTAL_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+    const IMAGE_COUNT: usize = 65;
+    const PRIOR_TOTAL_BYTE_LIMIT: usize = 256 * 1024 * 1024;
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut index = repo.index().expect("index");
@@ -224,7 +252,7 @@ fn worktree_wip_diff_keeps_near_cap_images_until_the_next_diff() {
         .map(|entry| entry.expect("repository entry"))
         .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "png"))
         .count();
-    assert!(expected_count > 16);
+    assert!(expected_count > PRIOR_TOTAL_BYTE_LIMIT / bytes.len());
     assert_eq!(files.len(), expected_count);
     assert!(expected_count * bytes.len() > PRIOR_TOTAL_BYTE_LIMIT);
     let mut readable = 0;
@@ -280,32 +308,49 @@ fn workdir_snapshot_store_reclaims_superseded_edits() {
 }
 
 #[test]
-fn workdir_snapshot_store_enforces_aggregate_byte_limit() {
+fn selected_workdir_read_releases_only_its_stale_snapshot() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    let mut snapshots = ImageSnapshots::new(PNG_SIGNATURE.len() * 2 + 2);
-    let mut first = PNG_SIGNATURE.to_vec();
-    first.push(1);
-    let mut second = PNG_SIGNATURE.to_vec();
-    second.push(2);
-    let mut third = PNG_SIGNATURE.to_vec();
-    third.push(3);
-    let first_oid = Oid::hash_object(ObjectType::Blob, &first).expect("first oid");
-    let second_oid = Oid::hash_object(ObjectType::Blob, &second).expect("second oid");
-    let third_oid = Oid::hash_object(ObjectType::Blob, &third).expect("third oid");
-    snapshots.insert(directory.path(), b"first.png", first_oid, &first).expect("first snapshot");
-    snapshots
-        .insert(directory.path(), b"second.png", second_oid, &second)
-        .expect("second snapshot");
-    let population = snapshots.path_count(directory.path());
+    let repo = Repository::init(directory.path()).expect("repository");
+    let mut index = repo.index().expect("index");
+    for name in ["first.png", "second.png"] {
+        std::fs::write(directory.path().join(name), PNG_SIGNATURE).expect("initial image");
+        index.add_path(std::path::Path::new(name)).expect("stage initial image");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    for name in ["first.png", "second.png"] {
+        let mut changed = PNG_SIGNATURE.to_vec();
+        changed.extend_from_slice(name.as_bytes());
+        std::fs::write(directory.path().join(name), changed).expect("changed image");
+    }
+    let path = directory.path().to_str().expect("repository path");
+    git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "first.png").expect("first diff");
+    let second = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "second.png")
+        .expect("second diff");
+    let second_oid = second.new_blob.expect("second blob").oid.expect("second snapshot");
+    let population = git_engine::image_snapshot_count(path).expect("populated snapshot count");
     assert!(population > 1);
+    index.add_path(std::path::Path::new("first.png")).expect("stage first image");
+    index.write().expect("write first image");
+    let selected = git_engine::get_diff_path_with_checkpoint(
+        path,
+        &DiffTarget::WorkdirToIndex,
+        "first.png",
+        &|| Ok(()),
+    )
+    .expect("staged path diff");
+    assert!(selected.is_empty());
+    assert_eq!(git_engine::image_snapshot_count(path).expect("remaining snapshot count"), 1);
     assert!(matches!(
-        snapshots.insert(directory.path(), b"third.png", third_oid, &third),
-        Err(Error::Validation { .. })
+        git_engine::read_image_blob(path, &second_oid).expect("remaining preview"),
+        ImageBlobRead::Ready { .. }
     ));
-    assert_eq!(snapshots.path_count(directory.path()), population);
-    assert_eq!(snapshots.read(directory.path(), first_oid).expect("first read"), Some(first));
-    assert_eq!(snapshots.read(directory.path(), second_oid).expect("second read"), Some(second));
-    assert!(snapshots.read(directory.path(), third_oid).expect("third read").is_none());
+    std::fs::remove_file(directory.path().join("second.png")).expect("remove second image");
+    let full = git_engine::get_diff(path, &DiffTarget::WorkdirToIndex).expect("deleted image diff");
+    assert!(!full.is_empty());
+    assert_eq!(full.len(), 1);
+    assert_eq!(full[0].status, shared_types::DiffFileStatus::Deleted);
+    assert_eq!(git_engine::image_snapshot_count(path).expect("cleared snapshot count"), 0);
 }
 
 #[test]
@@ -331,6 +376,17 @@ fn workdir_snapshot_store_releases_stale_paths_without_crossing_repositories() {
     let initial_count = snapshots.path_count(first.path());
     assert!(initial_count > 1);
     assert_eq!(initial_count, 3);
+    assert_eq!(snapshots.path_count(second.path()), 1);
+
+    snapshots
+        .retain_scope(
+            first.path(),
+            std::path::Path::new("stale-shared.png"),
+            false,
+            &HashSet::new(),
+        )
+        .expect("release selected path");
+    assert_eq!(snapshots.path_count(first.path()), initial_count - 1);
     assert_eq!(snapshots.path_count(second.path()), 1);
 
     let current = HashSet::from([b"current.png".to_vec()]);

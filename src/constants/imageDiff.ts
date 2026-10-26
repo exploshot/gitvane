@@ -20,8 +20,27 @@ export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
 }
 
+const RAW_PATH_PREFIX = 'git-raw-path:'
+const RAW_PATH_HEX = /^[0-9a-f]+$/
+const DOT_BYTE = '.'.charCodeAt(0)
+const SLASH_BYTE = '/'.charCodeAt(0)
+const IMAGE_EXTENSION_MAX_LENGTH = Math.max(...Array.from(IMAGE_EXTENSIONS, extension => extension.length))
+
 function imageExtension(path: string | null | undefined): string | null {
   if (path == null) return null
+  if (path.startsWith(RAW_PATH_PREFIX)) {
+    const hex = path.slice(RAW_PATH_PREFIX.length)
+    if (hex.length === 0 || hex.length % 2 !== 0 || !RAW_PATH_HEX.test(hex)) return null
+    let extension = ''
+    for (let index = hex.length - 2; index >= 0; index -= 2) {
+      const byte = Number.parseInt(hex.slice(index, index + 2), 16)
+      if (byte === SLASH_BYTE) return null
+      if (byte === DOT_BYTE) return extension.toLowerCase()
+      if (extension.length >= IMAGE_EXTENSION_MAX_LENGTH) return null
+      extension = String.fromCharCode(byte) + extension
+    }
+    return null
+  }
   const dot = path.lastIndexOf('.')
   if (dot <= path.lastIndexOf('/')) return null
   return path.slice(dot + 1).toLowerCase()

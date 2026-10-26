@@ -338,6 +338,10 @@ fn selectable_diff(
         } else if snapshot != crate::staging::snapshot(repo)? {
             return Err(crate::staging::selection_error());
         }
+        if !staged {
+            checkpoint()?;
+            crate::image_blob::retain_workdir_images(repo, &image_paths)?;
+        }
         Ok(files)
     })
 }
@@ -503,6 +507,7 @@ fn workdir_diff_files(
         checkpoint()?;
         attach_selected_context(repo, &diff, &mut files, &target, None, None, &mut image_paths)?;
         checkpoint()?;
+        crate::image_blob::retain_workdir_images(repo, &image_paths)?;
         Ok(files)
     })
 }
@@ -1045,6 +1050,15 @@ fn get_diff_path_validated(
         checkpoint()?;
         let mut image_paths = HashSet::new();
         attach_selected_context(repo, &diff, &mut files, target, None, selected, &mut image_paths)?;
+        if matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. }) {
+            checkpoint()?;
+            crate::image_blob::retain_workdir_image_scope(
+                repo,
+                &requested,
+                directory,
+                &image_paths,
+            )?;
+        }
         Ok(files)
     })
 }
@@ -1285,7 +1299,7 @@ fn attach_selected_context(
             continue;
         };
         let mut size = metadata.len();
-        let oid = if file.new_path.as_deref().is_some_and(crate::image_blob::is_image_path)
+        let oid = if crate::image_blob::is_image_path(path)
             && size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64
         {
             let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;

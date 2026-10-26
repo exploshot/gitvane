@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { IMAGE_PREVIEW_MAX_BYTES } from '@/constants/imageDiff'
+import { IMAGE_PREVIEW_MAX_BYTES, imageMimeForPath, isImagePath } from '@/constants/imageDiff'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
@@ -88,6 +88,20 @@ describe('GcImageComparison', () => {
     const images = wrapper.findAll('img')
     expect(images).toHaveLength(2)
     expect(images.every(image => image.attributes('src')?.startsWith('data:image/png;base64,'))).toBe(true)
+  })
+
+  it('previews an image whose Git path identity contains non-UTF-8 bytes', async () => {
+    const identity = 'git-raw-path:696d6167652dff2e706e67'
+    const diff = file(before, after, identity)
+    const paths = [diff.oldPath, diff.newPath].filter(path => path !== null)
+    expect(paths.length).toBeGreaterThan(0)
+    expect(paths.every(isImagePath)).toBe(true)
+    expect(paths.map(imageMimeForPath)).toEqual(['image/png', 'image/png'])
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(wrapper.findAll('img')).toHaveLength(paths.length)
+    expect(readImageBlob).toHaveBeenCalledTimes(paths.length)
   })
 
   it('reads managed Review images without a linked repository path', async () => {

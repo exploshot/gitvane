@@ -110,6 +110,7 @@ const INBOX_RELAY_MAX_ATTEMPTS: usize = 78;
 const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const MCP_RELAY_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 #[cfg(feature = "test-support")]
@@ -162,7 +163,7 @@ async fn send_inbox_doorbell_live(
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if mcp_host_exit.ended.load(Ordering::Acquire) {
+        if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
             return Ok(mcp_host_terminal_outcome(mcp_host_exit));
         }
         tokio::select! {
@@ -175,7 +176,7 @@ async fn send_inbox_doorbell_live(
                         let relay_pending = relay_not_bound(&error);
                         if relay_pending {
                             relay_unbound_seen = true;
-                            if mcp_host_exit.ended.load(Ordering::Acquire) {
+                            if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
                                 return Ok(mcp_host_terminal_outcome(mcp_host_exit));
                             }
                         }
@@ -203,7 +204,9 @@ async fn send_inbox_doorbell_live(
                 return Ok(DoorbellOutcome::RunEnded);
             }
             _ = &mut notified => {
-                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
+                    return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                }
             }
         }
         tokio::select! {
@@ -213,10 +216,17 @@ async fn send_inbox_doorbell_live(
                 return Ok(DoorbellOutcome::RunEnded);
             }
             _ = &mut notified => {
-                return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                if mcp_host_ends_retry(mcp_host_exit, relay_unbound_seen) {
+                    return Ok(mcp_host_terminal_outcome(mcp_host_exit));
+                }
             }
         }
     }
+}
+
+fn mcp_host_ends_retry(signal: &McpHostExitSignal, relay_unbound_seen: bool) -> bool {
+    signal.ended.load(Ordering::Acquire)
+        && (!relay_unbound_seen || signal.relay_exited.load(Ordering::Acquire))
 }
 
 fn mcp_host_terminal_outcome(signal: &McpHostExitSignal) -> DoorbellOutcome {
@@ -2738,6 +2748,12 @@ impl RunServices {
                                     if !relay_exited.load(Ordering::Acquire) {
                                         mcp_host_exit.mark(false);
                                     } else {
+                                        if let Ok(terminal) = tokio::time::timeout(
+                                            MCP_RELAY_EXIT_GRACE,
+                                            mcp_handle.terminal_waiter(),
+                                        ).await {
+                                            return terminal;
+                                        }
                                         match mcp_handle.inspect_micro_vm().await {
                                             Ok(RunnerLiveness::Alive) => mcp_host_exit.mark(true),
                                             Ok(_) => {},

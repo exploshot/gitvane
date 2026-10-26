@@ -1192,6 +1192,27 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
 }
 
 #[tokio::test]
+async fn channel_eof_before_relay_authentication_does_not_report_relay_exit() {
+    let exited = Arc::new(AtomicBool::new(false));
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_with_relay_exit(
+        FakeChannel::new(run(), vm(), Vec::new()),
+        grant(vec![GitVaneTool::RepositoryStatus]),
+        Arc::clone(&exited),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    assert!(!exited.load(Ordering::Acquire));
+}
+
+#[tokio::test]
 async fn partial_inbound_timeout_is_audited_with_pending_bytes() {
     const PARTIAL: &[u8] = br#"{"jsonrpc":"2.0","id":2,"method":"tools/call""#;
     let base = FakeChannel::new(run(), vm(), Vec::new());

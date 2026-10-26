@@ -120,7 +120,8 @@ it.each(['returned', 'rejected', 'wrapped'] as const)('recaptures a %s startup g
   expect(useMessagesStore().items).toHaveLength(0)
 })
 
-it('reports scheduler capacity once through the status task', async () => {
+it('keeps scheduler capacity queued until the status task succeeds', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useRepositoryStore()
@@ -129,20 +130,34 @@ it('reports scheduler capacity once through the status task', async () => {
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
-  commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: saturated })
+  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValueOnce({ status: 'error', error: saturated })
+    .mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+      detached: false, entries: [] } })
   const graph = mount(GcCommitGraphView, { global: { plugins: [pinia] } })
 
-  await store.loadRepository('/repo')
+  expect(await store.loadRepository('/repo')).toEqual({ status: 'ready' })
   await flushPromises()
 
   const tasks = useBackgroundTasksStore()
-  await vi.waitFor(() => expect(tasks.failures.filter(failure => failure.kind === 'repository-status'
-    && failure.message === saturated.message)).toHaveLength(1))
-  expect(commands.getRepositoryStatus.mock.calls.length).toBeGreaterThan(1)
+  expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
+  expect(tasks.tasks.filter(task => task.kind === 'repository-status')).toHaveLength(1)
+  expect(store.status).toBeNull()
+  expect(store.commitGraph).toEqual([childCommit])
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
+  for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+      ? TRANSIENT_READ_RETRY.waitDelayMs
+      : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+  }
+  await flushPromises()
+  expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+  expect(store.status?.head).toBe('main')
+  expect(store.loadState).toBe('ready')
   expect(graph.find('[role="alert"]').exists()).toBe(false)
-  expect(useMessagesStore().items.filter(item => item.text === saturated.message)).toHaveLength(1)
-  expect(useMessagesStore().items.find(item => item.text === saturated.message)?.count).toBe(1)
-  expect(useMessagesStore().items.find(item => item.text === saturated.message)?.action).toBeDefined()
+  expect(tasks.failures.filter(failure => failure.kind === 'repository-status')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.text === saturated.message)).toHaveLength(0)
   graph.unmount()
 })
 
@@ -852,7 +867,8 @@ it('hides initial history when slow branch enrichment fails', async () => {
   expect(store.branchLoadError).toEqual(error)
   expect(store.graphLoadError).toBeNull()
   expect(wrapper.find('[data-history-ready]').exists()).toBe(false)
-  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(false)
+  expect(wrapper.text()).toBe('')
   expect(statusPanel.text()).not.toContain(error.message)
   const branchMessages = useMessagesStore().items.filter(item => item.text === error.message)
   expect(branchMessages).toHaveLength(1)
@@ -948,7 +964,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   expect(store.error).toBeNull()
 })
 
-it('renders unavailable when a pinned branch list fails before graph loading', async () => {
+it('hides the pinned graph and reports the branch failure when branch loading fails', async () => {
   commands.getCommitGraph.mockClear()
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -975,8 +991,13 @@ it('renders unavailable when a pinned branch list fails before graph loading', a
   expect(store.branchLoadError).toEqual(error)
   expect(store.graphLoadError).toBeNull()
   expect(store.loadState).toBe('error')
-  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(true)
+  expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(false)
+  expect(wrapper.text()).toBe('')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  const branchMessages = useMessagesStore().items.filter(item => item.text === error.message)
+  expect(branchMessages).toHaveLength(1)
+  expect(branchMessages[0]?.count).toBe(1)
+  expect(branchMessages[0]?.failure?.code).toBe(error.code)
   wrapper.unmount()
 })
 

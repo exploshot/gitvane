@@ -7,7 +7,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.error
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tools.ci import guest_image_media
+from tools.ci.guest_image_registry import dev_registry, open_registry
 
 
 OCI_REPOSITORY = 'ghcr.io/exploshot/gitvane-agent-guest'
@@ -16,18 +21,9 @@ OCI_REFERENCE = re.compile(rf'{re.escape(OCI_REPOSITORY)}@sha256:[0-9a-f]{{{SHA2
 SHA256_DIGEST = re.compile(rf'[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
 NIXPKGS_REVISION = re.compile(r'[0-9a-f]{40}')
 MANIFEST_BYTES = re.compile(r'[0-9]+')
-ARTIFACT_TYPE = 'application/vnd.gitvane.agent-guest.v2'
-BASE_TYPES = {
-    'kernel': 'application/vnd.gitvane.agent-guest.kernel.v1',
-    'rootfs.squashfs': 'application/vnd.gitvane.agent-guest.squashfs.v1',
-    'manifest.json': 'application/vnd.gitvane.agent-guest.manifest.v1+json',
-    'size-report.json': 'application/vnd.gitvane.agent-guest.size-report.v1+json',
-}
-LAYER_TYPES = {
-    'layer.squashfs': 'application/vnd.gitvane.agent-guest.layer-squashfs.v1',
-    'manifest.json': BASE_TYPES['manifest.json'],
-    'size-report.json': BASE_TYPES['size-report.json'],
-}
+ARTIFACT_TYPE = guest_image_media.ARTIFACT_TYPE
+BASE_TYPES = guest_image_media.BASE_TYPES
+LAYER_TYPES = guest_image_media.LAYER_TYPES
 CORE_ARTIFACTS = ('base', 'codex', 'claude-code', 'rust-toolchain')
 BUILDER_ARTIFACT = 'nix-builder'
 ARTIFACTS = (*CORE_ARTIFACTS, BUILDER_ARTIFACT)
@@ -46,6 +42,8 @@ HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
 SQUASHFS_MAGIC = b'hsqs'
 PINS_FILE = Path(__file__).resolve().parents[2] / 'crates' / 'workspace-runtime' / 'src' / 'guest_image_pins.txt'
 PIN_VALUE_FIELDS = 3
+MAX_BLOB_BYTES = 4 * 1024 * 1024 * 1024
+MAX_CONFIG_BYTES = MAX_MANIFEST_BYTES
 
 
 def run(*command):
@@ -101,11 +99,18 @@ def sha256_pinned(path, expected_bytes):
     return digest.hexdigest()
 
 
-def read_pins(source, architecture):
+def read_pins(source, architecture, trust='release'):
     if not source:
         raise ValueError('pins file is empty')
     if architecture not in ARCHITECTURES:
         raise ValueError('unsupported host architecture')
+    if trust == 'dev':
+        repository = dev_registry()[1]
+        reference_pattern = re.compile(rf'{re.escape(repository)}@sha256:[0-9a-f]{{{SHA256_HEX_LENGTH}}}')
+    elif trust == 'release':
+        reference_pattern = OCI_REFERENCE
+    else:
+        raise ValueError('unsupported GUEST_IMAGE_TRUST')
     pins = {}
     for line in source.splitlines():
         key, separator, value = line.partition('=')
@@ -116,7 +121,7 @@ def read_pins(source, architecture):
         reference, manifest_digest, manifest_bytes = fields
         if arch not in ARCHITECTURES or artifact not in ARTIFACTS:
             raise ValueError('unsupported pins artifact')
-        if (OCI_REFERENCE.fullmatch(reference) is None
+        if (reference_pattern.fullmatch(reference) is None
                 or SHA256_DIGEST.fullmatch(manifest_digest) is None
                 or MANIFEST_BYTES.fullmatch(manifest_bytes) is None
                 or not 0 < int(manifest_bytes) <= MAX_MANIFEST_BYTES):
@@ -219,13 +224,75 @@ def validate_single(artifact, directory, oci_manifest, manifest_digest, manifest
     return manifest
 
 
-def install(pins_path, artifact):
+def dev_fetch_blob(origin, repository, blob_digest, size, name, path):
+    blob_url = f'{origin}/v2/{repository}/blobs/{blob_digest}'
+    actual = hashlib.sha256()
+    with open_registry(blob_url) as response, path.open('wb') as output:
+        remaining = size
+        while remaining:
+            chunk = response.read(min(HASH_CHUNK_BYTES, remaining))
+            if not chunk:
+                raise ValueError(f'{name} OCI size mismatch')
+            output.write(chunk)
+            actual.update(chunk)
+            remaining -= len(chunk)
+        if response.read(1):
+            raise ValueError(f'{name} OCI size mismatch')
+    if actual.hexdigest() != blob_digest[7:]:
+        raise ValueError(f'{name} OCI digest mismatch')
+
+
+def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
+    digest = reference.rsplit('@sha256:', 1)[1]
+    manifest_url = f'{origin}/v2/{repository}/manifests/sha256:{digest}'
+    with open_registry(manifest_url) as response:
+        encoded = response.read(MAX_MANIFEST_BYTES + 1)
+    if len(encoded) > MAX_MANIFEST_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
+        raise ValueError(f'{artifact} OCI manifest digest mismatch')
+    oci_path.write_bytes(encoded)
+    document = json.loads(encoded)
+    expected = BASE_TYPES if artifact == 'base' else LAYER_TYPES
+    layers = document.get('layers')
+    if (document.get('schemaVersion') != 2
+            or document.get('mediaType') != guest_image_media.OCI_MANIFEST_TYPE
+            or document.get('artifactType') != ARTIFACT_TYPE
+            or not isinstance(layers, list) or len(layers) != len(expected)):
+        raise ValueError('invalid OCI artifact manifest')
+    config = document.get('config')
+    if not isinstance(config, dict) or config.get('mediaType') != guest_image_media.OCI_EMPTY_TYPE:
+        raise ValueError('invalid OCI config descriptor')
+    config_digest = config.get('digest')
+    config_size = config.get('size')
+    if (not isinstance(config_digest, str) or not config_digest.startswith('sha256:')
+            or SHA256_DIGEST.fullmatch(config_digest[7:]) is None
+            or type(config_size) is not int or not 0 < config_size <= MAX_CONFIG_BYTES):
+        raise ValueError('invalid OCI config descriptor')
+    dev_fetch_blob(origin, repository, config_digest, config_size, 'config',
+                   oci_path.with_name('oci-config'))
+    seen = set()
+    for layer in layers:
+        if not isinstance(layer, dict) or not isinstance(layer.get('annotations'), dict):
+            raise ValueError('invalid OCI layer')
+        name = layer['annotations'].get('org.opencontainers.image.title')
+        blob_digest = layer.get('digest')
+        size = layer.get('size')
+        if (name not in expected or name in seen or layer.get('mediaType') != expected[name]
+                or not isinstance(blob_digest, str) or not blob_digest.startswith('sha256:')
+                or SHA256_DIGEST.fullmatch(blob_digest[7:]) is None
+                or type(size) is not int or not 0 < size <= MAX_BLOB_BYTES):
+            raise ValueError('invalid OCI layer descriptor')
+        seen.add(name)
+        dev_fetch_blob(origin, repository, blob_digest, size, name, staged / name)
+    return document
+
+
+def install(pins_path, artifact, trust='release'):
     architecture = HOST_ARCHITECTURES.get(platform.machine())
     if architecture is None:
         raise ValueError('unsupported host architecture')
     if artifact not in ARTIFACTS:
         raise ValueError('unsupported guest artifact')
-    pins = read_pins(Path(pins_path).read_text(), architecture)
+    pins = read_pins(Path(pins_path).read_text(), architecture, trust)
     if artifact not in pins:
         raise ValueError(f'{artifact} pin unavailable')
     reference, manifest_digest, manifest_bytes = pins[artifact]
@@ -248,17 +315,25 @@ def install(pins_path, artifact):
         base_manifest = json.loads(read_pinned(base_path, pins['base'][2]))
         if base_manifest.get('arch') != architecture:
             raise ValueError('base architecture mismatch')
-    run('cosign', 'verify', '--certificate-identity-regexp', CERTIFICATE_IDENTITY,
-        '--certificate-oidc-issuer', OIDC_ISSUER, reference)
+    if trust == 'release':
+        run('cosign', 'verify', '--certificate-identity-regexp', CERTIFICATE_IDENTITY,
+            '--certificate-oidc-issuer', OIDC_ISSUER, reference)
     with tempfile.TemporaryDirectory(prefix='.guest-image-', dir=destination_root) as temporary:
         oci_path = Path(temporary) / 'oci-manifest.json'
-        run('oras', 'manifest', 'fetch', '--output', str(oci_path), reference)
-        if sha256(oci_path) != reference.rsplit('@sha256:', 1)[1]:
-            raise ValueError(f'{artifact} OCI manifest digest mismatch')
-        oci_manifest = json.loads(oci_path.read_text())
+        if trust == 'release':
+            run('oras', 'manifest', 'fetch', '--output', str(oci_path), reference)
+        else:
+            origin, dev_repository = dev_registry()
+            repository = dev_repository.partition('/')[2]
         staged = Path(temporary) / artifact
         staged.mkdir(mode=PRIVATE_DIRECTORY_MODE)
-        run('oras', 'pull', '--output', str(staged), reference)
+        if trust == 'release':
+            oci_manifest = json.loads(oci_path.read_text())
+            run('oras', 'pull', '--output', str(staged), reference)
+        else:
+            oci_manifest = dev_fetch(origin, repository, reference, artifact, staged, oci_path)
+        if sha256(oci_path) != reference.rsplit('@sha256:', 1)[1]:
+            raise ValueError(f'{artifact} OCI manifest digest mismatch')
         validate_single(artifact, staged, oci_manifest, manifest_digest, manifest_bytes,
                         architecture, base_manifest)
         if destination.exists() or destination.is_symlink():
@@ -275,8 +350,10 @@ def install(pins_path, artifact):
 def main():
     try:
         pins_path = os.environ.get('GUEST_IMAGE_PINS_FILE') or PINS_FILE
-        install(pins_path, os.environ.get('GUEST_IMAGE_ARTIFACT', 'base'))
-    except (OSError, ValueError, KeyError, TypeError, StopIteration, json.JSONDecodeError, subprocess.CalledProcessError) as error:
+        install(pins_path, os.environ.get('GUEST_IMAGE_ARTIFACT', 'base'),
+                os.environ.get('GUEST_IMAGE_TRUST', 'release'))
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, json.JSONDecodeError,
+            subprocess.CalledProcessError, urllib.error.URLError) as error:
         raise SystemExit(f'guest image install failed: {error}') from error
 
 

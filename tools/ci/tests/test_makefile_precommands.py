@@ -13,6 +13,9 @@ MAKE_ASSIGNMENT = re.compile(
 KNOWN_SITES = (
     (138, 'build-cli', 'xcrun'),
     (184, 'capture-ipc-bindings-contract', 'git'),
+    (346, 'make-variable', 'python3'),
+    (365, 'guest-image-dev-publish', 'python3'),
+    (368, 'guest-image-dev-install', 'python3'),
     (506, 'build-daemon', 'xcrun'),
     (567, 'microvm-measurement-macos-testbin', 'xcrun'),
     (662, 'TAURI_MACOS_SCRIPT', 'xcrun'),

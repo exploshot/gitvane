@@ -695,24 +695,19 @@ pub(crate) fn conditional() {}
 
     def test_workspace_runtime_digest_covers_renamed_cleanup_and_new_specs(self):
         root = Path(__file__).resolve().parents[3]
-        main = root / 'crates/workspace-runtime/tests/workspace-runtime/main.rs'
-        modules = re.findall(r'#\[path = "([^"]+)"\]\s*mod\s+\w+;', main.read_text())
-        declarations = re.compile(
-            r'((?:#\[[^\n]*\]\s*)+)(?:async\s+)?fn\s+(\w+)'
-        )
-        names = []
-        feature_names = []
-        for relative in modules:
-            source = (main.parent / relative).read_text()
-            for match in declarations.finditer(source):
-                attributes, name = match.groups()
-                if not re.search(r'#\[(?:tokio::)?test(?:\([^]]*\))?\]', attributes):
-                    continue
-                if 'target_os = "macos"' in attributes:
-                    continue
-                feature_names.append(name)
-                if 'feature = "lease-test-support"' not in attributes:
-                    names.append(name)
+        crate = root / 'crates/workspace-runtime'
+        main = crate / 'tests/workspace-runtime/main.rs'
+        spec = importlib.util.spec_from_file_location('repin_for_runtime_inventory', MODULE_PATH.with_name('repin.py'))
+        self.assertIsNotNone(spec)
+        self.assertIsNotNone(spec.loader)
+        repin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(repin)
+        features = repin.dev_features(crate)
+        names = [name.rsplit('::', 1)[-1] for name in repin.source_tests(main, features)]
+        feature_names = [
+            name.rsplit('::', 1)[-1]
+            for name in repin.source_tests(main, features | {'lease-test-support'})
+        ]
         self.assertIn('merge_cleanup_verifies_recovery_contents_after_rename_before_deletion', names)
         self.assertIn('merge_cleanup_removes_recovery_before_branch_and_registration', names)
         self.assertIn('production_watcher_comment_lines_are_ticket_pointers', names)

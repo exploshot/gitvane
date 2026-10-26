@@ -6,6 +6,7 @@ __pycache__/
 node_modules
 .env.dagger
 .env.dagger.local
+.env.guest-registry
 src/types/generated
 .gate.log
 .vf.log

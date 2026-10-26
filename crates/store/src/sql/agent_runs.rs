@@ -180,6 +180,10 @@ fn typed_store_error(error: Error) -> Error {
     }
 }
 
+fn process_identity_backend_error(error: DieselError) -> Error {
+    typed_store_error(map_backend_error(PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, error))
+}
+
 fn encode<T: Serialize>(value: &T) -> Result<String> {
     let serde_json::Value::String(encoded) =
         serde_json::to_value(value).map_err(|_| invalid_request())?
@@ -527,7 +531,7 @@ impl AgentRunRepository {
                 .find(&key)
                 .first::<DbAgentRunProcessIdentity>(connection)
                 .optional()
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             if prior
                 .as_ref()
                 .is_some_and(|row| row.attempt == attempt_number && row.fence == fence_number)
@@ -536,7 +540,7 @@ impl AgentRunRepository {
             }
             diesel::delete(agent_run_process_identity::table.find(&key))
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             diesel::insert_into(agent_run_process_identity::table)
                 .values(DbAgentRunProcessIdentity {
                     run_id: key,
@@ -546,7 +550,7 @@ impl AgentRunRepository {
                     observed_exit: PROCESS_EXIT_UNOBSERVED,
                 })
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             Ok(())
         })
     }
@@ -564,7 +568,7 @@ impl AgentRunRepository {
                 .find(&key)
                 .first::<DbAgentRunProcessIdentity>(connection)
                 .optional()
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             match row {
                 Some(row)
                     if row.attempt == positive_i64(attempt.value())?
@@ -573,7 +577,7 @@ impl AgentRunRepository {
                     diesel::update(agent_run_process_identity::table.find(&key))
                         .set(agent_run_process_identity::observed_exit.eq(PROCESS_EXIT_OBSERVED))
                         .execute(connection)
-                        .map_err(|_| persistence())?;
+                        .map_err(process_identity_backend_error)?;
                 }
                 Some(_) => return Err(invalid_request()),
                 None => {
@@ -586,7 +590,7 @@ impl AgentRunRepository {
                             observed_exit: PROCESS_EXIT_OBSERVED,
                         })
                         .execute(connection)
-                        .map_err(|_| persistence())?;
+                        .map_err(process_identity_backend_error)?;
                 }
             }
             Ok(())
@@ -603,7 +607,7 @@ impl AgentRunRepository {
             .find(run_id.to_hex())
             .first::<DbAgentRunProcessIdentity>(connection)
             .optional()
-            .map_err(|_| persistence())?;
+            .map_err(process_identity_backend_error)?;
         let attempt_number = positive_i64(attempt.value())?;
         let fence_number = positive_i64(fence)?;
         Ok(row.filter(|row| row.attempt == attempt_number && row.fence == fence_number).map(
@@ -669,7 +673,7 @@ impl AgentRunRepository {
                 .filter(agent_run_process_identity::fence.eq(positive_i64(fence)?)),
         )
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(process_identity_backend_error)?;
         Ok(())
     }
 

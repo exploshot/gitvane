@@ -66,7 +66,7 @@ const AUTHOR_ADMISSION_CASES: [(RunKind, RunKind, usize, bool); 4] = [
 ];
 
 #[test]
-fn locked_reconcile_read_reports_typed_store_busy() {
+fn locked_agent_run_reads_report_typed_store_busy() {
     let directory = scratch();
     let path = sql_database_path(directory.path());
     drop(open_migrated(&path).expect("migrated database"));
@@ -85,6 +85,14 @@ fn locked_reconcile_read_reports_typed_store_busy() {
         AgentRunRepository::list_terminal_direct_process_identities(&mut reader, None, 1)
             .expect_err("exclusive writer must block process identity recovery");
     assert!(matches!(terminal, Error::StoreBusy { .. }));
+    let process_identity = AgentRunRepository::get_process_identity(
+        &mut reader,
+        AgentRunId::from_bytes([1; 16]),
+        RunAttempt::new(1),
+        1,
+    )
+    .expect_err("exclusive writer must block process identity reads");
+    assert!(matches!(process_identity, Error::StoreBusy { .. }));
     writer.batch_execute("COMMIT").expect("writer release");
 }
 

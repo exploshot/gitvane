@@ -24,6 +24,7 @@ use crate::sql::worker::SqlStore;
 pub(crate) const RECORD_KEY: i32 = 1;
 const MAX_STATE_BYTES: usize = 1_048_576;
 const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
+const MODEL_ACCOUNT_POOL_OPERATION: &str = "model_account_pool";
 const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
@@ -274,7 +275,7 @@ fn persistence() -> Error {
 }
 
 fn pool_backend_error(error: diesel::result::Error) -> Error {
-    let mapped = map_backend_error("model_account_pool", MODEL_ACCOUNT_POOL_TABLE, error);
+    let mapped = map_backend_error(MODEL_ACCOUNT_POOL_OPERATION, MODEL_ACCOUNT_POOL_TABLE, error);
     match mapped {
         Error::StoreBusy { .. } => mapped,
         _ => persistence(),

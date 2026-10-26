@@ -15,14 +15,16 @@ const NOT_NULL_VIOLATION: &str = "row leaves a required column null";
 const DATABASE_FAILURE: &str = "database operation failed";
 const DATABASE_BUSY: &str = "database is locked";
 const TABLE_LOCKED: &str = "database table is locked";
+const TABLE_LOCKED_PREFIX: &str = "database table is locked: ";
 const SCHEMA_LOCKED: &str = "database schema is locked";
+const SCHEMA_LOCKED_PREFIX: &str = "database schema is locked: ";
 
 fn busy_error(operation: &'static str, subject: &'static str, message: &str) -> Option<Error> {
     if message == DATABASE_BUSY
         || message == TABLE_LOCKED
-        || message.starts_with("database table is locked: ")
+        || message.starts_with(TABLE_LOCKED_PREFIX)
         || message == SCHEMA_LOCKED
-        || message.starts_with("database schema is locked: ")
+        || message.starts_with(SCHEMA_LOCKED_PREFIX)
     {
         Some(Error::StoreBusy { operation, table: subject.to_string() })
     } else {

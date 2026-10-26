@@ -119,6 +119,20 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'blob digest or size mismatch'):
                 artifact.fetch(self.registry, 'gitvane-macos-sdk', digest, root / 'fetched')
 
+    def test_replaced_tag_cannot_change_digest_pinned_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            bundle = root / 'bundle'
+            bundle.mkdir()
+            (bundle / 'source-revision.txt').write_text('trusted')
+            trusted = artifact.publish(self.registry, 'gitvane-bundles', 'revision-target', bundle)
+            (bundle / 'source-revision.txt').write_text('replaced')
+            replacement = artifact.publish(self.registry, 'gitvane-bundles', 'revision-target', bundle)
+            self.assertNotEqual(trusted, replacement)
+            fetched = root / 'fetched'
+            self.assertEqual(artifact.fetch(self.registry, 'gitvane-bundles', trusted, fetched), trusted)
+            self.assertEqual((fetched / 'source-revision.txt').read_text(), 'trusted')
+
     def test_pending_digest_is_rejected_before_registry_access(self):
         with tempfile.TemporaryDirectory() as temporary:
             with self.assertRaisesRegex(ValueError, 'pending artifact digest'):

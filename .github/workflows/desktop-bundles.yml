@@ -25,20 +25,15 @@ env:
   GH_SHA256_LINUX_AMD64: 62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8
 
 jobs:
-  linux:
-    name: Linux ${{ matrix.target }}
+  linux_x86_64:
+    name: Linux x86_64-unknown-linux-gnu
     runs-on: [arc-next-git-gui]
     timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            engine: tcp://192.0.2.147:1234
-          - target: aarch64-unknown-linux-gnu
-            engine: tcp://internal-host.example:1234
+    outputs:
+      bundle_digest: ${{ steps.publish_bundle.outputs.digest }}
     env:
-      _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://192.0.2.147:1234
+      BUNDLE_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
@@ -54,18 +49,60 @@ jobs:
       - name: Build and smoke-test AppImage and deb
         run: |
           set -euo pipefail
-          make tauri-bundle TAURI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
-          mv "dist/tauri-bundles/${{ matrix.target }}" dist/bundle
+          make tauri-bundle TAURI_BUNDLE_TARGET="$BUNDLE_TARGET" DAGGER_RUN='dagger --mod ci call --progress plain'
+          mv "dist/tauri-bundles/$BUNDLE_TARGET" dist/bundle
           test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
       - name: Store bundle in tailnet registry
-        run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-${{ matrix.target }}" --directory dist/bundle
+        id: publish_bundle
+        run: |
+          set -euo pipefail
+          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-$BUNDLE_TARGET" --directory dist/bundle)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  linux_aarch64:
+    name: Linux aarch64-unknown-linux-gnu
+    runs-on: [arc-next-git-gui]
+    timeout-minutes: 150
+    outputs:
+      bundle_digest: ${{ steps.publish_bundle.outputs.digest }}
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
+      BUNDLE_TARGET: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Dagger
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          sudo tar -xzf "$archive" -C /usr/local/bin dagger
+          dagger version
+
+      - name: Build and smoke-test AppImage and deb
+        run: |
+          set -euo pipefail
+          make tauri-bundle TAURI_BUNDLE_TARGET="$BUNDLE_TARGET" DAGGER_RUN='dagger --mod ci call --progress plain'
+          mv "dist/tauri-bundles/$BUNDLE_TARGET" dist/bundle
+          test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
+          (cd dist/bundle && sha256sum -c SHA256SUMS)
+
+      - name: Store bundle in tailnet registry
+        id: publish_bundle
+        run: |
+          set -euo pipefail
+          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-$BUNDLE_TARGET" --directory dist/bundle)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   macos:
     name: macOS aarch64-apple-darwin
     runs-on: [arc-next-git-gui]
     timeout-minutes: 180
+    outputs:
+      bundle_digest: ${{ steps.publish_bundle.outputs.digest }}
     env:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
     steps:
@@ -112,11 +149,15 @@ jobs:
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
       - name: Store bundle in tailnet registry
-        run: python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle
+        id: publish_bundle
+        run: |
+          set -euo pipefail
+          digest=$(python3 tools/ci/macos_sdk_artifact.py publish --repository gitvane-bundles --tag "$GITHUB_SHA-aarch64-apple-darwin" --directory dist/bundle)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Draft GitHub Release
-    needs: [linux, macos]
+    needs: [linux_x86_64, linux_aarch64, macos]
     if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: [arc-next-git-gui]
     timeout-minutes: 30
@@ -151,11 +192,15 @@ jobs:
           exit "$missing"
 
       - name: Fetch bundles from tailnet registry
+        env:
+          LINUX_X86_64_DIGEST: ${{ needs.linux_x86_64.outputs.bundle_digest }}
+          LINUX_AARCH64_DIGEST: ${{ needs.linux_aarch64.outputs.bundle_digest }}
+          MACOS_AARCH64_DIGEST: ${{ needs.macos.outputs.bundle_digest }}
         run: |
           set -euo pipefail
-          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin; do
-            python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag "$GITHUB_SHA-$target" --directory "dist/gitvane-$target"
-          done
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$LINUX_X86_64_DIGEST" --directory dist/gitvane-x86_64-unknown-linux-gnu
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$LINUX_AARCH64_DIGEST" --directory dist/gitvane-aarch64-unknown-linux-gnu
+          python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --digest "$MACOS_AARCH64_DIGEST" --directory dist/gitvane-aarch64-apple-darwin
 
       - name: Verify artifacts
         run: |

@@ -10,17 +10,46 @@ WORKFLOWS = ROOT / '.github/workflows'
 
 
 class WorkflowRunnerTests(unittest.TestCase):
-    def test_all_workflow_jobs_use_self_hosted_runner(self):
+    def test_desktop_and_verify_jobs_use_self_hosted_runner(self):
         workflows = sorted(WORKFLOWS.glob('*.yml'))
         self.assertEqual(len(workflows), 3)
         self.assertIn('guest-image.yml', [path.name for path in workflows])
-        jobs = [(path.name, name, job) for path in workflows
+        paths = [path for path in workflows if path.name != 'guest-image.yml']
+        self.assertEqual(len(paths), 2)
+        jobs = [(path.name, name, job) for path in paths
                 for name, job in yaml.safe_load(path.read_text())['jobs'].items()]
-        self.assertGreaterEqual(len(jobs), len(workflows))
-        self.assertEqual(len(jobs), 6)
+        self.assertGreaterEqual(len(jobs), len(paths))
+        self.assertEqual(len(jobs), 5)
         offenders = [(path, name, job.get('runs-on')) for path, name, job in jobs
                      if job.get('runs-on') != ['arc-next-git-gui']]
         self.assertEqual(offenders, [])
+
+    def test_release_fetches_producer_digests(self):
+        workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())
+        jobs = workflow['jobs']
+        producers = ('linux_x86_64', 'linux_aarch64', 'macos')
+        self.assertEqual(len(producers), 3)
+        self.assertEqual(jobs['publish']['needs'], list(producers))
+        for name in producers:
+            job = jobs[name]
+            self.assertEqual(job['outputs']['bundle_digest'],
+                             '${{ steps.publish_bundle.outputs.digest }}')
+            steps = [step for step in job['steps'] if step.get('id') == 'publish_bundle']
+            self.assertEqual(len(steps), 1)
+            self.assertIn('macos_sdk_artifact.py publish', steps[0]['run'])
+            self.assertIn('"$GITHUB_OUTPUT"', steps[0]['run'])
+            self.assertIn('set -euo pipefail', steps[0]['run'])
+        fetch = [step for step in jobs['publish']['steps']
+                 if step.get('name') == 'Fetch bundles from tailnet registry']
+        self.assertEqual(len(fetch), 1)
+        fetch = fetch[0]
+        self.assertEqual(fetch['env'], {
+            'LINUX_X86_64_DIGEST': '${{ needs.linux_x86_64.outputs.bundle_digest }}',
+            'LINUX_AARCH64_DIGEST': '${{ needs.linux_aarch64.outputs.bundle_digest }}',
+            'MACOS_AARCH64_DIGEST': '${{ needs.macos.outputs.bundle_digest }}',
+        })
+        self.assertEqual(fetch['run'].count('macos_sdk_artifact.py fetch --repository gitvane-bundles --digest'), 3)
+        self.assertNotIn(' --tag ', fetch['run'])
 
     def test_release_job_installs_pinned_gh_before_fetching_bundles(self):
         workflow = yaml.safe_load((WORKFLOWS / 'desktop-bundles.yml').read_text())

@@ -2897,9 +2897,10 @@ impl RunServices {
                                         } else {
                                             MCP_RELAY_EXIT_GRACE
                                         };
-                                        match tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await {
-                                            Ok(Err(error)) => eprintln!("agent MCP host terminal wait failed: {error}"),
-                                            Ok(Ok(())) | Err(_) => {}
+                                        if let Ok(Err(error)) =
+                                            tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await
+                                        {
+                                            eprintln!("agent MCP host terminal wait failed: {error}");
                                         }
                                         match mcp_handle.inspect_micro_vm().await {
                                             Ok(liveness @ (RunnerLiveness::Alive | RunnerLiveness::Exited(_)))

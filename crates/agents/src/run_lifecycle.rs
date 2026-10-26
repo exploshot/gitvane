@@ -2812,10 +2812,6 @@ impl RunLifecycle {
             return Err(fenced(&record.run));
         }
         if handle.isolation() == IsolationClass::MicroVm
-            && matches!(
-                record.run.state,
-                RunState::Completed | RunState::Failed | RunState::Cancelled
-            )
             && let Some(report) = handle.settled_stop.lock().await.as_ref()
             && report.confirmed()
             && report.publication_settled

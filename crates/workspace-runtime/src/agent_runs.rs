@@ -940,6 +940,37 @@ impl RunServices {
         Err(persistence())
     }
 
+    async fn persist_terminal_serial(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+    ) -> Result<()> {
+        if entry.handle.isolation() != IsolationClass::MicroVm {
+            return Ok(());
+        }
+        let stop = self
+            .lifecycle
+            .stop(
+                current.run.run_id,
+                current.run.revision,
+                entry.permit.as_ref(),
+                entry.handle.as_ref(),
+            )
+            .await?;
+        if !stop.confirmed() {
+            return Err(run_error(AgentRunError::StopUnconfirmed {
+                run_id: current.run.run_id.to_hex(),
+            }));
+        }
+        persist_guest_serial_tail(
+            Arc::clone(&self.store),
+            &entry.output_slot,
+            entry.handle.as_ref(),
+            current.run.run_id,
+        )
+        .await
+    }
+
     async fn settle_terminal(
         &self,
         current: &AgentRunRecord,
@@ -954,6 +985,7 @@ impl RunServices {
         {
             return Err(persistence());
         }
+        self.persist_terminal_serial(current, entry).await?;
         self.lifecycle
             .settle(
                 current.run.run_id,
@@ -1002,16 +1034,13 @@ impl RunServices {
                 run_id: intent.run.run_id.to_hex(),
             }));
         }
-        if let Err(error) = persist_guest_serial_tail(
+        persist_guest_serial_tail(
             Arc::clone(&self.store),
             &entry.output_slot,
             entry.handle.as_ref(),
             intent.run.run_id,
         )
-        .await
-        {
-            eprintln!("agent guest serial artifact failed: {error}");
-        }
+        .await?;
         entry.output_slot.stop_output.store(true, Ordering::Release);
         entry.output_slot.stop_output_notify.notify_waiters();
         self.retry_terminal_transition(&intent, RunTransition::Failed(failure)).await?;
@@ -2654,17 +2683,15 @@ impl RunServices {
                             let relay_attached = Arc::new(AtomicBool::new(false));
                             tokio::select! {
                                 result = host.serve(channel, mcp_grant, effective, Arc::clone(&relay_attached)) => {
-                                    if result.is_err() {
-                                        if !relay_attached.load(Ordering::Acquire) {
-                                            mcp_host_exit.mark(false);
-                                        } else {
-                                            match mcp_handle.inspect_micro_vm().await {
-                                                Ok(RunnerLiveness::Alive) => mcp_host_exit.mark(true),
-                                                Ok(_) => {},
-                                                Err(error) => {
-                                                    eprintln!("agent MCP host liveness failed: {error}");
-                                                    mcp_host_exit.mark(false);
-                                                }
+                                    if !relay_attached.load(Ordering::Acquire) {
+                                        mcp_host_exit.mark(false);
+                                    } else {
+                                        match mcp_handle.inspect_micro_vm().await {
+                                            Ok(RunnerLiveness::Alive) => mcp_host_exit.mark(true),
+                                            Ok(_) => {},
+                                            Err(error) => {
+                                                eprintln!("agent MCP host liveness failed: {error}");
+                                                mcp_host_exit.mark(false);
                                             }
                                         }
                                     }
@@ -3076,6 +3103,14 @@ impl RunServices {
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
                         let terminal_limit = matches!(transition, RunTransition::Failed(_));
+                        if terminal_limit
+                            && let Err(error) =
+                                services.persist_terminal_serial(&current, entry).await
+                        {
+                            eprintln!("agent guest serial artifact failed: {error}");
+                            services.hand_off_terminal_recovery(run_id, recovery_failure).await;
+                            return;
+                        }
                         if let Err(error) =
                             services.retry_terminal_transition(&current, transition).await
                         {
@@ -3108,18 +3143,6 @@ impl RunServices {
                                 services.hand_off_terminal_recovery(run_id, recovery_failure).await;
                             }
                             return;
-                        }
-                        if terminal_limit
-                            && entry.handle.isolation() == IsolationClass::MicroVm
-                            && let Err(error) = persist_guest_serial_tail(
-                                Arc::clone(&store),
-                                &terminal_slot,
-                                entry.handle.as_ref(),
-                                run_id,
-                            )
-                            .await
-                        {
-                            eprintln!("agent guest serial artifact failed: {error}");
                         }
                         services.outputs.lock().await.remove(&run_id);
                         if terminal_limit {
@@ -3246,17 +3269,23 @@ impl RunServices {
                                                 )
                                             ) =>
                                     {
-                                        match services
-                                            .terminal_transition(
-                                                &current,
-                                                RunTransition::Failed(
-                                                    RunFailure::EgressSocketStalled,
-                                                ),
-                                            )
-                                            .await
+                                        if let Err(error) =
+                                            services.persist_terminal_serial(&current, entry).await
                                         {
-                                            Ok(_) => store.get_agent_run(run_id).await,
-                                            Err(error) => Err(error),
+                                            Err(error)
+                                        } else {
+                                            match services
+                                                .terminal_transition(
+                                                    &current,
+                                                    RunTransition::Failed(
+                                                        RunFailure::EgressSocketStalled,
+                                                    ),
+                                                )
+                                                .await
+                                            {
+                                                Ok(_) => store.get_agent_run(run_id).await,
+                                                Err(error) => Err(error),
+                                            }
                                         }
                                     }
                                     Ok(report)
@@ -3288,15 +3317,21 @@ impl RunServices {
                                                 RunnerStopVerdict::Exited(_)
                                             ) =>
                                     {
-                                        match services
-                                            .terminal_transition(
-                                                &current,
-                                                RunTransition::Failed(RunFailure::RunnerFailed),
-                                            )
-                                            .await
+                                        if let Err(error) =
+                                            services.persist_terminal_serial(&current, entry).await
                                         {
-                                            Ok(_) => store.get_agent_run(run_id).await,
-                                            Err(error) => Err(error),
+                                            Err(error)
+                                        } else {
+                                            match services
+                                                .terminal_transition(
+                                                    &current,
+                                                    RunTransition::Failed(RunFailure::RunnerFailed),
+                                                )
+                                                .await
+                                            {
+                                                Ok(_) => store.get_agent_run(run_id).await,
+                                                Err(error) => Err(error),
+                                            }
                                         }
                                     }
                                     Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
@@ -3318,12 +3353,21 @@ impl RunServices {
                                     } => RunFailure::EgressSocketStalled,
                                     _ => RunFailure::SessionUnavailable,
                                 };
-                                match services
-                                    .terminal_transition(&current, RunTransition::Failed(failure))
-                                    .await
+                                if let Err(error) =
+                                    services.persist_terminal_serial(&current, entry).await
                                 {
-                                    Ok(_) => store.get_agent_run(run_id).await,
-                                    Err(error) => Err(error),
+                                    Err(error)
+                                } else {
+                                    match services
+                                        .terminal_transition(
+                                            &current,
+                                            RunTransition::Failed(failure),
+                                        )
+                                        .await
+                                    {
+                                        Ok(_) => store.get_agent_run(run_id).await,
+                                        Err(error) => Err(error),
+                                    }
                                 }
                             }
                             Ok(None) => match terminal_result {
@@ -3343,19 +3387,6 @@ impl RunServices {
                             },
                         }
                     };
-                    if let Ok(settled) = &settled
-                        && settled.run.state == RunState::Failed
-                        && entry.handle.isolation() == IsolationClass::MicroVm
-                        && let Err(error) = persist_guest_serial_tail(
-                            Arc::clone(&store),
-                            &terminal_slot,
-                            entry.handle.as_ref(),
-                            run_id,
-                        )
-                        .await
-                    {
-                        eprintln!("agent guest serial artifact failed: {error}");
-                    }
                     match settled {
                         Ok(settled)
                             if settled.run.state == RunState::Idle
@@ -6033,6 +6064,10 @@ async fn retire_limit_error(
     failure: RunFailure,
 ) -> Result<()> {
     let run_id = current.run.run_id;
+    let live = entries
+        .get(&run_id)
+        .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;
+    services.persist_terminal_serial(current, live).await?;
     services.terminal_transition(current, RunTransition::Failed(failure)).await?;
     let mut entry = entries
         .remove(&run_id)

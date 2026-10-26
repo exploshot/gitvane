@@ -611,7 +611,7 @@ fn unknown_outcome() -> IpcError {
     }
 }
 fn unknown_phase() -> JobPhase {
-    JobPhase::Failed { detail: OUTCOME_UNKNOWN.to_owned() }
+    JobPhase::Failed { detail: OUTCOME_UNKNOWN.to_owned(), code: None }
 }
 fn refusal<T>(result: BackendResult<T>) -> IpcError {
     match result {
@@ -2843,5 +2843,8 @@ fn transport_jobs_never_overlap_and_settle_or_abandon_truthfully() {
         jobs.register(&failed, &owner, Weak::new(), false, JobKind::Transport).unwrap();
     let settlement = TransportSettlement::Failed(HOST_BUSY.to_owned());
     jobs.settle_transport(&failed, registration, settlement).unwrap();
-    assert_eq!(phase(&jobs, &failed), JobPhase::Failed { detail: HOST_BUSY.to_owned() });
+    assert_eq!(
+        phase(&jobs, &failed),
+        JobPhase::Failed { detail: HOST_BUSY.to_owned(), code: None }
+    );
 }

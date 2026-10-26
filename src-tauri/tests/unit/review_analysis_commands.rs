@@ -3634,7 +3634,10 @@ async fn disconnected_account_card_read_is_recorded_as_failed() {
     };
     assert_eq!(error, IpcError::from(&expected));
     match scheduler().unwrap().poll(&job).unwrap().phase {
-        shared_types::JobPhase::Failed { detail } => assert_eq!(detail, expected.to_string()),
+        shared_types::JobPhase::Failed { detail, code } => {
+            assert_eq!(detail, expected.to_string());
+            assert_eq!(code.as_deref(), Some(expected.code()));
+        }
         phase => panic!("failed card read was recorded as {phase:?}"),
     }
 }

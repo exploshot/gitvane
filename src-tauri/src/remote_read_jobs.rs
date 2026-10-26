@@ -225,7 +225,7 @@ impl ReadJobs {
             return Err(cancelled(job, reason));
         }
         entry.progress.phase = match failure {
-            Some(detail) => JobPhase::Failed { detail },
+            Some(detail) => JobPhase::Failed { detail, code: None },
             None => JobPhase::Succeeded,
         };
         Ok(())
@@ -247,7 +247,7 @@ impl ReadJobs {
                 reason: *entry.cancellation.get_or_insert(JobCancellationReason::SchedulerShutdown),
                 point: JobCancellationPoint::ReadCheckpoint,
             },
-            TransportSettlement::Failed(detail) => JobPhase::Failed { detail },
+            TransportSettlement::Failed(detail) => JobPhase::Failed { detail, code: None },
             TransportSettlement::OutcomeUnknown => outcome_unknown(),
         };
         Ok(())
@@ -353,7 +353,7 @@ impl ReadJobs {
 }
 
 fn outcome_unknown() -> JobPhase {
-    JobPhase::Failed { detail: super::OUTCOME_UNKNOWN.to_owned() }
+    JobPhase::Failed { detail: super::OUTCOME_UNKNOWN.to_owned(), code: None }
 }
 fn terminal(phase: &JobPhase) -> bool {
     matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })

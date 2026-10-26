@@ -2133,8 +2133,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/src/tools/ci/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
       .withFile('/src/tools/ci/macos_sign_package.sh', source.file('tools/ci/macos_sign_package.sh'))
       .withFile('/src/tools/ci/macos_validate_package.py', source.file('tools/ci/macos_validate_package.py'))
+      .withFile('/src/tools/ci/macos_codesign.py', source.file('tools/ci/macos_codesign.py'))
       .withExec(['apt-get', 'update'])
-      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'curl', 'zip'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'openssl', 'zip'])
       .withExec(['sh', '-ec', `curl -fsSL '${url}' -o /tmp/rcodesign.tar.gz && echo '${MACOS_CODESIGN_SHA256}  /tmp/rcodesign.tar.gz' | sha256sum -c - && tar -xzf /tmp/rcodesign.tar.gz -C /tmp '${release}/rcodesign' && install -m 0755 '/tmp/${release}/rcodesign' /usr/local/bin/rcodesign`])
     let secrets = signer
     if (certificate !== undefined && certificatePassword !== undefined) {

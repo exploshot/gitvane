@@ -5,15 +5,11 @@ import struct
 import sys
 import zipfile
 
+import macos_codesign
 
-TRAILER_SIZE = 512
-SIGNATURE_OFFSET = 296
-SUPERBLOB_MAGIC = 0xFADE0CC0
-CODE_DIRECTORY_MAGIC = 0xFADE0C02
-BLOB_WRAPPER_MAGIC = 0xFADE0B01
-CODE_DIRECTORY_SLOT = 0
-SIGNATURE_SLOT = 0x10000
-TICKET_SLOT = 0x10002
+
+TRAILER_SIZE = macos_codesign.TRAILER_SIZE
+SIGNATURE_OFFSET = macos_codesign.SIGNATURE_OFFSET
 
 
 def only_file(directory: Path, pattern: str) -> Path:
@@ -53,9 +49,12 @@ def check_zip(path: Path, signed: bool, notarized: bool) -> None:
             ticket = f'{root}/Contents/CodeResources'
             if ticket not in names or archive.getinfo(ticket).file_size == 0:
                 raise ValueError('app stapled ticket is missing')
+            macos_codesign.verify_ticket(archive.read(ticket))
+        if signed:
+            macos_codesign.verify_app_archive(archive, root, executable)
 
 
-def signature_slots(path: Path) -> set[int]:
+def check_unsigned_dmg(path: Path) -> None:
     size = path.stat().st_size
     if size < TRAILER_SIZE:
         raise ValueError('DMG trailer is missing')
@@ -65,28 +64,8 @@ def signature_slots(path: Path) -> set[int]:
         if trailer[:4] != b'koly':
             raise ValueError('DMG trailer is invalid')
         offset, length = struct.unpack_from('>QQ', trailer, SIGNATURE_OFFSET)
-        if not offset or not length:
-            return set()
-        if offset + length != size - TRAILER_SIZE or length < 12:
-            raise ValueError('DMG signature bounds are invalid')
-        image.seek(offset)
-        signature = image.read(length)
-    magic, declared_length, count = struct.unpack_from('>III', signature)
-    if magic != SUPERBLOB_MAGIC or declared_length != length or 12 + count * 8 > length:
-        raise ValueError('DMG signature header is invalid')
-    slots = set()
-    for index in range(count):
-        slot, location = struct.unpack_from('>II', signature, 12 + index * 8)
-        if slot in slots or location < 12 + count * 8 or location + 8 > length:
-            raise ValueError('DMG signature slot is invalid')
-        blob_magic, blob_length = struct.unpack_from('>II', signature, location)
-        if blob_length <= 8 or location + blob_length > length:
-            raise ValueError('DMG signature blob is invalid')
-        expected_magic = CODE_DIRECTORY_MAGIC if slot == CODE_DIRECTORY_SLOT else BLOB_WRAPPER_MAGIC
-        if slot in {CODE_DIRECTORY_SLOT, SIGNATURE_SLOT, TICKET_SLOT} and blob_magic != expected_magic:
-            raise ValueError('DMG signature blob type is invalid')
-        slots.add(slot)
-    return slots
+        if offset or length:
+            raise ValueError('unsigned DMG contains a signature')
 
 
 def validate(directory: Path, require_notarized: bool) -> None:
@@ -98,11 +77,10 @@ def validate(directory: Path, require_notarized: bool) -> None:
     zip_path = only_file(directory, '*.app.zip')
     dmg_path = only_file(directory, '*.dmg')
     check_zip(zip_path, mode != 'unsigned', mode == 'notarized')
-    slots = signature_slots(dmg_path)
-    if mode != 'unsigned' and not {CODE_DIRECTORY_SLOT, SIGNATURE_SLOT}.issubset(slots):
-        raise ValueError('DMG code signature is missing')
-    if mode == 'notarized' and TICKET_SLOT not in slots:
-        raise ValueError('DMG stapled ticket is missing')
+    if mode == 'unsigned':
+        check_unsigned_dmg(dmg_path)
+    else:
+        macos_codesign.verify_dmg(dmg_path, mode == 'notarized')
 
 
 def main() -> None:

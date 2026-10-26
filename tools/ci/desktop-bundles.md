@@ -21,7 +21,10 @@ manifest digest through a job output; the release job fetches by those digests.
 the DMG. `signing.txt` contains `unsigned`, `signed`, or `notarized`.
 The release job requires `notarized`, matching source revisions, and valid
 checksums before it creates a draft GitHub Release. The package validator
-checks the app archive, DMG signature structure, and both stapled tickets.
+checks the final app archive's signed code, sealed resources, and ticket header.
+It verifies the DMG's signed data and trailer against its trusted CMS signature
+and checks the stapled ticket header. Apple issues both tickets during the
+producer's successful notarization and stapling steps.
 
 The macOS app launch smoke and native git-engine tests are deferred to
 NGG-2071. Linux bundles retain the Dagger smoke tests.

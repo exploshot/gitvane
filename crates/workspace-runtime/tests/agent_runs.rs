@@ -5310,16 +5310,15 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             ));
         }
         if expect_corrupt_output {
-            tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-                loop {
-                    match services.read_validated_output(running.run_id).await {
-                        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } }) => break,
-                        _ => panic!("unexpected corrupt output result"),
-                    }
-                }
-            })
-            .await
-            .expect("corrupt output validation");
+            assert!(matches!(
+                tokio::time::timeout(
+                    LIVE_STATE_DEADLINE,
+                    services.read_validated_output(running.run_id)
+                )
+                .await
+                .expect("corrupt output validation"),
+                Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+            ));
             assert!(matches!(
                 services.read_validated_output(running.run_id).await,
                 Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })

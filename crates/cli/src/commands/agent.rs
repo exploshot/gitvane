@@ -536,6 +536,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             | RunCommand::Replay { .. }
             | RunCommand::Artifact { .. }
             | RunCommand::Author { .. }
+            | RunCommand::Publish { .. }
             | RunCommand::Session { .. }
             | RunCommand::Owners { .. }
             | RunCommand::OwnerField { .. }
@@ -689,7 +690,9 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         RunCommand::Author { run_id } => {
             (AUTHOR_COMMAND, AgentRunOperation::Author { run_id: run_id_value(run_id)? })
         }
-        RunCommand::Publish { .. } => return Err(remote_unavailable()),
+        RunCommand::Publish { run_id } => {
+            (PUBLISH_COMMAND, AgentRunOperation::Publish { run_id: run_id_value(run_id)? })
+        }
         RunCommand::Session { run_id } => {
             (SESSION_COMMAND, AgentRunOperation::Session { run_id: run_id_value(run_id)? })
         }
@@ -738,6 +741,7 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         AgentRunResult::Replay(replay) => replay_output(&replay),
         AgentRunResult::Artifact(chunk) => artifact_output(&chunk),
         AgentRunResult::Author(artifact) => author_output(&artifact),
+        AgentRunResult::Publish(outcome) => publish_output(&outcome),
         AgentRunResult::Session(session) => session_output(&session),
         AgentRunResult::Owners(page) => ownership_page_output(page),
         AgentRunResult::OwnerField(result) => owner_field_result_output(result),

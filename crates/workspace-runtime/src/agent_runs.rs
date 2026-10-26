@@ -1,6 +1,6 @@
 use crate::agent_author::{
-    AuthorArtifact, AuthorArtifactUnavailableReason, GitAuthor, author_artifact,
-    prepare_author_worktree,
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome, GitAuthor,
+    author_artifact, prepare_author_worktree, publish_author_run,
 };
 use crate::agent_bus::BusService;
 #[cfg(feature = "test-support")]
@@ -12,6 +12,7 @@ use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
 use crate::repository_scope::{GrantSource, RepositoryScope, repository_identity_from_directory};
+use crate::stack_mutation::execute_guarded_stack_mutation;
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::overlay::ScratchLayer;
 use agents::microvm::session::McpHostChannel;
@@ -3927,6 +3928,45 @@ impl RunServices {
         tokio::task::spawn_blocking(move || author_artifact(&repository_path, &record, &GitAuthor))
             .await
             .map_err(|_| persistence())?
+    }
+
+    pub async fn publish_author(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        run_id: AgentRunId,
+    ) -> Result<AuthorPublishOutcome> {
+        let record = self.store.get_agent_run(run_id).await?;
+        if Path::new(&record.run.repository_id) != admission.common() {
+            return Err(Error::RepositoryNotInSession { path: None });
+        }
+        let sql = Arc::clone(&self.store);
+        let gate = Arc::new(LeaseMutationAdmission::new(
+            Arc::clone(&self.scope),
+            Arc::clone(&self.leases),
+        ));
+        execute_guarded_stack_mutation(
+            &self.scheduler,
+            Arc::clone(&self.scope),
+            admission,
+            gate,
+            MutationInterruption::Unsupported,
+            None,
+            move |path, context| {
+                context.checkpoint()?;
+                let repository_path = path
+                    .to_str()
+                    .ok_or_else(|| Error::AgentRun { reason: AgentRunError::InvalidRequest })?;
+                let runtime = tokio::runtime::Handle::try_current()
+                    .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+                runtime.block_on(publish_author_run(
+                    repository_path,
+                    &record,
+                    sql.as_ref(),
+                    git_engine::GitEnvironmentPolicy::ScrubInherited,
+                ))
+            },
+        )
+        .await
     }
 
     pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {

@@ -1,4 +1,4 @@
-use crate::agent_author::AuthorArtifact;
+use crate::agent_author::{AuthorArtifact, AuthorPublishOutcome};
 use crate::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, OwnershipField, OwnershipFieldResult, OwnershipPage,
     ownership_field, ownership_page,
@@ -14,6 +14,7 @@ use shared_types::agent_runtime::{
 use shared_types::microvm::SessionDescription;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use std::path::Path;
+use std::sync::Arc;
 
 pub const PERSISTENT_AGENT_RUN_HOST: &str = "persistent agent run host";
 const RESULT_TOO_LARGE: &str = "agent result exceeds the output limit";
@@ -52,6 +53,10 @@ pub enum AgentRunOperation {
         max_bytes: u32,
     },
     Author {
+        #[serde(rename = "runId")]
+        run_id: AgentRunId,
+    },
+    Publish {
         #[serde(rename = "runId")]
         run_id: AgentRunId,
     },
@@ -96,6 +101,7 @@ pub enum AgentRunResult {
     Replay(AgentRunReplay),
     Artifact(AgentArtifactChunk),
     Author(AuthorArtifact),
+    Publish(AuthorPublishOutcome),
     Session(SessionDescription),
     Owners(OwnershipPage),
     OwnerField(OwnershipFieldResult),
@@ -117,6 +123,7 @@ impl AgentRunResult {
                 | (Self::Replay(_), AgentRunOperation::Replay { .. })
                 | (Self::Artifact(_), AgentRunOperation::Artifact { .. })
                 | (Self::Author(_), AgentRunOperation::Author { .. })
+                | (Self::Publish(_), AgentRunOperation::Publish { .. })
                 | (Self::Session(_), AgentRunOperation::Session { .. })
                 | (Self::Owners(_), AgentRunOperation::Owners { .. })
                 | (Self::OwnerField(_), AgentRunOperation::OwnerField { .. })
@@ -159,7 +166,7 @@ async fn admitted_run(
 
 pub async fn execute(
     services: &RunServices,
-    admission: &RepositoryAdmission,
+    admission: &Arc<RepositoryAdmission>,
     operation: AgentRunOperation,
 ) -> Result<AgentRunResult> {
     match operation {
@@ -207,6 +214,11 @@ pub async fn execute(
             admitted_run(services, admission, run_id).await?;
             let artifact = services.get_author_artifact(run_id).await?;
             bounded_read(AgentRunResult::Author(artifact))
+        }
+        AgentRunOperation::Publish { run_id } => {
+            admitted_run(services, admission, run_id).await?;
+            let outcome = services.publish_author(Arc::clone(admission), run_id).await?;
+            bounded_read(AgentRunResult::Publish(outcome))
         }
         AgentRunOperation::Session { run_id } => {
             admitted_run(services, admission, run_id).await?;

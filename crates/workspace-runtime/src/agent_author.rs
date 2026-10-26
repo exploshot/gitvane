@@ -5,7 +5,7 @@ use git_engine::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error, Result};
-use shared_types::agent_runtime::{RunKind, RunState};
+use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use specta::Type;
 use store::{AgentRunRecord, SqlStore};
@@ -16,6 +16,7 @@ pub const NEW_AUTHOR_PREFIX: &str = "author:";
 pub const REVISION_AUTHOR_PREFIX: &str = "local-pr:";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const COMMIT_OID_BYTES: usize = 40;
+const INITIAL_LOCAL_PR_REVISION: u64 = 0;
 const PROJECTION_ATTEMPTS: usize = 3;
 const PROJECTION_OPERATION: &str = "author_projection_compare_and_swap";
 const PROJECTION_TABLE: &str = "local_pull_request_projection";
@@ -305,8 +306,77 @@ pub async fn publish_author_run(
     {
         return Err(Error::RepositoryNotInSession { path: None });
     }
-    let artifact = author_artifact(repo_path, record, &GitAuthor)?;
+    let artifact = if record.run.kind == RunKind::Author
+        && record.run.state == RunState::Completed
+        && record.run.disposition == WorktreeDisposition::Removed
+    {
+        pruned_author_artifact(repo_path, record, &GitAuthor)?
+    } else {
+        author_artifact(repo_path, record, &GitAuthor)?
+    };
     publish_author_artifact(repo_path, artifact, store, environment).await
+}
+
+fn pruned_author_artifact(
+    repo_path: &str,
+    record: &AgentRunRecord,
+    git: &impl AuthorPublishGit,
+) -> Result<AuthorArtifact> {
+    let task = parse_author_task(&record.task_ref)?.ok_or_else(unavailable)?;
+    let id = match &task {
+        AuthorTask::New { .. } => {
+            LocalPullRequestId::parse(&format!("{LOCAL_PR_ID_PREFIX}{}", record.run.run_id))?
+        }
+        AuthorTask::Revision { id, .. } => id.clone(),
+    };
+    let OpenLocalPullRequestOutcome::Found(current) = git.open(repo_path, &id)? else {
+        return Ok(AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeMissing,
+        });
+    };
+    if current.state != LocalPullRequestState::Open {
+        return Ok(AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+        });
+    }
+    match task {
+        AuthorTask::New { base_oid, title }
+            if current.revision == INITIAL_LOCAL_PR_REVISION
+                && current.base_oid == base_oid
+                && current.title == title =>
+        {
+            Ok(AuthorArtifact::New {
+                id: id.as_str().to_owned(),
+                title,
+                base_oid,
+                head_oid: current.head_oid,
+            })
+        }
+        AuthorTask::Revision { expected_revision_oid, base_oid, .. }
+            if matches!(
+                git_engine::open_local_pull_request_revision(
+                    repo_path,
+                    &id,
+                    &expected_revision_oid,
+                )?,
+                OpenLocalPullRequestOutcome::Found(previous) if previous.head_oid == base_oid
+            ) && git.matches_advance(
+                repo_path,
+                &id,
+                &expected_revision_oid,
+                &current.revision_oid,
+            )? =>
+        {
+            Ok(AuthorArtifact::Revision {
+                id: id.as_str().to_owned(),
+                expected_revision_oid,
+                head_oid: current.head_oid,
+            })
+        }
+        _ => Ok(AuthorArtifact::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+        }),
+    }
 }
 
 pub async fn publish_author_artifact(
@@ -350,14 +420,10 @@ pub async fn publish_author_artifact_with_git(
             {
                 value
             }
-            Some(value) => {
-                return refuse_after_projection(
-                    store,
-                    repo_path,
-                    &value,
-                    AuthorPublishRefusal::AlreadyExists,
-                )
-                .await;
+            Some(_) => {
+                return Ok(AuthorPublishOutcome::Refused {
+                    reason: AuthorPublishRefusal::AlreadyExists,
+                });
             }
             None => match git.create(
                 repo_path,
@@ -401,13 +467,7 @@ pub async fn publish_author_artifact_with_git(
                 return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Missing });
             }
             Some(value) if value.state != LocalPullRequestState::Open => {
-                return refuse_after_projection(
-                    store,
-                    repo_path,
-                    &value,
-                    AuthorPublishRefusal::Corrupt,
-                )
-                .await;
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Corrupt });
             }
             Some(value)
                 if value.head_oid == head_oid
@@ -422,13 +482,7 @@ pub async fn publish_author_artifact_with_git(
                 value
             }
             Some(value) if value.revision_oid != expected_revision_oid => {
-                return refuse_after_projection(
-                    store,
-                    repo_path,
-                    &value,
-                    AuthorPublishRefusal::Changed,
-                )
-                .await;
+                return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
             }
             Some(_) => match git.advance(
                 repo_path,
@@ -476,6 +530,9 @@ pub async fn publish_author_artifact_with_git(
         }
     };
     let changed = current.revision_oid != result.revision_oid;
+    if changed {
+        return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
+    }
     let record = local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &current);
     match project_author_record(store, record.clone()).await {
         Ok(true) => {}
@@ -483,14 +540,30 @@ pub async fn publish_author_artifact_with_git(
             return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
         }
         Err(error) => {
+            match git.open(repo_path, &id)? {
+                OpenLocalPullRequestOutcome::Found(observed)
+                    if observed.revision_oid == result.revision_oid => {}
+                OpenLocalPullRequestOutcome::Found(_) => {
+                    return Ok(AuthorPublishOutcome::Refused {
+                        reason: AuthorPublishRefusal::Changed,
+                    });
+                }
+                OpenLocalPullRequestOutcome::Missing => {
+                    return Ok(AuthorPublishOutcome::Refused {
+                        reason: AuthorPublishRefusal::Missing,
+                    });
+                }
+                OpenLocalPullRequestOutcome::Refused(_) => {
+                    return Ok(AuthorPublishOutcome::Refused {
+                        reason: AuthorPublishRefusal::Corrupt,
+                    });
+                }
+            }
             return Ok(AuthorPublishOutcome::ProjectionPending {
                 record,
                 failure: local_review_quality::projection_failure(error),
             });
         }
-    }
-    if changed {
-        return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
     }
     let observed = match git.open(repo_path, &id)? {
         OpenLocalPullRequestOutcome::Found(value) => value,
@@ -502,33 +575,9 @@ pub async fn publish_author_artifact_with_git(
         }
     };
     if observed.revision_oid != result.revision_oid {
-        let record =
-            local_review_quality::record(LocalRepositoryIdentity::new(repo_path), &observed);
-        if let Err(error) = project_author_record(store, record.clone()).await {
-            return Ok(AuthorPublishOutcome::ProjectionPending {
-                record,
-                failure: local_review_quality::projection_failure(error),
-            });
-        }
         return Ok(AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed });
     }
     Ok(AuthorPublishOutcome::Published { record })
-}
-
-async fn refuse_after_projection(
-    store: &SqlStore,
-    repo_path: &str,
-    value: &LocalPullRequest,
-    reason: AuthorPublishRefusal,
-) -> Result<AuthorPublishOutcome> {
-    let record = local_review_quality::record(LocalRepositoryIdentity::new(repo_path), value);
-    match project_author_record(store, record.clone()).await {
-        Ok(_) => Ok(AuthorPublishOutcome::Refused { reason }),
-        Err(error) => Ok(AuthorPublishOutcome::ProjectionPending {
-            record,
-            failure: local_review_quality::projection_failure(error),
-        }),
-    }
 }
 
 async fn project_author_record(store: &SqlStore, record: LocalPullRequestRecord) -> Result<bool> {

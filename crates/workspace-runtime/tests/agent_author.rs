@@ -471,10 +471,7 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         GitEnvironmentPolicy::ScrubInherited,
     )
     .expect("review edit");
-    let git_engine::LocalReviewThreadMutationOutcome::Updated {
-        pull_request: with_feedback, ..
-    } = review_edit
-    else {
+    let git_engine::LocalReviewThreadMutationOutcome::Updated { .. } = review_edit else {
         panic!("expected review edit");
     };
     assert!(
@@ -496,15 +493,15 @@ async fn publishing_author_result_creates_once_advances_with_revision_and_projec
         .expect("same-head stale revision"),
         AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
     );
-    let projection = sql
-        .get_local_pull_request_projection(
+    assert!(
+        sql.get_local_pull_request_projection(
             shared_types::LocalRepositoryIdentity::new(repository_path),
             shared_types::LocalPullRequestId::new(ID),
         )
         .await
-        .expect("repaired review projection")
-        .expect("review projection exists");
-    assert_eq!(projection.record.revision_oid.as_str(), with_feedback.revision_oid);
+        .expect("refused projection read")
+        .is_none()
+    );
     assert_eq!(
         publish_author_artifact(
             repository_path,
@@ -600,6 +597,170 @@ async fn projection_failure_reports_pending_and_repeat_publish_repairs_both_muta
 }
 
 #[tokio::test]
+async fn refused_publish_keeps_its_reason_when_projection_store_is_closed() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let head = commit(&repository, Some(base), "head");
+    let revised = commit(&repository, Some(head), "revised");
+    let repository_path = path.to_str().expect("repository path");
+    let sql = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let new = AuthorArtifact::New {
+        id: ID.to_owned(),
+        title: "Review".to_owned(),
+        base_oid: base.to_string(),
+        head_oid: head.to_string(),
+    };
+    assert!(matches!(
+        publish_author_artifact(
+            repository_path,
+            new.clone(),
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("create"),
+        AuthorPublishOutcome::Published { .. }
+    ));
+    sql.close().await.expect("close store");
+    let conflict = AuthorArtifact::New { head_oid: revised.to_string(), ..new };
+    assert_eq!(
+        publish_author_artifact(
+            repository_path,
+            conflict,
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("conflict"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::AlreadyExists },
+    );
+    assert_eq!(
+        publish_author_artifact(
+            repository_path,
+            AuthorArtifact::Revision {
+                id: ID.to_owned(),
+                expected_revision_oid: BASE.to_owned(),
+                head_oid: revised.to_string(),
+            },
+            &sql,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .expect("stale revision"),
+        AuthorPublishOutcome::Refused { reason: AuthorPublishRefusal::Changed },
+    );
+}
+
+#[tokio::test]
+async fn pruned_author_runs_repair_projection_after_git_publication() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("repository");
+    let repository = Repository::init(&path).expect("repository");
+    let base = commit(&repository, None, "base");
+    let head = commit(&repository, Some(base), "head");
+    let revised = commit(&repository, Some(head), "revised");
+    let repository_path = path.to_str().expect("repository path");
+    let store_path = directory.path().join("state");
+    let sql = store::open_app_sql_store(&store_path).expect("store");
+    let mut run = record(format!("author:{base}:Review"), RunState::Completed);
+    run.run.repository_id = git_engine::repository_identity(repository_path)
+        .expect("repository identity")
+        .as_path()
+        .to_str()
+        .expect("identity path")
+        .to_owned();
+    run.run.disposition = WorktreeDisposition::Removed;
+    run.run.worktree_path = None;
+    let id = format!("local-{}", run.run.run_id);
+    sql.close().await.expect("close store before create");
+    let created = publish_author_artifact(
+        repository_path,
+        AuthorArtifact::New {
+            id: id.clone(),
+            title: "Review".to_owned(),
+            base_oid: base.to_string(),
+            head_oid: head.to_string(),
+        },
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("create");
+    let AuthorPublishOutcome::ProjectionPending { record: created, .. } = created else {
+        panic!("expected pending create projection");
+    };
+    let sql = store::open_app_sql_store(&store_path).expect("reopen store");
+    assert!(
+        sql.get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(id.clone()),
+        )
+        .await
+        .expect("missing projection")
+        .is_none()
+    );
+    assert!(matches!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("repair create"),
+        AuthorPublishOutcome::Published { record } if record.revision_oid == created.revision_oid
+    ));
+    sql.close().await.expect("close store before advance");
+    let advanced = publish_author_artifact(
+        repository_path,
+        AuthorArtifact::Revision {
+            id: id.clone(),
+            expected_revision_oid: created.revision_oid.as_str().to_owned(),
+            head_oid: revised.to_string(),
+        },
+        &sql,
+        GitEnvironmentPolicy::ScrubInherited,
+    )
+    .await
+    .expect("advance");
+    let AuthorPublishOutcome::ProjectionPending { record: advanced, .. } = advanced else {
+        panic!("expected pending advance projection");
+    };
+    run.task_ref = format!("local-pr:{id}:{}:{head}", created.revision_oid.as_str());
+    let sql = store::open_app_sql_store(&store_path).expect("reopen store again");
+    let stale = sql
+        .get_local_pull_request_projection(
+            shared_types::LocalRepositoryIdentity::new(repository_path),
+            shared_types::LocalPullRequestId::new(id.clone()),
+        )
+        .await
+        .expect("stale projection")
+        .expect("created projection");
+    assert_eq!(stale.record.revision_oid, created.revision_oid);
+    assert!(matches!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("repair advance"),
+        AuthorPublishOutcome::Published { record } if record.revision_oid == advanced.revision_oid
+    ));
+    run.task_ref = format!("local-pr:{id}:{}:{base}", created.revision_oid.as_str());
+    assert_eq!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("reject wrong revision base"),
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+        },
+    );
+    run.task_ref = format!("author:{base}:Review");
+    assert_eq!(
+        publish_author_run(repository_path, &run, &sql, GitEnvironmentPolicy::ScrubInherited)
+            .await
+            .expect("reject changed new review"),
+        AuthorPublishOutcome::Unavailable {
+            reason: AuthorArtifactUnavailableReason::WorktreeChanged,
+        },
+    );
+}
+
+#[tokio::test]
 async fn create_race_reopens_matching_result_and_refuses_conflict() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("repository");
@@ -658,7 +819,7 @@ async fn create_race_reopens_matching_result_and_refuses_conflict() {
 }
 
 #[tokio::test]
-async fn concurrent_ref_advance_projects_current_revision_before_returning() {
+async fn concurrent_ref_advance_refuses_without_projecting_an_unverified_revision() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("repository");
     let repository = Repository::init(&path).expect("repository");
@@ -718,8 +879,8 @@ async fn concurrent_ref_advance_projects_current_revision_before_returning() {
     .expect("open") else {
         panic!("current pull request missing");
     };
-    assert_eq!(projection.record.head_oid.as_str(), latest.to_string());
-    assert_eq!(projection.record.revision_oid.as_str(), current.revision_oid);
+    assert_eq!(projection.record.head_oid.as_str(), head.to_string());
+    assert_eq!(projection.record.revision_oid, record.revision_oid);
     let late_race = RacingGit { late_head: Some(late.to_string()), ..RacingGit::default() };
     assert_eq!(
         publish_author_artifact_with_git(
@@ -746,5 +907,5 @@ async fn concurrent_ref_advance_projects_current_revision_before_returning() {
         .await
         .expect("late projection")
         .expect("current late projection");
-    assert_eq!(projection.record.head_oid.as_str(), late.to_string());
+    assert_eq!(projection.record.head_oid.as_str(), next.to_string());
 }

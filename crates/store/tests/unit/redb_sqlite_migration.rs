@@ -7,8 +7,8 @@ use std::time::Duration;
 use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
-    LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage, LegacySqlImport,
-    MIGRATION_BATCH_ROWS, import_legacy_rows, read_rows,
+    LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage, LegacySqlImport, import_legacy_rows,
+    read_rows,
 };
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
@@ -20,6 +20,7 @@ const FIRST_STREAM_ROW: &str = "row-000";
 const STREAM_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOW_PRODUCER_PAUSE: Duration = Duration::from_secs(4);
 const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const INTERRUPTED_ROW_COUNT: usize = 16;
 
 thread_local! {
     static TRACK_PRODUCER_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
@@ -156,7 +157,7 @@ fn producer_panic_after_a_row_rolls_back_rows_and_completion_marker() {
 }
 
 #[test]
-fn slow_legacy_reader_releases_writer_between_batches_and_finishes() {
+fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -165,7 +166,7 @@ fn slow_legacy_reader_releases_writer_between_batches_and_finishes() {
         let importer = scope.spawn(|| {
             store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
-        for index in 0..MIGRATION_BATCH_ROWS {
+        for index in 0..INTERRUPTED_ROW_COUNT {
             sender
                 .send(LegacyRowMessage::Row(LegacyRow {
                     table: DURABLE_ACCOUNT_REGISTRY_TABLE,
@@ -178,6 +179,10 @@ fn slow_legacy_reader_releases_writer_between_batches_and_finishes() {
         let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
         connection.busy_timeout(WRITER_BUSY_TIMEOUT).unwrap();
         connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let before_completion: i64 = connection
+            .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(before_completion, 0);
         std::thread::sleep(SLOW_PRODUCER_PAUSE);
         connection.execute_batch("COMMIT").unwrap();
         sender
@@ -194,16 +199,16 @@ fn slow_legacy_reader_releases_writer_between_batches_and_finishes() {
         let LegacySqlImport::Imported { counts } = result else {
             panic!("import must finish after the slow reader resumes");
         };
-        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], (MIGRATION_BATCH_ROWS + 1) as u64);
+        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], (INTERRUPTED_ROW_COUNT + 1) as u64);
         let imported: i64 = connection
             .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(imported, (MIGRATION_BATCH_ROWS + 1) as i64);
+        assert_eq!(imported, (INTERRUPTED_ROW_COUNT + 1) as i64);
     });
 }
 
 #[test]
-fn interrupted_legacy_import_reuses_committed_batches_on_retry() {
+fn interrupted_legacy_import_rolls_back_and_retries() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -212,7 +217,7 @@ fn interrupted_legacy_import_reuses_committed_batches_on_retry() {
         let importer = scope.spawn(|| {
             store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
-        for index in 0..MIGRATION_BATCH_ROWS {
+        for index in 0..INTERRUPTED_ROW_COUNT {
             sender
                 .send(LegacyRowMessage::Row(LegacyRow {
                     table: DURABLE_ACCOUNT_REGISTRY_TABLE,
@@ -235,7 +240,7 @@ fn interrupted_legacy_import_reuses_committed_batches_on_retry() {
     let partial: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(partial, MIGRATION_BATCH_ROWS as i64);
+    assert_eq!(partial, 0);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -247,7 +252,7 @@ fn interrupted_legacy_import_reuses_committed_batches_on_retry() {
         let importer = scope.spawn(|| {
             store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
         });
-        for index in 0..=MIGRATION_BATCH_ROWS {
+        for index in 0..=INTERRUPTED_ROW_COUNT {
             sender
                 .send(LegacyRowMessage::Row(LegacyRow {
                     table: DURABLE_ACCOUNT_REGISTRY_TABLE,
@@ -262,12 +267,12 @@ fn interrupted_legacy_import_reuses_committed_batches_on_retry() {
         let LegacySqlImport::Imported { counts } = result else {
             panic!("retry must finish the import");
         };
-        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], (MIGRATION_BATCH_ROWS + 1) as u64);
+        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], (INTERRUPTED_ROW_COUNT + 1) as u64);
     });
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported, (MIGRATION_BATCH_ROWS + 1) as i64);
+    assert_eq!(imported, (INTERRUPTED_ROW_COUNT + 1) as i64);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

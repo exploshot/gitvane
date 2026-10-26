@@ -69,13 +69,15 @@ const AUTHOR_ADMISSION_CASES: [(RunKind, RunKind, usize, bool); 4] = [
 fn locked_reconcile_read_reports_typed_store_busy() {
     let directory = scratch();
     let path = sql_database_path(directory.path());
-    let mut reader = open_migrated(&path).expect("migrated reader");
-    reader.batch_execute("PRAGMA busy_timeout = 0").expect("reader timeout");
+    drop(open_migrated(&path).expect("migrated database"));
     let mut writer = SqliteConnection::establish(path.to_str().expect("database path"))
         .expect("writer connection");
     writer
         .batch_execute("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE")
         .expect("exclusive writer");
+    let mut reader = SqliteConnection::establish(path.to_str().expect("database path"))
+        .expect("reader connection");
+    reader.batch_execute("PRAGMA busy_timeout = 0").expect("reader timeout");
     let error = AgentRunRepository::list_reconcile(&mut reader, None, AGENT_RUN_PAGE_LIMIT)
         .expect_err("exclusive writer must block reconciliation");
     assert!(matches!(error, Error::StoreBusy { .. }));

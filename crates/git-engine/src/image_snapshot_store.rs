@@ -74,6 +74,27 @@ impl ImageSnapshots {
         Ok(Some(bytes))
     }
 
+    pub(crate) fn retain_paths(
+        &mut self,
+        repository: &Path,
+        paths: &HashSet<Vec<u8>>,
+    ) -> Result<(), Error> {
+        let stale = self
+            .paths
+            .keys()
+            .filter(|(owner, path)| owner.as_path() == repository && !paths.contains(path))
+            .cloned()
+            .collect::<Vec<_>>();
+        for path in stale {
+            self.remove_path(&path)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn path_count(&self, repository: &Path) -> usize {
+        self.paths.keys().filter(|(owner, _)| owner.as_path() == repository).count()
+    }
+
     fn remove_path(&mut self, path: &SnapshotPath) -> Result<(), Error> {
         let Some(oid) = self.paths.remove(path) else {
             return Ok(());

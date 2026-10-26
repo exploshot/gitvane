@@ -126,6 +126,72 @@ fn worktree_wip_diff_keeps_every_image_snapshot_readable() {
             ImageBlobRead::Ready { bytes: snapshot, size, .. }
                 if snapshot == bytes && size == bytes.len() as u64));
     }
+    assert_eq!(git_engine::image_snapshot_count(path).expect("snapshot count"), expected_count);
+    for number in 0..IMAGE_COUNT {
+        let mut initial = PNG_SIGNATURE.to_vec();
+        initial.extend_from_slice(&number.to_le_bytes());
+        std::fs::write(directory.path().join(format!("image-{number}.png")), initial)
+            .expect("restore image");
+    }
+    let cleared = git_engine::get_worktree_wip_diff(path, "HEAD").expect("cleared WIP diff");
+    assert_eq!(cleared.len(), 0);
+    assert_eq!(git_engine::image_snapshot_count(path).expect("cleared snapshot count"), 0);
+}
+
+#[test]
+fn worktree_wip_diff_keeps_near_cap_images_until_the_next_diff() {
+    const IMAGE_COUNT: usize = 17;
+    const PRIOR_TOTAL_BYTE_LIMIT: usize = 64 * 1024 * 1024;
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let mut index = repo.index().expect("index");
+    for number in 0..IMAGE_COUNT {
+        let name = format!("image-{number}.png");
+        let mut initial = PNG_SIGNATURE.to_vec();
+        initial.push(number as u8);
+        std::fs::write(directory.path().join(&name), initial).expect("initial image");
+        index.add_path(std::path::Path::new(&name)).expect("stage image");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    let mut bytes = vec![0; git_engine::MAX_IMAGE_BLOB_BYTES];
+    bytes[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
+    for number in 0..IMAGE_COUNT {
+        bytes[PNG_SIGNATURE.len()] = number as u8;
+        std::fs::write(directory.path().join(format!("image-{number}.png")), &bytes)
+            .expect("changed image");
+    }
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("worktree WIP diff");
+    let expected_count = std::fs::read_dir(directory.path())
+        .expect("repository entries")
+        .map(|entry| entry.expect("repository entry"))
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "png"))
+        .count();
+    assert!(expected_count > 16);
+    assert_eq!(files.len(), expected_count);
+    assert!(expected_count * bytes.len() > PRIOR_TOTAL_BYTE_LIMIT);
+    let mut readable = 0;
+    for file in &files {
+        let name = file.new_path.as_deref().expect("image path");
+        let oid = file.new_blob.as_ref().and_then(|blob| blob.oid.as_deref()).expect("snapshot id");
+        let expected = std::fs::read(directory.path().join(name)).expect("image bytes");
+        assert!(matches!(git_engine::read_image_blob(path, oid).expect("preview"),
+            ImageBlobRead::Ready { bytes: snapshot, size, .. }
+                if snapshot == expected && size == expected.len() as u64));
+        readable += 1;
+    }
+    assert_eq!(readable, expected_count);
+    assert_eq!(git_engine::image_snapshot_count(path).expect("snapshot count"), expected_count);
+    for number in 0..IMAGE_COUNT {
+        let mut initial = PNG_SIGNATURE.to_vec();
+        initial.push(number as u8);
+        std::fs::write(directory.path().join(format!("image-{number}.png")), initial)
+            .expect("restore image");
+    }
+    let cleared = git_engine::get_worktree_wip_diff(path, "HEAD").expect("cleared WIP diff");
+    assert_eq!(cleared.len(), 0);
+    assert_eq!(git_engine::image_snapshot_count(path).expect("cleared snapshot count"), 0);
 }
 
 #[test]

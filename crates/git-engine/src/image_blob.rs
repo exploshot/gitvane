@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 
 use git2::{ObjectType, Oid, Repository};
@@ -39,6 +40,20 @@ pub(crate) fn snapshot_workdir_image(
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
     cache.insert(repo.path(), path, oid, &bytes)?;
     Ok(oid.to_string())
+}
+
+pub(crate) fn retain_workdir_images(
+    repo: &Repository,
+    paths: &HashSet<Vec<u8>>,
+) -> Result<(), Error> {
+    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    cache.retain_paths(repo.path(), paths)
+}
+
+pub fn image_snapshot_count(repo_path: &str) -> Result<usize, Error> {
+    let repo = open_repository(repo_path)?;
+    let cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    Ok(cache.path_count(repo.path()))
 }
 
 pub fn is_image_path(path: &str) -> bool {

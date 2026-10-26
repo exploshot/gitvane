@@ -171,7 +171,7 @@ pub use history_search::{
     MAX_HISTORY_SEARCH_COMMITS, MAX_HISTORY_SEARCH_HITS, MAX_HISTORY_SEARCH_SUMMARY_CHARS,
     search_history,
 };
-pub use image_blob::{MAX_IMAGE_BLOB_BYTES, read_image_blob};
+pub use image_blob::{MAX_IMAGE_BLOB_BYTES, image_snapshot_count, read_image_blob};
 pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_git_cache::stage_local_check_git_revision;
 pub use local_check_worktree::{

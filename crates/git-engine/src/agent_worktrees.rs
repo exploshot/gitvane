@@ -14,7 +14,9 @@ use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
 use crate::repository::git_err;
-use crate::repository::{open_repository, open_repository_worktree, repository_identity};
+use crate::repository::{
+    open_admitted_linked_worktree, open_repository, open_repository_worktree, repository_identity,
+};
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
@@ -280,7 +282,7 @@ pub fn position_agent_worktree(
         return Err(invalid_request());
     }
     let oid = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
-    let repo = open_repository_worktree(&identity.canonical_path, "position_agent_worktree")?;
+    let repo = open_admitted_linked_worktree(&identity.canonical_path, "position_agent_worktree")?;
     let commit =
         repo.find_commit(oid).map_err(|error| git_err("position_agent_worktree", error))?;
     let mut checkout = CheckoutBuilder::new();
@@ -301,7 +303,8 @@ pub fn committed_agent_worktree_head(
         return Err(invalid_request());
     }
     let base = Oid::from_str(base_oid).map_err(|_| invalid_request())?;
-    let repo = open_repository_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
+    let repo =
+        open_admitted_linked_worktree(&identity.canonical_path, "committed_agent_worktree_head")?;
     let base_commit =
         repo.find_commit(base).map_err(|error| git_err("committed_agent_worktree_head", error))?;
     let head = repo

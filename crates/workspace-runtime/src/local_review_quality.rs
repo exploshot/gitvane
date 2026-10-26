@@ -76,7 +76,7 @@ pub fn record(
     }
 }
 
-async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
+pub async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Result<()> {
     store
         .upsert_local_pull_request_projection(store::LocalPullRequestProjectionRecord {
             record,
@@ -84,6 +84,36 @@ async fn publish(store: &store::SqlStore, record: LocalPullRequestRecord) -> Res
             generation: None,
         })
         .await
+}
+
+pub async fn publish_if_unchanged(
+    store: &store::SqlStore,
+    record: LocalPullRequestRecord,
+    expected: Option<store::LocalPullRequestProjectionRecord>,
+) -> Result<bool> {
+    store
+        .upsert_local_pull_request_projection_if_unchanged(
+            store::LocalPullRequestProjectionRecord {
+                record,
+                projected_at: timestamp()?,
+                generation: None,
+            },
+            expected,
+        )
+        .await
+}
+
+pub fn projection_failure(error: Error) -> LocalReviewProjectionFailure {
+    match error {
+        Error::Store { operation, table, detail } => {
+            LocalReviewProjectionFailure { operation: operation.to_owned(), table, detail }
+        }
+        error => LocalReviewProjectionFailure {
+            operation: PROJECTION_OPERATION.to_owned(),
+            table: PROJECTION_TABLE.to_owned(),
+            detail: error.to_string(),
+        },
+    }
 }
 
 pub async fn advance(
@@ -287,25 +317,11 @@ pub async fn resolve_thread(
             let result = publish(store, record(identity, &pull_request)).await;
             let (projection, projection_failure) = match result {
                 Ok(()) => (LocalPullRequestProjection::Current, None),
-                Err(Error::Store { operation, table, detail }) => (
-                    LocalPullRequestProjection::RebuildPending {
-                        authoritative_revision_oid: revision_oid.clone(),
-                    },
-                    Some(LocalReviewProjectionFailure {
-                        operation: operation.to_owned(),
-                        table,
-                        detail,
-                    }),
-                ),
                 Err(error) => (
                     LocalPullRequestProjection::RebuildPending {
                         authoritative_revision_oid: revision_oid.clone(),
                     },
-                    Some(LocalReviewProjectionFailure {
-                        operation: PROJECTION_OPERATION.to_owned(),
-                        table: PROJECTION_TABLE.to_owned(),
-                        detail: error.to_string(),
-                    }),
+                    Some(projection_failure(error)),
                 ),
             };
             Ok(LocalReviewThreadMutationOutcome::Updated {

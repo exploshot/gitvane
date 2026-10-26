@@ -27,8 +27,9 @@ use shared_types::account_registry::{
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeAvailability, AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText,
-    IsolationClass, RunAttempt, RunKind, RunState, WorktreeId,
+    AgentRunStep, AgentWorktreeAvailability, AgentWorktreeOwnership,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunGroupId, RunKind,
+    RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -43,7 +44,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{open_app_sql_store, open_peer_sql_store};
-use workspace_runtime::agent_author::{AuthorArtifact, AuthorArtifactUnavailableReason};
+use workspace_runtime::agent_author::{
+    AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome,
+};
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices, record_egress_denial};
@@ -64,7 +67,7 @@ const RUN_MODEL: &str = "gpt-4.1-mini";
 const PROFILE: &str = "{}";
 const ACCOUNT_IDS: &str = "[]";
 const RETENTION_SETTINGS: &str = "{}";
-const AGENT_COMMAND_COUNT: usize = 27;
+const AGENT_COMMAND_COUNT: usize = 28;
 const UPDATED_MAX_TERMINAL_RUNS: u32 = 17;
 const RETENTION_SAMPLE_COUNT: u32 = store::AGENT_RETENTION_BATCH_MAX
     * workspace_runtime::agent_history::AGENT_HISTORY_SWEEP_BATCHES_PER_TICK
@@ -111,6 +114,14 @@ const LONG_FIELD_CURSOR_PATH_BYTES: usize = MAX_JSON_RESULT_BYTES;
 const OVERSIZED_RUN_TEMPLATE_SEED: u8 = 151;
 const RUN_WORKTREE_UPDATE: &str = "UPDATE agent_runs SET worktree_id = ?, worktree_path = ?, worktree_admin_identity = ? WHERE run_id = ?";
 const RECORDED_RUN_SEED: u8 = 49;
+const AUTHOR_PUBLISH_RUN_SEED: u8 = 50;
+const AUTHOR_PUBLISH_WORKTREE_SEED: u8 = 51;
+const AUTHOR_PUBLISH_STEPS: [(RunState, RunStepKind); 4] = [
+    (RunState::Preparing, RunStepKind::Admission),
+    (RunState::Preparing, RunStepKind::WorktreeCreate),
+    (RunState::Running, RunStepKind::RunnerStart),
+    (RunState::Completed, RunStepKind::GuestExit),
+];
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 
 struct RunFixture {
@@ -210,6 +221,119 @@ async fn run_command(fixture: &RunFixture, command: RunCommand) -> gitvane_cli::
     )
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn publish_command_creates_a_review_from_a_completed_author_run() {
+    let fixture = run_fixture().await;
+    let run_id = AgentRunId::from_bytes([AUTHOR_PUBLISH_RUN_SEED; 16]);
+    let worktree_id = WorktreeId::from_bytes([AUTHOR_PUBLISH_WORKTREE_SEED; 16]);
+    let repository_path = fixture.repository.path.to_str().expect("repository path");
+    let identity =
+        git_engine::create_agent_worktree(repository_path, run_id, worktree_id).expect("worktree");
+    let worktree = git2::Repository::open(&identity.canonical_path).expect("worktree repository");
+    std::fs::write(identity.canonical_path.join(common::TRACKED), "published\n")
+        .expect("author change");
+    let mut index = worktree.index().expect("index");
+    index.add_path(std::path::Path::new(common::TRACKED)).expect("stage author change");
+    index.write().expect("write author index");
+    let tree = worktree.find_tree(index.write_tree().expect("tree id")).expect("tree");
+    let parent = worktree.find_commit(fixture.repository.head).expect("parent");
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).expect("signature");
+    let head = worktree
+        .commit(Some("HEAD"), &signature, &signature, "author change", &tree, &[&parent])
+        .expect("author commit");
+    let mut record = store::AgentRunRecord {
+        run: AgentRun {
+            run_id,
+            run_group_id: RunGroupId::new("publish-author".to_owned()).expect("group"),
+            repository_id: identity.repository_id,
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+            worktree_id: None,
+            worktree_path: None,
+            kind: RunKind::Author,
+            state: RunState::Queued,
+            required_isolation: IsolationClass::MicroVm,
+            actual_isolation: None,
+            attempt: RunAttempt::new(0),
+            revision: 0,
+            disposition: WorktreeDisposition::None,
+            failure: None,
+            waiting_reset_at_ms: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+        },
+        source_worktree_path: None,
+        task_ref: format!("author:{}:Review", fixture.repository.head),
+        input: None,
+        worktree_admin_identity: None,
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        resume_session_id: None,
+        ended_at_ms: None,
+    };
+    fixture.store.insert_agent_run(record.clone()).await.expect("queued author record");
+    for (state, kind) in AUTHOR_PUBLISH_STEPS {
+        let mut next = record.clone();
+        next.run.state = state;
+        next.run.revision += 1;
+        next.run.updated_at_ms += 1;
+        match kind {
+            RunStepKind::Admission => next.run.attempt = RunAttempt::new(1),
+            RunStepKind::WorktreeCreate => {
+                next.run.worktree_id = Some(worktree_id);
+                next.run.worktree_path =
+                    Some(identity.canonical_path.to_str().expect("worktree path").to_owned());
+                next.worktree_admin_identity = Some(identity.admin_identity.clone());
+                next.run.disposition = WorktreeDisposition::Active;
+            }
+            RunStepKind::RunnerStart => next.run.actual_isolation = Some(IsolationClass::MicroVm),
+            RunStepKind::GuestExit => {
+                next.run.disposition = WorktreeDisposition::CleanRemovable;
+                next.ended_at_ms = Some(next.run.updated_at_ms);
+            }
+            _ => panic!("unexpected author publish step"),
+        }
+        let step = AgentRunStep {
+            run_id,
+            sequence: next.run.revision + 1,
+            event_sequence: 0,
+            attempt: next.run.attempt,
+            revision: next.run.revision,
+            run_state: state,
+            kind,
+            state: RunStepState::Succeeded,
+            started_at_ms: next.run.updated_at_ms,
+            finished_at_ms: Some(next.run.updated_at_ms),
+            failure: None,
+        };
+        fixture
+            .store
+            .transition_agent_run(run_id, record.run.revision, next.clone(), step)
+            .await
+            .expect("author run transition");
+        record = next;
+    }
+    assert_eq!(record.run.state, RunState::Completed);
+    let output = run_command(&fixture, RunCommand::Publish { run_id: run_id.to_hex() }).await;
+    assert_bounded(&output);
+    let outcome: AuthorPublishOutcome = serde_json::from_value(output.result).expect("outcome");
+    let record = match outcome {
+        AuthorPublishOutcome::Published { record } => record,
+        other => panic!("expected published review, got {other:?}"),
+    };
+    assert_eq!(record.head_oid.as_str(), head.to_string());
+    assert_eq!(record.id.as_str(), format!("local-{run_id}"));
+    let projection = fixture
+        .store
+        .get_local_pull_request_projection(record.repository_identity.clone(), record.id.clone())
+        .await
+        .expect("projection")
+        .expect("published projection");
+    assert_eq!(projection.record, record);
 }
 
 fn assert_bounded(output: &gitvane_cli::Output) {
@@ -968,6 +1092,7 @@ fn agent_run_and_model_command_tree_parses_all_ipc_paths() {
         &["agent", "run", "replay"],
         &["agent", "run", "artifact", RUN_ID, ARTIFACT_ID],
         &["agent", "run", "author", RUN_ID],
+        &["agent", "run", "publish", RUN_ID],
         &["agent", "run", "session", RUN_ID],
         &["agent", "run", "owners", "--cursor", OWNERS_CURSOR],
         &[
@@ -1597,6 +1722,7 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             max_bytes: ARTIFACT_CHUNK_BYTES + 1,
         },
         RunCommand::Author { run_id: run_id.to_hex() },
+        RunCommand::Publish { run_id: run_id.to_hex() },
         RunCommand::Session { run_id: run_id.to_hex() },
         RunCommand::Cancel { run_id: run_id.to_hex(), revision: queued.revision },
         RunCommand::Pause { run_id: run_id.to_hex(), revision: queued.revision },

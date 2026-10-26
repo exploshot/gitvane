@@ -162,11 +162,11 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         const result = await retryTransientRead(() => commands.listBranchIntegrationSessions(repoPath))
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          if (isNonFailureOperation(result.error) || isTransientBusy(result.error)
-            || isRepositoryUnavailableCode(result.error.code)) {
+          const shouldRetry = isNonFailureOperation(result.error) || isTransientBusy(result.error)
+            || result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+          if (shouldRetry || isRepositoryUnavailableCode(result.error.code)) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
-            if (isNonFailureOperation(result.error) || isTransientBusy(result.error)
-              || result.error.code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
+            if (shouldRetry) retry()
             return
           }
           useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error',
@@ -180,11 +180,12 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (availableIndex !== -1) this.selectSession(availableIndex)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
-          if (isNonFailureOperation(reason) || isTransientBusy(reason)
-            || isRepositoryUnavailableCode(ipcErrorCode(reason) ?? '')) {
+          const code = ipcErrorCode(reason)
+          const shouldRetry = isNonFailureOperation(reason) || isTransientBusy(reason)
+            || code === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE
+          if (shouldRetry || isRepositoryUnavailableCode(code ?? '')) {
             useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
-            if (isNonFailureOperation(reason) || isTransientBusy(reason)
-              || ipcErrorCode(reason) === REPOSITORY_IDENTITY_CHANGED_ERROR_CODE) retry()
+            if (shouldRetry) retry()
             return
           }
           const detail = errorMessage(reason, String(reason))

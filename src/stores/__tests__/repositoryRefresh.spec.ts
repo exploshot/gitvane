@@ -642,8 +642,9 @@ describe('repository refresh reconciliation', () => {
 
   it.each(['error', 'superseded'] as const)('reads the graph on the next status-only refresh after the graph read was %s', async (interruption) => {
     const store = ready()
-    store.branches = [makeBranch('main', childCommit.sha)]
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', rootCommit.sha)] })
     const oldGraph = store.commitGraph
+    const oldBranches = store.branches
     const interrupted = deferred<unknown>()
     commands.getCommitGraph.mockReturnValueOnce(interrupted.promise)
     const first = store.refreshRepository()
@@ -655,7 +656,7 @@ describe('repository refresh reconciliation', () => {
     }
     expect(await first).toBe(false)
     expect(store.commitGraph).toBe(oldGraph)
-    expect(store.branches).toEqual([makeBranch('main', rootCommit.sha)])
+    expect(store.branches).toBe(oldBranches)
 
     expect(await store.refreshRepository(null, true)).toBe(true)
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(2)

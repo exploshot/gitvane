@@ -43,7 +43,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let stopListening: (() => void) | undefined
   let invalidationTimer: ReturnType<typeof setTimeout> | undefined
   let retryTimer: ReturnType<typeof setTimeout> | undefined
-  let retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
+  let retryDelay: number = REPOSITORY_REFRESH.watchRetryInitialMs
 
   function setStatus(status: RepositoryWatchStatus): void {
     store.setTabWatchStatus(tabId, status)

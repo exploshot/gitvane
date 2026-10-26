@@ -19,6 +19,7 @@ import { REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { commands as observedCommands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
+import type { IpcError } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), listRemotes: vi.fn(), listDiffFiles: vi.fn(), listBranchIntegrationSessions: vi.fn(), issueJobSequence: vi.fn(), cancelJob: vi.fn(), getJobProgress: vi.fn(), loadRecentRepositories: vi.fn(), listRepositoryGrants: vi.fn(), replaceRecentRepositories: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -662,7 +663,7 @@ it('records a rejected commit index status read without replacing loaded history
 it.each(['direct', 'wrapped'] as const)('preserves a %s rejected busy index code during startup', async kind => {
   setActivePinia(createPinia())
   useRepositoryStore().registerTab(TEST_TAB_ID)
-  const busy = { code: INDEX_BUSY_ERROR_CODE, message: 'history index workers are busy; retry shortly' }
+  const busy: IpcError = { code: INDEX_BUSY_ERROR_CODE, message: 'history index workers are busy; retry shortly' }
   commands.getCommitIndexStatus.mockRejectedValueOnce(kind === 'wrapped' ? new IpcApiError(busy) : busy)
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })

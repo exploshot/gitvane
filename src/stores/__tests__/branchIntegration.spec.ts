@@ -85,18 +85,20 @@ describe('branch integration recovery', () => {
       expect(useMessagesStore().items).toHaveLength(0)
     })
 
-  it('retries a thrown cancellation after the repository remains active', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    commands.listBranchIntegrationSessions
-      .mockRejectedValueOnce({ code: 'job_cancelled', message: 'Scan was cancelled' })
-      .mockResolvedValueOnce({ status: 'ok', data: [] })
+  it.each(['job_cancelled', 'repository_identity_changed'] as const)(
+    'retries a thrown %s after the repository remains active', async code => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      commands.listBranchIntegrationSessions
+        .mockRejectedValueOnce({ code, message: 'Scan was interrupted' })
+        .mockResolvedValueOnce({ status: 'ok', data: [] })
 
-    await useBranchIntegrationStore().recover('/repo')
-    await vi.advanceTimersByTimeAsync(BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+      await useBranchIntegrationStore().recover('/repo')
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
 
-    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(2)
-    expect(useMessagesStore().items).toHaveLength(0)
-  })
+      expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
 
   it('publishes one real failure and dismisses it after recovery', async () => {
     commands.listBranchIntegrationSessions

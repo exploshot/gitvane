@@ -55,6 +55,7 @@ const api = vi.hoisted(() => {
   return { PullRequestApiError, syncPullRequests: vi.fn(), listCachedPullRequests: vi.fn() }
 })
 vi.mock('@/api/pullRequests', () => api)
+vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: async (reload: () => void | Promise<void>) => reload() }))
 
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })

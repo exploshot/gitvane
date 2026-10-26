@@ -63,9 +63,19 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
     return previous.failure === undefined && input.failure === undefined
   }
   return previous.failure.kind === input.failure.kind
-    && previous.failure.code === input.failure.code
     && previous.failure.provider === input.failure.provider
     && previous.failure.repository === input.failure.repository
+}
+
+function sameCodedFailure(previous: Message, input: MessageInput): boolean {
+  if (input.failure === undefined || previous.failure === undefined || input.failure.code === undefined
+    || previous.failure.code !== input.failure.code
+    || previous.source !== input.source || previous.failure.provider !== input.failure.provider
+    || previous.failure.repository !== input.failure.repository
+    || previous.action !== undefined || input.action !== undefined) return false
+  if (input.failure.kind === 'worktree-inspection') return previous.failure.kind === input.failure.kind
+  return (input.failure.kind === 'component-progress' && previous.failure.kind === 'issues')
+    || (input.failure.kind === 'issues' && previous.failure.kind === 'component-progress')
 }
 
 function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
@@ -89,15 +99,13 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
   const grouped: MessageRow[] = []
   for (const item of [...items].reverse()) {
     const row = grouped.find(candidate => candidate.item.severity === item.severity
-      && candidate.item.source === item.source
-      && candidate.item.failure?.code === item.failure?.code
-      && (item.failure?.code !== undefined || candidate.item.text === item.text)
+      && candidate.item.source === item.source && candidate.item.text === item.text
       && candidate.item.detail === item.detail
-      && (item.failure?.code !== undefined || candidate.item.failure?.kind === item.failure?.kind)
-      && (item.failure?.code !== undefined || sameMessageAction(candidate.item.action, item.action))
+      && candidate.item.failure?.kind === item.failure?.kind
+      && sameMessageAction(candidate.item.action, item.action)
       && candidate.item.failure?.provider === item.failure?.provider
       && candidate.item.failure?.repository === item.failure?.repository
-      && (item.failure?.code !== undefined || candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS))
+      && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (row === undefined) grouped.push({ item, members: [item], count: item.count })
     else { row.members.push(item); row.count += item.count }
   }
@@ -186,36 +194,36 @@ export const useMessagesStore = defineStore('messages', () => {
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = [...items.value].reverse().find(item => ((input.failure?.code !== undefined
-      && item.failure?.code === input.failure?.code && item.source === input.source
-      && item.failure?.provider === input.failure?.provider
-      && item.failure?.repository === input.failure?.repository)
-      || (scoped
+    const previous = [...items.value].reverse().find(item => {
+      const coded = sameCodedFailure(item, input)
+      return (coded || (scoped
         ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
             && sameFailureScope(item, input))
           || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
         : item.ownerKey === input.key))
-      && timestamp >= item.timestamp
-      && (input.failure?.code !== undefined || options.continueExact || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      && item.severity === input.severity
-      && item.source === input.source
-      && (options.replace || input.failure?.code !== undefined || item.text === input.text)
-      && (!(options.renewExact || options.continueExact) || item.failure?.code === input.failure?.code)
-      && (input.failure?.code !== undefined || (options.update || options.renewExact || options.replace || options.continueExact
-        ? sameOperationAction(item.action, input.action)
-        : sameMessageAction(item.action, input.action))))
+        && timestamp >= item.timestamp
+        && (coded || options.continueExact
+        || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+        && item.severity === input.severity
+        && item.source === input.source
+        && (options.replace || coded || item.text === input.text)
+        && (options.update || options.renewExact || options.replace || options.continueExact
+          ? sameOperationAction(item.action, input.action)
+          : sameMessageAction(item.action, input.action))
+    })
     if (previous !== undefined) {
       previous.count += 1
       previous.timestamp = timestamp
       previous.read = false
       previous.text = input.text
       previous.detail = input.detail
+      const previousFailureKind = previous.failure?.kind
       previous.failure = input.failure
       previous.action = input.action
       previous.onDismiss = input.onDismiss
       previous.ownerKeys = [...new Set([...(previous.ownerKeys ?? [previous.ownerKey]), input.key])]
       if (input.failure !== undefined) previous.failureKinds = [...new Set([
-        ...(previous.failureKinds ?? (previous.failure === undefined ? [] : [previous.failure.kind])),
+        ...(previous.failureKinds ?? (previousFailureKind === undefined ? [] : [previousFailureKind])),
         input.failure.kind,
       ])]
       const aliases = previous.identityAliases ?? [previous.identity]

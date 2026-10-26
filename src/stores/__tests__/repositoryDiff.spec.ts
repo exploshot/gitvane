@@ -116,7 +116,8 @@ describe('repository diff slice', () => {
     expect(diffTasks()).toHaveLength(1)
     const taskId = diffTasks()[0]?.id
     await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS))
-    expect(submitted).toHaveBeenCalledWith(taskId, expect.objectContaining({ queryKey: expect.any(String) }))
+    expect(submitted).toHaveBeenCalledWith(taskId, expect.objectContaining({ queryKey: expect.any(String) }),
+      expect.any(Function))
     await new Promise(resolve => setTimeout(resolve, BACKGROUND_TASK_JOB_POLL_MS * 2))
     expect(getJobProgress).toHaveBeenCalled()
     pending.resolve({ status: 'ok', data: [] })

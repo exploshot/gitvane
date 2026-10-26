@@ -42,10 +42,11 @@ export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcErr
   for (let attempt = 1; ; attempt += 1) {
     try {
       const result = await read()
-      if (result.status !== 'error' || !isRetryableTransient(result.error)
+      if (result.status !== 'error' || isCredentialPending(result.error) || !isRetryableTransient(result.error)
         || attempt >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
-      if (!isRetryableTransient(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+      if (isCredentialPending(reason) || !isRetryableTransient(reason)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve,
       TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))

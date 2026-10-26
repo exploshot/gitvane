@@ -384,7 +384,8 @@ function publishStackFailure(repoPath: string, subject: string, source: string, 
   useMessagesStore().add({ key: `stack:${repoPath}:${subject}`,
     identity: identity ?? { kind: 'message', subject: JSON.stringify([repoPath, subject]) },
     failure: { kind: 'stack', code: error.code, repository: repoPath },
-    severity: 'error', source, text: stackRefusalMessage(error), action })
+    severity: 'error', source, text: stackRefusalMessage(error), action },
+  { exhaustedTransient: isSchedulerSaturated(error) || isWorktreeLeaseBusy(error) })
 }
 
 function recordStackUiFailure(repoPath: string | null, subject: string, identityKey: string, message: string): void {
@@ -426,7 +427,7 @@ function publishSubmissionRecoveryFailure(repoPath: string, operationId: string,
   useMessagesStore().add({ key: `stack-submission-recovery:${repoPath}:${operationId}`,
     failure: { kind: STACK_MESSAGE_KIND.submission, code: error.code, repository: repoPath },
     severity: 'error', source: STACK_VIEW_COPY.recoverSubmissionFailed,
-    text: submissionRecoveryErrorMessage(error) })
+    text: submissionRecoveryErrorMessage(error) }, { exhaustedTransient: isWorktreeLeaseBusy(error) })
 }
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {

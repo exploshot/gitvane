@@ -556,7 +556,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           const code = ipcErrorCode(reason)
           if (isCredentialPending(code)) {
             this.error = null
-            this.errorCode = code
+            this.errorCode = code ?? null
             return
           }
           const message = code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.denied

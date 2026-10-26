@@ -355,6 +355,7 @@ export interface ReviewTabState {
   filesPagingGeneration: number | null
   filesTaskId: BackgroundTaskId | null
   loadTaskId: BackgroundTaskId | null
+  credentialApprovalTaskId: BackgroundTaskId | null
   linkedRepositoryPath: string | null
   linkedMergeBaseOid: string | null
   linkedMergeBaseKey: string | null
@@ -454,6 +455,14 @@ function publishMissingAccountFailure(context: WorkspaceReview, message: string)
       } } }, { toast: false })
 }
 
+function queueReviewCredentialApproval(record: ReviewTabState): void {
+  const tasks = useBackgroundTasksStore()
+  const id = tasks.begin({ kind: 'credential-approval', phase: 'queued',
+    identityKey: reviewScope(record.context) })
+  record.credentialApprovalTaskId = id
+  tasks.reveal(id)
+}
+
 function reportCachedOperationFailure(record: ReviewTabState, message: string, operation: string,
   retry?: () => Promise<unknown>): void {
   if (record.detail === null) {
@@ -549,14 +558,17 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         detail: null, busy: false, submitting: false, error: null, unavailable: null,
         generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, unavailableJobLogs: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
+        credentialApprovalTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
     invalidateTasks(record: ReviewTabState, kinds?: readonly BackgroundTaskKind[]): void {
       const tasks = useBackgroundTasksStore()
       if (record.identityKey !== null) tasks.abandonOwner(record.identityKey, kinds)
       if (record.filesTaskId !== null) tasks.abandon(record.filesTaskId)
+      if (record.credentialApprovalTaskId !== null) tasks.abandon(record.credentialApprovalTaskId)
       record.filesTaskId = null
       record.loadTaskId = null
+      record.credentialApprovalTaskId = null
       record.filesAutoPaging = false
       record.filesPaging = false
       record.filesPagingGeneration = null
@@ -761,6 +773,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             record.error = null
             record.unavailable = isCredentialPending(result.error.code) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
+            if (record.unavailable?.kind === 'credentialPending') queueReviewCredentialApproval(record)
             return false
           }
           reportCachedLoadFailure(record, result.error.message, 'load', suppressFailureMessage)
@@ -848,6 +861,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             record.error = null
             record.unavailable = isCredentialPending(ipcErrorCode(error)) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
+            if (record.unavailable?.kind === 'credentialPending') queueReviewCredentialApproval(record)
             return false
           }
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)

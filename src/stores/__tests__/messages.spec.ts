@@ -31,7 +31,7 @@ it('keeps a reported busy failure under its unit identity', () => {
   const messages = useMessagesStore()
   messages.add({ key: 'busy-page', failure: { kind: 'review-analysis-page', code: INDEX_BUSY_ERROR_CODE },
     severity: 'error', source: 'Review plan', text: 'Page remained busy',
-    action: { label: 'Retry', run: async () => {} } })
+    action: { label: 'Retry', run: async () => {} } }, { exhaustedTransient: true })
   expect(messages.items).toHaveLength(1)
   expect(messages.items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
   expect(messages.items[0]?.action).toBeDefined()
@@ -573,7 +573,7 @@ it('deduplicates typed failures by source, code and connection instead of wordin
 })
 
 it.each(['repository_identity_changed', 'repository_metadata_changed', 'repository_scope_busy',
-  'scheduler_saturated', 'credential_store_pending'] as const)(
+  'scheduler_saturated'] as const)(
   'keeps an unexhausted %s response out of Messages', code => {
     const messages = useMessagesStore()
     messages.add({ key: code, severity: 'error', source: 'Repository', text: 'Temporarily unavailable',
@@ -584,6 +584,14 @@ it.each(['repository_identity_changed', 'repository_metadata_changed', 'reposito
     expect(messages.items).toHaveLength(1)
     expect(messages.items[0]?.failure?.code).toBe(code)
   })
+
+it('keeps credential approval out of Messages even after an operation is exhausted', () => {
+  const messages = useMessagesStore()
+  messages.add({ key: 'credential-approval', severity: 'error', source: 'Provider', text: 'Waiting',
+    failure: { kind: 'provider-account', code: CREDENTIAL_STORE_PENDING_CODE } }, { exhaustedTransient: true })
+  expect(messages.items).toHaveLength(0)
+  expect(useToastStore().items).toHaveLength(0)
+})
 
 it('keeps an actionless failure separate from an actionable failure', () => {
   const messages = useMessagesStore()

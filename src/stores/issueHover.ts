@@ -135,7 +135,8 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     severity: 'error', source: REPOSITORY_ISSUES_COPY.title,
     text: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed,
     detail, action: retry === undefined ? undefined : { label: REPOSITORY_ISSUES_COPY.retryDetail,
-      disabled: () => isCurrent?.() === false, run: retry } }, { toast: false })
+      disabled: () => isCurrent?.() === false, run: retry } },
+    { toast: false, exhaustedTransient: isTransientBusy(reason) })
   }
 
   function dismissSource(view: string, path: string | null, source: 'provider' | 'tracker',

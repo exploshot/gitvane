@@ -280,7 +280,7 @@ describe('Dashboard attention', () => {
     const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
     vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
-      { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1, active: true },
+      { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1, active: true, identityChanged: false },
     ], unreadableCount: 0 } })
     const probe = vi.spyOn(commands, 'probeRepositoryPath')
       .mockResolvedValueOnce({ status: 'ok', data: true })
@@ -294,7 +294,7 @@ describe('Dashboard attention', () => {
     })
     const dashboard = useDashboardRepositoriesStore(pinia)
     dashboard.activate()
-    await dashboard.refresh()
+    await flushPromises()
     expect(probe).toHaveBeenCalledTimes(2)
     expect(dashboard.rows).toHaveLength(1)
     expect(dashboard.rows[0]?.phase).toBe('unavailable')

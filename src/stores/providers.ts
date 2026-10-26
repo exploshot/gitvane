@@ -164,7 +164,7 @@ export const useProvidersStore = defineStore('providers', {
         failure: { kind: 'provider-account', code: this.accountLoadCode ?? undefined },
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails,
         action: { label: PROVIDER_COPY.retryAccounts, identity: PROVIDER_ACCOUNT_LOAD_TOAST_KEY,
-          run: () => this.loadAccounts() } }, { toast: false })
+          run: () => this.loadAccounts() } }, { toast: false, exhaustedTransient: true })
     },
     async copySignInCode(code: string, isCurrent: () => boolean): Promise<boolean> {
       try {

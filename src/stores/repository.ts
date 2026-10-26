@@ -9,6 +9,8 @@ import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { isRecord } from '@/composables/validation'
 import { commitDiffTarget, workingListScope } from '@/composables/useDiffTarget'
 import { graphPinFor } from '@/composables/graphPin'
+import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
+import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { isOpaqueRemoteRepositoryUri } from '@/constants/remoteConnect'
 import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
@@ -88,7 +90,8 @@ function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: s
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
     failure: { kind: 'diff', code: error.code, repository: repoPath },
-    action: { label: WORKBENCH_COPY.retry, identity: `diff-file:${subject}`, run: retry } }, { toast: !isSchedulerSaturated(error) })
+    action: { label: WORKBENCH_COPY.retry, identity: `diff-file:${subject}`, run: retry } },
+  { toast: !isSchedulerSaturated(error), exhaustedTransient: isSchedulerSaturated(error) })
 }
 
 function resolveDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null): void {
@@ -107,6 +110,29 @@ function publishRemoteEntriesFailure(repoPath: string, failure: IpcError, retry:
 function resolveRemoteEntriesFailure(repoPath: string): void {
   useMessagesStore().dismissIdentity({ kind: 'component-progress', subject: JSON.stringify([repoPath, WORKBENCH_COPY.remoteLoading]) },
     { kind: 'repository-remotes', repository: repoPath })
+}
+
+async function retryRefreshBusyRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError>> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const result = await read()
+      if (result.status !== 'error' || !isTransientBusy(result.error)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
+}
+
+async function fetchRefreshGraph(repoPath: string, pinnedSha: string | null, lane: ReadLane): Promise<Result<CommitGraph, IpcError>> {
+  const seedFilter = graphSeedFilterFor(repoPath)
+  const result = await retryRefreshBusyRead(() => commands.getCommitGraph(repoPath, { seedFilter, pinnedSha, lane }))
+  if (JSON.stringify(seedFilter) !== JSON.stringify(graphSeedFilterFor(repoPath))) {
+    return { status: 'error', error: { code: 'repository_metadata_changed', message: GRAPH_SEED_FILTER.refreshChanged } }
+  }
+  return result
 }
 
 async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: ReadLane = READ_LANE.interactive): Promise<Result<WorktreeRow[], IpcError>> {
@@ -136,7 +162,8 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
       : { worktree, state: null, error: { code: 'worktree', message: WORKTREE_COPY.unavailable } }) }
   }
   try {
-    const response = await retryTransientRead(() => commands.getWorktreeStates(repoPath, worktrees.map(worktree => worktree.path), lane))
+    const read = () => commands.getWorktreeStates(repoPath, worktrees.map(worktree => worktree.path), lane)
+    const response = await retryRefreshBusyRead(read)
     if (response.status === 'error') return readFailure(response.error)
     if (!Array.isArray(response.data) || response.data.length !== requested.size) {
       return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: { code: 'validation', message: WORKTREE_COPY.invalid } })) }
@@ -884,7 +911,8 @@ export const useRepositoryStore = defineStore('repository', {
           }
           return result
         }, { outcome: result => result.status === 'error'
-          ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED, retry })
+          ? taskFailed(result.error.message, result.error.code) : TASK_SETTLED,
+        retry, retryJob: retry.run, pollDuringRun: true })
     },
     pullRepositoryBranch(path: string, policy: PullPolicy, job: JobId, cancel: () => void,
       retry: BackgroundTaskRetry): Promise<Result<PullOutcome, IpcError>> {
@@ -902,7 +930,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.data.status === 'refused') return taskFailed(result.data.refusalReason === null
           ? PULL_STATUS_COPY.refused : PULL_REFUSAL_COPY[result.data.refusalReason])
         return TASK_SETTLED
-      }, retry })
+      }, retry, retryJob: retry.run, pollDuringRun: true })
     },
     async pushRepositoryBranch(path: string, remoteName: string, branchName: string, job: JobId,
       current: () => boolean, retry: BackgroundTaskRetry): Promise<Result<PushOutcome, IpcError>> {
@@ -919,7 +947,8 @@ export const useRepositoryStore = defineStore('repository', {
           return response
         },
         { outcome: response => response.status === 'error'
-          ? taskFailed(response.error.message, response.error.code) : TASK_SETTLED, retry })
+          ? taskFailed(response.error.message, response.error.code) : TASK_SETTLED,
+          retry, retryJob: retry.run, pollDuringRun: true })
       if (result.status === 'ok' && current()) warnings.forEach((warning, index) => {
         useBackgroundTasksStore().warn({ kind: 'push', repoPath: path,
           subject: remoteName, identityKey: JSON.stringify([branchName, index]) }, warning)
@@ -1063,7 +1092,8 @@ export const useRepositoryStore = defineStore('repository', {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
         failure: { kind: 'repository-grants', code: error.code },
         source: REPOSITORY_GRANTS_COPY.loading, text: error.message,
-        action: isSchedulerSaturated(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined })
+        action: isSchedulerSaturated(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined },
+      { exhaustedTransient: isSchedulerSaturated(error) })
     },
     reportRepositoryGrantAuthorizationFailure(message: string): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.authorize, severity: 'error',
@@ -1628,14 +1658,14 @@ export const useRepositoryStore = defineStore('repository', {
           tasks.setJob(task, job)
           const captured = await retryRefreshRead(async () => {
             const [branches, status, worktrees] = await Promise.all([
-              fetchBranches(repoPath),
-              retryTransientRead(async () => {
+              retryRefreshBusyRead(() => commands.listBranches(repoPath)),
+              retryRefreshBusyRead(async () => {
                 if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
                 statusAttempted = true
                 tasks.setJob(task, job)
                 return fetchRepositoryStatus(repoPath, job, toRaw(this))
               }),
-              retryTransientRead(() => commands.listWorktrees(repoPath)),
+              retryRefreshBusyRead(() => commands.listWorktrees(repoPath)),
             ])
             if (isSuperseded(status)) return { status: 'superseded' as const }
             const identityFailure = [branches, status, worktrees].find(result => result.status === 'error'
@@ -1668,7 +1698,7 @@ export const useRepositoryStore = defineStore('repository', {
               return refreshed.get(worktree.path) ?? { worktree, state: null, error: null }
             })
             if (readGraph) target.handles.graphStale = true
-            const graph = readGraph ? await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
+            const graph = readGraph ? await fetchRefreshGraph(repoPath, pinnedShaFor(repoPath, branches.data), lane) : null
             if (graph?.status === 'error') {
               return { status: 'error' as const, error: graph.error }
             }

@@ -43,6 +43,7 @@ interface ProviderState {
   accountLoadGeneration: number
   accountMutationGeneration: number
   accountChangeRevision: number
+  accountRestorationRevision: number
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
@@ -116,7 +117,7 @@ function publishStartPullRequestFailure(repoPath: string | null, failure: string
 export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accountStates: [], pendingCredentialTasks: {}, accountLoadPendingTask: null,
-    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0,
+    accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0, accountRestorationRevision: 0,
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInScope: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
@@ -279,6 +280,8 @@ export const useProvidersStore = defineStore('providers', {
         tasks.reveal(id)
         this.pendingCredentialTasks[connectionId] = id
       }
+      const retryCredentials = next?.kind === 'credentialLocked' || next?.kind === 'credentialDenied'
+        || (next?.kind === 'unavailable' && next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)
       if (next !== null && next.kind !== 'available' && next.kind !== 'credentialPending') messages.add({
         key,
         identity: { kind: 'provider-account', subject: connectionId },
@@ -290,7 +293,8 @@ export const useProvidersStore = defineStore('providers', {
         text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
             : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
         detail: next.account.detail,
-        action: { label: PROVIDER_COPY.retryAccounts, identity: key, run: () => this.loadAccounts() },
+        action: { label: PROVIDER_COPY.retryAccounts, identity: key,
+          run: () => retryCredentials ? retryCredentialStore(() => this.loadAccounts()) : this.loadAccounts() },
       }, { replace: true })
     },
     async loadAccounts(): Promise<void> {

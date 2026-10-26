@@ -6,6 +6,7 @@ import GcRepoCard from '@/components/molecules/GcRepoCard.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDashboardView from '@/components/views/GcDashboardView.vue'
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useProvidersStore } from '@/stores/providers'
 import { DASHBOARD_COPY } from '@/constants/copy'
 import { DASHBOARD_ATTENTION_COPY, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_SUMMARY_COPY } from '@/constants/dashboardSummary'
@@ -32,6 +33,8 @@ function mountDashboard() {
   const repository = useRepositoryStore(pinia)
   const shell = useShellStore(pinia)
   const recent = useRecentRepositories(pinia)
+  recent.initialLoadPending = false
+  useProvidersStore(pinia).accountsLoaded = true
   const dashboard = useDashboardRepositoriesStore(pinia)
   const activate = vi.spyOn(dashboard, 'activate').mockImplementation(() => undefined)
   const deactivate = vi.spyOn(dashboard, 'deactivate')
@@ -41,6 +44,15 @@ function mountDashboard() {
 }
 
 describe('GcDashboardView', () => {
+  it('shows loading surfaces before the first local and account reads settle', async () => {
+    const { wrapper, recent } = mountDashboard()
+    recent.initialLoadPending = true
+    useProvidersStore().accountsLoaded = false
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).toContain(WORKSPACE_COPY.checking)
+    expect(wrapper.text()).not.toContain(DASHBOARD_COPY.noRecent)
+    expect(wrapper.find('[data-connection-id="reviews"]').exists()).toBe(true)
+  })
   it('shows repository coverage and unknown attention without fabricated provider counts', () => {
     const { wrapper } = mountDashboard()
     expect(wrapper.get('h1').text()).toBe(WORKSPACE_COPY.title)

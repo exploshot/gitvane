@@ -176,6 +176,7 @@ describe('GcPullRequestsView', () => {
 
   it('keeps Local available without provider accounts and opens local rows through the shared row', async () => {
     mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [] }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [])))
     const record = { repository_identity: 'repository-1', id: 'local-review-1', title: 'Review local changes',
       state: 'open' as const, base_oid: 'a'.repeat(40), head_oid: 'b'.repeat(40), revision: 0, revision_oid: 'c'.repeat(40) }
     mockCommands.listLocalPullRequests.mockResolvedValue(ok({ kind: 'Listed', data: { records: [record] } }))
@@ -252,6 +253,7 @@ describe('GcPullRequestsView', () => {
   it('routes account restoration through one background task without claiming no accounts', async () => {
     let release!: (value: unknown) => void
     mockCommands.listProviderAccounts.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [])))
     const wrapper = mount(GcPullRequestsView)
     const tasks = useBackgroundTasksStore()
     expect(mockCommands.listProviderAccounts).toHaveBeenCalledTimes(1)

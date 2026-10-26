@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use gitvane_core::inbox_filters::{
@@ -70,6 +70,8 @@ const PROVIDER_FAILURE_STATUS: u16 = 503;
 const PROVIDER_FAILURE_CODE: &str = "provider_response";
 const PROVIDER_FAILURE_DETAIL: &str = "endpoint unavailable";
 const PROVIDER_FAILURE_MESSAGE: &str = "provider 'github' returned HTTP 503: endpoint unavailable";
+const LOCAL_READ_DEADLINE: Duration = Duration::from_secs(2);
+const CACHED_PR_POPULATION_FLOOR: usize = 2;
 
 struct TestClock(AtomicI64);
 
@@ -224,6 +226,33 @@ impl ApiCredentialStore for Credentials {
     }
     fn disconnect(&self, scope: &AccountScope) -> Result<()> {
         self.present.lock().unwrap().remove(&scope.id());
+        Ok(())
+    }
+}
+
+struct StalledCredentials {
+    started: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl ApiCredentialStore for StalledCredentials {
+    fn load(&self, _scope: &AccountScope) -> Result<ApiToken> {
+        self.started.send(()).map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        self.release.lock().unwrap().recv().map_err(|error| Error::Provider {
+            provider: "fixture".into(),
+            detail: error.to_string(),
+        })?;
+        ApiToken::new("fixture-credential-never-in-profile")
+    }
+
+    fn save(&self, _scope: &AccountScope, _token: &ApiToken) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _scope: &AccountScope) -> Result<()> {
         Ok(())
     }
 }
@@ -433,6 +462,93 @@ fn every_row() -> PrInboxFilter {
 }
 
 #[tokio::test]
+async fn stalled_keychain_does_not_delay_cached_pull_request_service_listing() {
+    let directory = TempDir::new().unwrap();
+    let sql = sql_store(&directory);
+    let saved = profile(1001);
+    let connection_id = saved.account.connection_id.clone();
+    store::put_provider_profile(&sql, &saved).unwrap();
+    let provider_account_id = register_account(&sql, "1001").await;
+    let source = FakeSource::new("1001");
+    source.script_page(
+        PrInboxBucket::Authored,
+        Ok(CapabilityOutcome::Available(page(vec![
+            inbox_item(11, 1, 1, false),
+            inbox_item(11, 2, 2, false),
+            inbox_item(12, 3, 3, false),
+        ]))),
+    );
+    let accounts = vec![InboxAccount {
+        id: account_id(&connection_id, &provider_account_id),
+        source: Ok(source),
+    }];
+    sweep_pull_request_inbox_with(
+        &sql,
+        &PullRequestInboxGate::default(),
+        &accounts,
+        &[],
+        &TestClock::new(BASE_TIMESTAMP),
+    )
+    .await
+    .unwrap();
+    let stored = sql
+        .list_pull_request_inbox(
+            vec![provider_account_id.clone()],
+            store::PullRequestInboxBucket::Authored,
+            every_row(),
+            50,
+        )
+        .await
+        .unwrap();
+    let population = stored.rows.len();
+    assert!(population >= CACHED_PR_POPULATION_FLOOR);
+
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let credentials =
+        Arc::new(StalledCredentials { started: started_tx, release: Mutex::new(release_rx) });
+    let service = Arc::new(
+        ProviderService::deferred_with_credentials(Arc::clone(&sql), Arc::clone(&sql), credentials)
+            .unwrap(),
+    );
+    let restoring = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.restore().await })
+    };
+    tokio::task::spawn_blocking(move || started_rx.recv_timeout(LOCAL_READ_DEADLINE))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!restoring.is_finished());
+    let listed = tokio::time::timeout(
+        LOCAL_READ_DEADLINE,
+        list_pull_request_inbox_service_scoped(
+            &service,
+            &sql,
+            None,
+            PrInboxListRequest {
+                bucket: PrInboxBucket::Authored,
+                filter: every_row(),
+                limit: 50,
+                provider_account_id: None,
+                connection_id: Some(connection_id.clone()),
+            },
+            &TestClock::new(BASE_TIMESTAMP),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(listed.items.len(), population);
+    assert!(listed.items.iter().all(|item| item.connection_id == connection_id));
+    assert_eq!(listed.accounts.len(), 1);
+    assert_eq!(listed.accounts[0].state, PrInboxAccountState::CredentialPending);
+    assert!(!restoring.is_finished());
+    release_tx.send(()).unwrap();
+    restoring.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures() {
     let directory = TempDir::new().unwrap();
     let store = sql_store(&directory);
@@ -559,6 +675,32 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         authored.items.iter().map(|row| row.connection_id.as_str()).collect();
     assert_eq!(owners, HashSet::from(["first", "second"]));
     assert_eq!(authored.accounts.len(), expected_statuses);
+
+    let cached_population =
+        authored.items.iter().filter(|row| row.connection_id == "first").count();
+    assert!(cached_population >= 1);
+    let cached = list_pull_request_inbox_with(
+        &store,
+        &[account_id("first", &first_id)],
+        &[ReconnectAccount {
+            connection_id: "first".into(),
+            provider_account_id: Some(first_id),
+            credential_pending: true,
+        }],
+        PrInboxListRequest {
+            bucket: PrInboxBucket::Authored,
+            filter: every_row(),
+            limit: 50,
+            provider_account_id: None,
+            connection_id: None,
+        },
+        &clock,
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached.items.len(), cached_population);
+    assert_eq!(cached.accounts.len(), 1);
+    assert_eq!(cached.accounts[0].state, PrInboxAccountState::CredentialPending);
 }
 
 #[tokio::test]

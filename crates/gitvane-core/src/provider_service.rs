@@ -41,6 +41,9 @@ use crate::stack_submission::SubmissionConnection;
 
 const MAX_CONNECTIONS: usize = 16;
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
+const PROVIDER_PROFILE_LIST_TASK_FAILED: &str = "Provider profile listing task failed";
+const PROVIDER_RESTORE_TASK_FAILED: &str = "Provider restoration task failed";
+const PROVIDER_RESTORE_MUTATIONS_MISSING: &str = "Provider restoration mutation log is missing";
 pub const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub const OAUTH_TOKEN_OVERRIDE_UNSUPPORTED: &str =
     "token flags cannot override a connected OAuth provider account";
@@ -239,6 +242,7 @@ pub struct ProviderConnections {
     pub account_ids: HashMap<String, String>,
     pub unavailable: Vec<ProviderAccountUnavailable>,
     credential_unavailable: HashMap<String, CredentialStoreUnavailableReason>,
+    restore_mutations: Option<BTreeSet<String>>,
 }
 
 fn connection_unavailable_error(state: &ProviderConnections, connection_id: &str) -> Error {
@@ -281,6 +285,7 @@ fn is_current_connection(state: &ProviderConnections, connection: &Arc<Connectio
 }
 
 fn mark_unavailable(state: &mut ProviderConnections, connection_id: &str, error: &Error) {
+    record_restore_mutation(state, connection_id);
     state.connections.remove(connection_id);
     state.account_ids.remove(connection_id);
     state.credential_unavailable.remove(connection_id);
@@ -346,6 +351,8 @@ pub struct ProviderService {
     transport_factory: Arc<dyn ProviderTransportFactory>,
     sessions: Arc<SessionDependencies>,
     pub state: tokio::sync::Mutex<ProviderConnections>,
+    mutation_lock: tokio::sync::Mutex<()>,
+    restore_lock: tokio::sync::Mutex<()>,
     fact_refresh: Arc<FactRefreshQueue<Connection>>,
     review_reconciliation: Arc<ReviewReconciliationQueue>,
 }
@@ -442,7 +449,10 @@ impl ProviderService {
                 account_ids: HashMap::new(),
                 unavailable: Vec::new(),
                 credential_unavailable: HashMap::new(),
+                restore_mutations: None,
             }),
+            mutation_lock: tokio::sync::Mutex::new(()),
+            restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
@@ -498,6 +508,8 @@ impl ProviderService {
             transport_factory,
             sessions,
             state: tokio::sync::Mutex::new(restored),
+            mutation_lock: tokio::sync::Mutex::new(()),
+            restore_lock: tokio::sync::Mutex::new(()),
             fact_refresh,
             review_reconciliation: Arc::new(ReviewReconciliationQueue::default()),
         })
@@ -531,6 +543,96 @@ impl ProviderService {
         self.restore_inner(None).await
     }
 
+    pub async fn cached_accounts(&self) -> Result<ProviderAccountListing, Error> {
+        let mut listing = self.accounts().await?;
+        let database = Arc::clone(&self.database);
+        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
+        for entry in loaded.unavailable {
+            if listing.accounts.iter().any(|account| account.connection_id == entry.connection_id)
+                || listing
+                    .unavailable
+                    .iter()
+                    .any(|account| account.connection_id == entry.connection_id)
+            {
+                continue;
+            }
+            listing.unavailable.push(ProviderAccountUnavailable {
+                connection_id: entry.connection_id,
+                detail: entry.error.to_string(),
+                error_code: entry.error.code().to_owned(),
+                can_disconnect: false,
+                credential_store_reason: credential_store_reason(&entry.error),
+            });
+        }
+        for profile in loaded.profiles {
+            let connection_id = &profile.account.connection_id;
+            if listing.accounts.iter().any(|account| &account.connection_id == connection_id)
+                || listing.unavailable.iter().any(|account| &account.connection_id == connection_id)
+            {
+                continue;
+            }
+            let error = Error::CredentialStoreUnavailable {
+                reason: CredentialStoreUnavailableReason::PromptPending,
+            };
+            listing.unavailable.push(ProviderAccountUnavailable {
+                connection_id: connection_id.clone(),
+                detail: error.to_string(),
+                error_code: error.code().to_owned(),
+                can_disconnect: true,
+                credential_store_reason: credential_store_reason(&error),
+            });
+        }
+        listing.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+        Ok(listing)
+    }
+
+    pub async fn cached_inbox_accounts(
+        &self,
+    ) -> Result<(Vec<InboxAccountId>, Vec<ReconnectAccount>), Error> {
+        let listing = self.accounts().await?;
+        let mut connected = listing
+            .accounts
+            .iter()
+            .map(|account| {
+                Ok(InboxAccountId {
+                    connection_id: account.connection_id.clone(),
+                    provider_account_id: store::RecordId::parse(&account.provider_account_id)?,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let database = Arc::clone(&self.database);
+        let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+            .await
+            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
+        let mut reconnect = Vec::new();
+        for profile in loaded.profiles {
+            let connection_id = profile.account.connection_id.clone();
+            if connected.iter().any(|account| account.connection_id == connection_id) {
+                continue;
+            }
+            let provider_account_id = self.registered_account_id(&profile).await?;
+            if let Some(id) = &provider_account_id {
+                connected.push(InboxAccountId {
+                    connection_id: connection_id.clone(),
+                    provider_account_id: id.clone(),
+                });
+            }
+            let unavailable =
+                listing.unavailable.iter().find(|account| account.connection_id == connection_id);
+            reconnect.push(ReconnectAccount {
+                connection_id,
+                provider_account_id,
+                credential_pending: unavailable.is_none_or(|account| {
+                    account.credential_store_reason
+                        == Some(CredentialStoreUnavailableReason::PromptPending)
+                }),
+            });
+        }
+        Ok((connected, reconnect))
+    }
+
     pub async fn restore_with_personal_access(
         &self,
         connection_id: &str,
@@ -543,38 +645,58 @@ impl ProviderService {
         token_override_connection_id: Option<&str>,
     ) -> Result<ProviderAccountListing, Error> {
         {
-            let mut state = self.state.lock().await;
-            let existing = state.connections.clone();
-            let database = Arc::clone(&self.database);
-            let loaded =
-                tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
-                    .await
-                    .map_err(|_| invalid("Provider restoration task failed"))??;
-            if let Some(connection_id) = token_override_connection_id {
-                let profile = loaded
-                    .profiles
-                    .iter()
-                    .find(|profile| profile.account.connection_id == connection_id)
-                    .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
-                if profile.token_kind == ProviderTokenKind::OAuth {
-                    return Err(invalid(OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
+            let _restore = self.restore_lock.lock().await;
+            let existing = {
+                let mut state = self.state.lock().await;
+                state.restore_mutations = Some(BTreeSet::new());
+                state.connections.clone()
+            };
+            let restoration = async {
+                let database = Arc::clone(&self.database);
+                let loaded =
+                    tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
+                        .await
+                        .map_err(|_| invalid(PROVIDER_RESTORE_TASK_FAILED))??;
+                if let Some(connection_id) = token_override_connection_id {
+                    let profile = loaded
+                        .profiles
+                        .iter()
+                        .find(|profile| profile.account.connection_id == connection_id)
+                        .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
+                    if profile.token_kind == ProviderTokenKind::OAuth {
+                        return Err(invalid(OAUTH_TOKEN_OVERRIDE_UNSUPPORTED));
+                    }
                 }
+                let credentials = Arc::clone(&self.credentials);
+                let sessions = Arc::clone(&self.sessions);
+                let transport_factory = Arc::clone(&self.transport_factory);
+                tokio::task::spawn_blocking(move || {
+                    restore_connections(
+                        loaded,
+                        credentials.as_ref(),
+                        &sessions,
+                        transport_factory.as_ref(),
+                        &existing,
+                    )
+                })
+                .await
+                .map_err(|_| invalid(PROVIDER_RESTORE_TASK_FAILED))?
             }
-            let credentials = Arc::clone(&self.credentials);
-            let sessions = Arc::clone(&self.sessions);
-            let transport_factory = Arc::clone(&self.transport_factory);
-            let mut restored = tokio::task::spawn_blocking(move || {
-                restore_connections(
-                    loaded,
-                    credentials.as_ref(),
-                    &sessions,
-                    transport_factory.as_ref(),
-                    &existing,
-                )
-            })
-            .await
-            .map_err(|_| invalid("Provider restoration task failed"))??;
+            .await;
+            let mut state = self.state.lock().await;
+            let mut restored = match restoration {
+                Ok(restored) => restored,
+                Err(error) => {
+                    state.restore_mutations = None;
+                    return Err(error);
+                }
+            };
+            let mutations = state
+                .restore_mutations
+                .take()
+                .ok_or_else(|| invalid(PROVIDER_RESTORE_MUTATIONS_MISSING))?;
             restored.account_ids = retained_account_ids(&state, &restored);
+            retain_mutated_accounts(&state, &mut restored, &mutations);
             *state = restored;
             let restored: Vec<Arc<Connection>> = state.connections.values().cloned().collect();
             for connection in restored {
@@ -936,7 +1058,7 @@ impl ProviderService {
         let database = Arc::clone(&self.database);
         let loaded = tokio::task::spawn_blocking(move || store::list_provider_profiles(&database))
             .await
-            .map_err(|_| invalid("Provider profile listing task failed"))??;
+            .map_err(|_| invalid(PROVIDER_PROFILE_LIST_TASK_FAILED))??;
         let mut accounts = Vec::new();
         for profile in loaded.profiles {
             let connection_id = &profile.account.connection_id;
@@ -994,6 +1116,7 @@ impl ProviderService {
         });
         seed_validators(&self.sql, &connection).await?;
         {
+            let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
                 && !state.connections.contains_key(&account.connection_id)
@@ -1070,6 +1193,7 @@ impl ProviderService {
         });
         seed_validators(&self.sql, &connection).await?;
         let publication = {
+            let _mutation = self.mutation_lock.lock().await;
             let mut state = self.state.lock().await;
             if state.connections.len() >= MAX_CONNECTIONS
                 && !state.connections.contains_key(&account.connection_id)
@@ -1116,17 +1240,22 @@ impl ProviderService {
     }
 
     pub async fn disconnect(&self, id: &str) -> Result<(), Error> {
-        let mut state = self.state.lock().await;
-        let provider_account_id = state.account_ids.get(id).cloned();
-        if let Some(connection) = state.connections.get(id)
-            && let Some(session) = &connection.session
-            && let Err(error) = session.retire().await
-        {
-            return Err(error);
+        let _mutation = self.mutation_lock.lock().await;
+        let (provider_account_id, session) = {
+            let state = self.state.lock().await;
+            (
+                state.account_ids.get(id).cloned(),
+                state.connections.get(id).and_then(|connection| connection.session.clone()),
+            )
+        };
+        if let Some(session) = &session {
+            session.retire().await?;
         }
         if let Err(error) = self.sql.delete_conditional_validators_for_scope(id.to_string()).await {
-            if state.connections.get(id).is_some_and(|connection| connection.session.is_some()) {
+            if session.is_some() {
+                let mut state = self.state.lock().await;
                 mark_unavailable(&mut state, id, &error);
+                drop(state);
                 if let Some(account_id) = &provider_account_id {
                     self.fact_refresh.cancel(account_id).await;
                 }
@@ -1147,24 +1276,26 @@ impl ProviderService {
         })
         .await
         .map_err(|_| invalid("Provider disconnect task failed; retry to inspect saved state"))?;
+        let mut state = self.state.lock().await;
         state.connections.remove(id);
         state.account_ids.remove(id);
         state.credential_unavailable.remove(id);
-        if let Some(account_id) = &provider_account_id {
-            self.fact_refresh.cancel(account_id).await;
-        }
+        record_restore_mutation(&mut state, id);
         state.unavailable.retain(|entry| entry.connection_id != id);
-        if let Err(error) = result {
+        if let Err(error) = &result {
             state.unavailable.push(ProviderAccountUnavailable {
                 connection_id: id.to_owned(),
                 detail: error.to_string(),
                 error_code: error.code().to_owned(),
                 can_disconnect: true,
-                credential_store_reason: credential_store_reason(&error),
+                credential_store_reason: credential_store_reason(error),
             });
-            return Err(error);
         }
-        Ok(())
+        drop(state);
+        if let Some(account_id) = &provider_account_id {
+            self.fact_refresh.cancel(account_id).await;
+        }
+        result
     }
 }
 
@@ -1292,8 +1423,43 @@ fn retained_account_ids(
         .collect()
 }
 
+fn record_restore_mutation(state: &mut ProviderConnections, connection_id: &str) {
+    if let Some(mutations) = &mut state.restore_mutations {
+        mutations.insert(connection_id.to_owned());
+    }
+}
+
+fn retain_mutated_accounts(
+    previous: &ProviderConnections,
+    restored: &mut ProviderConnections,
+    mutations: &BTreeSet<String>,
+) {
+    for connection_id in mutations {
+        restored.connections.remove(connection_id);
+        restored.account_ids.remove(connection_id);
+        restored.credential_unavailable.remove(connection_id);
+        restored.unavailable.retain(|entry| &entry.connection_id != connection_id);
+        if let Some(connection) = previous.connections.get(connection_id) {
+            restored.connections.insert(connection_id.clone(), Arc::clone(connection));
+        }
+        if let Some(account_id) = previous.account_ids.get(connection_id) {
+            restored.account_ids.insert(connection_id.clone(), account_id.clone());
+        }
+        if let Some(reason) = previous.credential_unavailable.get(connection_id) {
+            restored.credential_unavailable.insert(connection_id.clone(), *reason);
+        }
+        if let Some(unavailable) =
+            previous.unavailable.iter().find(|entry| &entry.connection_id == connection_id)
+        {
+            restored.unavailable.push(unavailable.clone());
+        }
+    }
+    restored.unavailable.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+}
+
 fn install_connection(state: &mut ProviderConnections, connection: Arc<Connection>) {
     let connection_id = connection.account.connection_id.clone();
+    record_restore_mutation(state, &connection_id);
     state.unavailable.retain(|entry| entry.connection_id != connection_id);
     state.credential_unavailable.remove(&connection_id);
     state.account_ids.remove(&connection_id);
@@ -1351,6 +1517,7 @@ fn restore_connections(
         connections: HashMap::new(),
         account_ids: HashMap::new(),
         credential_unavailable: HashMap::new(),
+        restore_mutations: None,
         unavailable: loaded
             .unavailable
             .into_iter()

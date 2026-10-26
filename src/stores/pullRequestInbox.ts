@@ -145,6 +145,7 @@ interface PullRequestInboxState {
   saveRevision: number
   pendingSaveCount: number
   restored: boolean
+  initialLoadPending: boolean
   filter: PrInboxFilter
   savedFilterId: string | null
   savedFilters: SavedPrInboxFilterDto[]
@@ -242,6 +243,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     saveRevision: 0,
     pendingSaveCount: 0,
     restored: false,
+    initialLoadPending: true,
     filter: { ...EMPTY_PR_INBOX_FILTER },
     savedFilterId: null,
     savedFilters: [],
@@ -402,7 +404,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       await this.loadDashboard()
       if (this.dashboardAccountKey !== accountKey) return
       const statuses = Object.values(this.dashboardPages).flatMap(page => page?.accounts ?? [])
-      const needsInitialRefresh = statuses.length === 0 || statuses.some(account => account.lastCompleteAt === null && account.state.kind !== 'reconnectRequired')
+      const needsInitialRefresh = statuses.length === 0 || statuses.some(account => account.lastCompleteAt === null
+        && account.state.kind !== 'reconnectRequired' && account.state.kind !== 'credentialPending')
       if (this.dashboardError === null && needsInitialRefresh && this.dashboardInitialRefreshKey !== accountKey) {
         if (await this.refreshDashboard() && this.dashboardAccountKey === accountKey) this.dashboardInitialRefreshKey = accountKey
       }
@@ -438,8 +441,12 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       await retryCredentialStore(() => this.load())
     },
     async initialize(): Promise<void> {
-      if (!this.restored) await this.restoreLastUsed()
-      await this.load()
+      try {
+        if (!this.restored) await this.restoreLastUsed()
+        await this.load()
+      } finally {
+        this.initialLoadPending = false
+      }
     },
     async restoreLastUsed(): Promise<void> {
       const revision = this.selectionRevision

@@ -23,6 +23,7 @@ const { commands, retrySessionPersistence } = vi.hoisted(() => ({
   commands: {
     getAppSettings: vi.fn(), saveAppSettings: vi.fn(), getStoreIdentity: vi.fn(), getApplicationIdentity: vi.fn(), getWorkspaceSession: vi.fn(),
     listRemotes: vi.fn(), fetchRemote: vi.fn(), pushBranch: vi.fn(), getModelProviderSnapshot: vi.fn(),
+    listProviderAccounts: vi.fn(), getProviderOauthAvailability: vi.fn(),
   },
   retrySessionPersistence: vi.fn(),
 }))
@@ -49,6 +50,8 @@ beforeEach(() => {
   commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: { tabs: [{ id: 'tab-1' }], activeTabId: 'tab-1' } })
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [remote] })
   commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'revision-1', accounts: [], availableCapacity: 0, coolingCapacity: 0 } })
+  commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: [] } })
+  commands.getProviderOauthAvailability.mockResolvedValue({ status: 'ok', data: { providers: [] } })
   retrySessionPersistence.mockResolvedValue(undefined)
 })
 

@@ -460,6 +460,7 @@ describe('GcHistoryPurgeWizard', () => {
     await wrapper.get('[data-ui="history-purge.continue"]').trigger('click')
     await wrapper.get('[data-ui="history-purge.confirm-name"]').setValue('example')
     await wrapper.get('[data-ui="history-purge.run"]').trigger('click')
+    await flushPromises()
     expect(wrapper.find('[data-ui="history-purge.cancel"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="history-purge.progress"]').exists()).toBe(false)
     expect(useBackgroundTasksStore().tasks).toContainEqual(expect.objectContaining({ kind: 'history-purge', phase: 'running' }))

@@ -4,7 +4,7 @@ import { useWorktreeViewPersistence } from '@/composables/useWorktreeViewPersist
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { normalizeExplorerExpansions } from '@/composables/explorerExpansion'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
-import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
+import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_RENDER_TIMEOUT_MS, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { REPO_LAYOUT } from '@/constants/repositoryWorkbench'
 import { REPOSITORY_LOSS_ERROR_CODES, WORKTREE_MISSING_ERROR_CODES } from '@/constants/repositoryRefresh'
@@ -29,8 +29,8 @@ const {
 watch(() => [repository.activeTabId, selectedSha.value] as const, ([owner, sha], [previousOwner, previousSha]) => {
   if (owner === previousOwner && sha !== previousSha && sha !== null) { inspection.close(); tab.value = 'history'; diffClosed.value = false; focused.value = false }
 })
-watch(() => repository.commitGraph, commits => {
-  if (repository.activeTabId !== viewOwnerTab) return
+watch(() => [repository.commitGraph, repository.loadState] as const, ([commits, loadState]) => {
+  if (repository.activeTabId !== viewOwnerTab || loadState === 'loading') return
   const sha = selectedSha.value
   if (sha !== null && !commits.some(commit => commit.sha === sha)) graphReveal.value = { kind: 'commit', sha }
 }, { flush: 'sync' })
@@ -131,21 +131,41 @@ function captureView(): WorktreeViewState {
       explorerCollapsed: leftCollapsed.value, inspectorCollapsed: rightCollapsed.value, diffClosed: diffClosed.value },
   }
 }
+function waitForRenderFrame(deadline: number): Promise<void> {
+  return new Promise<void>(resolve => {
+    const complete = () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timeout)
+      resolve()
+    }
+    const frame = requestAnimationFrame(complete)
+    const timeout = setTimeout(complete, Math.max(0, deadline - Date.now()))
+  })
+}
 async function restoreScroll(state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>, current: () => boolean): Promise<void> {
   graphScrollAnchor.value = state.graphScrollAnchor
   diffScrollTop.value = state.diffScrollTop
   diffScrollLeft.value = state.diffScrollLeft
-  for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && current(); frame += 1) {
+  const deadline = Date.now() + VIEW_STATE_RENDER_TIMEOUT_MS
+  for (let frame = 0; frame < VIEW_STATE_RENDER_FRAMES && Date.now() < deadline && current(); frame += 1) {
     await nextTick()
     if (!current()) return
     if (workspaceElement.value?.querySelector(VIEW_STATE_SELECTORS.preparing)) {
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      await waitForRenderFrame(deadline)
       continue
     }
     const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
     const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff)
-    if (graph && graph.clientHeight > 0) { graph.scrollTop = historyScrollSurface(graph)?.restore(state.graphScrollAnchor)
-      ?? historyScrollTop(repository.commitGraph, state.graphScrollAnchor); graph.dispatchEvent(new Event('scroll')) }
+    if (graph && graph.clientHeight > 0) {
+      const surface = historyScrollSurface(graph)
+      if (surface === undefined && graph.matches(VIEW_STATE_SELECTORS.indexedGraph)) {
+        await waitForRenderFrame(deadline)
+        continue
+      }
+      const position = surface === undefined
+        ? historyScrollTop(repository.commitGraph, state.graphScrollAnchor) : surface.restore(state.graphScrollAnchor)
+      if (position !== null) { graph.scrollTop = position; graph.dispatchEvent(new Event('scroll')) }
+    }
     if (diff && diff.clientHeight > 0) { diff.scrollTop = state.diffScrollTop; diff.scrollLeft = state.diffScrollLeft; diff.dispatchEvent(new Event('scroll')) }
     return
   }
@@ -171,7 +191,8 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
     if (candidate !== undefined || worktreeLoadState !== 'ready') {
       await inspection.inspect(state.inspection.path, state.inspection)
       if (!current()) return null
-      const missingWorktree = inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)
+      const missingWorktree = inspectionPath.value !== state.inspection.path
+        || inspectionError.value !== null && WORKTREE_MISSING_ERROR_CODES.has(inspectionError.value.code)
         || candidate?.error != null && WORKTREE_MISSING_ERROR_CODES.has(candidate.error.code)
       if (!missingWorktree && inspectionError.value !== null) notices.add(VIEW_STATE_COPY.comparisonUnavailable)
       if (!missingWorktree && (worktreeLoadState !== 'ready' || candidate?.error !== null || inspectionError.value !== null)) notices.add(VIEW_STATE_COPY.worktreeUnavailable(state.inspection.path))
@@ -244,14 +265,53 @@ async function restoreView(state: NormalizedWorktreeViewState, current: () => bo
   return notices.size > 0 ? [...notices].join(' ') : null
 }
 const viewPersistence = useWorktreeViewPersistence({
-  key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value, repository.loadGeneration])),
+  key: computed(() => repoPath.value === null ? null : JSON.stringify([repository.activeTabId, repoPath.value])),
   path: repoPath,
   ready: computed(() => repository.loadState === 'ready' && ['ready', 'error'].includes(repository.worktreeLoadState)),
+  failed: computed(() => repository.loadState === 'error'),
   capture: captureView,
   restore: restoreView,
 })
 bind({ clearNotice: viewPersistence.clearNotice, interact: viewPersistence.interact, restoreScroll })
 const restoringView = viewPersistence.restoring
+let reloadScroll: {
+  tabId: TabId | null
+  path: string
+  generation: number
+  state: Pick<NormalizedWorktreeViewState, 'graphScrollAnchor' | 'diffScrollTop' | 'diffScrollLeft'>
+} | null = null
+watch(() => [repository.activeTabId, repoPath.value, repository.loadGeneration, repository.loadState] as const,
+  ([tabId, path, generation, loadState], previous) => {
+    if (previous === undefined) return
+    if (generation !== previous[2]) {
+      if (tabId !== previous[0] || path === null || path !== previous[1]) {
+        reloadScroll = null
+        return
+      }
+      if (previous[3] === 'ready') {
+        const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph) ?? null
+        const diff = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.diff) ?? null
+        reloadScroll = {
+          tabId, path, generation,
+          state: {
+            graphScrollAnchor: graph === null ? graphScrollAnchor.value
+              : historyScrollSurface(graph)?.capture(graph.scrollTop)
+                ?? captureHistoryScrollAnchor(repository.commitGraph, graph.scrollTop),
+            diffScrollTop: diff === null ? diffScrollTop.value : scrollPosition(diff.scrollTop),
+            diffScrollLeft: diff === null ? diffScrollLeft.value : scrollPosition(diff.scrollLeft),
+          },
+        }
+      } else if (reloadScroll?.tabId === tabId && reloadScroll.path === path) reloadScroll.generation = generation
+    }
+    const pending = reloadScroll
+    if (pending === null) return
+    if (loadState === 'error') { reloadScroll = null; return }
+    if (loadState !== 'ready' || previous[3] === 'ready' || pending.tabId !== tabId
+      || pending.path !== path || pending.generation !== generation) return
+    reloadScroll = null
+    if (!restoringView.value) void restoreScroll(pending.state,
+      () => repository.activeTabId === tabId && repoPath.value === path && repository.loadGeneration === generation)
+  }, { flush: 'sync' })
 let persistenceDisposed = false
 onBeforeUnmount(() => { persistenceDisposed = true })
 let failedInspectionOwner: string | null = null
@@ -280,9 +340,8 @@ useStoreStatusTask({
     const task = viewPersistence.restoreTask.value
     if (task === null) return null
     const tabId = repository.activeTabId
-    const generation = repository.loadGeneration
     const available = () => !persistenceDisposed && viewPersistence.restoreTask.value === task
-      && repository.activeTabId === tabId && repository.loadGeneration === generation
+      && repository.activeTabId === tabId && repoPath.value === task.path
     return { available, run: () => { if (available()) void viewPersistence.retry() } }
   },
 })
@@ -308,10 +367,8 @@ watch(() => [repository.activeTabId, filePath.value, diffContextKey.value] as co
 })
 watch(tab, async value => {
   if (value !== 'history' || restoringView.value) return
-  await nextTick()
-  const graph = workspaceElement.value?.querySelector<HTMLElement>(VIEW_STATE_SELECTORS.graph)
-  if (graph) { graph.scrollTop = historyScrollSurface(graph)?.restore(graphScrollAnchor.value)
-    ?? historyScrollTop(repository.commitGraph, graphScrollAnchor.value); graph.dispatchEvent(new Event('scroll')) }
+  await restoreScroll({ graphScrollAnchor: graphScrollAnchor.value, diffScrollTop: diffScrollTop.value,
+    diffScrollLeft: diffScrollLeft.value }, () => tab.value === 'history' && !restoringView.value)
 })
 return {
   viewPersistence, restoreScroll, captureScroll,

@@ -1,7 +1,7 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, Result,
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -502,21 +502,6 @@ pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Re
     resolution.map(|executable| executable.is_some())
 }
 
-pub fn tool_available_for_status(tool: AccountToolKind) -> Result<bool> {
-    tool_available_for_status_from_resolution(tool_executable(tool))
-}
-
-pub fn tool_available_for_status_from_resolution(
-    resolution: Result<Option<PathBuf>>,
-) -> Result<bool> {
-    match resolution {
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(false),
-        other => tool_available_from_resolution(other),
-    }
-}
-
 fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
     let (program, _, _) = login_program(tool);
     resolve_cli(program)
@@ -546,13 +531,14 @@ fn resolve_cli(program: &str) -> Result<Option<PathBuf>> {
     Ok(resolve_cli_in(program, &cli_search_paths()?))
 }
 
-pub fn login_search_paths_from_discovery(discovery: Result<Vec<PathBuf>>) -> Result<Vec<PathBuf>> {
-    match discovery {
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
-        }) => Ok(cli_search_paths_without_shell()),
-        other => other,
-    }
+pub fn login_path_from_discovery(
+    program: &Path,
+    discovery: Result<Vec<PathBuf>>,
+) -> Result<OsString> {
+    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
+    let mut directories = vec![directory.to_path_buf()];
+    directories.extend(discovery?);
+    std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)
 }
 
 pub fn login_environment(
@@ -566,11 +552,7 @@ pub fn login_environment(
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
-    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
-    let mut directories = vec![directory.to_path_buf()];
-    directories.extend(login_search_paths_from_discovery(cli_search_paths())?);
-    let path =
-        std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let path = login_path_from_discovery(program, cli_search_paths())?;
     let profile = profile.as_os_str().to_os_string();
     Ok(vec![
         (OsString::from("PATH"), path),

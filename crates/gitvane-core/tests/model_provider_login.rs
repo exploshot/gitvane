@@ -1,6 +1,6 @@
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, cli_search_paths, cli_search_paths_without_shell,
-    login_environment, login_search_paths_from_discovery, printed_login_url,
+    allowed_login_url, automatic_login_url, cli_search_paths, login_environment,
+    login_path_from_discovery, printed_login_url,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
@@ -124,15 +124,20 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
 }
 
 #[test]
-fn resolved_login_program_keeps_a_path_when_shell_discovery_fails() {
+fn resolved_login_program_propagates_shell_discovery_failure() {
     let failure = Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
     };
-    let directories = login_search_paths_from_discovery(Err(failure)).expect("fallback paths");
-    assert_eq!(directories, cli_search_paths_without_shell());
     assert!(matches!(
-        login_search_paths_from_discovery(Err(Error::ModelProviderLoginFailed)),
+        login_path_from_discovery(Path::new("/bin/sh"), Err(failure)),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
+            ..
+        })
+    ));
+    assert!(matches!(
+        login_path_from_discovery(Path::new("/bin/sh"), Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
     ));
 }

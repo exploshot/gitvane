@@ -126,9 +126,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
                         'historyIndexRangeBenchmark']
         profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'
         profile_split_names = ['tauriBuild', 'tauriMacosExperimentalBuild']
+        mixed_profile_names = ['verify']
         derived = self.release_profile_functions(source)
         self.assertGreater(len(derived), 0)
-        self.assertEqual(set(derived), set(release_only) | set(profile_split_names))
+        self.assertEqual(set(derived), set(release_only) | set(profile_split_names) | set(mixed_profile_names))
         for name, body in derived.items():
             self.assertIn('this.probedReleaseCargoJobs(source)', body, name)
             self.assertNotIn('DAEMON_TEST_PROFILE', body, name)
@@ -137,6 +138,13 @@ class ResourceSizingWiringTests(unittest.TestCase):
             self.assertNotIn('probedCargoJobs', remainder, name)
         for name in profile_split_names:
             self.assertIn(profile_split, derived[name], name)
+        verify = derived['verify']
+        release_jobs = ".withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))"
+        self.assertIn('const releaseJobs = await this.probedReleaseCargoJobs(source)', verify)
+        self.assertLess(verify.index('debug_override_embeds_and_fetches_dev_pins'),
+                        verify.index(release_jobs))
+        self.assertLess(verify.index(release_jobs),
+                        verify.index('release_build_ignores_invalid_dev_override'))
         debug_cargo = {name: body for name, body in self.func_bodies(source).items()
                        if name not in derived and 'probedCargoJobs' in body}
         self.assertGreater(len(debug_cargo), 0)

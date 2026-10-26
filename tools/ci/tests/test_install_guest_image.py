@@ -217,7 +217,7 @@ class GuestImageInstallValidationTests(unittest.TestCase):
                 installer.main()
             with mock.patch.dict('os.environ', {'GUEST_IMAGE_PINS_FILE': ''}):
                 installer.main()
-        self.assertEqual(install.call_args_list, [mock.call(COMMITTED_PINS, 'base')] * 2)
+        self.assertEqual(install.call_args_list, [mock.call(COMMITTED_PINS, 'base', 'release')] * 2)
 
     def test_published_pin_records_round_trip_through_installer(self):
         expected = len(installer.ARCHITECTURES) * len(installer.ARTIFACTS)

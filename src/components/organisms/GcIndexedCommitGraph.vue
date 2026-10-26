@@ -31,6 +31,7 @@ import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { interfaceCoordinateScale } from '@/composables/interfaceScale'
 import { registerHistoryScrollSurface } from '@/composables/historyScrollAnchor'
+import type { HistoryScrollAnchor } from '@/composables/historyScrollAnchor'
 import { useToastStore } from '@/stores/toasts'
 import { useMessagesStore } from '@/stores/messages'
 import { useRepositoryStore } from '@/stores/repository'
@@ -220,10 +221,56 @@ const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCou
   const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : indexedNode(lookup.commitIndex)
   return { index, top, worktree: undefined as GraphWorktree | undefined, node, commitIndex: lookup.commitIndex }
 }))
+let pendingScrollAnchor: HistoryScrollAnchor | null = null
+let scrollAnchorLookupBusy = false
+let scrollAnchorRevision = 0
+function cancelPendingScrollAnchor(): void {
+  pendingScrollAnchor = null
+  scrollAnchorRevision += 1
+}
+async function resolvePendingScrollAnchor(): Promise<void> {
+  const anchor = pendingScrollAnchor
+  const element = container.value
+  const repository = props.repositoryKey
+  const token = history.snapshot.value
+  if (anchor === null || element === null || repository === null || token === null || scrollAnchorLookupBusy) return
+  const revision = scrollAnchorRevision
+  const indexedCount = history.indexedCount.value
+  const complete = history.isComplete.value
+  scrollAnchorLookupBusy = true
+  try {
+    const result = await commands.getCommitPosition(repository, token, anchor.sha)
+    if (pendingScrollAnchor !== anchor || revision !== scrollAnchorRevision
+      || container.value !== element || props.repositoryKey !== repository || history.snapshot.value !== token) return
+    if (result.status === 'error') return
+    const position = result.data
+    if (position === null) {
+      if (history.isComplete.value) cancelPendingScrollAnchor()
+      return
+    }
+    if (!Number.isSafeInteger(position) || position < 0 || position >= history.indexedCount.value) return
+    const window = dateWindow.value
+    const row = window === null ? mapping.value.toDisplayRow(position) : position - window.first
+    if (row < 0 || row >= count.value) { cancelPendingScrollAnchor(); return }
+    cancelPendingScrollAnchor()
+    element.scrollTop = physicalScroll(row * INDEX_ROW_HEIGHT + anchor.offset, count.value, viewport.value)
+    element.dispatchEvent(new Event('scroll'))
+  } catch {
+    return
+  } finally {
+    scrollAnchorLookupBusy = false
+    if (pendingScrollAnchor !== null && (scrollAnchorRevision !== revision || history.snapshot.value !== token
+      || history.indexedCount.value !== indexedCount || history.isComplete.value !== complete)) void resolvePendingScrollAnchor()
+  }
+}
+watch([history.snapshot, history.indexedCount, history.isComplete], () => { void resolvePendingScrollAnchor() })
+watch(() => [props.repositoryKey, props.contextKey], cancelPendingScrollAnchor)
+onBeforeUnmount(cancelPendingScrollAnchor)
 watch(container, (element, _, onCleanup) => {
   if (element === null) return
   onCleanup(registerHistoryScrollSurface(element, {
     capture: top => {
+      if (pendingScrollAnchor !== null) return pendingScrollAnchor
       const position = Math.round(logicalScroll(top, count.value, viewport.value))
       if (position < INDEX_ROW_HEIGHT) return null
       const index = Math.floor(position / INDEX_ROW_HEIGHT)
@@ -235,13 +282,18 @@ watch(container, (element, _, onCleanup) => {
       return node === undefined ? null : { sha: node.sha, offset: position - index * INDEX_ROW_HEIGHT }
     },
     restore: anchor => {
+      cancelPendingScrollAnchor()
       if (anchor === null) return 0
-      let commitIndex = [...history.nodes.value, ...history.retiredNodes.value].find(([, node]) => node.sha === anchor.sha)?.[0]
+      let commitIndex = [...history.nodes.value].find(([, node]) => node.sha === anchor.sha)?.[0]
       if (commitIndex === undefined && history.indexedCount.value === 0) commitIndex = props.commits.findIndex(commit => commit.sha === anchor.sha)
-      if (commitIndex === undefined || commitIndex < 0) return 0
+      if (commitIndex === undefined || commitIndex < 0) {
+        pendingScrollAnchor = anchor
+        void resolvePendingScrollAnchor()
+        return null
+      }
       const window = dateWindow.value
       const index = window === null ? mapping.value.toDisplayRow(commitIndex) : commitIndex - window.first
-      if (index < 0 || index >= count.value) return 0
+      if (index < 0 || index >= count.value) return null
       return physicalScroll(index * INDEX_ROW_HEIGHT + anchor.offset, count.value, viewport.value)
     },
   }))
@@ -460,7 +512,7 @@ async function keydown(event: KeyboardEvent): Promise<void> {
       :index-complete="indexComplete" :history-error="history.error.value" :history-ipc-error="history.ipcError.value"
       :visible-start="commitIndexForDisplayRow(first)" :visible-count="visibleCount"
       @selection="onInsightSelection" @reset-rows="resetInsightRows" @heat-state="onHeatState" />
-    <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+    <div ref="container" data-ui="indexed-history-scroll" :data-repo-path="repositoryKey" :data-indexed-count="indexedCount" :data-index-complete="indexComplete ? 'true' : 'false'" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); commitHover?.dismiss(); scroll = ($event.target as HTMLElement).scrollTop" @wheel="cancelPendingScrollAnchor" @touchstart="cancelPendingScrollAnchor" @pointerdown="cancelPendingScrollAnchor" @keydown="cancelPendingScrollAnchor(); keydown($event)" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
       <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
         <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.position + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />

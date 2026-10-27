@@ -344,7 +344,7 @@ async fn terminal_doorbell_outcome(
             return Ok(DoorbellOutcome::RunEnded);
         }
         if signal.setup_failed.load(Ordering::Acquire) {
-            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
+            return Ok(DoorbellOutcome::Failed(relay_failure(signal)));
         }
         if matches!(
             liveness,
@@ -362,13 +362,12 @@ fn relay_closed(signal: &McpHostExitSignal) -> bool {
 }
 
 fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
-    signal.relay_exited.load(Ordering::Acquire)
-        || relay_closed(signal)
-        || signal.setup_failed.load(Ordering::Acquire)
+    signal.relay_exited.load(Ordering::Acquire) || relay_closed(signal)
 }
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
-    signal.ended.load(Ordering::Acquire) && relay_end_evidence(signal)
+    signal.ended.load(Ordering::Acquire)
+        && (relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire))
 }
 
 fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
@@ -1186,6 +1185,8 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
+        entry.output_slot.stop_output.store(true, Ordering::Release);
+        entry.output_slot.stop_output_notify.notify_waiters();
         let stop = self
             .lifecycle
             .stop(
@@ -1200,8 +1201,6 @@ impl RunServices {
                 run_id: intent.run.run_id.to_hex(),
             }));
         }
-        entry.output_slot.stop_output.store(true, Ordering::Release);
-        entry.output_slot.stop_output_notify.notify_waiters();
         tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
             loop {
                 let notified = entry.output_slot.notify.notified();
@@ -2991,10 +2990,11 @@ impl RunServices {
                         Err(error) => (Err(error), None),
                     };
                     let reported_usage = match (&output, cli_session_context.as_ref()) {
-                        (Ok(_), Some(Ok((tool, _)))) => raw_cli_output
-                            .as_deref()
-                            .ok_or_else(persistence)
-                            .and_then(|bytes| agents::reported_usage_from_cli_output(*tool, bytes)),
+                        (Ok(output), Some(Ok((tool, _)))) => match raw_cli_output.as_deref() {
+                            Some(bytes) => agents::reported_usage_from_cli_output(*tool, bytes),
+                            None if output.terminal() == RunTerminal::Failed => Ok(None),
+                            None => Err(persistence()),
+                        },
                         _ => Ok(None),
                     };
                     let output = match reported_usage {
@@ -4547,6 +4547,15 @@ impl RunServices {
             drop(_dispatch);
             if current_state == RunState::Failed && result.is_err() {
                 return self.read_failed_output_or_reference(run_id).await;
+            }
+            if matches!(current_state, RunState::Failed | RunState::RecoveryBlocked) {
+                return result.and_then(|output| {
+                    AgentRunOutput::new(
+                        output.text().clone(),
+                        output.proposals().to_vec(),
+                        RunTerminal::Failed,
+                    )
+                });
             }
             return result;
         }
@@ -6141,6 +6150,7 @@ async fn validate_runner_output_until_stop(
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut invalid = false;
+    let mut interrupted = false;
     let terminal = loop {
         let next = if let Some(slot) = stop_slot {
             let stopped = slot.stop_output_notify.notified();
@@ -6165,12 +6175,28 @@ async fn validate_runner_output_until_stop(
             None if stdout.is_empty() && stderr.is_empty() => {
                 return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
             }
-            None => break RunTerminal::Failed,
+            None => {
+                interrupted = true;
+                break RunTerminal::Failed;
+            }
             Some(Ok(Some(frame))) => frame,
+            Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }))
+                if stop_slot.is_some() && (!stdout.is_empty() || !stderr.is_empty()) =>
+            {
+                interrupted = true;
+                break RunTerminal::Failed;
+            }
             Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
                 return Err(run_error(AgentRunError::OutputTerminalMissing {
                     run_id: run_id.to_hex(),
                 }));
+            }
+            Some(Err(error))
+                if stop_slot.is_some() && (!stdout.is_empty() || !stderr.is_empty()) =>
+            {
+                eprintln!("agent output stream interrupted after bounded text: {error}");
+                interrupted = true;
+                break RunTerminal::Failed;
             }
             Some(Err(error)) => return Err(error),
         };
@@ -6238,11 +6264,14 @@ async fn validate_runner_output_until_stop(
             None,
         ));
     }
+    let interrupted =
+        interrupted || stop_slot.is_some_and(|slot| slot.stop_output.load(Ordering::Acquire));
+    let terminal = if interrupted { RunTerminal::Failed } else { terminal };
     let stdout = String::from_utf8(stdout)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let stderr = String::from_utf8(stderr)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-    let (observed, terminal_signal) = if observe_cli_limits {
+    let (observed, terminal_signal) = if observe_cli_limits && !interrupted {
         let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
         let terminal = match stdout.lines().rev().find(|line| {
             let record = line.trim();
@@ -6257,7 +6286,7 @@ async fn validate_runner_output_until_stop(
     } else {
         (None, None)
     };
-    let raw_cli_output = strict_cli_records.then(|| stdout.as_bytes().to_vec());
+    let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
         redact_cli_session_ids(run_id, &stdout)? + &redact_cli_session_ids(run_id, &stderr)?
     } else {

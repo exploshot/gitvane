@@ -637,6 +637,7 @@ enum DoorbellFailure {
     SuccessfulArtifactBlocked(Arc<AtomicUsize>),
     CorruptOutput(Arc<AtomicUsize>),
     PartialOutput(Arc<AtomicUsize>),
+    PartialOutputStreamError(Arc<AtomicUsize>),
     TamperedArtifact(Arc<AtomicUsize>),
     ReadBeforeStop(Arc<AtomicUsize>),
     PermanentAndExit(Arc<AtomicUsize>),
@@ -705,6 +706,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         let session_id = self.session_id();
         let serial_stopped = Arc::clone(&self.serial_stopped);
+        let status = self.status.clone();
+        let fence_on_stop =
+            matches!(self.send_failure.as_ref(), Some(DoorbellFailure::PartialOutput(_)));
         let stop_failures = match &self.send_failure {
             Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
             _ => None,
@@ -718,6 +722,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 return Err(Error::AgentRun { reason: AgentRunError::Persistence });
             }
             serial_stopped.store(true, Ordering::Release);
+            if fence_on_stop {
+                status.send_replace(RunnerLiveness::Fenced);
+            }
             Ok(TeardownReport {
                 session_id,
                 scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
@@ -785,6 +792,8 @@ impl MicroVmBackendHandle for DoorbellGuest {
         let failure = self.send_failure.clone();
         let status = self.status.clone();
         let events = self._event_sender.clone();
+        let stream_error =
+            matches!(failure.as_ref(), Some(DoorbellFailure::PartialOutputStreamError(_)));
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
@@ -1020,6 +1029,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 }
                 Some(
                     DoorbellFailure::PartialOutput(attempts)
+                    | DoorbellFailure::PartialOutputStreamError(attempts)
                     | DoorbellFailure::TamperedArtifact(attempts),
                 ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
@@ -1034,6 +1044,19 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         })
                         .await
                         .expect("partial output event");
+                    if stream_error {
+                        events
+                            .send(SessionEvent::Stdout {
+                                sequence: CORRUPT_OUTPUT_SEQUENCE,
+                                bytes: GUEST_PARTIAL_OUTPUT
+                                    .as_bytes()
+                                    .to_vec()
+                                    .try_into()
+                                    .expect("duplicate output bytes"),
+                            })
+                            .await
+                            .expect("duplicate output event");
+                    }
                     return Err(Error::MicroVmRefused {
                         stage: MicroVmStage::Stream,
                         reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
@@ -4656,7 +4679,7 @@ async fn relay_attach_timeout_eof_without_traffic_reports_relay_exited() {
 }
 
 #[tokio::test]
-async fn host_channel_setup_failure_reports_relay_exited() {
+async fn host_channel_setup_failure_reports_relay_unavailable() {
     let setup_failed = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::ChannelFails(Arc::clone(&setup_failed), Arc::new(Notify::new()))),
@@ -4849,6 +4872,18 @@ async fn failed_guest_returns_partial_output_received_before_stop() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::PartialOutput(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn failed_guest_retains_partial_output_when_stream_errors() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::PartialOutputStreamError(Arc::clone(&attempts))),
         None,
         None,
     )
@@ -5128,7 +5163,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         matches!(send_failure.as_ref(), Some(DoorbellFailure::CorruptOutput(_)));
     let expect_partial_output = matches!(
         send_failure.as_ref(),
-        Some(DoorbellFailure::PartialOutput(_) | DoorbellFailure::TamperedArtifact(_))
+        Some(
+            DoorbellFailure::PartialOutput(_)
+                | DoorbellFailure::PartialOutputStreamError(_)
+                | DoorbellFailure::TamperedArtifact(_)
+        )
     );
     let tamper_output_artifact =
         matches!(send_failure.as_ref(), Some(DoorbellFailure::TamperedArtifact(_)));
@@ -5151,6 +5190,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::ArtifactBlocked(_)
             | DoorbellFailure::CorruptOutput(_)
             | DoorbellFailure::PartialOutput(_)
+            | DoorbellFailure::PartialOutputStreamError(_)
             | DoorbellFailure::TamperedArtifact(_)
             | DoorbellFailure::ReadBeforeStop(_)
             | DoorbellFailure::PermanentAndExit(_)
@@ -5162,7 +5202,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Some(
             DoorbellFailure::RelayNeverBinds(_) | DoorbellFailure::SlowRelayNeverBinds(_, _, _),
         ) => Some(RunFailure::InboxRelayUnavailable),
-        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayExited),
+        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::HostBusFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _, _)) => {
             Some(RunFailure::InboxRelayExited)
@@ -5556,6 +5596,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("failed selected output deadline")
             .expect("failed selected output");
             assert_eq!(output.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
         }
         if let Some(read) = pending_read.as_mut() {
             if let Some(early_read) = early_read.take() {
@@ -5636,11 +5677,12 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             })
             .await
             .expect("partial output deadline");
-            assert_eq!(first.expect("first partial output").text().as_str(), GUEST_PARTIAL_OUTPUT);
-            assert_eq!(
-                second.expect("second partial output").text().as_str(),
-                GUEST_PARTIAL_OUTPUT
-            );
+            let first = first.expect("first partial output");
+            let second = second.expect("second partial output");
+            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+            assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             let restarted = RunServices::new(
                 Arc::clone(&fixture.scope),
                 Arc::clone(&fixture.store),

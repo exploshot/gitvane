@@ -113,9 +113,8 @@ class TauriBundleMakeTests(unittest.TestCase):
     def test_each_target_dispatches_its_bundle_function_with_provenance(self):
         cases = [('aarch64-unknown-linux-gnu', 'tauri-linux-bundle'),
                  ('x86_64-unknown-linux-gnu', 'tauri-linux-bundle'),
-                 ('aarch64-apple-darwin', 'tauri-macos-bundle'),
-                 ('x86_64-apple-darwin', 'tauri-macos-bundle')]
-        self.assertEqual(len(cases), 4)
+                 ('aarch64-apple-darwin', 'tauri-macos-bundle')]
+        self.assertEqual(len(cases), 3)
         for target, function in cases:
             with self.subTest(target=target):
                 result, args, destination, sdk = self.invoke(target)

@@ -697,7 +697,10 @@ _tauri-macos-experimental-build:
 	@$(TAURI_MACOS_SCRIPT)
 
 TAURI_BUNDLE_LINUX_TARGETS := aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
-TAURI_BUNDLE_MACOS_TARGETS := aarch64-apple-darwin x86_64-apple-darwin
+TAURI_BUNDLE_MACOS_TARGETS := aarch64-apple-darwin
+.PHONY: macos-sdk-publish
+macos-sdk-publish:
+	@$(GATE_PRECOMMAND) python3 tools/ci/macos_sdk_artifact.py publish --sdk
 export TAURI_BUNDLE_TARGET
 .PHONY: tauri-bundle
 tauri-bundle:

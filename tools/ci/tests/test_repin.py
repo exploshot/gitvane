@@ -132,9 +132,8 @@ fn unix_only() {}
                 'aarch64-unknown-linux-musl': (['only_on_musl'], ['always', 'supported::inner', 'unix_only']),
                 'x86_64-unknown-linux-gnu': ([], ['always', 'unix_only']),
                 'aarch64-apple-darwin': ([], ['always', 'supported::inner', 'unix_only']),
-                'x86_64-apple-darwin': ([], ['always', 'unix_only']),
             }
-            self.assertEqual(len(expectations), 5)
+            self.assertEqual(len(expectations), 4)
             for triple, (gated_names, nested_names) in expectations.items():
                 with self.subTest(triple=triple):
                     self.assertEqual(repin.target_tests(gated, triple), gated_names)

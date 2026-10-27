@@ -4876,7 +4876,7 @@ impl AgentRunner for MicroVmRunner {
                     environment.agent_network.clone(),
                 );
             }
-            let mut guest_command = None;
+            let mut guest_command;
             let mut deferred_profile = None;
             if let Some(LaneLaunch::Subscription(command)) = context.lane_launch.as_ref() {
                 let lease = context.account_lease.as_ref().ok_or(Error::AgentTooling {
@@ -4952,7 +4952,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                     command.environment.push((name.to_owned(), value.to_owned()));
                 }
-                guest_command = Some(command);
+                guest_command = command;
                 if environment.as_ref().is_some_and(|plan| !plan.setup.is_empty()) {
                     deferred_profile = Some(profile);
                 } else {
@@ -5001,7 +5001,7 @@ impl AgentRunner for MicroVmRunner {
                     }
                     command.environment.push((name.to_owned(), value.to_owned()));
                 }
-                guest_command = Some(command);
+                guest_command = command;
             }
             let layer_path = if let Some(environment) = environment.as_ref() {
                 if let Some(prepared) = environment.prepared_key.as_ref() {
@@ -5100,11 +5100,9 @@ impl AgentRunner for MicroVmRunner {
                 plan.ensure_setup_cache_capacity(limits.scratch_bytes)?;
             }
             environment = environment.map(|plan| plan.with_scratch_capacity(limits.scratch_bytes));
-            if let Some(path) = layer_path.as_ref()
-                && let Some(command) = guest_command.as_mut()
-            {
-                command.environment.retain(|(name, _)| name.as_str() != ENVIRONMENT_PATH_KEY);
-                command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
+            if let Some(path) = layer_path.as_ref() {
+                guest_command.environment.retain(|(name, _)| name.as_str() != ENVIRONMENT_PATH_KEY);
+                guest_command.environment.push((ENVIRONMENT_PATH_KEY.to_owned(), path.clone()));
             }
             let setup_required = match environment.as_ref() {
                 Some(environment) => {
@@ -5246,10 +5244,7 @@ impl AgentRunner for MicroVmRunner {
             };
             let environment_overlay =
                 environment.as_ref().is_some_and(|plan| !plan.setup.is_empty());
-            let command = guest_command.as_ref().ok_or_else(|| {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol)
-            })?;
-            if let Err(error) = session.launch_cli(command, environment_overlay).await {
+            if let Err(error) = session.launch_cli(&guest_command, environment_overlay).await {
                 return Err(stop_after_launch_failure(&session, error).await);
             }
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;

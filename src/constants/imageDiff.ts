@@ -61,6 +61,7 @@ export const IMAGE_DIFF_COPY = {
   before: 'Before', after: 'After', swipe: 'Reveal after image',
   loading: 'Loading image preview…', tooLarge: 'Too large to preview',
   unavailable: 'Image preview unavailable', unsupported: 'Unsupported image content',
+  stale: 'Image changed since this diff was computed', refresh: 'Refresh diff',
   missingValue: IMAGE_MISSING_VALUE,
   dimensions: (width: number, height: number): string => `${width} × ${height} px`,
   bytes: formattedBytes,

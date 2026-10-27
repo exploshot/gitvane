@@ -262,6 +262,7 @@ impl ReadOperation {
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
             | Self::ImageBlob { .. }
+            | Self::WorkingImage { .. }
             | Self::DiffPath { .. }
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }

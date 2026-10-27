@@ -230,7 +230,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1272)
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': '2f8f52427ee17a29e1f4cfc26fc7de3d2ea6db86b0f7342e4f5b7722ef1b905d',
-    'git-engine': 'b1bcb6648a777e0be14665cc59e3178b1489d3a5608c06940beeeb35b8274602',
+    'git-engine': '2e4844e3cbeae7fd7ebc8279816a25ad0f106411b6d6bd7a0649210d08fa7696',
     'agents': 'b49dff9f6b0484eef568284deaca85d5eeafbd15ca97ef472c82821bbf3a3531',
     'ngg': 'c6087fad4be4d31a12c9f91a134524c78cb90557ef9fef04d63f0b41c6cd56ee',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
@@ -256,7 +256,7 @@ EXPECTED_NAME_DIGESTS = {
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
 }
 MACOS_NAME_DIGESTS = {
-    'git-engine': '47b6322ab592d88ddfbc1168df36a1281b053207eb32faef26588ea05a81d7c6',
+    'git-engine': '7860a22c1114ed34d88d8c03d252fe6f0d0078501d8b33c155845731f20e60fc',
     'agents': 'b79297210ed72335604e966506200734df6a73fda63d1334f13507f2db6d8cd8',
     'ngg': '7a72717c11fdb11b44cd783a8da9c4f537bff6efe69dfc9d289daa3bbbbaa46e',
     'shared-types': '261ee8ef18a46cf1d82926ec90225fbfa05e86198ffbb7e7a0ad4402beb61cae',

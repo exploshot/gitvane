@@ -261,6 +261,10 @@ pub enum ReadOperation {
     ImageBlob {
         oid: String,
     },
+    WorkingImage {
+        path: String,
+        expected_hash: String,
+    },
     DiffPath {
         target: DiffTarget,
         path: String,
@@ -454,6 +458,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
             Self::ImageBlob { .. } => "read_image_blob",
+            Self::WorkingImage { .. } => "read_working_image",
             Self::DiffPath { .. } => "get_diff_path",
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
@@ -534,6 +539,7 @@ impl ReadOperation {
             Self::DiffStats { .. } => GitOperationKind::BackgroundRead,
             Self::DiffFile { .. } => GitOperationKind::Read,
             Self::ImageBlob { .. } => GitOperationKind::Read,
+            Self::WorkingImage { .. } => GitOperationKind::Read,
             Self::DiffPath { .. } => GitOperationKind::Read,
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
@@ -713,6 +719,7 @@ impl ReadResult {
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
                 | (Self::ImageBlob(_), ReadOperation::ImageBlob { .. })
+                | (Self::ImageBlob(_), ReadOperation::WorkingImage { .. })
                 | (Self::DiffPath(_), ReadOperation::DiffPath { .. })
                 | (Self::DiffContext(_), ReadOperation::DiffContext { .. })
                 | (Self::WorkingFile(_), ReadOperation::WorkingFile { .. })
@@ -1424,6 +1431,9 @@ fn dispatch_read(
         )),
         ReadOperation::ImageBlob { oid } => {
             Ok(ReadResult::ImageBlob(git_engine::read_image_blob(path, &oid)?))
+        }
+        ReadOperation::WorkingImage { path: file, expected_hash } => {
+            Ok(ReadResult::ImageBlob(git_engine::read_working_image(path, &file, &expected_hash)?))
         }
         ReadOperation::DiffPath { target, path: file } => Ok(ReadResult::DiffPath(
             git_engine::get_diff_path_with_checkpoint(path, &target, &file, checkpoint)?,

@@ -6,11 +6,11 @@ import { IMAGE_PREVIEW_MAX_BYTES, isImagePath } from '@/constants/imageDiff'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
-const { readImageBlob, readReviewImageBlob } = vi.hoisted(() => ({
-  readImageBlob: vi.fn(), readReviewImageBlob: vi.fn(),
+const { readImageBlob, readWorkingImage, readReviewImageBlob } = vi.hoisted(() => ({
+  readImageBlob: vi.fn(), readWorkingImage: vi.fn(), readReviewImageBlob: vi.fn(),
 }))
 vi.mock('@/api/ipcCommands', () => ({
-  commands: { readImageBlob, readReviewImageBlob },
+  commands: { readImageBlob, readWorkingImage, readReviewImageBlob },
 }))
 enableAutoUnmount(afterEach)
 
@@ -43,6 +43,7 @@ function assertPopulation(wrapper: ReturnType<typeof render>, diff: DiffFile): v
 
 beforeEach(() => {
   readImageBlob.mockReset()
+  readWorkingImage.mockReset()
   readReviewImageBlob.mockReset()
   readImageBlob.mockImplementation(async (_repoPath: string, oid: string) => {
     const bytes = oid === before.oid ? png : changedPng
@@ -52,19 +53,38 @@ beforeEach(() => {
     const bytes = oid === before.oid ? png : changedPng
     return { status: 'ok', data: { kind: 'ready', mimeType: 'image/png', bytes, size: bytes.length } }
   })
+  readWorkingImage.mockResolvedValue({ status: 'ok', data: {
+    kind: 'ready', mimeType: 'image/png', bytes: changedPng, size: changedPng.length,
+  } })
 })
 
 describe('GcImageComparison', () => {
-  it('reads working images only by object id', async () => {
-    const diff = { ...file(), context: { id: 'working-image', target: { kind: 'workdirToIndex' },
+  it('reads a working image by confined path and expected hash', async () => {
+    const diff = { ...file(), newBlob: { ...after, workingPath: 'image.png' },
+      context: { id: 'working-image', target: { kind: 'workdirToIndex' },
       oldPathBytes: null, newPathBytes: null, oldLineCount: 0, newLineCount: 0 } } as DiffFile
     const wrapper = render(diff, 'split')
     await flushPromises()
     assertPopulation(wrapper, diff)
     expect(wrapper.findAll('img')).toHaveLength(2)
-    expect(readImageBlob).toHaveBeenCalledTimes(2)
+    expect(readImageBlob).toHaveBeenCalledTimes(1)
     expect(readImageBlob).toHaveBeenCalledWith('/repo', before.oid)
-    expect(readImageBlob).toHaveBeenCalledWith('/repo', after.oid)
+    expect(readWorkingImage).toHaveBeenCalledTimes(1)
+    expect(readWorkingImage).toHaveBeenCalledWith('/repo', 'image.png', after.oid)
+  })
+
+  it('shows a stale placeholder with a refresh action', async () => {
+    readWorkingImage.mockResolvedValue({ status: 'ok', data: { kind: 'stale' } })
+    const working = { ...after, workingPath: 'image.png' }
+    const diff = file(null, working)
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(wrapper.findAll('img')).toHaveLength(0)
+    expect(wrapper.findAll('[data-image-stale]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Image changed since this diff was computed')
+    await wrapper.get('[data-image-stale]').trigger('click')
+    expect(wrapper.emitted('refresh')).toHaveLength(1)
   })
   it('renders split images with both size and dimension changes', async () => {
     const diff = file()

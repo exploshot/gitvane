@@ -607,6 +607,9 @@ pub struct DiffFile {
 pub struct DiffBlob {
     pub oid: Option<String>,
     pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub working_path: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -624,6 +627,8 @@ pub enum ImageBlobRead {
     Unsupported {
         size: u64,
     },
+    Stale,
+    NotRegularFile,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

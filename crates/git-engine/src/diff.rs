@@ -1261,16 +1261,17 @@ fn attach_selected_context(
             continue;
         };
         let mut size = metadata.len();
-        let oid = if crate::image_blob::is_image_path(path) {
+        let working_path =
+            if crate::image_blob::is_image_path(path) { file.new_path.clone() } else { None };
+        let oid = if working_path.is_some() {
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
                 let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-                let inspection = crate::working_file::inspect_working_image(repo, name)?;
-                match inspection {
-                    crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                        size = inspection.bytes.len() as u64;
-                        Some(crate::image_blob::snapshot_working_image(repo, inspection.bytes)?)
+                match crate::working_file::hash_working_image(repo, name)? {
+                    crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
+                        size = actual;
+                        Some(oid)
                     }
-                    crate::working_file::WorkingImageInspection::TooLarge { size: actual } => {
+                    crate::working_file::WorkingImageHash::TooLarge { size: actual } => {
                         size = actual;
                         None
                     }
@@ -1281,7 +1282,7 @@ fn attach_selected_context(
         } else {
             file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
         };
-        file.new_blob = Some(DiffBlob { oid, bytes: size });
+        file.new_blob = Some(DiffBlob { oid, bytes: size, working_path });
     }
     match (requested, selected) {
         (Some(_), None) => Ok(()),
@@ -1351,10 +1352,12 @@ impl DiffAccumulator {
             old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
                 oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
                 bytes: delta.old_file().size(),
+                working_path: None,
             }),
             new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
                 oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
                 bytes: delta.new_file().size(),
+                working_path: None,
             }),
             hunks: Vec::new(),
             context: None,

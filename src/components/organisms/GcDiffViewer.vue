@@ -160,7 +160,7 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
             <GcDiffFileHeader :file="selectedFile" />
             <GcButton size="row" variant="ghost" v-if="hasExpanded" @click="context.showLessAll">{{ DIFF_CONTEXT_COPY.less }}</GcButton>
             <GcImageComparison v-if="(selectedFile.binary || isPreviewableImageDiff(selectedFile)) && unsupportedImageFile !== selectedFile"
-              :file="selectedFile" :repo-path="repoPath" @unsupported="unsupportedImageFile = selectedFile" />
+              :file="selectedFile" :repo-path="repoPath" @unsupported="unsupportedImageFile = selectedFile" @refresh="store.loadDiff()" />
             <GcEmptyState v-else-if="selectedFile.hunks.length === 0" icon="fileDiff" :line="DIFF_COPY.noHunks" />
             <GcDependencyDiffInsights v-else-if="dependencyContext !== null && repoPath !== null" :context="dependencyContext">
               <template #default="{ decorations, interact }">

@@ -328,7 +328,7 @@ pub use workdir_paths::{VerifiedWorkdirFile, resolve_workdir_file, resolve_workd
 pub use workdir_paths::{resolve_workdir_file_at, resolve_workdir_file_for_open_at};
 pub use working_file::{
     MAX_EDIT_BYTES, WorkingFileInspection, inspect_working_file, read_working_file,
-    save_working_file,
+    read_working_image, save_working_file,
 };
 #[cfg(unix)]
 pub use worktrees::prune_worktrees_with_root_remove;

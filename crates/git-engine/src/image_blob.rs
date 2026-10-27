@@ -1,10 +1,4 @@
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
-
-use git2::{ObjectType, Oid, Repository};
+use git2::ObjectType;
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
@@ -12,79 +6,6 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
-const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
-
-#[derive(Clone, Copy)]
-struct ImageSnapshot {
-    offset: u64,
-    len: usize,
-}
-
-#[derive(Default)]
-struct ImageSnapshots {
-    file: Option<File>,
-    entries: HashMap<(PathBuf, Oid), ImageSnapshot>,
-}
-
-static IMAGE_SNAPSHOTS: OnceLock<Mutex<ImageSnapshots>> = OnceLock::new();
-
-fn snapshot_repository(repo: &Repository) -> Result<PathBuf, Error> {
-    repo.path()
-        .canonicalize()
-        .map_err(|error| Error::Git { operation: SNAPSHOT_OPERATION, detail: error.to_string() })
-}
-
-fn snapshots() -> &'static Mutex<ImageSnapshots> {
-    IMAGE_SNAPSHOTS.get_or_init(|| Mutex::new(ImageSnapshots::default()))
-}
-
-fn snapshot_error() -> Error {
-    Error::Git {
-        operation: SNAPSHOT_OPERATION,
-        detail: "image snapshot lock is unavailable".to_string(),
-    }
-}
-
-fn snapshot_io_error(error: std::io::Error) -> Error {
-    Error::Git { operation: SNAPSHOT_OPERATION, detail: error.to_string() }
-}
-
-pub(crate) fn snapshot_working_image(repo: &Repository, bytes: Vec<u8>) -> Result<String, Error> {
-    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
-        return Err(Error::Validation {
-            reason: "image snapshot exceeds the preview limit".to_string(),
-        });
-    }
-    let oid = Oid::hash_object(ObjectType::Blob, &bytes)
-        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
-    let oid_text = oid.to_string();
-    let repository = snapshot_repository(repo)?;
-    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    if cache.entries.contains_key(&(repository.clone(), oid)) {
-        return Ok(oid_text);
-    }
-    if cache.file.is_none() {
-        cache.file = Some(tempfile::tempfile().map_err(snapshot_io_error)?);
-    }
-    let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
-    let offset = file.seek(SeekFrom::End(0)).map_err(snapshot_io_error)?;
-    file.write_all(&bytes).map_err(snapshot_io_error)?;
-    cache.entries.insert((repository, oid), ImageSnapshot { offset, len: bytes.len() });
-    Ok(oid_text)
-}
-
-fn cached_image(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
-    let repository = snapshot_repository(repo)?;
-    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    let Some(snapshot) = cache.entries.get(&(repository, oid)).copied() else {
-        return Ok(None);
-    };
-    let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
-    file.seek(SeekFrom::Start(snapshot.offset)).map_err(snapshot_io_error)?;
-    let mut bytes = vec![0; snapshot.len];
-    file.read_exact(&mut bytes).map_err(snapshot_io_error)?;
-    Ok(Some(bytes))
-}
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
     let extension = path
@@ -169,9 +90,6 @@ fn after_doctype(text: &str) -> Option<&str> {
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
-    if let Some(bytes) = cached_image(&repo, oid)? {
-        return Ok(image_blob_read(&bytes));
-    }
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
     let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;
     if kind != ObjectType::Blob {
@@ -186,7 +104,7 @@ pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Erro
     Ok(image_blob_read(blob.content()))
 }
 
-fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {
+pub(crate) fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {
     let size = bytes.len();
     if size > MAX_IMAGE_BLOB_BYTES {
         return ImageBlobRead::TooLarge { size: size as u64 };

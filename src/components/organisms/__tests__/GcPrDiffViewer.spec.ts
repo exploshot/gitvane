@@ -609,6 +609,7 @@ describe('GcPrDiffViewer', () => {
     expect(linked).not.toHaveBeenCalled()
     expect(managed).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
     expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, 'c'.repeat(40))
+    expect(commands.readImageBlob).not.toHaveBeenCalled()
     expect(wrapper.findAll('img')).toHaveLength(2)
     wrapper.unmount()
   })

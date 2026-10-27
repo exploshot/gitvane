@@ -469,6 +469,28 @@ pub async fn read_image_blob(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn read_working_image(
+    repo_path: String,
+    path: String,
+    expected_hash: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<ImageBlobRead, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::WorkingImage { path, expected_hash },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_image_blob()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_file_history(
     repo_path: String,
     path: String,

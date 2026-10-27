@@ -14,7 +14,7 @@ use crate::{
     validation::{is_canonical_oid_hex, validated_path},
 };
 
-pub const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_EDIT_BYTES: usize = crate::image_blob::MAX_IMAGE_BLOB_BYTES;
 
 pub struct WorkingFileInspection {
     pub bytes: Vec<u8>,
@@ -24,6 +24,12 @@ pub struct WorkingFileInspection {
 
 pub(crate) enum WorkingImageInspection {
     Ready(WorkingFileInspection),
+    TooLarge { size: u64 },
+    Unavailable(WorkingFileUnavailable),
+}
+
+pub(crate) enum WorkingImageHash {
+    Ready { oid: String, size: u64 },
     TooLarge { size: u64 },
 }
 
@@ -39,6 +45,52 @@ pub(crate) fn inspect_working_image(
 ) -> Result<WorkingImageInspection, Error> {
     let relative = editable_path(path)?;
     inspect_source_bounded(&workdir(repo)?, &relative, path)
+}
+
+pub(crate) fn hash_working_image(repo: &Repository, path: &str) -> Result<WorkingImageHash, Error> {
+    match inspect_working_image(repo, path)? {
+        WorkingImageInspection::Ready(inspection) => {
+            let size = inspection.bytes.len() as u64;
+            let oid = Oid::hash_object(ObjectType::Blob, &inspection.bytes).map_err(|error| {
+                Error::Git { operation: HASH_OPERATION, detail: error.message().to_string() }
+            })?;
+            Ok(WorkingImageHash::Ready { oid: oid.to_string(), size })
+        }
+        WorkingImageInspection::TooLarge { size } => Ok(WorkingImageHash::TooLarge { size }),
+        WorkingImageInspection::Unavailable(reason) => {
+            Err(unsupported(path, unavailable_reason(reason)))
+        }
+    }
+}
+
+pub fn read_working_image(
+    repo_path: &str,
+    path: &str,
+    expected_hash: &str,
+) -> Result<shared_types::ImageBlobRead, Error> {
+    let expected = crate::validation::validated_oid(expected_hash)?;
+    let repo = open_repository(repo_path)?;
+    match inspect_working_image(&repo, path) {
+        Ok(WorkingImageInspection::Ready(inspection)) => {
+            let hash = Oid::hash_object(ObjectType::Blob, &inspection.bytes).map_err(|error| {
+                Error::Git { operation: HASH_OPERATION, detail: error.message().to_string() }
+            })?;
+            if hash != expected {
+                return Ok(shared_types::ImageBlobRead::Stale);
+            }
+            Ok(crate::image_blob::image_blob_read(&inspection.bytes))
+        }
+        Ok(WorkingImageInspection::TooLarge { size }) => {
+            Ok(shared_types::ImageBlobRead::TooLarge { size })
+        }
+        Ok(WorkingImageInspection::Unavailable(WorkingFileUnavailable::NotRegularFile)) => {
+            Ok(shared_types::ImageBlobRead::NotRegularFile)
+        }
+        Ok(WorkingImageInspection::Unavailable(_)) | Err(Error::WorkingFileStale { .. }) => {
+            Ok(shared_types::ImageBlobRead::Stale)
+        }
+        Err(error) => Err(error),
+    }
 }
 const MAX_EDIT_READ: u64 = MAX_EDIT_BYTES as u64 + 1;
 const PERMISSION_BITS: u32 = 0o7777;
@@ -458,6 +510,9 @@ mod platform {
             WorkingImageInspection::TooLarge { .. } => {
                 Err(unsupported(path, super::TOO_LARGE_REASON))
             }
+            WorkingImageInspection::Unavailable(reason) => {
+                Err(unsupported(path, unavailable_reason(reason)))
+            }
         }
     }
 
@@ -468,9 +523,7 @@ mod platform {
     ) -> Result<WorkingImageInspection, Error> {
         let found = match locate(root, relative, path)? {
             Located::Found(found) => found,
-            Located::Unavailable(reason) => {
-                return Err(unsupported(path, unavailable_reason(reason)));
-            }
+            Located::Unavailable(reason) => return Ok(WorkingImageInspection::Unavailable(reason)),
         };
         let metadata = found.file.metadata().map_err(|error| io(READ_OPERATION, path, error))?;
         if metadata.len() > super::MAX_EDIT_BYTES as u64 {

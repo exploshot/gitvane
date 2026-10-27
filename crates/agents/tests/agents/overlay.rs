@@ -482,10 +482,10 @@ fn installed_base_and_layer_disks_are_read_only_and_survive_reinstall() {
     let first = ScratchLayer::create(&session(SESSION_A), &scratch_root, &image, quota())
         .expect("scratch from installed base");
     assert!(first.discard().expect("discard first scratch").is_empty());
-    install().expect("reinstall read-only base view");
     cache
         .install_base_from_view(&disk_digest, disk_bytes.len() as u64)
         .expect("base object from view");
+    install().expect("reinstall read-only base view");
     let second = ScratchLayer::create(&session(SESSION_B), &scratch_root, &image, quota())
         .expect("scratch from reinstalled base");
     assert!(second.discard().expect("discard second scratch").is_empty());

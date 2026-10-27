@@ -6,6 +6,8 @@ use shared_types::microvm::GuestArchitecture;
 use std::fs;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
@@ -19,6 +21,9 @@ use workspace_runtime::guest_layers::{
 };
 use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
+
+#[path = "../src/guest_pin_records.rs"]
+mod guest_pin_records;
 
 const KERNEL_BYTES: &[u8] = b"kernel fixture";
 const DISK_BYTES: &[u8] = b"base disk fixture";
@@ -803,6 +808,11 @@ async fn published_pins_report_uninstalled_layers_in_empty_data_directory() {
     let pin_count = include_str!("../src/guest_image_pins.txt").lines().count();
     assert_eq!(pin_count, COMMITTED_PIN_COUNT);
     assert_eq!(pin_count, ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
+    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
+    assert_eq!(embedded.lines().count(), pin_count);
+    if option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none() {
+        assert_eq!(embedded, include_str!("../src/guest_image_pins.txt"));
+    }
     for architecture in ARCHITECTURES {
         for artifact in STATUS_ARTIFACTS {
             let pin = pinned_artifact(architecture, artifact).expect("published pin");
@@ -889,11 +899,128 @@ fn published_builder_pins_are_available_on_both_architectures() {
     const ARCHITECTURES: [GuestArchitecture; 2] =
         [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
     assert_eq!(include_str!("../src/guest_image_pins.txt").lines().count(), COMMITTED_PIN_COUNT);
+    let committed = include_str!("../src/guest_image_pins.txt");
+    let committed_builders: Vec<_> =
+        committed.lines().filter(|line| line.contains("/nix-builder=")).collect();
+    assert_eq!(committed_builders.len(), ARCHITECTURES.len());
+    for architecture in ARCHITECTURES {
+        let name = match architecture {
+            GuestArchitecture::X86_64 => "x86_64-linux",
+            GuestArchitecture::Aarch64 => "aarch64-linux",
+        };
+        assert!(committed_builders.iter().any(|line| line.starts_with(&format!("{name}/"))));
+    }
+    let embedded = workspace_runtime::guest_layers::embedded_guest_pins();
+    assert_eq!(embedded.lines().count(), ARCHITECTURES.len() * STATUS_ARTIFACTS.len());
     for architecture in ARCHITECTURES {
         let pin = pinned_artifact(architecture, "nix-builder").expect("builder pin");
         assert_eq!(pin.oci_digest().len(), 64);
         assert!(pin.manifest_bytes() > 0);
     }
+}
+
+#[test]
+fn pin_parser_rejects_missing_architecture() {
+    let committed = include_str!("../src/guest_image_pins.txt");
+    assert_eq!(committed.lines().count(), COMMITTED_PIN_COUNT);
+    let full = guest_pin_records::parse(committed, Some(guest_pin_records::RELEASE_REPOSITORY))
+        .expect("committed pins");
+    assert_eq!(full.repository, guest_pin_records::RELEASE_REPOSITORY);
+    assert_eq!(full.records.len(), COMMITTED_PIN_COUNT);
+    for record in full.records {
+        assert!(guest_pin_records::ARCHITECTURES.contains(&record.architecture));
+        assert!(guest_pin_records::ARTIFACTS.contains(&record.artifact));
+        assert!(record.reference.starts_with(guest_pin_records::RELEASE_REPOSITORY));
+        assert_eq!(record.manifest_digest.len(), 64);
+        assert!(record.manifest_bytes > 0);
+    }
+    for architecture in ["x86_64-linux", "aarch64-linux"] {
+        let partial = committed
+            .lines()
+            .filter(|line| line.starts_with(&format!("{architecture}/")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(partial.lines().count(), STATUS_ARTIFACTS.len());
+        assert!(guest_pin_records::parse(&partial, None).is_err());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+fn release_build_embeds_only_committed_guest_pins() {
+    let committed = include_str!("../src/guest_image_pins.txt");
+    assert_eq!(committed.lines().count(), COMMITTED_PIN_COUNT);
+    assert!(option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none());
+    assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), committed);
+}
+
+#[cfg(not(debug_assertions))]
+#[test]
+#[ignore = "requires GITVANE_DEV_GUEST_IMAGE_PINS in the release test build"]
+fn release_build_ignores_invalid_dev_override() {
+    assert!(
+        std::env::var_os("GITVANE_DEV_GUEST_IMAGE_PINS")
+            .is_some_and(|path| !std::path::Path::new(&path).exists())
+    );
+    assert!(option_env!("GITVANE_DEV_GUEST_REPOSITORY").is_none());
+    assert_eq!(
+        workspace_runtime::guest_layers::embedded_guest_pins(),
+        include_str!("../src/guest_image_pins.txt")
+    );
+}
+
+#[cfg(debug_assertions)]
+struct DevPinFetcher {
+    seen: AtomicBool,
+}
+
+#[cfg(debug_assertions)]
+impl GuestLayerFetch<GuestLayerStaging> for DevPinFetcher {
+    fn fetch<'a>(
+        &'a self,
+        pin: &'a GuestArtifactPin,
+        name: &'a str,
+        _staging: &'a GuestLayerStaging,
+    ) -> GuestLayerFetchFuture<'a> {
+        assert_eq!(name, "base");
+        assert!(pin.is_dev());
+        assert_eq!(pin.registry_origin(), "https://dev.invalid");
+        assert_eq!(pin.repository_path(), "gitvane-agent-guest");
+        self.seen.store(true, Ordering::SeqCst);
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestLayerUnavailable,
+            })
+        })
+    }
+}
+
+#[cfg(debug_assertions)]
+#[tokio::test]
+#[ignore = "requires GITVANE_DEV_GUEST_IMAGE_PINS in the debug test build"]
+async fn debug_override_embeds_and_fetches_dev_pins() {
+    let expected = include_str!("fixtures/dev_guest_image_pins.txt");
+    assert_eq!(expected.lines().count(), COMMITTED_PIN_COUNT);
+    assert_eq!(workspace_runtime::guest_layers::embedded_guest_pins(), expected);
+    assert_eq!(
+        option_env!("GITVANE_DEV_GUEST_REPOSITORY"),
+        Some("dev.invalid/gitvane-agent-guest")
+    );
+    let architectures = [GuestArchitecture::X86_64, GuestArchitecture::Aarch64];
+    assert_eq!(architectures.len() * STATUS_ARTIFACTS.len(), expected.lines().count());
+    for architecture in architectures {
+        for artifact in STATUS_ARTIFACTS {
+            assert!(pinned_artifact(architecture, artifact).expect("dev pin").is_dev());
+        }
+    }
+    let root = tempfile::tempdir().expect("root");
+    let fetcher = DevPinFetcher { seen: AtomicBool::new(false) };
+    assert!(matches!(
+        fetch(root.path(), "base", &fetcher).await,
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
+    assert!(fetcher.seen.load(Ordering::SeqCst));
 }
 
 fn digest(bytes: &[u8]) -> String {

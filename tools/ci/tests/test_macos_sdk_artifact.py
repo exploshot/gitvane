@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import io
+import json
 from pathlib import Path
 import tarfile
 import tempfile
@@ -54,6 +55,27 @@ class RegistryHandler(BaseHTTPRequestHandler):
             self.blobs[digest] = body
             self.send(201)
         elif '/manifests/' in parsed.path:
+            if self.headers.get('Content-Type') != artifact.MANIFEST_TYPE:
+                self.send(415)
+                return
+            try:
+                manifest = json.loads(body)
+                config = manifest['config']
+                layers = manifest['layers']
+                valid = (manifest['schemaVersion'] == 2
+                         and manifest['mediaType'] == artifact.MANIFEST_TYPE
+                         and manifest['artifactType'] == artifact.LAYER_TYPE
+                         and config['mediaType'] == artifact.EMPTY_CONFIG_TYPE
+                         and self.blobs[config['digest']] == artifact.EMPTY_CONFIG
+                         and config['size'] == len(artifact.EMPTY_CONFIG)
+                         and len(layers) == 1
+                         and layers[0]['mediaType'] == artifact.LAYER_TYPE
+                         and len(self.blobs[layers[0]['digest']]) == layers[0]['size'])
+            except (KeyError, TypeError, ValueError):
+                valid = False
+            if not valid:
+                self.send(400)
+                return
             reference = parsed.path.rsplit('/', 1)[1]
             self.manifests[reference] = body
             self.manifests[artifact.sha256(body)] = body
@@ -99,12 +121,18 @@ class ArtifactTests(unittest.TestCase):
             (sdk / 'usr/lib/include.h').symlink_to('../include/stdio.h')
             digest = artifact.publish(self.registry, 'gitvane-macos-sdk', '15.0', sdk)
             self.assertRegex(digest, r'^sha256:[0-9a-f]{64}$')
+            manifest = json.loads(RegistryHandler.manifests[digest])
+            self.assertEqual(manifest['mediaType'], artifact.MANIFEST_TYPE)
+            self.assertEqual(manifest['config']['mediaType'], artifact.EMPTY_CONFIG_TYPE)
+            self.assertEqual(len(manifest['layers']), 1)
             destination = root / 'fetched'
             self.assertEqual(artifact.fetch(self.registry, 'gitvane-macos-sdk', digest, destination), digest)
             self.assertEqual((destination / 'usr/include/stdio.h').read_bytes(), b'SDK header')
             self.assertEqual((destination / 'usr/include/alias.h').read_bytes(), b'SDK header')
             self.assertTrue((destination / 'usr/include/alias.h').is_symlink())
             self.assertEqual((destination / 'usr/lib/include.h').read_bytes(), b'SDK header')
+            self.assertEqual(artifact.fetch(self.registry, 'gitvane-macos-sdk', '15.0',
+                                            root / 'fetched-by-tag'), digest)
 
     def test_tampered_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -113,11 +141,18 @@ class ArtifactTests(unittest.TestCase):
             sdk.mkdir()
             (sdk / 'header.h').write_bytes(b'original')
             digest = artifact.publish(self.registry, 'gitvane-macos-sdk', '15.0', sdk)
-            self.assertGreaterEqual(len(RegistryHandler.blobs), 1)
-            key = next(iter(RegistryHandler.blobs))
+            self.assertEqual(len(RegistryHandler.blobs), 2)
+            key = json.loads(RegistryHandler.manifests[digest])['layers'][0]['digest']
             RegistryHandler.blobs[key] = b'tampered'
             with self.assertRaisesRegex(ValueError, 'blob digest or size mismatch'):
                 artifact.fetch(self.registry, 'gitvane-macos-sdk', digest, root / 'fetched')
+
+    def test_registry_rejects_removed_artifact_manifest_type(self):
+        old_type = 'application/vnd.oci.artifact.manifest.v1+json'
+        url = artifact.registry_url(self.registry, 'gitvane-macos-sdk', 'manifests/old')
+        with self.assertRaisesRegex(RuntimeError, 'HTTP 415'):
+            artifact.request(url, 'PUT', b'{}', old_type)
+        self.assertEqual(len(RegistryHandler.manifests), 0)
 
     def test_replaced_tag_cannot_change_digest_pinned_bundle(self):
         with tempfile.TemporaryDirectory() as temporary:

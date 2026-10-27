@@ -14,7 +14,9 @@ import urllib.parse
 import urllib.request
 
 
-MANIFEST_TYPE = 'application/vnd.oci.artifact.manifest.v1+json'
+MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
+EMPTY_CONFIG_TYPE = 'application/vnd.oci.empty.v1+json'
+EMPTY_CONFIG = b'{}'
 LAYER_TYPE = 'application/vnd.gitvane.directory.v1.tar'
 REGISTRY = 'https://registry.example'
 DIGEST = re.compile(r'^sha256:[0-9a-f]{64}$')
@@ -99,12 +101,15 @@ def publish(registry, repository, tag, directory):
     if not REFERENCE.fullmatch(tag):
         raise ValueError('invalid OCI tag')
     layer = archive_directory(directory)
+    config_digest = upload_blob(registry, repository, EMPTY_CONFIG)
     layer_digest = upload_blob(registry, repository, layer)
     manifest = {
         'schemaVersion': 2,
         'mediaType': MANIFEST_TYPE,
         'artifactType': LAYER_TYPE,
-        'blobs': [{'mediaType': LAYER_TYPE, 'digest': layer_digest, 'size': len(layer)}],
+        'config': {'mediaType': EMPTY_CONFIG_TYPE, 'digest': config_digest,
+                   'size': len(EMPTY_CONFIG)},
+        'layers': [{'mediaType': LAYER_TYPE, 'digest': layer_digest, 'size': len(layer)}],
     }
     body = json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()
     digest = sha256(body)
@@ -191,10 +196,17 @@ def fetch(registry, repository, reference, destination):
     if header_digest is None or checked_digest(header_digest) != sha256(body):
         raise ValueError('registry manifest digest mismatch')
     manifest = json.loads(body)
-    if manifest.get('mediaType') != MANIFEST_TYPE or manifest.get('artifactType') != LAYER_TYPE:
+    if (manifest.get('schemaVersion') != 2 or manifest.get('mediaType') != MANIFEST_TYPE
+            or manifest.get('artifactType') != LAYER_TYPE):
         raise ValueError('unexpected artifact manifest type')
-    layers = manifest.get('blobs')
-    if not isinstance(layers, list) or len(layers) != 1 or layers[0].get('mediaType') != LAYER_TYPE:
+    config = manifest.get('config')
+    if not isinstance(config, dict) or config.get('mediaType') != EMPTY_CONFIG_TYPE:
+        raise ValueError('unexpected artifact config type')
+    if blob(registry, repository, config) != EMPTY_CONFIG:
+        raise ValueError('unexpected artifact config')
+    layers = manifest.get('layers')
+    if (not isinstance(layers, list) or len(layers) != 1
+            or not isinstance(layers[0], dict) or layers[0].get('mediaType') != LAYER_TYPE):
         raise ValueError('artifact must have one directory layer')
     extract_archive(blob(registry, repository, layers[0]), destination)
     return sha256(body)

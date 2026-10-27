@@ -3,7 +3,7 @@
 Targets: macOS `aarch64-apple-darwin` (`.app.zip`, `.dmg`), Linux
 `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (AppImage, `.deb`).
 
-The desktop workflow uses `arc-next-git-gui` for all four jobs. Linux x86_64
+The desktop workflow uses `arc-next-git-gui` for all three jobs. Linux x86_64
 builds on the build-host Dagger engine; Linux and macOS aarch64 build on the MacBook
 engine. The release job also runs on `arc-next-git-gui`.
 The two MacBook engine producer jobs share a GitHub concurrency group.
@@ -12,8 +12,7 @@ Publish the macOS SDK once on the Mac with `make macos-sdk-publish`. Pin the
 printed manifest digest in `tools/ci/macos-sdk.digest`. CI refuses the
 `sha256:pending` placeholder. The SDK and all three bundles travel through
 `registry.example`; each pull checks its manifest and blob
-digests. Bundle tags use `<GITHUB_SHA>-<target>`. Each producer passes its
-manifest digest through a job output; the release job fetches by those digests.
+digests. Bundle tags use `<GITHUB_SHA>-<target>`; the release job fetches by tag.
 
 `Ci.tauriMacosReleaseBundle` signs the app with pinned `rcodesign` when
 `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` are configured. When

@@ -35,6 +35,7 @@ const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
 const POOL_WRITER_BUDGET: Duration = Duration::from_secs(3);
 const POOL_WRITER_BUDGET_EXCEEDED: &str = "model account pool writer budget exceeded";
 const REGISTRY_RECHECK_LIMIT: usize = 3;
+const REGISTRY_CHANGED_DURING_COMPARE: &str = "account registry changed during pool compare";
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
 
@@ -775,7 +776,7 @@ impl SqlStore {
             Err(sql_failure(
                 MODEL_ACCOUNT_POOL_OPERATION,
                 MODEL_ACCOUNT_POOL_TABLE,
-                "account registry changed during pool compare".to_owned(),
+                REGISTRY_CHANGED_DURING_COMPARE.to_owned(),
             ))
         })
     }

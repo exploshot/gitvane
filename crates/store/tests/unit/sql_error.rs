@@ -88,6 +88,24 @@ mod tests {
     }
 
     #[test]
+    fn unrelated_lock_text_is_not_classified_as_sqlite_busy() {
+        let unrelated = std::io::Error::other("database is locked");
+        assert!(matches!(sql_err(OPERATION, SUBJECT)(unrelated), Error::Store { .. }));
+
+        let prefixed = diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::Unknown,
+            Box::new("initialization failed: database is locked".to_owned()),
+        );
+        assert!(matches!(map_backend_error(OPERATION, SUBJECT, prefixed), Error::Store { .. }));
+
+        let constraint = diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::UniqueViolation,
+            Box::new("database is locked".to_owned()),
+        );
+        assert!(matches!(map_backend_error(OPERATION, SUBJECT, constraint), Error::Store { .. }));
+    }
+
+    #[test]
     fn sql_error_mapper_follows_a_wrapped_busy_source() {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("wrapped.sqlite3");

@@ -13,23 +13,20 @@ const UNIQUE_VIOLATION: &str = "row violates a uniqueness constraint";
 const CHECK_VIOLATION: &str = "row violates a column check constraint";
 const NOT_NULL_VIOLATION: &str = "row leaves a required column null";
 const DATABASE_FAILURE: &str = "database operation failed";
-const SQLITE_BUSY_CODE: &str = "SQLITE_BUSY";
-const SQLITE_LOCKED_CODE: &str = "SQLITE_LOCKED";
 const DATABASE_BUSY: &str = "database is locked";
 const TABLE_LOCKED: &str = "database table is locked";
 const SCHEMA_LOCKED: &str = "database schema is locked";
 
+fn is_sqlite_lock_message(message: &str) -> bool {
+    message == DATABASE_BUSY || message == TABLE_LOCKED || message == SCHEMA_LOCKED
+}
+
 fn is_sqlite_busy(error: &(dyn StdError + 'static)) -> bool {
-    let busy_message = |message: &str| {
-        [SQLITE_BUSY_CODE, SQLITE_LOCKED_CODE, DATABASE_BUSY, TABLE_LOCKED, SCHEMA_LOCKED]
-            .iter()
-            .any(|form| message.contains(form))
-    };
     let mut current = Some(error);
     while let Some(cause) = current {
-        if let Some(diesel::result::Error::DatabaseError(_, information)) =
+        if let Some(diesel::result::Error::DatabaseError(DatabaseErrorKind::Unknown, information)) =
             cause.downcast_ref::<diesel::result::Error>()
-            && busy_message(information.message())
+            && is_sqlite_lock_message(information.message())
         {
             return true;
         }
@@ -42,7 +39,10 @@ fn is_sqlite_busy(error: &(dyn StdError + 'static)) -> bool {
         {
             return true;
         }
-        if busy_message(&cause.to_string()) {
+        if let Some(diesel::ConnectionError::BadConnection(message)) =
+            cause.downcast_ref::<diesel::ConnectionError>()
+            && is_sqlite_lock_message(message)
+        {
             return true;
         }
         current = cause.source();

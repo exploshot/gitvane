@@ -7,7 +7,6 @@ HELPER_NAME = 'gitvane-structural-helper'
 EXECUTABLE_MODE = 0o755
 SUPPORTED_TARGETS = {
     'aarch64-apple-darwin',
-    'x86_64-apple-darwin',
     'aarch64-unknown-linux-gnu',
     'x86_64-unknown-linux-gnu',
 }

@@ -3285,17 +3285,22 @@ describe('GcStackPanel', () => {
     expect(declaredKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
     expect(STACK_UNDOABLE_OPERATION_STATES.length).toBeGreaterThan(0)
     const offered: StackOperationStateKind[] = []
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    const { wrapper, store } = panel(liveTips([stack]))
+    await flushPromises()
+    expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
 
     for (const kind of declaredKinds) {
-      mockCommands.applyStackRestack.mockClear()
-      const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
+      store.recordOperation(repoPath, stackOperationFixture({ state: operationState(kind) }))
+      await flushPromises()
       expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
       if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)
       expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
-      wrapper.unmount()
     }
 
     expect([...offered].sort()).toEqual([...STACK_UNDOABLE_OPERATION_STATES].sort())
+    expect(mockCommands.applyStackRestack).not.toHaveBeenCalled()
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 

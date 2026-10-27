@@ -320,7 +320,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
       results.push(...await Promise.allSettled(batch.map(connectionId =>
         retryBusyRead(() => getIssueTrackerPreview(path, connectionId, reference.issueId, signal),
-          () => null,
+          (value: unknown) => isRecord(value) && value.status === 'error' ? value.error : null,
           () => !signal.aborted && isCurrent()))))
     }
     const hits: TrackerIssuePreview[] = []

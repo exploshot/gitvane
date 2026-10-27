@@ -114,6 +114,7 @@ const CONFIGURATION_ENCODING_VERSION: u8 = 2;
 const ACTIVATED_SERVER_EXECUTABLE: &str = "gitvane-mcp-server";
 const UNBORN_LAUNCH_REF: &str = "refs/heads/unborn-launch";
 const GUEST_PROGRAM: &str = "codex";
+const CLAUDE_GUEST_PROGRAM: &str = "claude";
 const AUTHOR_TITLE: &str = "Agent change";
 const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
@@ -3006,16 +3007,26 @@ async fn subscription_inbox_wake_reaches_driver(
         AccountToolKind::ClaudeCode => CLAUDE_WAKE_MODEL,
         AccountToolKind::Codex => API_MODEL_ID,
     };
+    let guest_program = match tool {
+        AccountToolKind::ClaudeCode => CLAUDE_GUEST_PROGRAM,
+        AccountToolKind::Codex => GUEST_PROGRAM,
+    };
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch
         .insert_guest(
             workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
-            family.to_owned(),
+            guest_program.to_owned(),
             Vec::new(),
             Vec::new(),
         )
         .expect("guest profile");
     let mut fixture = fixture_with_launch(launch).await;
+    let mut settings = shared_types::AppSettings::default();
+    settings.agents.reviewer_cli = match tool {
+        AccountToolKind::ClaudeCode => AgentCli::ClaudeCode,
+        AccountToolKind::Codex => AgentCli::Codex,
+    };
+    store::put_app_settings(fixture.store.as_ref(), &settings).expect("save reviewer CLI");
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     let profile = AccountProfile {
@@ -5525,7 +5536,16 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
 
 #[tokio::test]
 async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() {
-    let mut fixture = microvm_fixture().await;
+    let launch = process_config(PROCESS_ARGUMENT);
+    assert_eq!(
+        launch.resolve_guest_local_task(AgentCli::Codex).expect("Codex guest").program,
+        GUEST_PROGRAM
+    );
+    assert_eq!(
+        launch.resolve_guest_local_task(AgentCli::ClaudeCode).expect("Claude guest").program,
+        CLAUDE_GUEST_PROGRAM
+    );
+    let mut fixture = fixture_with_launch(launch).await;
     let account_id = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("account ID");
     let profile = AccountProfile {
         id: account_id.clone(),

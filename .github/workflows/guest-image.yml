@@ -85,25 +85,26 @@ jobs:
     env:
       _EXPERIMENTAL_DAGGER_RUNNER_HOST: ${{ matrix.engine }}
       DAGGER_VERSION: 0.21.9
-      DAGGER_SHA256: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+      DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install Dagger
         run: |
           set -euo pipefail
-          tools="$GITHUB_WORKSPACE/.guest-ci-tools"
+          tools="$RUNNER_TEMP/dagger-tools"
           mkdir -p "$tools"
-          archive="$tools/dagger.tar.gz"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
           curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
-          test "$(sha256sum "$archive" | cut -d ' ' -f1)" = "$DAGGER_SHA256"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
           tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
           "$tools/dagger" version
 
       - name: Build native guest image
         run: |
           printf '%s\n' 'override DAGGER_RUN := dagger --mod ci call --progress plain' 'override MAKE := make -f Makefile -f "$(RUNNER_TEMP)/guest-image.override.mk"' > "$RUNNER_TEMP/guest-image.override.mk"
-          PATH="$GITHUB_WORKSPACE/.guest-ci-tools:$PATH" make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          make -f Makefile -f "$RUNNER_TEMP/guest-image.override.mk" guest-image GUEST_IMAGE_ARCH="${{ matrix.arch }}" GUEST_IMAGE_REBUILD="${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}" DAGGER_RUN='dagger --mod ci call --progress plain'
 
       - name: Verify guest image
         env:

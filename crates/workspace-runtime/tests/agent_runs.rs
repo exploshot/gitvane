@@ -608,7 +608,13 @@ enum DoorbellFailure {
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
     RelayClosesCleanly(Arc<Notify>, Arc<Notify>),
     RelayClosesWhileGuestRemainsAlive(Arc<Notify>),
-    RelayClosesNearDeadline(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>, Arc<Notify>),
+    RelayClosesNearDeadline(
+        Arc<AtomicUsize>,
+        Arc<Mutex<Option<tokio::time::Instant>>>,
+        Arc<Notify>,
+        Arc<Notify>,
+        Arc<Notify>,
+    ),
     RelayClosesThenGuestExits(Arc<Notify>, Arc<Notify>),
     RelayWriteFailsThenGuestExits(Arc<Notify>, Arc<Notify>),
     HostBusFails(Arc<AtomicUsize>, Arc<Notify>),
@@ -747,7 +753,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     | DoorbellFailure::RelayExitsAfterDelivery(_, ready)
                     | DoorbellFailure::RelayClosesCleanly(ready, _)
                     | DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
-                    | DoorbellFailure::RelayClosesNearDeadline(_, ready, _, _)
+                    | DoorbellFailure::RelayClosesNearDeadline(_, _, ready, _, _)
                     | DoorbellFailure::RelayClosesThenGuestExits(ready, _)
                     | DoorbellFailure::RelayWriteFailsThenGuestExits(ready, _)
                     | DoorbellFailure::HostBusFails(_, ready),
@@ -884,7 +890,17 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         },
                     });
                 }
-                Some(DoorbellFailure::RelayClosesNearDeadline(attempts, ready, _, _)) => {
+                Some(DoorbellFailure::RelayClosesNearDeadline(
+                    attempts,
+                    first_attempt,
+                    ready,
+                    _,
+                    _,
+                )) => {
+                    first_attempt
+                        .lock()
+                        .expect("first relay doorbell attempt")
+                        .get_or_insert_with(tokio::time::Instant::now);
                     attempts.fetch_add(1, Ordering::AcqRel);
                     ready.notify_one();
                     return Err(Error::MicroVmRefused {
@@ -4606,9 +4622,11 @@ async fn host_channel_setup_failure_during_successful_guest_exit_completes_run()
 #[tokio::test]
 async fn relay_close_near_bind_deadline_reports_exited_after_host_grace() {
     let attempts = Arc::new(AtomicUsize::new(0));
+    let first_attempt = Arc::new(Mutex::new(None));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayClosesNearDeadline(
             Arc::clone(&attempts),
+            first_attempt,
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
             Arc::new(Notify::new()),
@@ -5074,7 +5092,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Some(DoorbellFailure::RelayNeverBinds(_)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::HostBusFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
-        Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _)) => {
+        Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _, _)) => {
             Some(RunFailure::InboxRelayExited)
         }
         Some(DoorbellFailure::RelayClosesCleanly(_, _)) => Some(RunFailure::InboxRelayExited),
@@ -5121,7 +5139,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), true))
     } else if let Some(DoorbellFailure::RelayClosesCleanly(_, closed)) = send_failure.as_ref() {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
-    } else if let Some(DoorbellFailure::RelayClosesNearDeadline(_, _, close, closed)) =
+    } else if let Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, close, closed)) =
         send_failure.as_ref()
     {
         Arc::new(DelayedClosingMcpHost(Arc::clone(close), Arc::clone(closed)))
@@ -5263,8 +5281,13 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         tokio::time::advance(RELAY_BIND_TEST_MARGIN + QUEUED_RETRY_WAIT).await;
         tokio::time::resume();
     }
-    if let Some(DoorbellFailure::RelayClosesNearDeadline(attempts, _, close, closed)) =
-        send_failure.as_ref()
+    if let Some(DoorbellFailure::RelayClosesNearDeadline(
+        attempts,
+        first_attempt,
+        _,
+        close,
+        closed,
+    )) = send_failure.as_ref()
     {
         tokio::time::timeout(LIVE_STATE_DEADLINE, async {
             while attempts.load(Ordering::Acquire) < 2 {
@@ -5273,8 +5296,18 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         })
         .await
         .expect("relay retry before close");
+        let first_attempt = first_attempt
+            .lock()
+            .expect("first relay doorbell attempt")
+            .expect("relay doorbell attempt recorded");
+        let close_at = first_attempt + inbox_relay_bind_window_for_test() - RELAY_BIND_TEST_MARGIN;
         tokio::time::pause();
-        tokio::time::advance(inbox_relay_bind_window_for_test() - RELAY_BIND_TEST_MARGIN).await;
+        tokio::time::advance(
+            close_at
+                .checked_duration_since(tokio::time::Instant::now())
+                .expect("relay close precedes bind deadline"),
+        )
+        .await;
         assert_eq!(
             services.get(running.run_id).await.expect("relay before close").state,
             RunState::Running

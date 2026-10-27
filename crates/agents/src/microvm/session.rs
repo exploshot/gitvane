@@ -4081,6 +4081,22 @@ pub fn guest_subscription_command(
     Ok(guest)
 }
 
+fn append_guest_launch_arguments(
+    command: &mut GuestCommandSpec,
+    arguments: &[String],
+) -> Result<()> {
+    if command.program == CODEX_PROGRAM {
+        if !command.arguments.last().is_some_and(|argument| argument == "-") {
+            return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
+        }
+        let position = command.arguments.len() - 1;
+        command.arguments.splice(position..position, arguments.iter().cloned());
+    } else {
+        command.arguments.extend(arguments.iter().cloned());
+    }
+    Ok(())
+}
+
 fn refused(stage: MicroVmStage, reason: MicroVmRefusal) -> Error {
     Error::MicroVmRefused { stage, reason }
 }
@@ -4894,7 +4910,7 @@ impl AgentRunner for MicroVmRunner {
                     ));
                 }
                 let mut command = guest_subscription_command(command, &profile.cli)?;
-                command.arguments.extend(guest_launch.arguments.iter().cloned());
+                append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
                 for (name, value) in &guest_environment {
                     let name = name.to_str().ok_or_else(|| {
                         refused(
@@ -4943,7 +4959,7 @@ impl AgentRunner for MicroVmRunner {
                         ));
                     }
                 };
-                command.arguments.extend(guest_launch.arguments.iter().cloned());
+                append_guest_launch_arguments(&mut command, &guest_launch.arguments)?;
                 for (name, value) in &guest_environment {
                     let name = name.to_str().ok_or_else(|| {
                         refused(

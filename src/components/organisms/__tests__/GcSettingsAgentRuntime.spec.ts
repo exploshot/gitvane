@@ -107,6 +107,17 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
+  it('shows a missing selected model as the fallback reason', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: 'missingModel', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('Select an agent model for the chosen CLI.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
+
   it('shows a typed scratch cache refusal without a Debug value', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,

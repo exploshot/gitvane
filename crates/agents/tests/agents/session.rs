@@ -414,6 +414,7 @@ const ON_DEMAND_CLI_LAYER_BYTES: &[u8] = b"on-demand codex layer";
 const CONTAINED_MODEL: &str = "gpt-5";
 const OVERRIDE_GUEST_PROGRAM: &str = "claude";
 const OVERRIDE_GUEST_ARGUMENT: &str = "--review";
+const CODEX_GUEST_OVERRIDE: &str = "--skip-git-repo-check";
 const OVERRIDE_GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
 const OVERRIDE_GUEST_VALUE: &str = "review";
 
@@ -4900,6 +4901,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         resume_session: Some(session_id),
     };
     let mut expected_command = guest_command.clone();
+    expected_command.arguments.insert(1, CODEX_GUEST_OVERRIDE.to_owned());
     expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
     expected_command
         .environment
@@ -4952,7 +4954,10 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
-        guest_launch: Some(contained_guest_launch()),
+        guest_launch: Some(GuestLaunchProfile {
+            arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+            ..contained_guest_launch()
+        }),
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -5727,7 +5732,10 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
         },
-        guest_launch: Some(contained_guest_launch()),
+        guest_launch: Some(GuestLaunchProfile {
+            arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+            ..contained_guest_launch()
+        }),
         lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
         environment: None,
@@ -5760,6 +5768,20 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
                 .expect("guest command")
         );
         assert!(sent[0].windows(b"--json".len()).any(|part| part == b"--json"));
+        let mut override_before_stdin = u16::try_from(CODEX_GUEST_OVERRIDE.len())
+            .expect("override length")
+            .to_be_bytes()
+            .to_vec();
+        override_before_stdin.extend_from_slice(CODEX_GUEST_OVERRIDE.as_bytes());
+        override_before_stdin.extend_from_slice(
+            &u16::try_from("-".len()).expect("stdin marker length").to_be_bytes(),
+        );
+        override_before_stdin.push(b'-');
+        assert!(
+            sent[0]
+                .windows(override_before_stdin.len())
+                .any(|part| part == override_before_stdin.as_slice())
+        );
         assert!(
             sent[0].windows(CONTAINED_MODEL.len()).any(|part| part == CONTAINED_MODEL.as_bytes())
         );

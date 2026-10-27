@@ -760,7 +760,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn startup_reports_micro_vm_without_selected_model_or_installed_cli_layer() {
+async fn startup_reports_missing_model_then_micro_vm_without_installed_cli_layer() {
     let fixture = initialized_fixture_with_resource_resolution(
         FixtureBundle::Installed,
         None,
@@ -779,8 +779,26 @@ async fn startup_reports_micro_vm_without_selected_model_or_installed_cli_layer(
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
             .expect("fresh profile status");
-    assert_eq!(fresh_profile.effective_backend, Some(IsolationClass::MicroVm));
-    assert_eq!(fresh_profile.fallback_reason, None);
+    assert_eq!(fresh_profile.effective_backend, None);
+    assert_eq!(fresh_profile.fallback_reason, Some(MicroVmRefusal::MissingModel));
+    assert!(matches!(
+        fixture.services.effective_isolation_for(RunKind::Author, None),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::MissingModel,
+        })
+    ));
+
+    settings.agents.codex_model =
+        Some(ModelField::new(FIXTURE_CODEX_MODEL.to_owned()).expect("codex model"));
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save codex settings");
+    let selected_model =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("selected model status");
+    assert_eq!(selected_model.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(selected_model.fallback_reason, None);
 
     let claude = fixture.binaries.join("claude");
     fs::write(&claude, FIXTURE_SIDECAR).expect("claude executable");

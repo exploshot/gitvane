@@ -5026,9 +5026,10 @@ impl RunServices {
             let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
             let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
-                Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::MissingLaunchProfile, ..
-                }) => {
+                Err(
+                    Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }
+                    | Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
+                ) => {
                     self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                     continue;
                 }

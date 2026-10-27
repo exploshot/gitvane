@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use serde::Deserialize;
@@ -21,7 +20,7 @@ use crate::sql::schema::{
     durable_account_registry, model_account_pool_state, model_pool_bindings,
     model_pool_capacity_samples,
 };
-use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
+use crate::sql::tables::{DURABLE_ACCOUNT_REGISTRY_TABLE, MODEL_POOL_CAPACITY_SAMPLES_TABLE};
 use crate::sql::worker::SqlStore;
 
 pub(crate) const RECORD_KEY: i32 = 1;
@@ -32,8 +31,9 @@ const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
 const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
-const POOL_WRITER_BUDGET: Duration = Duration::from_secs(3);
-const POOL_WRITER_BUDGET_EXCEEDED: &str = "model account pool writer budget exceeded";
+const CAPACITY_TRIM_OPERATION: &str = "model_pool_capacity_trim";
+const CAPACITY_TRIM_BATCHES_PER_WRITE: u32 =
+    MAX_POOL_CAPACITY_SAMPLE_LIMIT / AGENT_RETENTION_BATCH_MAX;
 const REGISTRY_RECHECK_LIMIT: usize = 3;
 const REGISTRY_CHANGED_DURING_COMPARE: &str = "account registry changed during pool compare";
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
@@ -366,13 +366,59 @@ fn prepare_pool_transition(
     })
 }
 
-fn check_pool_writer_budget(started: Instant) -> Result<()> {
-    if started.elapsed() >= POOL_WRITER_BUDGET {
-        return Err(sql_failure(
-            MODEL_ACCOUNT_POOL_OPERATION,
-            MODEL_ACCOUNT_POOL_TABLE,
-            POOL_WRITER_BUDGET_EXCEEDED.to_owned(),
-        ));
+fn configured_capacity_sample_limit(
+    connection: &mut diesel::SqliteConnection,
+    requested_limit: u32,
+) -> Result<u32> {
+    Ok(match pool_history_retention::load_optional_on_connection(connection)? {
+        Some(settings) => settings.capacity_sample_limit,
+        None => requested_limit,
+    })
+}
+
+fn delete_expired_capacity_samples(
+    connection: &mut diesel::SqliteConnection,
+    max_capacity_samples: u32,
+) -> Result<usize> {
+    let (retained, expired) = diesel::alias!(
+        crate::sql::schema::model_pool_capacity_samples as retained,
+        crate::sql::schema::model_pool_capacity_samples as expired
+    );
+    let retained_ids = retained
+        .order(retained.field(model_pool_capacity_samples::id).desc())
+        .limit(i64::from(max_capacity_samples))
+        .select(retained.field(model_pool_capacity_samples::id));
+    let expired_ids = expired
+        .filter(expired.field(model_pool_capacity_samples::id).ne_all(retained_ids))
+        .order(expired.field(model_pool_capacity_samples::id).asc())
+        .limit(i64::from(AGENT_RETENTION_BATCH_MAX))
+        .select(expired.field(model_pool_capacity_samples::id));
+    diesel::delete(
+        model_pool_capacity_samples::table
+            .filter(model_pool_capacity_samples::id.eq_any(expired_ids)),
+    )
+    .execute(connection)
+    .map_err(pool_backend_error)
+}
+
+fn trim_expired_capacity_samples(
+    connection: &mut diesel::SqliteConnection,
+    requested_limit: u32,
+) -> Result<()> {
+    let full_batch = usize::try_from(AGENT_RETENTION_BATCH_MAX).map_err(|_| persistence())?;
+    for _ in 0..CAPACITY_TRIM_BATCHES_PER_WRITE {
+        let deleted = write_transaction(
+            connection,
+            CAPACITY_TRIM_OPERATION,
+            MODEL_POOL_CAPACITY_SAMPLES_TABLE,
+            |connection| {
+                let limit = configured_capacity_sample_limit(connection, requested_limit)?;
+                delete_expired_capacity_samples(connection, limit)
+            },
+        )?;
+        if deleted < full_batch {
+            break;
+        }
     }
     Ok(())
 }
@@ -381,14 +427,12 @@ fn record_pool_transition(
     connection: &mut diesel::SqliteConnection,
     plan: &PoolTransitionPlan,
     context: &PoolTransitionContext,
-    started: Instant,
 ) -> Result<()> {
     let reset_at_ms = context.signal.as_ref().and_then(|signal| match signal.reset() {
         ResetTime::Stated { at_ms } | ResetTime::Estimated { at_ms } => Some(at_ms.value()),
         ResetTime::Absent => None,
     });
     for (run_id, generation) in &plan.released {
-        check_pool_writer_budget(started)?;
         let changed = diesel::update(
             model_pool_bindings::table
                 .filter(model_pool_bindings::run_id.eq(run_id))
@@ -411,7 +455,6 @@ fn record_pool_transition(
         }
     }
     for (run_id, generation, account_id) in &plan.acquired {
-        check_pool_writer_budget(started)?;
         let model = context.model.as_ref().ok_or_else(persistence)?;
         diesel::insert_into(model_pool_bindings::table)
             .values((
@@ -424,7 +467,6 @@ fn record_pool_transition(
             .execute(connection)
             .map_err(pool_backend_error)?;
     }
-    check_pool_writer_budget(started)?;
     diesel::insert_into(model_pool_capacity_samples::table)
         .values((
             model_pool_capacity_samples::observed_at_ms.eq(context.observed_at_ms),
@@ -433,26 +475,7 @@ fn record_pool_transition(
         ))
         .execute(connection)
         .map_err(pool_backend_error)?;
-    let (retained, expired) = diesel::alias!(
-        crate::sql::schema::model_pool_capacity_samples as retained,
-        crate::sql::schema::model_pool_capacity_samples as expired
-    );
-    let retained_ids = retained
-        .order(retained.field(model_pool_capacity_samples::id).desc())
-        .limit(i64::from(context.max_capacity_samples))
-        .select(retained.field(model_pool_capacity_samples::id));
-    let expired_ids = expired
-        .filter(expired.field(model_pool_capacity_samples::id).ne_all(retained_ids))
-        .order(expired.field(model_pool_capacity_samples::id).asc())
-        .limit(i64::from(AGENT_RETENTION_BATCH_MAX))
-        .select(expired.field(model_pool_capacity_samples::id));
-    diesel::delete(
-        model_pool_capacity_samples::table
-            .filter(model_pool_capacity_samples::id.eq_any(expired_ids)),
-    )
-    .execute(connection)
-    .map_err(pool_backend_error)?;
-    check_pool_writer_budget(started)?;
+    delete_expired_capacity_samples(connection, context.max_capacity_samples)?;
     Ok(())
 }
 
@@ -681,6 +704,9 @@ impl SqlStore {
             .map(|context| prepare_pool_transition(prior.as_ref(), &proposed, context))
             .transpose()?;
         self.call_blocking(move |connection| {
+            if let Some(context) = &context {
+                trim_expired_capacity_samples(connection, context.max_capacity_samples)?;
+            }
             for _ in 0..REGISTRY_RECHECK_LIMIT {
                 let registry_row = registry_rows(connection)?.into_iter().next();
                 let registry_payload = registry_row.as_ref().map(|row| row.payload.as_slice());
@@ -712,7 +738,6 @@ impl SqlStore {
                     "model_account_pool_compare",
                     MODEL_ACCOUNT_POOL_TABLE,
                     |connection| {
-                        let started = Instant::now();
                         let current_row = registry_rows(connection)?.into_iter().next();
                         if current_row.as_ref().map(|row| row.payload.as_slice())
                             != registry_payload
@@ -728,7 +753,6 @@ impl SqlStore {
                         if !eligible {
                             return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
                         }
-                        check_pool_writer_budget(started)?;
                         let changed = match expected.as_ref() {
                             Some(previous) => diesel::update(
                                 model_account_pool_state::table
@@ -750,22 +774,18 @@ impl SqlStore {
                         if changed == 1
                             && let (Some(context), Some(plan)) = (&context, &transition)
                         {
-                            let configured_limit =
-                                match pool_history_retention::load_optional_on_connection(
-                                    connection,
-                                )? {
-                                    Some(settings) => settings.capacity_sample_limit,
-                                    None => context.max_capacity_samples,
-                                };
+                            let configured_limit = configured_capacity_sample_limit(
+                                connection,
+                                context.max_capacity_samples,
+                            )?;
                             let configured = PoolTransitionContext {
                                 observed_at_ms: context.observed_at_ms,
                                 model: context.model.clone(),
                                 signal: context.signal.clone(),
                                 max_capacity_samples: configured_limit,
                             };
-                            record_pool_transition(connection, plan, &configured, started)?;
+                            record_pool_transition(connection, plan, &configured)?;
                         }
-                        check_pool_writer_budget(started)?;
                         Ok(PoolCompareOutcome::Compared(Some(changed == 1)))
                     },
                 )?;

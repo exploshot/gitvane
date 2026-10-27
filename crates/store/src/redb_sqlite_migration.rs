@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::time::{Duration, Instant};
 
 use diesel::prelude::*;
 use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
@@ -52,6 +53,8 @@ const IMPORT_SECURITY_CONFLICT: &str =
 const COMPLETION_SINGLETON: i32 = 1;
 pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
 pub(crate) const LEGACY_IMPORT_BATCH_ROWS: u64 = 32;
+const LEGACY_WRITER_BUDGET: Duration = Duration::from_secs(3);
+const LEGACY_WRITER_BUDGET_EXCEEDED: &str = "legacy import exceeded the writer budget";
 
 pub(crate) struct LegacyRow {
     pub(crate) table: &'static str,
@@ -241,32 +244,29 @@ pub(crate) fn import_legacy_rows(
         row_count =
             row_count.checked_add(1).ok_or_else(|| migration_error("legacy row count overflow"))?;
     }
-    spool.seek(SeekFrom::Start(0)).map_err(|error| migration_error(&error.to_string()))?;
     let counts_json =
         serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
     let source_version = i32::try_from(LEGACY_SCHEMA_VERSION)
         .map_err(|error| migration_error(&error.to_string()))?;
-    let mut remaining = row_count;
-    while remaining > 0 {
-        let batch_rows = remaining.min(LEGACY_IMPORT_BATCH_ROWS);
-        let batch = read_spool_batch(&mut spool, batch_rows)?;
-        retry_store_busy(|| {
-            write_transaction(
-                &mut *connection,
-                MIGRATION_OPERATION,
-                DURABLE_IMPORT_COMPLETION_TABLE,
-                |connection| import_spool_batch(connection, &batch),
-            )
-        })?;
-        remaining -= batch_rows;
-    }
     retry_store_busy(|| {
+        spool.seek(SeekFrom::Start(0)).map_err(|error| migration_error(&error.to_string()))?;
         write_transaction(
             &mut *connection,
             MIGRATION_OPERATION,
             DURABLE_IMPORT_COMPLETION_TABLE,
             |connection| {
-                write_legacy_completion(connection, source_path, source_version, &counts_json)
+                let started = Instant::now();
+                let mut remaining = row_count;
+                while remaining > 0 {
+                    ensure_legacy_writer_budget(started)?;
+                    let batch_rows = remaining.min(LEGACY_IMPORT_BATCH_ROWS);
+                    let batch = read_spool_batch(&mut spool, batch_rows)?;
+                    import_spool_batch(connection, &batch, started)?;
+                    remaining -= batch_rows;
+                }
+                ensure_legacy_writer_budget(started)?;
+                write_legacy_completion(connection, source_path, source_version, &counts_json)?;
+                ensure_legacy_writer_budget(started)
             },
         )
     })?;
@@ -301,8 +301,13 @@ fn read_spool_batch(spool: &mut std::fs::File, batch_rows: u64) -> Result<Vec<Sp
         .collect()
 }
 
-fn import_spool_batch(connection: &mut SqliteConnection, batch: &[SpoolRow]) -> Result<()> {
+fn import_spool_batch(
+    connection: &mut SqliteConnection,
+    batch: &[SpoolRow],
+    started: Instant,
+) -> Result<()> {
     for row in batch {
+        ensure_legacy_writer_budget(started)?;
         let table = durable_table_names()
             .get(row.table_index)
             .copied()
@@ -318,6 +323,13 @@ fn import_spool_batch(connection: &mut SqliteConnection, batch: &[SpoolRow]) -> 
         } else {
             durable_records::put_if_absent_or_same(connection, table, &row.key, &row.payload)?;
         }
+    }
+    Ok(())
+}
+
+fn ensure_legacy_writer_budget(started: Instant) -> Result<()> {
+    if started.elapsed() >= LEGACY_WRITER_BUDGET {
+        return Err(migration_error(LEGACY_WRITER_BUDGET_EXCEEDED));
     }
     Ok(())
 }

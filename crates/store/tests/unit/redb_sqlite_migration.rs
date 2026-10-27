@@ -221,7 +221,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
 }
 
 #[test]
-fn interrupted_import_resumes_after_one_committed_batch() {
+fn interrupted_import_rolls_back_all_rows_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -255,7 +255,7 @@ fn interrupted_import_resumes_after_one_committed_batch() {
     let imported_before_retry: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported_before_retry, LEGACY_IMPORT_BATCH_ROWS as i64);
+    assert_eq!(imported_before_retry, 0);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -296,7 +296,7 @@ fn interrupted_import_resumes_after_one_committed_batch() {
 }
 
 #[test]
-fn failed_completion_marker_keeps_imported_rows_for_resume() {
+fn failed_completion_marker_rolls_back_imported_rows() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -326,7 +326,7 @@ fn failed_completion_marker_keeps_imported_rows_for_resume() {
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported, 1);
+    assert_eq!(imported, 0);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

@@ -96,6 +96,7 @@ const mockCommands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(),
   listBranches: vi.fn(),
   getRepositoryStatus: vi.fn(),
+  getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(),
   getCommitGraph: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
@@ -507,6 +508,7 @@ beforeEach(() => {
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.listBranches.mockImplementation(async () => ok([...liveTips()].map(([name, targetSha]) => makeBranch(name, targetSha))))
   mockCommands.getRepositoryStatus.mockResolvedValue(ok({ head: 'main', headSha: TRUNK_SHA, detached: false, entries: [] } satisfies RepositoryStatus))
+  mockCommands.getRepositoryChangeToken.mockResolvedValue(ok(TRUNK_SHA))
   mockCommands.listWorktrees.mockResolvedValue(ok([]))
   mockCommands.getCommitGraph.mockResolvedValue(ok(graphData([])))
   mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({ generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [] }))

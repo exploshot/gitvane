@@ -983,7 +983,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   useRepositoryStore().registerTab(TEST_TAB_ID)
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
-  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   const store = useRepositoryStore()

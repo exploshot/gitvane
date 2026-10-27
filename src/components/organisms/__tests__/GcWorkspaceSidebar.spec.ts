@@ -1622,6 +1622,7 @@ describe('GcWorkspaceSidebar subtrees', () => {
 
 describe('GcWorkspaceSidebar worktree actions', () => {
   type SidebarWrapper = ReturnType<typeof mountSidebar>['wrapper']
+  const managerStubs = { GcContextMenu: { template: '<div><slot /></div>' } }
 
   async function openWorktreeMenu(wrapper: SidebarWrapper, path: string): Promise<DOMWrapper<HTMLButtonElement>[]> {
     const rows = wrapper.findAll(ui('explorer-worktree'))
@@ -1989,7 +1990,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('publishes one failed branch removal with the sidebar and manager mounted', async () => {
     const { pinia, wrapper } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { GcContextMenu: true } } })
+    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: managerStubs } })
     const error = { code: 'worktree' as const, message: 'Branch removal failed' }
     commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
@@ -2008,7 +2009,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
     const { pinia, wrapper, store } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: { GcContextMenu: true } } })
+    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: managerStubs } })
     await flushPromises()
     commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'error', error: branchSurvivesRefusal })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)

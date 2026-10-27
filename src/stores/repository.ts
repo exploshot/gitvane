@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
 import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
-import { isRetryableTransient } from '@/utils/transientErrors'
+import { isRetryableTransient, TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -130,7 +130,7 @@ async function fetchRefreshGraph(repoPath: string, pinnedSha: string | null, lan
   const seedFilter = graphSeedFilterFor(repoPath)
   const result = await retryRefreshBusyRead(() => commands.getCommitGraph(repoPath, { seedFilter, pinnedSha, lane }))
   if (JSON.stringify(seedFilter) !== JSON.stringify(graphSeedFilterFor(repoPath))) {
-    return { status: 'error', error: { code: 'repository_metadata_changed', message: GRAPH_SEED_FILTER.refreshChanged } }
+    return { status: 'error', error: { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: GRAPH_SEED_FILTER.refreshChanged } }
   }
   return result
 }
@@ -255,25 +255,24 @@ function repositoryIpcError(reason: unknown, fallback: string): IpcError {
   return toIpcError(reason, fallback)
 }
 
-function isRefreshTransient(reason: unknown, retryBusy: boolean): boolean {
+function isRefreshTransient(reason: unknown): boolean {
   const code = ipcErrorCode(reason)
-  return isRepositoryChangeCode(code)
-    || retryBusy && isTransientBusy(reason)
+  return isRepositoryChangeCode(code) || isTransientBusy(reason)
 }
 
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
-  current: () => boolean, options: { retryBusy: boolean } = { retryBusy: true }):
+  current: () => boolean):
   Promise<Result<T, IpcError> | { status: 'superseded' }> {
   let identityAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
-      if (result.status !== 'error' || !isRefreshTransient(result.error, options.retryBusy)) return result
+      if (result.status !== 'error' || !isRefreshTransient(result.error)) return result
       if (isRepositoryChangeCode(result.error.code)
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
-      if (!isRefreshTransient(reason, options.retryBusy)) throw reason
+      if (!isRefreshTransient(reason)) throw reason
       if (isRepositoryChangeCode(ipcErrorCode(reason))
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }
@@ -1178,8 +1177,7 @@ export const useRepositoryStore = defineStore('repository', {
         retryAlways(retry), true, failure.code)
     },
     async readAutomaticRefreshToken(path: string, current: () => boolean): Promise<string | null> {
-      const result = await retryRefreshRead(() => commands.getRepositoryChangeToken(path), current,
-        { retryBusy: false })
+      const result = await retryRefreshRead(() => commands.getRepositoryChangeToken(path), current)
       if (result.status === 'superseded') return null
       if (result.status === 'error') throw result.error
       if (!isRepositoryChangeToken(result.data)) {
@@ -1282,6 +1280,10 @@ export const useRepositoryStore = defineStore('repository', {
           }
           return outcome
         }
+        if (isTransientBusy(failure)) {
+          outcome.refreshSkipped = true
+          return outcome
+        }
         if (remote) {
           outcome.remoteFailure = failure
           if (listenerFailed()) {
@@ -1293,10 +1295,6 @@ export const useRepositoryStore = defineStore('repository', {
             return outcome
           }
           outcome.remoteFailureKind = 'retry'
-        }
-        if (!remote && isTransientBusy(failure) && !isSchedulerSaturated(failure)) {
-          outcome.refreshSkipped = true
-          return outcome
         }
         this.settleRepositoryRefreshFailure(tabId, path, failure, retry)
       }
@@ -1718,7 +1716,7 @@ export const useRepositoryStore = defineStore('repository', {
             const after = await readRefreshChangeToken(repoPath)
             if (after.status === 'error') return after
             if (before.data !== after.data) {
-              return { status: 'error' as const, error: { code: 'repository_metadata_changed' as const,
+              return { status: 'error' as const, error: { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged,
                 message: REFRESH_COPY.changedDuringCapture } }
             }
             tasks.submitted(task, job, () => {

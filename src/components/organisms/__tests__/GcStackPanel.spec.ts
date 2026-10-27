@@ -482,12 +482,12 @@ it('waits for a repository lease holder before recovering submission', async () 
     mockCommands.recoverUncertainStackSubmission.mockResolvedValueOnce({
       status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
     }).mockResolvedValue(ok(uncertain))
-  
+
     const { wrapper } = panel(liveTips([stack]))
     await flushPromises()
     await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
     await flushPromises()
-  
+
     expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledOnce()
     expect(useMessagesStore().items.filter(item => item.failure?.code === 'worktree_occupied_by_agent')).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)

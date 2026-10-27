@@ -1,5 +1,6 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { useMessagesStore } from '@/stores/messages'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
@@ -724,6 +725,39 @@ it('keeps tracker binding requests queued beyond the short busy retry window', a
     expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(attempts + 1)
     expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
     expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'issues')).toHaveLength(0)
+    wrapper.unmount()
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps a busy branch scan pending until mentions can load', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const path = '/repos/next-git-gui'
+    const busy = { status: 'error', error: { code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Branch scan busy.' } }
+    const busyReads = ISSUE_TRANSIENT_MAX_ATTEMPTS + 1
+    for (let attempt = 0; attempt < busyReads; attempt += 1) ipc.listBranches.mockResolvedValueOnce(busy)
+    ipc.listBranches.mockResolvedValue({ status: 'ok', data: [
+      { name: 'issue/973-fix', kind: 'localBranch', remoteName: null },
+    ] })
+    const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+    await flushPromises()
+    const shortWindow = Array.from({ length: ISSUE_TRANSIENT_MAX_ATTEMPTS }, (_, attempt) =>
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt)
+      .reduce((total, delay) => total + delay, 0)
+    await vi.advanceTimersByTimeAsync(shortWindow)
+    expect(ipc.listBranches).toHaveBeenCalledTimes(busyReads)
+    expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'issues')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.error.code)).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * TRANSIENT_READ_RETRY.multiplier ** ISSUE_TRANSIENT_MAX_ATTEMPTS)
+    await flushPromises()
+    await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
+    await flushPromises()
+    expect(ipc.listBranches).toHaveBeenCalledTimes(busyReads + 1)
+    expect(wrapper.findAll('[data-source="github"]')).toHaveLength(1)
+    expect(useBackgroundTasksStore().failures.filter(item => item.kind === 'issues')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === busy.error.code)).toHaveLength(0)
     wrapper.unmount()
   } finally { vi.useRealTimers() }
 })

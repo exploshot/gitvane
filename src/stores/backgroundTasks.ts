@@ -824,7 +824,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast, continueExact: repositoryIndexing, exhaustedTransient: true })
+        } }, { toast, continueExact: repositoryIndexing })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,

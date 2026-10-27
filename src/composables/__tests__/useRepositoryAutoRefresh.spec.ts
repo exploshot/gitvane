@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
-import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REFRESH_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryLoadResult } from '@/stores/repository'
@@ -246,23 +247,30 @@ describe('automatic repository refresh', () => {
     expect(refresh).toHaveBeenLastCalledWith(tabId, false)
   })
 
-  it('restores the refresh state and retries after a busy change-token read', async () => {
+  it.each(['result', 'rejection'] as const)('keeps a saturated change-token %s pending through repeated reads', async response => {
     const { store, refresh } = setup()
     await flushPromises()
-    const busy = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
-    getToken.mockRejectedValueOnce(busy)
+    const busy = { code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Repository scheduler is busy.' }
+    const busyReads = TRANSIENT_READ_RETRY.attempts + 1
+    for (let attempt = 0; attempt < busyReads; attempt += 1) {
+      if (response === 'result') getToken.mockResolvedValueOnce({ status: 'error', error: busy })
+      else getToken.mockRejectedValueOnce(busy)
+    }
 
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
 
-    expect(store.refreshState).toBe('ready')
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
     expect(store.refreshError).toBeNull()
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
 
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
-    expect(getToken).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs * busyReads)
+    expect(getToken).toHaveBeenCalledTimes(busyReads + 2)
     expect(refresh).toHaveBeenCalledTimes(2)
     expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('reschedules the shorter fallback check when the native watcher fails', async () => {

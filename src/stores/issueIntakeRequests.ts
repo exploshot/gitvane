@@ -39,7 +39,7 @@ async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(
   }
 }
 const TRACKER_RETRY_SUPERSEDED = Symbol('tracker-retry-superseded')
-async function retryTrackerBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(
+async function retryBusyUntilCurrent<T extends { status: 'ok' | 'error'; error?: unknown }>(
   request: () => Promise<T>, current: () => boolean): Promise<T> {
   let delayMs: number = TRANSIENT_READ_RETRY.initialDelayMs
   for (;;) {
@@ -185,7 +185,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     return { kind: 'failed' as const, reason, code }
   }
   try {
-    const result = await retryTrackerBusy(() => commands.getIssueTrackerPreview(path, connectionId, issueId), isCurrent)
+    const result = await retryBusyUntilCurrent(() => commands.getIssueTrackerPreview(path, connectionId, issueId), isCurrent)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
       if (isCredentialPending(ipcErrorCode(result.error))) return pending()
@@ -495,7 +495,7 @@ function create(context: IssueIntakeRequestsContext) {
         if (target === null) throw new Error(copy.providerUnavailable)
         return { kind: 'provider' as const, lookup, result: await retryBusy(() => useProvidersStore().getIssue(target, lookup.number)) }
       }
-      return { kind: 'tracker' as const, lookup, result: await retryTrackerBusy(
+      return { kind: 'tracker' as const, lookup, result: await retryBusyUntilCurrent(
         () => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId),
         () => owner === generation.value && requestId === issueLookupRequest.value && canRetryMention(path)) }
     }))
@@ -608,9 +608,9 @@ function create(context: IssueIntakeRequestsContext) {
     }
     try {
       const [connections, bindings] = await Promise.all([
-        retryTrackerBusy(() => useIssueTrackerStore().listConnections(),
+        retryBusyUntilCurrent(() => useIssueTrackerStore().listConnections(),
           () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
-        retryTrackerBusy(() => commands.getIssueTrackerBindings(path, refresh),
+        retryBusyUntilCurrent(() => commands.getIssueTrackerBindings(path, refresh),
           () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
@@ -666,7 +666,7 @@ function create(context: IssueIntakeRequestsContext) {
             .map(offset => ({ ...request, offset }))
         })
       const results = await Promise.allSettled(requests.map(async request => ({ request,
-        result: await retryTrackerBusy(() => assigned
+        result: await retryBusyUntilCurrent(() => assigned
           ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
           : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset),
         () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
@@ -764,7 +764,8 @@ function create(context: IssueIntakeRequestsContext) {
   async function loadMentions(path: string, owner: number, automatic = false): Promise<void> {
     const requestId = ++mentionRequest.value
     try {
-      const branches = await retryBusy(() => commands.listBranches(path))
+      const branches = await retryBusyUntilCurrent(() => commands.listBranches(path),
+        () => owner === generation.value && requestId === mentionRequest.value)
       if (owner !== generation.value || requestId !== mentionRequest.value) return
       if (branches.status === 'error') {
         const unavailable = isRemoteRepository(path)

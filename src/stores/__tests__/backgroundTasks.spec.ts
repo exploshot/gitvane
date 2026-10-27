@@ -13,6 +13,7 @@ import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -226,13 +227,13 @@ describe('background tasks store', () => {
     expect(useToastStore().items).toHaveLength(2)
   })
 
-  it('publishes exhausted worker contention for its indexing unit', () => {
+  it.each([INDEX_BUSY_ERROR_CODE, TRANSIENT_ERROR_CODE.schedulerSaturated])('keeps transient %s out of Messages', code => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
-    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).not.toBeNull()
+    expect(tasks.fail(id, 'workers busy', null, true, code)).not.toBeNull()
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('uses a failure title instead of a progress label and clears matching messages on success', () => {

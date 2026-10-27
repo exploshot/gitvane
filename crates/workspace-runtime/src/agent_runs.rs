@@ -260,8 +260,7 @@ async fn send_inbox_doorbell_live(
         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
             return Ok(outcome);
         }
-        let deadline = *first_delivery_attempt.get_or_insert_with(tokio::time::Instant::now)
-            + INBOX_RELAY_BIND_WINDOW;
+        let deadline = first_delivery_attempt.map(|at| at + INBOX_RELAY_BIND_WINDOW);
         let attempt_at = next_attempt;
         tokio::select! {
             biased;
@@ -270,7 +269,11 @@ async fn send_inbox_doorbell_live(
                 return terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
             _ = &mut notified => {}
-            _ = tokio::time::sleep_until(deadline), if retry_failure.is_some() => {
+            result = async move {
+                tokio::time::sleep_until(deadline.ok_or_else(persistence)?).await;
+                Ok::<(), Error>(())
+            }, if retry_failure.is_some() => {
+                result?;
                 return expired_doorbell_outcome(
                     handle,
                     mcp_host_exit,
@@ -298,6 +301,9 @@ async fn send_inbox_doorbell_live(
                             inbox_run_failure(&error)
                         };
                         retry_failure = Some(failure);
+                        let deadline = *first_delivery_attempt
+                            .get_or_insert_with(tokio::time::Instant::now)
+                            + INBOX_RELAY_BIND_WINDOW;
                         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
                             return Ok(outcome);
                         }

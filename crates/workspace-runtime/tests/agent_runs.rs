@@ -5308,15 +5308,18 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .expect("relay close precedes bind deadline"),
         )
         .await;
-        assert_eq!(
-            services.get(running.run_id).await.expect("relay before close").state,
-            RunState::Running
-        );
+        assert!(tokio::time::Instant::now() < first_attempt + inbox_relay_bind_window_for_test());
         close.notify_one();
         tokio::time::timeout(LIVE_STATE_DEADLINE, closed.notified())
             .await
             .expect("relay close before deadline");
-        tokio::task::yield_now().await;
+        assert!(tokio::time::Instant::now() < first_attempt + inbox_relay_bind_window_for_test());
+        tokio::time::resume();
+        assert_eq!(
+            services.get(running.run_id).await.expect("relay after close").state,
+            RunState::Running
+        );
+        tokio::time::pause();
         tokio::time::advance(RELAY_BIND_TEST_MARGIN + RELAY_CLOSE_SETTLEMENT_WAIT).await;
         tokio::time::resume();
     }

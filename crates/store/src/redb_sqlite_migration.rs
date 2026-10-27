@@ -50,6 +50,7 @@ const IMPORT_SECURITY_CONFLICT: &str =
     "existing durable security record conflicts with legacy migration";
 const COMPLETION_SINGLETON: i32 = 1;
 pub(crate) const LEGACY_ROW_CHANNEL_CAPACITY: usize = 0;
+pub(crate) const LEGACY_IMPORT_BATCH_ROW_COUNT: u64 = 32;
 
 pub(crate) struct LegacyRow {
     pub(crate) table: &'static str,
@@ -244,49 +245,59 @@ pub(crate) fn import_legacy_rows(
         serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
     let source_version = i32::try_from(LEGACY_SCHEMA_VERSION)
         .map_err(|error| migration_error(&error.to_string()))?;
-    write_transaction(
-        connection,
-        MIGRATION_OPERATION,
-        DURABLE_IMPORT_COMPLETION_TABLE,
-        |connection| {
-            for _ in 0..row_count {
-                let row: SpoolRow = bincode::deserialize_from(&mut spool)
-                    .map_err(|error| migration_error(&error.to_string()))?;
-                let table =
-                    durable_table_names().get(row.table_index).copied().ok_or_else(|| {
-                        migration_error("legacy durable table registry is incomplete")
-                    })?;
-                if row.security {
-                    durable_records::security_put_if_absent_or_same(
-                        connection,
-                        table,
-                        GUI_GRANTEE,
-                        &row.key,
-                        &row.payload,
-                    )?;
-                } else {
-                    durable_records::put_if_absent_or_same(
-                        connection,
-                        table,
-                        &row.key,
-                        &row.payload,
-                    )?;
+    let mut remaining = row_count;
+    loop {
+        let batch_count = remaining.min(LEGACY_IMPORT_BATCH_ROW_COUNT);
+        write_transaction(
+            connection,
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            |connection| {
+                for _ in 0..batch_count {
+                    let row: SpoolRow = bincode::deserialize_from(&mut spool)
+                        .map_err(|error| migration_error(&error.to_string()))?;
+                    let table =
+                        durable_table_names().get(row.table_index).copied().ok_or_else(|| {
+                            migration_error("legacy durable table registry is incomplete")
+                        })?;
+                    if row.security {
+                        durable_records::security_put_if_absent_or_same(
+                            connection,
+                            table,
+                            GUI_GRANTEE,
+                            &row.key,
+                            &row.payload,
+                        )?;
+                    } else {
+                        durable_records::put_if_absent_or_same(
+                            connection,
+                            table,
+                            &row.key,
+                            &row.payload,
+                        )?;
+                    }
                 }
-            }
-            diesel::insert_into(durable_import_completion::table)
-                .values(NewCompletionRow {
-                    singleton: COMPLETION_SINGLETON,
-                    migration_id: LEGACY_DURABLE_MIGRATION_ID,
-                    source_path,
-                    source_version,
-                    imported_counts: &counts_json,
-                })
-                .execute(connection)
-                .map(drop)
-                .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
-            Ok(())
-        },
-    )?;
+                if batch_count == remaining {
+                    diesel::insert_into(durable_import_completion::table)
+                        .values(NewCompletionRow {
+                            singleton: COMPLETION_SINGLETON,
+                            migration_id: LEGACY_DURABLE_MIGRATION_ID,
+                            source_path,
+                            source_version,
+                            imported_counts: &counts_json,
+                        })
+                        .execute(connection)
+                        .map(drop)
+                        .map_err(sql_err(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE))?;
+                }
+                Ok(())
+            },
+        )?;
+        if batch_count == remaining {
+            break;
+        }
+        remaining -= batch_count;
+    }
     Ok(LegacySqlImport::Imported { counts })
 }
 

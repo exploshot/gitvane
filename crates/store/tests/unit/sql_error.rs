@@ -14,6 +14,8 @@ mod tests {
 
     const OPERATION: &str = "write_transaction_reservation";
     const SUBJECT: &str = "write_transaction_reservation";
+    const SQLITE_EXTENDED_CODE_SHIFT: u32 = 8;
+    const SQLITE_EXTENDED_VARIANT_COUNT: i32 = 4;
 
     #[derive(Debug)]
     struct WrappedBackend(diesel::result::Error);
@@ -108,16 +110,28 @@ mod tests {
 
     #[test]
     fn sqlite_extended_busy_and_locked_codes_are_classified() {
-        let codes = [rusqlite::ffi::SQLITE_BUSY_RECOVERY, rusqlite::ffi::SQLITE_LOCKED_SHAREDCACHE];
-        let observed = codes
+        let known_codes =
+            [rusqlite::ffi::SQLITE_BUSY_RECOVERY, rusqlite::ffi::SQLITE_LOCKED_SHAREDCACHE];
+        let codes: Vec<_> = [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED]
+            .into_iter()
+            .flat_map(|primary| {
+                (1..=SQLITE_EXTENDED_VARIANT_COUNT)
+                    .map(move |variant| primary | (variant << SQLITE_EXTENDED_CODE_SHIFT))
+            })
+            .collect();
+        assert!(codes.len() > known_codes.len());
+        for code in known_codes {
+            assert!(codes.contains(&code));
+        }
+        let offenders: Vec<_> = codes
             .into_iter()
             .filter(|code| {
                 let sqlite = rusqlite::ffi::Error::new(*code);
                 let backend = rusqlite::Error::SqliteFailure(sqlite, None);
-                matches!(sql_err(OPERATION, SUBJECT)(backend), Error::StoreBusy { .. })
+                !matches!(sql_err(OPERATION, SUBJECT)(backend), Error::StoreBusy { .. })
             })
-            .count();
-        assert!(observed >= 2);
+            .collect();
+        assert!(offenders.is_empty(), "unclassified SQLite codes: {offenders:?}");
     }
 
     #[test]

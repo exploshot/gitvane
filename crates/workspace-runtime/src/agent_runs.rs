@@ -176,7 +176,7 @@ async fn send_inbox_doorbell_live(
     let mut first_delivery_attempt = None;
     let mut next_attempt = tokio::time::Instant::now();
     let mut retry_interval = INBOX_DOORBELL_RETRY_INTERVAL;
-    let mut relay_unbound_seen = false;
+    let mut retry_failure = None;
     loop {
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
@@ -194,8 +194,8 @@ async fn send_inbox_doorbell_live(
                 return terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
             _ = &mut notified => {}
-            _ = tokio::time::sleep_until(deadline), if relay_unbound_seen => {
-                return Ok(DoorbellOutcome::Failed(relay_failure(mcp_host_exit)));
+            _ = tokio::time::sleep_until(deadline), if retry_failure.is_some() => {
+                return Ok(DoorbellOutcome::Failed(retry_failure.ok_or_else(persistence)?));
             }
             result = async {
                 tokio::time::sleep_until(attempt_at).await;
@@ -208,16 +208,21 @@ async fn send_inbox_doorbell_live(
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
-                        if !relay_not_bound(&error) {
+                        if !retryable_doorbell_error(&error) {
                             eprintln!("agent inbox doorbell stopped: {error}");
                             return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
-                        relay_unbound_seen = true;
+                        let failure = if relay_not_bound(&error) {
+                            relay_failure(mcp_host_exit)
+                        } else {
+                            inbox_run_failure(&error)
+                        };
+                        retry_failure = Some(failure);
                         if let Some(outcome) = mcp_host_resolution(mcp_host_exit) {
                             return Ok(outcome);
                         }
                         if tokio::time::Instant::now() >= deadline {
-                            return Ok(DoorbellOutcome::Failed(relay_failure(mcp_host_exit)));
+                            return Ok(DoorbellOutcome::Failed(failure));
                         }
                         eprintln!("agent inbox doorbell retry: {error}");
                         next_attempt = tokio::time::Instant::now() + retry_interval;
@@ -233,6 +238,9 @@ async fn terminal_doorbell_outcome(
     handle: &RunHandle,
     signal: &McpHostExitSignal,
 ) -> Result<DoorbellOutcome> {
+    if signal.setup_failed.load(Ordering::Acquire) {
+        return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+    }
     if relay_end_evidence(signal)
         && matches!(
             handle.inspect_micro_vm().await?,
@@ -246,13 +254,12 @@ async fn terminal_doorbell_outcome(
 }
 
 fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
-    signal.relay_exited.load(Ordering::Acquire)
-        || signal.relay_closed.load(Ordering::Acquire)
-        || signal.setup_failed.load(Ordering::Acquire)
+    signal.relay_exited.load(Ordering::Acquire) || signal.relay_closed.load(Ordering::Acquire)
 }
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
-    signal.ended.load(Ordering::Acquire) && relay_end_evidence(signal)
+    signal.ended.load(Ordering::Acquire)
+        && (relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire))
 }
 
 fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
@@ -305,6 +312,19 @@ fn relay_not_bound(error: &Error) -> bool {
             ..
         }
     )
+}
+
+fn retryable_doorbell_error(error: &Error) -> bool {
+    relay_not_bound(error)
+        || matches!(
+            error.root_cause(),
+            Error::MicroVmRefused {
+                reason: MicroVmRefusal::GuestTaskBusy
+                    | MicroVmRefusal::GuestTaskTimedOut
+                    | MicroVmRefusal::GuestStreamClosed,
+                ..
+            } | Error::MicroVmFailed { .. }
+        )
 }
 
 pub trait RunMcpHost: Send + Sync {

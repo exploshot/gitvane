@@ -415,10 +415,6 @@ impl Drop for RunHandle {
 }
 
 impl RunHandle {
-    pub fn current_liveness(&self) -> RunnerLiveness {
-        self.runner.observed_liveness(*self.status.borrow())
-    }
-
     #[cfg(feature = "test-support")]
     pub fn cached_liveness_for_test(&self) -> RunnerLiveness {
         *self.status.borrow()

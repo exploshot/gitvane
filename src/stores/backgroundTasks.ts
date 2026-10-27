@@ -636,7 +636,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       }
       for (const gap of gaps) {
         if (gap.loading && !gapTasks.has(gap.key)) {
-          const task = store.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued',
+          const task = store.begin({ phase: 'queued',
             job: gap.job ?? undefined, kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading, identityKey: gap.key })
           gapTasks.set(gap.key, task)
         }

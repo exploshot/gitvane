@@ -12,6 +12,7 @@ import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmati
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -947,10 +948,20 @@ describe('GcWorktreeManager', () => {
   it('surfaces a worktree-occupied-by-agent refusal with owner and task', async () => {
     commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: occupiedRefusal })
     const { wrapper } = await mountManager()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * (1 + TRANSIENT_READ_RETRY.multiplier))
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(1)
     const message = useMessagesStore().items.find(item => item.text === occupiedRefusal.message)
+    expect(message?.text).toBe(occupiedRefusal.message)
     expect(message?.text).toContain(AGENT_LEASE.owner)
     expect(message?.text).toContain(AGENT_LEASE.taskId)
   })

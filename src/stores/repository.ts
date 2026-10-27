@@ -2893,6 +2893,16 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
           && live.state.selectedSha === commit.sha ? live : null
       }
+      const retryBusy = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        const live = current()
+        if (live !== null) {
+          live.state.commitDiffLoadState = 'idle'
+          setTimeout(() => { if (current() !== null) void this.loadCommitDiff(scope) },
+            REPOSITORY_REFRESH.watchRetryInitialMs)
+        }
+        return true
+      }
       tab.state.commitDiffLoadState = 'loading'
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'diff', repoPath, detail: commit.sha })
@@ -2912,6 +2922,7 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.commitDiffLoadState = 'idle'; return
         }
         if (result.status === 'error') {
+          if (retryBusy(result.error)) return
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
         }
         if (!isDiffFileSummaryArray(result.data)) {
@@ -2932,6 +2943,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && isJobSuperseded(reason)) live.state.commitDiffLoadState = 'idle'
         else if (live !== null) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
+          if (retryBusy(error)) return
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = error
         }
       } finally {
@@ -3000,6 +3012,16 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
       if (current() === null) return
+      const retryBusy = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        const live = current()
+        if (live !== null) {
+          live.state.diffLoadState = 'idle'
+          setTimeout(() => { if (current() !== null) void this.loadDiff(true, scope) },
+            REPOSITORY_REFRESH.watchRetryInitialMs)
+        }
+        return true
+      }
       const loadedFor = workingListScope(repoPath, target)
       const pendingHydration: { promise: Promise<void> | null } = { promise: null }
       const read = async (): Promise<void> => {
@@ -3018,12 +3040,14 @@ export const useRepositoryStore = defineStore('repository', {
           if (result.status === 'error' && isJobSuperseded(result.error)) {
             live.state.diffLoadState = 'idle'; return
           }
-          live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
+            if (retryBusy(result.error)) return
+            live.state.diffLoadedFor = loadedFor
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
             publishDiffFailure(repoPath, target, null, result.error, () => this.loadDiff(true, scope))
             return
           }
+          live.state.diffLoadedFor = loadedFor
           if (!isDiffFileSummaryArray(result.data)) {
             live.state.diffLoadState = 'error'
             const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
@@ -3047,6 +3071,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
+          if (retryBusy(error)) return
           live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))

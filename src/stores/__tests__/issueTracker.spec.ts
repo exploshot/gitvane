@@ -2,6 +2,9 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useMessagesStore } from '@/stores/messages'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
@@ -56,6 +59,75 @@ describe('issue tracker configuration', () => {
     const store = useIssueTrackerStore()
     await store.load()
     expect(store.error).toBe('Tracker credentials are locked')
+  })
+
+  it.each(['error result', 'rejected promise'] as const)(
+    'waits for %s keychain approval in Background jobs and resumes loading', async delivery => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const pending = { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Keychain approval pending' }
+        if (delivery === 'error result') ipc.listIssueTrackerConnections.mockResolvedValueOnce({ status: 'error', error: pending })
+        else ipc.listIssueTrackerConnections.mockRejectedValueOnce(pending)
+        const store = useIssueTrackerStore()
+        const loaded = store.load()
+        await flushPromises()
+        expect(store.loading).toBe(true)
+        expect(store.error).toBeNull()
+        expect(useMessagesStore().items).toHaveLength(0)
+        expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === 'issue-tracker-load')).toHaveLength(1)
+
+        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs)
+        await loaded
+        expect(store.connections).toEqual([connection])
+        expect(store.loading).toBe(false)
+        expect(useMessagesStore().items).toHaveLength(0)
+        expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === 'issue-tracker-load')).toHaveLength(0)
+      } finally { vi.useRealTimers() }
+    })
+
+  it('keeps tracker connections loading through busy responses until capacity returns', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const busy = { status: 'error', error: { code: 'scheduler_saturated', message: 'Tracker busy' } }
+      for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts + 1; attempt += 1) {
+        ipc.listIssueTrackerConnections.mockResolvedValueOnce(busy)
+      }
+      const store = useIssueTrackerStore()
+      const loaded = store.load()
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        + TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier)
+      expect(store.loading).toBe(true)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs
+        + TRANSIENT_READ_RETRY.initialDelayMs)
+      await loaded
+      expect(ipc.listIssueTrackerConnections).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 2)
+      expect(store.connections).toEqual([connection])
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps repository bindings pending until keychain approval resolves', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      ipc.getIssueTrackerBindings.mockResolvedValueOnce({ status: 'error', error: {
+        code: CREDENTIAL_STORE_PENDING_CODE, message: 'Keychain approval pending',
+      } }).mockResolvedValueOnce(bindingResult([{ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] }]))
+      const store = useIssueTrackerStore()
+      store.setRepository('/repo')
+      await flushPromises()
+      expect(store.loading).toBe(true)
+      expect(store.error).toBeNull()
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === 'issue-tracker-load')).toHaveLength(1)
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs)
+      await flushPromises()
+      expect(store.bindings).toEqual([{ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] }])
+      expect(store.loading).toBe(false)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.identityKey === 'issue-tracker-load')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('shows the rejected IPC message when a mutation fails', async () => {

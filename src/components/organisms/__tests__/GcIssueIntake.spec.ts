@@ -13,7 +13,7 @@ import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
 import { resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { PROVIDER_LINK_RECORD_MISSING_CODE, PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
 import { SAFE_MARKDOWN_MAX_SOURCE_BYTES } from '@/composables/useSafeMarkdown'
-import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
+import { ISSUE_ROW_HEIGHT_PX, ISSUE_STATE_IDS, ISSUE_STATE_OPTIONS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
@@ -705,11 +705,47 @@ it('keeps GitHub issues visible when the YouTrack source fails', async () => {
   expect(useMessagesStore().items.some(item => item.text === copy.trackerFailed && item.detail === copy.permissionDenied)).toBe(true)
 })
 
+it.each(['error result', 'rejected promise'] as const)(
+  'keeps the provider issue job queued through %s busy capacity until recovery', async delivery => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const path = '/repos/next-git-gui'
+      const busy = { code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Provider capacity busy.' }
+      const busyReads = TRANSIENT_READ_RETRY.attempts + 2
+      for (let attempt = 0; attempt < busyReads; attempt += 1) {
+        if (delivery === 'error result') ipc.listProviderIssues.mockResolvedValueOnce({ status: 'error', error: busy })
+        else ipc.listProviderIssues.mockRejectedValueOnce(busy)
+      }
+      const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+      await flushPromises()
+      const shortWindow = Array.from({ length: busyReads - 1 }, (_, attempt) =>
+        TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt)
+        .reduce((total, delay) => total + delay, 0)
+      await vi.advanceTimersByTimeAsync(shortWindow)
+      await flushPromises()
+      expect(ipc.listProviderIssues).toHaveBeenCalledTimes(busyReads)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'issues' && task.repoPath === path
+        && task.subject === repository.fullPath)).toHaveLength(1)
+      expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+      expect(wrapper.text()).not.toContain(issue.title)
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+        * TRANSIENT_READ_RETRY.multiplier ** (busyReads - 1))
+      await flushPromises()
+      expect(ipc.listProviderIssues).toHaveBeenCalledTimes(busyReads + 1)
+      expect(wrapper.text()).toContain(issue.title)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'issues' && task.repoPath === path
+        && task.subject === repository.fullPath)).toHaveLength(0)
+      expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+
 it('keeps tracker binding requests queued beyond the short busy retry window', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   try {
     const busy = { status: 'error', error: { code: 'repository_scope_busy', message: 'Tracker busy.' } }
-    const attempts = ISSUE_TRANSIENT_MAX_ATTEMPTS + 1
+    const attempts = TRANSIENT_READ_RETRY.attempts + 2
     ipc.getIssueTrackerBindings.mockReset()
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       ipc.getIssueTrackerBindings.mockResolvedValueOnce(busy)
@@ -734,14 +770,14 @@ it('keeps a busy branch scan pending until mentions can load', async () => {
   try {
     const path = '/repos/next-git-gui'
     const busy = { status: 'error', error: { code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Branch scan busy.' } }
-    const busyReads = ISSUE_TRANSIENT_MAX_ATTEMPTS + 1
+    const busyReads = TRANSIENT_READ_RETRY.attempts + 2
     for (let attempt = 0; attempt < busyReads; attempt += 1) ipc.listBranches.mockResolvedValueOnce(busy)
     ipc.listBranches.mockResolvedValue({ status: 'ok', data: [
       { name: 'issue/973-fix', kind: 'localBranch', remoteName: null },
     ] })
     const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
     await flushPromises()
-    const shortWindow = Array.from({ length: ISSUE_TRANSIENT_MAX_ATTEMPTS }, (_, attempt) =>
+    const shortWindow = Array.from({ length: busyReads - 1 }, (_, attempt) =>
       TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt)
       .reduce((total, delay) => total + delay, 0)
     await vi.advanceTimersByTimeAsync(shortWindow)
@@ -750,7 +786,7 @@ it('keeps a busy branch scan pending until mentions can load', async () => {
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.error.code)).toHaveLength(0)
 
     await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-      * TRANSIENT_READ_RETRY.multiplier ** ISSUE_TRANSIENT_MAX_ATTEMPTS)
+      * TRANSIENT_READ_RETRY.multiplier ** (busyReads - 1))
     await flushPromises()
     await wrapper.get('[aria-label="Issue filter"]').setValue('mentioned')
     await flushPromises()

@@ -106,17 +106,22 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
   const mappingFailures = new Map<string, string>()
   const mappingFailureScope = (view: string, path: string | null, connectionId: string): string =>
     JSON.stringify([view, path, connectionId])
-  async function retryBusyRead<T>(read: () => Promise<T>, failure: (value: T) => unknown): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
+  const READ_SUPERSEDED = Symbol('issue-hover-read-superseded')
+  async function retryBusyRead<T>(read: () => Promise<T>, failure: (value: T) => unknown,
+    current: () => boolean): Promise<T> {
+    for (;;) {
+      if (!current()) throw READ_SUPERSEDED
       let value: T
       try {
         value = await read()
       } catch (reason: unknown) {
-        if (!isTransientBusy(reason) || attempt >= ISSUE_HOVER.busyMaxAttempts) throw reason
+        if (!current()) throw READ_SUPERSEDED
+        if (!isTransientBusy(reason)) throw reason
         await new Promise<void>(resolve => setTimeout(resolve, ISSUE_HOVER.delayMs))
         continue
       }
-      if (!isTransientBusy(failure(value)) || attempt >= ISSUE_HOVER.busyMaxAttempts) return value
+      if (!current()) throw READ_SUPERSEDED
+      if (!isTransientBusy(failure(value))) return value
       await new Promise<void>(resolve => setTimeout(resolve, ISSUE_HOVER.delayMs))
     }
   }
@@ -124,7 +129,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
   function sourceFailure(view: string, path: string | null, source: 'provider' | 'tracker',
     connectionId: string, detail: string, reason?: unknown, operation = 'read', subject = connectionId,
     retry?: () => Promise<void>, isCurrent?: () => boolean): void {
-    if (isNonFailureOperation(reason)) return
+    if (isNonFailureOperation(reason) || isTransientBusy(reason)) return
     if (source === 'provider' && view === 'repository'
       && !REPOSITORY_PROVIDER_FAILURE_OPERATIONS.has(operation)) return
     const key = sourceMessageKey(source, path, connectionId, operation, subject)
@@ -136,7 +141,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     text: source === 'provider' ? REPOSITORY_ISSUES_COPY.loadFailed : REPOSITORY_ISSUES_COPY.trackerFailed,
     detail, action: retry === undefined ? undefined : { label: REPOSITORY_ISSUES_COPY.retryDetail,
       disabled: () => isCurrent?.() === false, run: retry } },
-    { toast: false, exhaustedTransient: isTransientBusy(reason) })
+    { toast: false })
   }
 
   function dismissSource(view: string, path: string | null, source: 'provider' | 'tracker',
@@ -151,7 +156,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     retry?: () => Promise<void>): Promise<RepositoryProviderLink | null> {
     try {
       const link = await retryBusyRead(() => resolveRepositoryIssueProviderLink(path),
-        value => value.kind === 'error' ? value : null)
+        value => value.kind === 'error' ? value : null, isCurrent)
       if (isCurrent() && link.kind === 'error' && link.publishedBy !== 'providers') {
         sourceFailure(view, path, 'provider', 'provider', REPOSITORY_ISSUES_COPY.providerUnavailable, link,
           'link', path, retry, isCurrent)
@@ -183,7 +188,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
     retry?: () => Promise<void>, retryAvailable?: () => boolean): Promise<ProviderRepository | null> {
     try {
       const result = await retryBusyRead(() => commands.mapProviderRepository(connectionId, fullPath, expectedRemoteId),
-        value => value.status === 'error' ? value.error : null)
+        value => value.status === 'error' ? value.error : null, isCurrent)
       if (!isCurrent()) return null
       if (result.status === 'error') {
         sourceFailure(view, path, 'provider', connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable,
@@ -261,7 +266,10 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
         return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
       }
       try {
-        const response = await useProvidersStore().getReference(target, number, reference.issueId.startsWith('!'))
+        const response = await retryBusyRead(
+          () => useProvidersStore().getReference(target, number, reference.issueId.startsWith('!')),
+          value => value.status === 'error' ? value.error : null,
+          () => !signal.aborted && isCurrent())
         if (response.status === 'error') {
           if (isNonFailureOperation(response.error)) return { kind: 'pending', ...reference }
           fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, response.error)
@@ -296,7 +304,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
         return result.kind === 'issue' ? { kind: 'provider', ...reference, issue: result.issue }
           : { ...result, ...reference }
       } catch (reason: unknown) {
-        if (isNonFailureOperation(reason)) return { kind: 'pending', ...reference }
+        if (reason === READ_SUPERSEDED || isNonFailureOperation(reason)) return { kind: 'pending', ...reference }
         fail('provider', reference.connectionId, REPOSITORY_ISSUES_COPY.providerUnavailable, reason)
         return { kind: 'unavailable', ...reference, reason: 'connectionUnavailable' }
       }
@@ -311,7 +319,9 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       if (signal.aborted) break
       const batch = connectionIds.slice(offset, offset + TRACKER_HOVER_LOOKUP_CONCURRENCY)
       results.push(...await Promise.allSettled(batch.map(connectionId =>
-        retryBusyRead(() => getIssueTrackerPreview(path, connectionId, reference.issueId, signal), () => null))))
+        retryBusyRead(() => getIssueTrackerPreview(path, connectionId, reference.issueId, signal),
+          value => value.status === 'error' ? value.error : null,
+          () => !signal.aborted && isCurrent()))))
     }
     const hits: TrackerIssuePreview[] = []
     let failed = false
@@ -322,7 +332,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
       const connectionId = connectionIds[index]
       if (connectionId === undefined) continue
       if (result.status === 'rejected') {
-        if (isNonFailureOperation(result.reason)) { pending = true; continue }
+        if (result.reason === READ_SUPERSEDED || isNonFailureOperation(result.reason)) { pending = true; continue }
         failed = true
         fail('tracker', connectionId, REPOSITORY_ISSUES_COPY.connectionUnavailable, result.reason)
         continue
@@ -371,7 +381,7 @@ export const useIssueHoverStore = defineStore('issueHover', () => {
   async function warm(path: string, connectionId: string, issueIds: string[], requestId: string,
     isCurrent: () => boolean, view: string): Promise<boolean> {
     try {
-      await retryBusyRead(() => warmIssueTrackerPreviews(path, connectionId, issueIds, requestId), () => null)
+      await retryBusyRead(() => warmIssueTrackerPreviews(path, connectionId, issueIds, requestId), () => null, isCurrent)
       if (isCurrent()) dismissSource(view, path, 'tracker', connectionId, 'warm', JSON.stringify(issueIds))
       return true
     } catch (reason: unknown) {

@@ -5,7 +5,7 @@ import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
-import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
+import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
@@ -26,30 +26,18 @@ import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueI
 type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
 type ProviderIssueFailure = { kind: 'rateLimited'; retryAt: number | null } | { kind: 'unavailable' }
 const TRACKER_MESSAGE_IDENTITY = { list: 'tracker-list', lookup: 'tracker-lookup' } as const
-async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(request: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const result = await request()
-      if (result.status !== 'error' || !isTransientBusy(result.error) || attempt >= ISSUE_TRANSIENT_MAX_ATTEMPTS) return result
-    } catch (reason: unknown) {
-      if (!isTransientBusy(reason) || attempt >= ISSUE_TRANSIENT_MAX_ATTEMPTS) throw reason
-    }
-    await new Promise<void>(resolve => setTimeout(resolve,
-      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
-  }
-}
-const TRACKER_RETRY_SUPERSEDED = Symbol('tracker-retry-superseded')
+const ISSUE_READ_SUPERSEDED = Symbol('issue-read-superseded')
 async function retryBusyUntilCurrent<T extends { status: 'ok' | 'error'; error?: unknown }>(
   request: () => Promise<T>, current: () => boolean): Promise<T> {
   let delayMs: number = TRANSIENT_READ_RETRY.initialDelayMs
   for (;;) {
-    if (!current()) throw TRACKER_RETRY_SUPERSEDED
+    if (!current()) throw ISSUE_READ_SUPERSEDED
     try {
       const result = await request()
-      if (!current()) throw TRACKER_RETRY_SUPERSEDED
+      if (!current()) throw ISSUE_READ_SUPERSEDED
       if (result.status !== 'error' || !isTransientBusy(result.error)) return result
     } catch (reason: unknown) {
-      if (reason === TRACKER_RETRY_SUPERSEDED || !isTransientBusy(reason)) throw reason
+      if (reason === ISSUE_READ_SUPERSEDED || !isTransientBusy(reason)) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve, delayMs))
     delayMs = Math.min(ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, delayMs * TRANSIENT_READ_RETRY.multiplier)
@@ -493,7 +481,9 @@ function create(context: IssueIntakeRequestsContext) {
     const results = await Promise.allSettled(selected.map(async lookup => {
       if (lookup.kind === 'provider') {
         if (target === null) throw new Error(copy.providerUnavailable)
-        return { kind: 'provider' as const, lookup, result: await retryBusy(() => useProvidersStore().getIssue(target, lookup.number)) }
+        return { kind: 'provider' as const, lookup, result: await retryBusyUntilCurrent(
+          () => useProvidersStore().getIssue(target, lookup.number),
+          () => owner === generation.value && requestId === issueLookupRequest.value && canRetryMention(path)) }
       }
       return { kind: 'tracker' as const, lookup, result: await retryBusyUntilCurrent(
         () => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId),
@@ -815,11 +805,20 @@ function create(context: IssueIntakeRequestsContext) {
     try {
       const result = await background.track(
         { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
-        () => retryBusy(() => commands.listProviderIssues(target, pageCursor, requestedState)),
+        async () => {
+          try {
+            return await retryBusyUntilCurrent(() => commands.listProviderIssues(target, pageCursor, requestedState),
+              () => owner === generation.value && requestId === providerRequest.value && path === props.repoPath
+                && context.getRepository() === target && issueState.value === requestedState)
+          } catch (reason: unknown) {
+            if (reason === ISSUE_READ_SUPERSEDED) return null
+            throw reason
+          }
+        },
         {
           publishMessage: automatic,
           toast: automatic,
-          outcome: response => owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
+          outcome: response => response === null || owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
             || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
             : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`,
               ipcErrorCode(response.error)) : TASK_SETTLED,
@@ -827,7 +826,7 @@ function create(context: IssueIntakeRequestsContext) {
             run: () => { void loadPage(pageCursor, generation.value, navigation) } },
         },
       )
-      if (owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
+      if (result === null || owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
       if (result.status === 'error') {
         if (isCredentialPending(ipcErrorCode(result.error))) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }

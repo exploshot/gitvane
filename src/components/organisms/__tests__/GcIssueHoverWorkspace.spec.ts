@@ -562,6 +562,31 @@ describe('workspace issue integration', () => {
         expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered preview')
       }
     })
+  it.each(['error result', 'rejected promise'] as const)(
+    'waits through repeated %s busy tracker previews without a Message', async delivery => {
+      const busy = { code: 'scheduler_saturated', message: 'Preview workers busy' }
+      const busyReads = TRANSIENT_READ_RETRY.attempts + 1
+      for (let attempt = 0; attempt < busyReads; attempt += 1) {
+        if (delivery === 'error result') ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'error', error: busy })
+        else ipc.getIssueTrackerPreview.mockRejectedValueOnce(busy)
+      }
+      ipc.getIssueTrackerPreview.mockResolvedValueOnce({ status: 'ok', data: {
+        kind: 'found', issue: trackerPreview('Recovered preview'),
+      } })
+      const wrapper = render('NGG-1')
+      await flushPromises()
+      await wrapper.get('.issue-pill').trigger('focus')
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * (busyReads - 1))
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(busyReads)
+      expect(useMessagesStore().items).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
+      await flushPromises()
+      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(busyReads + 1)
+      expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered preview')
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
   it('keeps an unavailable repository issue chip scoped to its active tab without preview IPC', async () => {
     const workspace = useWorkspaceStore()
     const tracker = useIssueTrackerStore()
@@ -1112,19 +1137,14 @@ it.each([
         * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
       await flushPromises()
       expect(ipc.getProviderReference).toHaveBeenCalledTimes(attempt)
-      expect(messages.items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
+      expect(messages.items).toHaveLength(0)
     }
-    const failed = messages.items[0]!
-    expect(failed.failure?.code).toBe('scheduler_saturated')
-    expect(failed.action?.disabled?.()).toBe(false)
-    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs * ISSUE_HOVER.busyMaxAttempts)
-    expect(ipc.getProviderReference).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts)
     ipc.getProviderReference.mockResolvedValue({ status: 'ok', data: { kind: 'issue', issue: { number: 973, id: '973', title: 'Recovered issue', author: 'author',
       state: 'open', assignee: null, assignees: [], labels: [], source: 'gitHub', webUrl: 'https://github.com/owner/repo/issues/973',
       updatedAtMillis: null, description: null, commentCount: null } } })
-    await messages.act(failed.id)
+    await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
     await flushPromises()
-    expect(ipc.getProviderReference).toHaveBeenCalledTimes(ISSUE_HOVER.busyMaxAttempts + 1)
+    expect(ipc.getProviderReference).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
     expect(messages.items).toHaveLength(0)
     expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered issue')
   }

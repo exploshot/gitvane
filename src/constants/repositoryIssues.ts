@@ -2,7 +2,6 @@ import { PR_ROW_HEIGHT_PX } from '@/constants/pullRequestDashboard'
 
 export const ISSUE_MENTION_LOOKUP_LIMIT = 100
 export const ISSUE_LOOKUP_LIMIT_IDENTITY = 'limit'
-export const ISSUE_TRANSIENT_MAX_ATTEMPTS = 4
 export const ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS = 15_000
 export const TRACKER_HOVER_LOOKUP_CONCURRENCY = 3
 export const ISSUE_ROW_HEIGHT_PX = PR_ROW_HEIGHT_PX

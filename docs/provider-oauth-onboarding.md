@@ -147,8 +147,7 @@ does not change what `pnpm dev:mcp` produces: still unsigned, still a fresh
 identity every rebuild, still a prompt every launch.
 
 The mechanism that actually covers `tauri dev` is `.cargo/config.toml`
-(repo root): `target.aarch64-apple-darwin.runner` and
-`target.x86_64-apple-darwin.runner` point at
+(repo root): `target.aarch64-apple-darwin.runner` points at
 `tools/macos-dev-codesign-runner.sh`. Because the dev path is literally
 `cargo run`, cargo passes the freshly built binary to that runner script
 before executing it; the script codesigns the binary in place with the same

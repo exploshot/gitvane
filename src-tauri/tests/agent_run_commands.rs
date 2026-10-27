@@ -548,7 +548,7 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     assert!(population > 0);
     for reason in cases {
         let status = agent_settings_status_with(
-            RunLaunchConfig::default(),
+            RunLaunchConfig::default().with_search_paths(Vec::new()),
             IsolationClass::OsSandbox,
             Some(reason),
         )
@@ -556,8 +556,12 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
         assert_eq!(status.effective_backend, None);
         assert_eq!(status.fallback_reason, Some(reason));
     }
-    let status =
-        agent_settings_status_with(RunLaunchConfig::default(), IsolationClass::MicroVm, None).await;
+    let status = agent_settings_status_with(
+        RunLaunchConfig::default().with_search_paths(Vec::new()),
+        IsolationClass::MicroVm,
+        None,
+    )
+    .await;
     assert_eq!(status.effective_backend, None);
     assert_eq!(status.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
 }
@@ -610,6 +614,30 @@ async fn agent_settings_reports_micro_vm_for_derived_profile() {
 }
 
 #[tokio::test]
+async fn agent_settings_refuses_guest_override_for_another_cli() {
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(RUNNER_PROGRAM),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("host profile");
+    launch
+        .insert_guest(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            "claude".to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest override");
+    let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(status.fallback_reason, Some(MicroVmRefusal::InvalidGuestProtocol));
+}
+
+#[tokio::test]
 async fn agent_settings_keeps_backend_and_refusal_from_one_observation() {
     let mut launch = RunLaunchConfig::default();
     launch
@@ -654,8 +682,13 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend =
-            if expected_reason.is_none() { Some(IsolationClass::MicroVm) } else { None };
+        let expected_backend = if expected_reason.is_none() {
+            Some(IsolationClass::MicroVm)
+        } else if install_cli && agents::os_sandbox::available() {
+            Some(IsolationClass::OsSandbox)
+        } else {
+            None
+        };
         assert_eq!(status.effective_backend, expected_backend);
     }
 }
@@ -693,7 +726,8 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
                 .await
                 .expect("agent settings status");
-        assert_eq!(status.effective_backend, None);
+        let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
+        assert_eq!(status.effective_backend, expected_backend);
         assert_eq!(status.fallback_reason, Some(reason));
     }
 }
@@ -733,7 +767,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_cli_without_worker_profile_does_not_enable_os_sandbox() {
+async fn installed_cli_enables_os_sandbox_without_guest_image() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -748,7 +782,8 @@ async fn installed_cli_without_worker_profile_does_not_enable_os_sandbox() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    assert_eq!(after.effective_backend, None);
+    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
+    assert_eq!(after.effective_backend, expected_backend);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

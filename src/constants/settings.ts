@@ -230,6 +230,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   runnerUnavailable: 'The microVM runner or packaged resources are unavailable.',
   missingSidecar: 'The packaged Linux microVM sidecar is unavailable.',
   missingLaunchProfile: 'The selected agent CLI launch profile is unavailable.',
+  invalidGuestProtocol: 'The guest launch profile does not match the selected agent CLI.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
   scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',
 }

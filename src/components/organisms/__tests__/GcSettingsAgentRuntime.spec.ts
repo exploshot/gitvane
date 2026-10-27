@@ -154,4 +154,16 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).toContain('The packaged Linux microVM sidecar is unavailable · OS sandbox active')
     expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
   })
+
+  it('shows a guest profile CLI mismatch', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
+      fallbackReason: 'invalidGuestProtocol',
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
 })

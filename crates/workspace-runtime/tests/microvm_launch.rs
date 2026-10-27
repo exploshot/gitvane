@@ -264,6 +264,14 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
         overridden.resolve_guest(LOCAL_TASK_PROFILE).expect("guest override").program,
         "claude"
     );
+    assert!(matches!(
+        overridden.resolve_guest_local_task(AgentCli::Codex),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        overridden.resolve_guest_local_task(AgentCli::ClaudeCode).expect("selected guest").program,
+        "claude"
+    );
 }
 
 #[test]

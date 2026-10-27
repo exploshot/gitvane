@@ -219,19 +219,24 @@ impl RunLaunchConfig {
     }
 
     pub fn resolve_guest_local_task(&self, cli: AgentCli) -> Result<GuestLaunchProfile> {
-        if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
-            return self.resolve_guest(LOCAL_TASK_PROFILE);
-        }
-        self.resolve_local_task(cli)?;
         let program = match cli {
             AgentCli::Codex => GUEST_PROGRAM_CODEX,
             AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
         };
-        Ok(GuestLaunchProfile {
-            program: program.to_owned(),
-            arguments: Vec::new(),
-            environment_names: Vec::new(),
-        })
+        let profile = if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
+            self.resolve_guest(LOCAL_TASK_PROFILE)?
+        } else {
+            self.resolve_local_task(cli)?;
+            GuestLaunchProfile {
+                program: program.to_owned(),
+                arguments: Vec::new(),
+                environment_names: Vec::new(),
+            }
+        };
+        if profile.program != program {
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
+        }
+        Ok(profile)
     }
 
     pub fn ensure_local_task_profile_with_executable(

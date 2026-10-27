@@ -17,6 +17,10 @@ concurrency:
   group: ngg-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
 
+env:
+  DAGGER_VERSION: 0.21.9
+  DAGGER_SHA256_LINUX_AMD64: 33eea0b08d6be444bada18e64b2216459100d6070abcb4b5345cee40c9fff982
+
 jobs:
   verify:
     name: Dagger verification
@@ -39,7 +43,16 @@ jobs:
           DAGGER_CLOUD_TOKEN: op://cyuwl4sk724lywoel2dyr6vrem/mjmzwcmdml6bav2d6644okscnm/token
 
       - name: Install Dagger
-        run: curl -fsSL https://dl.dagger.io/dagger/install.sh | sudo env DAGGER_VERSION=0.21.9 BIN_DIR=/usr/local/bin sh
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
+          archive="$RUNNER_TEMP/dagger.tar.gz"
+          curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
 
       - name: Run verification gate
         env:

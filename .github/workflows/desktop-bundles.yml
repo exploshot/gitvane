@@ -51,11 +51,14 @@ jobs:
       - name: Install Dagger
         run: |
           set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
           curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
-          sudo tar -xzf "$archive" -C /usr/local/bin dagger
-          dagger version
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
 
       - name: Build and smoke-test AppImage and deb
         run: |
@@ -85,11 +88,14 @@ jobs:
       - name: Install Dagger
         run: |
           set -euo pipefail
+          tools="$RUNNER_TEMP/dagger-tools"
+          mkdir -p "$tools"
           archive="$RUNNER_TEMP/dagger.tar.gz"
           curl -fsSL "https://dl.dagger.io/dagger/releases/$DAGGER_VERSION/dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz" -o "$archive"
           echo "$DAGGER_SHA256_LINUX_AMD64  $archive" | sha256sum -c -
-          sudo tar -xzf "$archive" -C /usr/local/bin dagger
-          dagger version
+          tar -xzf "$archive" -C "$tools" dagger
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/dagger" version
 
       - name: Fetch pinned macOS SDK
         run: |

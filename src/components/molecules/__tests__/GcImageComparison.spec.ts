@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { IMAGE_PREVIEW_MAX_BYTES, imageMimeForPath, isImagePath } from '@/constants/imageDiff'
+import { IMAGE_PREVIEW_MAX_BYTES, isImagePath } from '@/constants/imageDiff'
 import { useSettingsStore } from '@/stores/settings'
 import type { DiffFile } from '@/types/generated/bindings'
 
@@ -111,7 +111,6 @@ describe('GcImageComparison', () => {
     const paths = [diff.oldPath, diff.newPath].filter(path => path !== null)
     expect(paths.length).toBeGreaterThan(0)
     expect(paths.every(isImagePath)).toBe(true)
-    expect(paths.map(imageMimeForPath)).toEqual(['image/png', 'image/png'])
     const wrapper = render(diff, 'split')
     await flushPromises()
     assertPopulation(wrapper, diff)

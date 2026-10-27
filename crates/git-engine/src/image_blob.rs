@@ -1,4 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -10,20 +12,18 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
-const MAX_IMAGE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
-const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
 
+#[derive(Clone, Copy)]
 struct ImageSnapshot {
-    repository: PathBuf,
-    oid: Oid,
-    bytes: Vec<u8>,
+    offset: u64,
+    len: usize,
 }
 
 #[derive(Default)]
 struct ImageSnapshots {
-    entries: VecDeque<ImageSnapshot>,
-    bytes: usize,
+    file: Option<File>,
+    entries: HashMap<(PathBuf, Oid), ImageSnapshot>,
 }
 
 static IMAGE_SNAPSHOTS: OnceLock<Mutex<ImageSnapshots>> = OnceLock::new();
@@ -45,6 +45,10 @@ fn snapshot_error() -> Error {
     }
 }
 
+fn snapshot_io_error(error: std::io::Error) -> Error {
+    Error::Git { operation: SNAPSHOT_OPERATION, detail: error.to_string() }
+}
+
 pub(crate) fn snapshot_working_image(repo: &Repository, bytes: Vec<u8>) -> Result<String, Error> {
     if bytes.len() > MAX_IMAGE_BLOB_BYTES {
         return Err(Error::Validation {
@@ -56,34 +60,29 @@ pub(crate) fn snapshot_working_image(repo: &Repository, bytes: Vec<u8>) -> Resul
     let oid_text = oid.to_string();
     let repository = snapshot_repository(repo)?;
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    if let Some(index) =
-        cache.entries.iter().position(|entry| entry.repository == repository && entry.oid == oid)
-    {
-        let entry = cache.entries.remove(index).ok_or_else(snapshot_error)?;
-        cache.bytes -= entry.bytes.len();
+    if cache.entries.contains_key(&(repository.clone(), oid)) {
+        return Ok(oid_text);
     }
-    while cache.bytes + bytes.len() > MAX_IMAGE_SNAPSHOT_BYTES
-        || cache.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
-    {
-        let oldest = cache.entries.pop_front().ok_or_else(snapshot_error)?;
-        cache.bytes -= oldest.bytes.len();
+    if cache.file.is_none() {
+        cache.file = Some(tempfile::tempfile().map_err(snapshot_io_error)?);
     }
-    cache.bytes += bytes.len();
-    cache.entries.push_back(ImageSnapshot { repository, oid, bytes });
+    let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
+    let offset = file.seek(SeekFrom::End(0)).map_err(snapshot_io_error)?;
+    file.write_all(&bytes).map_err(snapshot_io_error)?;
+    cache.entries.insert((repository, oid), ImageSnapshot { offset, len: bytes.len() });
     Ok(oid_text)
 }
 
 fn cached_image(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
     let repository = snapshot_repository(repo)?;
     let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
-    let Some(index) =
-        cache.entries.iter().position(|entry| entry.repository == repository && entry.oid == oid)
-    else {
+    let Some(snapshot) = cache.entries.get(&(repository, oid)).copied() else {
         return Ok(None);
     };
-    let entry = cache.entries.remove(index).ok_or_else(snapshot_error)?;
-    let bytes = entry.bytes.clone();
-    cache.entries.push_back(entry);
+    let file = cache.file.as_mut().ok_or_else(snapshot_error)?;
+    file.seek(SeekFrom::Start(snapshot.offset)).map_err(snapshot_io_error)?;
+    let mut bytes = vec![0; snapshot.len];
+    file.read_exact(&mut bytes).map_err(snapshot_io_error)?;
     Ok(Some(bytes))
 }
 

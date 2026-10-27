@@ -10,6 +10,7 @@ use crate::common::commit_all;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const READ_ONLY_DIRECTORY_MODE: u32 = 0o555;
+const MANY_WORKING_IMAGES: usize = 17;
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
@@ -87,6 +88,47 @@ fn working_image_is_previewed_without_writing_an_object() {
     let other_path = other_directory.path().to_str().expect("other repository path");
     assert!(git_engine::read_image_blob(other_path, &hash).is_err());
     std::fs::set_permissions(&objects, original_permissions).expect("restore object permissions");
+}
+
+#[test]
+fn working_image_previews_remain_available_after_large_diff_assembly() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let mut index = repo.index().expect("index");
+    for number in 0..MANY_WORKING_IMAGES {
+        let name = format!("image-{number}.png");
+        std::fs::write(directory.path().join(&name), PNG_SIGNATURE).expect("initial image");
+        index.add_path(std::path::Path::new(&name)).expect("stage image");
+    }
+    index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    for number in 0..MANY_WORKING_IMAGES {
+        let mut image = vec![0; git_engine::MAX_IMAGE_BLOB_BYTES - 1];
+        image[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
+        let last = image.len() - 1;
+        image[last] = number as u8;
+        std::fs::write(directory.path().join(format!("image-{number}.png")), image)
+            .expect("changed image");
+    }
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_diff(path, &DiffTarget::WorkdirToIndex).expect("workdir diff");
+    assert!(!files.is_empty());
+    assert_eq!(files.len(), MANY_WORKING_IMAGES);
+    std::fs::write(directory.path().join("image-0.png"), PNG_SIGNATURE).expect("subsequent edit");
+    let odb = repo.odb().expect("object database");
+    let mut seen = std::collections::HashSet::new();
+    for file in files {
+        let oid = file.new_blob.expect("working blob").oid.expect("working hash");
+        let parsed = Oid::from_str(&oid).expect("object id");
+        assert!(seen.insert(parsed));
+        assert!(!odb.exists(parsed));
+        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("preview"),
+            ImageBlobRead::Ready { bytes, size, .. }
+                if bytes.len() == git_engine::MAX_IMAGE_BLOB_BYTES - 1
+                    && size == bytes.len() as u64
+                    && bytes.starts_with(PNG_SIGNATURE)));
+    }
+    assert_eq!(seen.len(), MANY_WORKING_IMAGES);
 }
 
 #[test]

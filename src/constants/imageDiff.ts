@@ -15,10 +15,6 @@ export const IMAGE_MIME_TYPES = new Set([
 ])
 
 export const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'])
-export const IMAGE_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
-  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
-  webp: 'image/webp', bmp: 'image/bmp', ico: 'image/x-icon', svg: 'image/svg+xml',
-}
 
 const RAW_PATH_PREFIX = 'git-raw-path:'
 const RAW_PATH_HEX = /^[0-9a-f]+$/
@@ -49,11 +45,6 @@ function imageExtension(path: string | null | undefined): string | null {
 export function isImagePath(path: string | null | undefined): boolean {
   const extension = imageExtension(path)
   return extension !== null && IMAGE_EXTENSIONS.has(extension)
-}
-
-export function imageMimeForPath(path: string | null | undefined): string | null {
-  const extension = imageExtension(path)
-  return extension === null ? null : IMAGE_MIME_BY_EXTENSION[extension] ?? null
 }
 
 export function isPreviewableImageDiff(file: { oldPath: string | null; newPath: string | null }): boolean {

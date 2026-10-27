@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
 import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
-import { isRetryableTransient, TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
+import { isRetryableTransient, isWorktreeLeaseBusy, TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -2932,7 +2932,8 @@ export const useRepositoryStore = defineStore('repository', {
         else if (settled.state.commitDiffLoadState === 'idle') tasks.abandon(task)
         else if (settled.state.commitDiffError !== null) {
           tasks.fail(task, settled.state.commitDiffError.message,
-            retryAlways(() => { void this.retryCommitDiff(scope) }), true, settled.state.commitDiffError.code)
+            retryAlways(() => { void this.retryCommitDiff(scope) }), true, settled.state.commitDiffError.code,
+            false, undefined, isSchedulerSaturated(settled.state.commitDiffError))
           if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.commitDiffError.code)) void this.loadWorktrees(scope)
         }
         else tasks.settle(task)
@@ -3351,11 +3352,13 @@ export const useRepositoryStore = defineStore('repository', {
           tasks.abandon(task)
           tasks.warn({ kind: 'component-progress', repoPath, subject: WORKTREE_COPY.heading,
             identityKey, detail: result.error.message }, partial.message)
-        } else tasks.fail(task, result.error.message, null, true, result.error.code)
+        } else tasks.fail(task, result.error.message, null, true, result.error.code,
+          false, undefined, isWorktreeLeaseBusy(result.error))
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, WORKTREE_COPY.failed)
-        if (current()) tasks.fail(task, error.message, null, true, error.code)
+        if (current()) tasks.fail(task, error.message, null, true, error.code,
+          false, undefined, isWorktreeLeaseBusy(error))
         else tasks.abandon(task)
         return { status: 'error', error }
       }

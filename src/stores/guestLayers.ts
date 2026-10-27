@@ -116,7 +116,7 @@ export const useGuestLayersStore = defineStore('guestLayers', {
             if (result.status === 'error') throw result.error
             return result.data
           },
-          { pollDuringRun: true, retry: {
+          { pollDuringRun: true, exhaustedTransient: true, retry: {
             available: () => this.pending === null,
             run: () => { void this.removeSelected(name, subject) },
           } },

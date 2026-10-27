@@ -82,7 +82,8 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
         if (isSuperseded(response)) { cancel(); return { kind: 'superseded' } }
         if (response.status === 'error') {
           if (isNonFailureOperation(response.error)) { cancel(); return { kind: 'superseded' } }
-          tasks.fail(id, response.error.message, retry, true, ipcErrorCode(response.error))
+          tasks.fail(id, response.error.message, retry, true, ipcErrorCode(response.error),
+            false, undefined, isTransientBusy(response.error))
           return { kind: 'failed', message: response.error.message }
         }
         tasks.settle(id)
@@ -92,7 +93,8 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
         if (cancelled) return { kind: 'superseded' }
         if (isNonFailureOperation(reason)) { cancel(); return { kind: 'superseded' } }
         const message = errorMessage(reason, COPY.unavailable)
-        tasks.fail(id, message, retry, true, ipcErrorCode(reason))
+        tasks.fail(id, message, retry, true, ipcErrorCode(reason),
+          false, undefined, isTransientBusy(reason))
         return { kind: 'failed', message }
       }
     })()

@@ -1057,6 +1057,8 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
 #[cfg(target_os = "linux")]
 const CODEX_LAYER: &str = "codex";
 #[cfg(target_os = "linux")]
+const CODEX_MODEL: &str = "gpt-4.1-mini";
+#[cfg(target_os = "linux")]
 const LAUNCH_EXECUTABLE: &str = "/bin/sh";
 #[cfg(target_os = "linux")]
 const STATUS_WORKERS: usize = 1;
@@ -1157,6 +1159,17 @@ async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() 
     )
     .expect("run services")
     .with_micro_vm_runner(Arc::new(runner));
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("status without model"),
+        (None, Some(MicroVmRefusal::MissingModel))
+    );
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
+    settings.agents.codex_model = Some(
+        shared_types::agent_tooling::ModelField::new(CODEX_MODEL.to_owned()).expect("Codex model"),
+    );
+    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+        .expect("save Codex model");
     assert_eq!(
         services.isolation_status_for(RunKind::Author, None).expect("status before install"),
         (Some(IsolationClass::MicroVm), None)

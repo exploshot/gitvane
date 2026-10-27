@@ -82,22 +82,18 @@ fn availability_propagates_shell_path_failure() {
 }
 
 #[test]
-fn settings_availability_propagates_shell_failure() {
+fn settings_availability_reports_shell_failure_as_unavailable() {
     let failure = Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
     };
-    assert!(matches!(
-        tool_available_for_status_from_resolution(Err(failure)),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-            ..
-        })
-    ));
-    assert!(
+    let codex_installed =
         tool_available_for_status_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
-            .expect("installed CLI")
-    );
+            .expect("installed Codex");
+    let claude_code_installed =
+        tool_available_for_status_from_resolution(Err(failure)).expect("settings status");
+    assert!(codex_installed);
+    assert!(!claude_code_installed);
     assert!(!tool_available_for_status_from_resolution(Ok(None)).expect("missing CLI"));
     assert!(matches!(
         tool_available_for_status_from_resolution(Err(Error::ModelProviderLoginFailed)),

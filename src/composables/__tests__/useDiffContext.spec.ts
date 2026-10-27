@@ -7,6 +7,8 @@ import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { isDiffContext, useDiffContext } from '@/composables/useDiffContext'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import type { DiffContext, DiffFile, DiffLine, IpcError, Result } from '@/types/generated/bindings'
 
 const { getDiffContext, issueJobSequence, cancelJob } = vi.hoisted(() => ({
@@ -61,6 +63,13 @@ function setup(initial = fixture()) {
   return { file, repoPath, state, wrapper }
 }
 
+function observeGapTasks(state: ReturnType<typeof useDiffContext>) {
+  return useBackgroundTasksStore().observeGaps(() => state.gaps.value.map(gap => ({
+    key: String(gap.id), loading: gap.loading, error: gap.error, code: gap.errorCode,
+    job: gap.job ?? null, submitted: gap.submitted === true, replay: () => { void state.expand(gap.id, gap.direction ?? 'down') },
+  })))
+}
+
 function deferred() {
   let resolve!: (value: Result<DiffLine[], IpcError>) => void
   const promise = new Promise<Result<DiffLine[], IpcError>>(done => { resolve = done })
@@ -93,11 +102,58 @@ it('keeps recovered scheduler saturation out of the diff context error row', asy
   } }).mockImplementationOnce(async (_path: string, request: { oldStart: number; newStart: number; count: number }) =>
     ({ status: 'ok', data: lines(request.oldStart, request.newStart, request.count) }))
   const { state } = setup()
+  const stop = observeGapTasks(state)
   const loading = state.expand(1, 'up')
   await flushPromises()
+  const firstJob = state.gaps.value[1]?.job
+  expect(firstJob).toMatchObject({ sequence: expect.any(Number) })
+  expect(state.gaps.value[1]).toMatchObject({ loading: true, error: null, errorCode: null, submitted: false })
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued', job: firstJob }])
+  expect(useMessagesStore().items).toHaveLength(0)
   await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
   await loading
-  expect(state.gaps.value[1]).toMatchObject({ loading: false, error: null })
+  expect(getDiffContext).toHaveBeenCalledTimes(2)
+  expect(getDiffContext.mock.calls[0]?.[2].sequence).not.toBe(getDiffContext.mock.calls[1]?.[2].sequence)
+  expect(state.gaps.value[1]).toMatchObject({ loading: false, error: null, errorCode: null })
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+  stop()
+})
+
+it.each(['result', 'rejection', 'wrapped-rejection'] as const)('reports one typed %s diff context failure after busy retries', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const error = { code: 'scheduler_saturated', message: 'queue is full' }
+  if (kind === 'result') getDiffContext.mockResolvedValue({ status: 'error', error })
+  else getDiffContext.mockRejectedValue(kind === 'rejection' ? error : { ipcError: error })
+  const { state } = setup()
+  const stop = observeGapTasks(state)
+  const loading = state.expand(1, 'up')
+  await flushPromises()
+  expect(getDiffContext).toHaveBeenCalledTimes(1)
+  expect(state.gaps.value[1]).toMatchObject({ loading: true, errorCode: null })
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+  expect(useMessagesStore().items).toHaveLength(0)
+  for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    expect(getDiffContext).toHaveBeenCalledTimes(attempt + 1)
+    if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) {
+      expect(state.gaps.value[1]?.loading).toBe(true)
+      expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+      expect(useMessagesStore().items).toHaveLength(0)
+    }
+  }
+  await loading
+  const jobs = getDiffContext.mock.calls.map(([, , job]) => job.sequence)
+  expect(jobs).toHaveLength(TRANSIENT_READ_RETRY.attempts)
+  expect(new Set(jobs).size).toBe(jobs.length)
+  expect(state.gaps.value[1]).toMatchObject({ loading: false, error: error.message, errorCode: error.code })
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: error.code }, count: 1 }])
+  expect(useMessagesStore().items).toHaveLength(1)
+  stop()
 })
 
 describe('omitted diff context', () => {

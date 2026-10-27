@@ -4,6 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+import { isRetryableTransient } from '@/utils/transientErrors'
 import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -146,6 +147,7 @@ export interface BackgroundGapTask {
   key: string
   loading: boolean
   error: string | null
+  code?: string | null
   job: JobId | null
   submitted: boolean
   replay: () => void
@@ -627,7 +629,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const gap = current.get(key)
         if (gap?.loading === true) continue
         if (gap === undefined) store.abandon(id)
-        else if (gap.error !== null) store.fail(id, gap.error, null)
+        else if (gap.error !== null) store.fail(id, gap.error, null, true, gap.code ?? undefined,
+          false, undefined, isRetryableTransient({ code: gap.code }))
         else store.settle(id)
         gapTasks.delete(key)
       }

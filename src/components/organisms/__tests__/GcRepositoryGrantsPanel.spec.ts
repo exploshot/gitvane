@@ -127,6 +127,24 @@ describe('GcRepositoryGrantsPanel', () => {
     expect(wrapper.find('[data-ui="repo.grants.empty"]').exists()).toBe(true)
   })
 
+  it('keeps a recovered scheduler refusal in the grant loading task', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'scheduler_saturated', message: 'Grant scheduler saturated',
+    } }).mockResolvedValueOnce({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(1)
+    expect(useBackgroundTasksStore().tasks.filter(task => task.subject === REPOSITORY_GRANTS_COPY.loading)).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await flushPromises()
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-ui="repo.grants.empty"]').exists()).toBe(true)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('does not publish an older list failure after authorization loads newer grants', async () => {
     let finishOld: (value: unknown) => void = () => undefined
     listRepositoryGrants.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))

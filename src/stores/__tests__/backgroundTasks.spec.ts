@@ -122,13 +122,15 @@ describe('background tasks store', () => {
   it('publishes one failed gap task after it stops loading', () => {
     const tasks = useBackgroundTasksStore()
     const gaps = ref([{ key: 'file:0', loading: true, error: null as string | null,
-      job: null, submitted: false, replay: vi.fn() }])
+      code: null as string | null, job: null, submitted: false, replay: vi.fn() }])
     const stop = tasks.observeGaps(() => gaps.value)
     expect(tasks.tasks).toHaveLength(1)
-    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable', job: null, submitted: false, replay: vi.fn() }]
+    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable',
+      code: TRANSIENT_ERROR_CODE.schedulerSaturated, job: null, submitted: false, replay: vi.fn() }]
     expect(tasks.tasks).toHaveLength(0)
     expect(useMessagesStore().items).toMatchObject([{ text: 'Context unavailable', count: 1 }])
     expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(TRANSIENT_ERROR_CODE.schedulerSaturated)
     stop()
   })
 

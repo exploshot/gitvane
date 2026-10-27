@@ -14,6 +14,7 @@ export interface DiffContextGap {
   submitted?: boolean
   direction?: DiffContextDirection
   error: string | null
+  errorCode?: string | null
   allowUp: boolean
   allowDown: boolean
 }

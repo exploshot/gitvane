@@ -16,6 +16,7 @@ import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useProvidersStore } from '@/stores/providers'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY, TRACKER_SUBTASK_COUNT_MAX } from '@/constants/issueHover'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
@@ -556,9 +557,9 @@ describe('workspace issue integration', () => {
       expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(ISSUE_HOVER.delayMs)
       await flushPromises()
-      expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(code === 'scheduler_saturated' ? 2 : 1)
+    expect(ipc.getIssueTrackerPreview).toHaveBeenCalledTimes(code === TRANSIENT_ERROR_CODE.schedulerSaturated ? 2 : 1)
       expect(useMessagesStore().items).toHaveLength(0)
-      if (code === 'scheduler_saturated') {
+    if (code === TRANSIENT_ERROR_CODE.schedulerSaturated) {
         expect(document.querySelector('[data-issue-hovercard]')?.textContent).toContain('Recovered preview')
       }
     })
@@ -1131,7 +1132,7 @@ it.each([
   expect(ipc.getProviderReference).toHaveBeenCalledTimes(1)
   expect(ipc.getIssueTrackerPreview).not.toHaveBeenCalled()
   expect(messages.items, messageDiagnostics(messages)).toHaveLength(0)
-  if (code === 'scheduler_saturated') {
+    if (code === TRANSIENT_ERROR_CODE.schedulerSaturated) {
     for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
         * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))

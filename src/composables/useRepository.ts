@@ -28,7 +28,7 @@ export function fetchRepositoryStatus(repoPath: string, job: JobId | null, owner
 }
 
 export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null, owner: object): Promise<Result<DiffFileSummary[], IpcError>> {
-  return retryTransientRead(() => commandsForOwner(owner).listDiffFiles(repoPath, target, job))
+  return commandsForOwner(owner).listDiffFiles(repoPath, target, job)
 }
 
 export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null, owner: object): Promise<Result<DiffFile, IpcError>> {

@@ -61,10 +61,19 @@ describe('repository store commit selection', () => {
     commands.listDiffFiles.mockResolvedValue({ status: 'error', error: saturated })
     const loading = store.selectCommit(childCommit.sha)
     await flushPromises()
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(store.commitDiffLoadState).toBe('loading')
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
     for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      expect(commands.listDiffFiles).toHaveBeenCalledTimes(attempt + 1)
+      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
     }
     await loading
+    const jobs = commands.listDiffFiles.mock.calls.map(([, , job]) => job.sequence)
+    expect(jobs).toHaveLength(TRANSIENT_READ_RETRY.attempts)
+    expect(new Set(jobs).size).toBe(jobs.length)
     expect(store.commitDiffError).toEqual(saturated)
     expect(useBackgroundTasksStore().failures).toHaveLength(1)
     expect(useToastStore().items).toHaveLength(0)

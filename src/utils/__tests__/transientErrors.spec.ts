@@ -13,6 +13,7 @@ it('classifies every retryable code through the shared typed boundary', () => {
     const error = { code, message: 'Retry the request.' }
     expect(isRetryableTransient(error)).toBe(true)
     expect(toIpcError(error, 'Unknown failure').code).toBe(code)
+    expect(toIpcError({ ipcError: error }, 'Unknown failure')).toEqual(error)
   }
   expect(isRepositoryChangeCode(TRANSIENT_ERROR_CODE.repositoryMetadataChanged)).toBe(true)
   expect(isCredentialPending({ code: TRANSIENT_ERROR_CODE.credentialStorePending })).toBe(true)

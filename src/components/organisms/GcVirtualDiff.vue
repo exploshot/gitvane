@@ -42,6 +42,7 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => preparing.va
 const backgroundTasks = useBackgroundTasksStore()
 const stopGapTasks = backgroundTasks.observeGaps(() => props.gaps.map(gap => ({
   key: JSON.stringify([props.contextKey, gap.id]), loading: gap.loading, error: gap.error,
+  code: gap.errorCode,
   job: gap.job ?? null, submitted: gap.submitted === true,
   replay: () => emit('expandContext', gap.id, gap.direction ?? (gap.allowDown ? 'down' : 'up')),
 })))

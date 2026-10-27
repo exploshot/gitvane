@@ -1,0 +1,61 @@
+import { flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
+import { useRepositoryStore } from '@/stores/repository'
+import type { IpcError } from '@/types/generated/bindings'
+
+const REPO_PATH = '/repo'
+const LEASE_IDENTITY = '/repo/worktree'
+const LEASE_BUSY: IpcError = { code: 'worktree_occupied_by_agent', message: 'Agent owns the worktree' }
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab('worktree-action-test')
+  store.repoPath = REPO_PATH
+})
+
+afterEach(() => vi.useRealTimers())
+
+it('keeps a worktree lease refusal queued until the action succeeds', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const operation = vi.fn().mockResolvedValueOnce({ status: 'error', error: LEASE_BUSY })
+    .mockResolvedValueOnce({ status: 'ok', data: null })
+  const pending = useRepositoryStore().performWorktreeAction(REPO_PATH, LEASE_IDENTITY, operation)
+  await flushPromises()
+  expect(operation).toHaveBeenCalledTimes(1)
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+  expect(useMessagesStore().items).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+  expect(await pending).toEqual({ status: 'ok', data: null })
+  expect(operation).toHaveBeenCalledTimes(2)
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it.each(['result', 'rejection'] as const)('reports one typed %s lease refusal after the retry budget', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const operation = vi.fn()
+  if (kind === 'result') operation.mockResolvedValue({ status: 'error', error: LEASE_BUSY })
+  else operation.mockRejectedValue(LEASE_BUSY)
+  const pending = useRepositoryStore().performWorktreeAction(REPO_PATH, LEASE_IDENTITY, operation)
+  await flushPromises()
+  expect(operation).toHaveBeenCalledTimes(1)
+  expect(useMessagesStore().items).toHaveLength(0)
+  for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+      * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    expect(operation).toHaveBeenCalledTimes(attempt + 1)
+    if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+  }
+  expect(await pending).toEqual({ status: 'error', error: LEASE_BUSY })
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(1)
+  expect(useMessagesStore().items).toMatchObject([{ failure: { code: LEASE_BUSY.code }, count: 1 }])
+  expect(useMessagesStore().items).toHaveLength(1)
+})

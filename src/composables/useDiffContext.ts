@@ -7,7 +7,8 @@ import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commandsForOwner } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
+import { isJobSuperseded, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 import { ephemeralJobId } from '@/utils/jobId'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
@@ -43,7 +44,7 @@ function initialGaps(file: DiffFile, context: DiffContext): DiffContextGap[] | n
     const count = oldBoundary - oldStart
     if (count < 0 || count !== newBoundary - newStart
       || oldBoundary > context.oldLineCount + 1 || newBoundary > context.newLineCount + 1) return null
-    gaps.push({ id, oldStart, newStart, count, head: [], tail: [], loading: false, error: null,
+    gaps.push({ id, oldStart, newStart, count, head: [], tail: [], loading: false, error: null, errorCode: null,
       allowUp: id < file.hunks.length, allowDown: id > 0 })
     if (hunk !== undefined) {
       oldStart = oldBoundary + hunk.oldLines
@@ -152,10 +153,15 @@ export function useDiffContext(
     const oldStart = gap.oldStart + offset
     const newStart = gap.newStart + offset
     try {
-      const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
-      if (!current()) return
-      replace(id, item => ({ ...item, loading: true, job, error: null, submitted: false, direction }))
-      const result = await retryTransientRead(() => commands.getDiffContext(path, { context, oldStart, newStart, count }, job))
+      replace(id, item => ({ ...item, loading: true, job: null, error: null, errorCode: null,
+        submitted: false, direction }))
+      const result = await retryTransientRead(async () => {
+        const job = await ephemeralJobId(DIFF_CONTEXT_JOB_PREFIX, [path, context, oldStart, newStart, count])
+        if (!current()) return { status: 'error' as const,
+          error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: DIFF_CONTEXT_COPY.failed } }
+        replace(id, item => ({ ...item, job, submitted: false }))
+        return commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
+      })
       if (!current() || isSuperseded(result)) return
       if (result.status === 'ok') {
         replace(id, item => ({ ...item, submitted: true }))
@@ -163,11 +169,12 @@ export function useDiffContext(
         if (!current()) return
       }
       if (result.status === 'error') {
-        if (!isJobSuperseded(result.error)) replace(id, item => ({ ...item, error: failure(result.error) }))
+        if (!isJobSuperseded(result.error)) replace(id, item => ({ ...item,
+          error: failure(result.error), errorCode: result.error.code }))
         return
       }
       if (result.status !== 'ok' || !contextLines(result.data, oldStart, newStart, count)) {
-        replace(id, item => ({ ...item, error: DIFF_CONTEXT_COPY.invalid }))
+        replace(id, item => ({ ...item, error: DIFF_CONTEXT_COPY.invalid, errorCode: 'validation' }))
         return
       }
       replace(id, item => ({ ...item, count: item.count - count,
@@ -176,7 +183,10 @@ export function useDiffContext(
         head: direction === 'down' ? [...item.head, ...result.data] : item.head,
         tail: direction === 'up' ? [...result.data, ...item.tail] : item.tail }))
     } catch (reason: unknown) {
-      if (current() && !isJobSuperseded(reason)) replace(id, item => ({ ...item, error: failure(reason) }))
+      if (current() && !isJobSuperseded(reason)) {
+        const error = toIpcError(reason, DIFF_CONTEXT_COPY.failed)
+        replace(id, item => ({ ...item, error: error.message, errorCode: error.code }))
+      }
     } finally {
       if (currentGeneration === generation && requests.get(id) === request) {
         requests.delete(id)

@@ -59,9 +59,11 @@ export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcErr
 export function toIpcError(reason: unknown, fallback: string): IpcError {
   if (isJobCancelled(reason)) return { code: IPC_JOB_CANCELLED_ERROR_CODE, message: errorMessage(reason, fallback) }
   if (isJobSuperseded(reason)) return { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: errorMessage(reason, fallback) }
-  if (isRetryableTransient(reason) && typeof reason === 'object' && reason !== null
-    && 'message' in reason && typeof reason.message === 'string') {
-    return { code: transientErrorCode(reason) as IpcError['code'], message: reason.message }
+  if (isRetryableTransient(reason)) {
+    const nested = typeof reason === 'object' && reason !== null && 'ipcError' in reason ? reason.ipcError : null
+    const code = typeof reason === 'string' ? reason : transientErrorCode(reason)
+    return { code: code as IpcError['code'],
+      message: errorMessage(reason, errorMessage(nested, fallback)) }
   }
   const message = errorMessage(reason, fallback)
   const contractMessage = typeof reason === 'string' ? reason : message

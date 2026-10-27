@@ -26,6 +26,7 @@ import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
@@ -489,7 +490,7 @@ it('waits for a repository lease holder before recovering submission', async () 
     await flushPromises()
 
     expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items.filter(item => item.failure?.code === 'worktree_occupied_by_agent')).toHaveLength(0)
+    expect(useMessagesStore().items.filter(item => item.failure?.code === TRANSIENT_ERROR_CODE.providerLeaseBusy)).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     await flushPromises()
     expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledTimes(2)

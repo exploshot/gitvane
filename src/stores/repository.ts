@@ -85,13 +85,12 @@ function repositoryFailureRetry(repoPath: string, error: IpcError, retry: () => 
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError,
   retry: () => Promise<void>): void {
-  if (isTransientBusy(error) && !isSchedulerSaturated(error)) return
   const subject = JSON.stringify([repoPath, target, path])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
     failure: { kind: 'diff', code: error.code, repository: repoPath },
     action: { label: WORKBENCH_COPY.retry, identity: `diff-file:${subject}`, run: retry } },
-  { toast: !isSchedulerSaturated(error), exhaustedTransient: isSchedulerSaturated(error) })
+  { toast: !isRetryableTransient(error), exhaustedTransient: isRetryableTransient(error) })
 }
 
 function resolveDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null): void {
@@ -120,6 +119,23 @@ async function retryRefreshBusyRead<T>(read: () => Promise<Result<T, IpcError>>)
         || attempt >= TRANSIENT_READ_RETRY.attempts) return result
     } catch (reason: unknown) {
       if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
+}
+
+async function retryWorktreeLease<T>(operation: () => Promise<Result<T, IpcError>>,
+  current: () => boolean): Promise<Result<T, IpcError>> {
+  for (let attempt = 1; ; attempt += 1) {
+    if (!current()) return { status: 'error',
+      error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: WORKTREE_COPY.failed } }
+    try {
+      const result = await operation()
+      if (result.status !== 'error' || !isWorktreeLeaseBusy(result.error)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isWorktreeLeaseBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve,
       TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
@@ -1105,8 +1121,8 @@ export const useRepositoryStore = defineStore('repository', {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.read, severity: 'error',
         failure: { kind: 'repository-grants', code: error.code },
         source: REPOSITORY_GRANTS_COPY.loading, text: error.message,
-        action: isSchedulerSaturated(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined },
-      { exhaustedTransient: isSchedulerSaturated(error) })
+        action: isRetryableTransient(error) ? { label: REPOSITORY_GRANTS_COPY.retry, run: retry } : undefined },
+      { exhaustedTransient: isRetryableTransient(error) })
     },
     reportRepositoryGrantAuthorizationFailure(message: string): void {
       useMessagesStore().add({ key: REPOSITORY_GRANTS_MESSAGE_IDENTITY.authorize, severity: 'error',
@@ -1117,8 +1133,7 @@ export const useRepositoryStore = defineStore('repository', {
         const result = await retryTransientRead(() => current() ? commands.listRepositoryGrants()
           : Promise.resolve({ status: 'error' as const,
             error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: REPOSITORY_GRANTS_COPY.loading } }))
-        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)
-          && (!isTransientBusy(result.error) || isSchedulerSaturated(result.error))) {
+        if (current() && result.status === 'error' && !isNonFailureOperation(result.error)) {
           this.reportRepositoryGrantReadFailure(result.error, retry)
         }
         else if (current() && result.status === 'ok') {
@@ -1132,8 +1147,7 @@ export const useRepositoryStore = defineStore('repository', {
         return result
       } catch (reason: unknown) {
         const error = worktreeError(reason)
-        if (current() && !isNonFailureOperation(error)
-          && (!isTransientBusy(error) || isSchedulerSaturated(error))) this.reportRepositoryGrantReadFailure(error, retry)
+        if (current() && !isNonFailureOperation(error)) this.reportRepositoryGrantReadFailure(error, retry)
         return { status: 'error', error } as const
       }
     },
@@ -1373,21 +1387,24 @@ export const useRepositoryStore = defineStore('repository', {
     },
     async listDiffFiles(repoPath: string, target: DiffTarget): Promise<Result<DiffFileSummary[], IpcError>> {
       const tasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
-      const task = tasks.begin({ kind: 'diff', repoPath, job })
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'diff', repoPath })
       try {
-        const pending = retryTransientRead(() => commandsForOwner(this).listDiffFiles(repoPath, target, job))
-        tasks.submitted(task, job, () => { void this.listDiffFiles(repoPath, target) })
-        const result = await pending
-        if (result.status === 'error' && (isJobSuperseded(result.error)
-          || isTransientBusy(result.error) && !isSchedulerSaturated(result.error))) tasks.abandon(task)
-        else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
+        const result = await retryTransientRead(async () => {
+          const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
+          const pending = commandsForOwner(this).listDiffFiles(repoPath, target, job)
+          tasks.submitted(task, job, () => { void this.listDiffFiles(repoPath, target) })
+          return pending
+        })
+        if (result.status === 'error' && isJobSuperseded(result.error)) tasks.abandon(task)
+        else if (result.status === 'error') tasks.fail(task, result.error.message, null, true,
+          result.error.code, false, undefined, isRetryableTransient(result.error))
         else tasks.settle(task)
         return result
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        if (isJobSuperseded(error) || isTransientBusy(error) && !isSchedulerSaturated(error)) tasks.abandon(task)
-        else tasks.fail(task, error.message, null, true, error.code)
+        if (isJobSuperseded(error)) tasks.abandon(task)
+        else tasks.fail(task, error.message, null, true, error.code, false, undefined,
+          isRetryableTransient(error))
         return { status: 'error', error }
       }
     },
@@ -2876,31 +2893,24 @@ export const useRepositoryStore = defineStore('repository', {
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
           && live.state.selectedSha === commit.sha ? live : null
       }
-      const retryBusy = (error: IpcError): boolean => {
-        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
-        const live = current()
-        if (live !== null) {
-          live.state.commitDiffLoadState = 'idle'
-          setTimeout(() => { if (current() !== null) void this.loadCommitDiff(scope) }, REPOSITORY_REFRESH.watchRetryInitialMs)
-        }
-        return true
-      }
       tab.state.commitDiffLoadState = 'loading'
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'diff', repoPath, detail: commit.sha })
       try {
-        const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, commitDiffTarget(commit)])
-        if (current() === null) return
-        const pending = fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
-        tasks.submitted(task, job, () => { void this.loadCommitDiff(scope) })
-        const result = await pending
+        const result = await retryTransientRead(async () => {
+          const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, commitDiffTarget(commit)])
+          if (current() === null) return { status: 'error' as const,
+            error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: SHELL_COPY.ipcFailed } }
+          const pending = fetchDiffFiles(repoPath, commitDiffTarget(commit), job, toRaw(this))
+          tasks.submitted(task, job, () => { void this.loadCommitDiff(scope) })
+          return pending
+        })
         const live = current()
         if (live === null) return
         if (isSuperseded(result)) { live.state.commitDiffLoadState = 'idle'; return }
         if (result.status === 'error' && isJobSuperseded(result.error)) {
           live.state.commitDiffLoadState = 'idle'; return
         }
-        if (result.status === 'error' && retryBusy(result.error)) return
         if (result.status === 'error') {
           live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = result.error; return
         }
@@ -2922,9 +2932,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live !== null && isJobSuperseded(reason)) live.state.commitDiffLoadState = 'idle'
         else if (live !== null) {
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-          if (!retryBusy(error)) {
-            live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = error
-          }
+          live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = error
         }
       } finally {
         const settled = current()
@@ -2933,7 +2941,7 @@ export const useRepositoryStore = defineStore('repository', {
         else if (settled.state.commitDiffError !== null) {
           tasks.fail(task, settled.state.commitDiffError.message,
             retryAlways(() => { void this.retryCommitDiff(scope) }), true, settled.state.commitDiffError.code,
-            false, undefined, isSchedulerSaturated(settled.state.commitDiffError))
+            false, undefined, isRetryableTransient(settled.state.commitDiffError))
           if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.commitDiffError.code)) void this.loadWorktrees(scope)
         }
         else tasks.settle(task)
@@ -2991,32 +2999,25 @@ export const useRepositoryStore = defineStore('repository', {
         return live !== null && live.handles.diffReadOwner.working === owner && generation === live.handles.diffGeneration
           && loadGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath ? live : null
       }
-      const retryBusy = (error: IpcError): boolean => {
-        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
-        const live = current()
-        if (live !== null) {
-          live.state.diffLoadState = 'idle'
-          setTimeout(() => { if (current() !== null) void this.loadDiff(true, scope) },
-            REPOSITORY_REFRESH.watchRetryInitialMs)
-        }
-        return true
-      }
-      const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
       if (current() === null) return
       const loadedFor = workingListScope(repoPath, target)
       const pendingHydration: { promise: Promise<void> | null } = { promise: null }
       const read = async (): Promise<void> => {
         try {
-          const pending = fetchDiffFiles(repoPath, target, job, toRaw(this))
-          tasks.submitted(task, job, () => { void this.loadDiff(true, scope) })
-          const result = await pending
+          const result = await retryTransientRead(async () => {
+            const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target])
+            if (current() === null) return { status: 'error' as const,
+              error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: SHELL_COPY.ipcFailed } }
+            const pending = fetchDiffFiles(repoPath, target, job, toRaw(this))
+            tasks.submitted(task, job, () => { void this.loadDiff(true, scope) })
+            return pending
+          })
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
           if (result.status === 'error' && isJobSuperseded(result.error)) {
             live.state.diffLoadState = 'idle'; return
           }
-          if (result.status === 'error' && retryBusy(result.error)) return
           live.state.diffLoadedFor = loadedFor
           if (result.status === 'error') {
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
@@ -3046,13 +3047,12 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
-          if (retryBusy(error)) return
           live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))
         }
       }
-      const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath, job })
+      const task = tasks.begin({ kind: 'diff', repoPath, detail: previousPath })
       try {
         await read()
         if (pendingHydration.promise !== null) await pendingHydration.promise
@@ -3062,7 +3062,8 @@ export const useRepositoryStore = defineStore('repository', {
         else if (settled.state.diffLoadState === 'idle') tasks.abandon(task)
         else if (settled.state.diffLoadState === 'error' && settled.state.diffError !== null) {
           tasks.fail(task, settled.state.diffError.message, retryAlways(() => { void this.loadDiff(true, scope) }),
-            false, settled.state.diffError.code)
+            false, settled.state.diffError.code, false, undefined,
+            isRetryableTransient(settled.state.diffError))
           if (WORKTREE_MISSING_ERROR_CODES.has(settled.state.diffError.code)) void this.loadWorktrees(scope)
         } else tasks.settle(task)
       }
@@ -3341,7 +3342,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'component-progress', repoPath,
         subject: WORKTREE_COPY.heading, identityKey })
       try {
-        const result = await operation()
+        const result = await retryWorktreeLease(operation, current)
         if (!current()) tasks.abandon(task)
         else if (result.status === 'ok') {
           tasks.settle(task)

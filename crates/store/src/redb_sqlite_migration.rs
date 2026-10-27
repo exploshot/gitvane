@@ -250,25 +250,11 @@ pub(crate) fn import_legacy_rows(
     while remaining > 0 {
         let batch_rows = remaining.min(LEGACY_IMPORT_BATCH_ROWS);
         let batch = read_spool_batch(&mut spool, batch_rows)?;
-        retry_store_busy(|| {
-            write_transaction(
-                &mut *connection,
-                MIGRATION_OPERATION,
-                DURABLE_IMPORT_COMPLETION_TABLE,
-                |connection| import_spool_batch(connection, &batch),
-            )
-        })?;
+        retry_store_busy(|| import_spool_batch(connection, &batch))?;
         remaining -= batch_rows;
     }
     retry_store_busy(|| {
-        write_transaction(
-            &mut *connection,
-            MIGRATION_OPERATION,
-            DURABLE_IMPORT_COMPLETION_TABLE,
-            |connection| {
-                write_legacy_completion(connection, source_path, source_version, &counts_json)
-            },
-        )
+        write_legacy_completion(connection, source_path, source_version, &counts_json)
     })?;
     Ok(LegacySqlImport::Imported { counts })
 }
@@ -455,6 +441,13 @@ pub fn has_valid_legacy_durable_completion(store: &SqlStore, source_path: &Path)
 fn completion_kind(store: &SqlStore, source_path: &str) -> Result<Option<CompletionKind>> {
     let source_path = source_path.to_owned();
     store.call_blocking(move |connection| completion_kind_connection(connection, &source_path))
+}
+
+pub(crate) fn has_completion_connection(
+    connection: &mut SqliteConnection,
+    source_path: &str,
+) -> Result<bool> {
+    completion_kind_connection(connection, source_path).map(|completion| completion.is_some())
 }
 
 fn completion_kind_connection(

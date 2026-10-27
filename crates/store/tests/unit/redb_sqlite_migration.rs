@@ -225,6 +225,7 @@ fn interrupted_import_keeps_committed_batch_and_resumes() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
+    std::fs::write(&source, []).unwrap();
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
     let interrupted_key = format!("resume-{INTERRUPTED_ROW_COUNT:03}");
     connection
@@ -261,6 +262,10 @@ fn interrupted_import_keeps_committed_batch_and_resumes() {
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
     assert_eq!(incomplete, 0);
+    assert!(matches!(
+        crate::open_peer_sql_store(root.path()),
+        Err(shared_errors::Error::StoreBusy { .. })
+    ));
     connection.execute_batch("DROP TRIGGER interrupt_late_row").unwrap();
 
     let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
@@ -294,6 +299,7 @@ fn interrupted_import_keeps_committed_batch_and_resumes() {
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
     assert_eq!(completed, 1);
+    crate::open_peer_sql_store(root.path()).unwrap();
 }
 
 #[test]

@@ -29,6 +29,7 @@ use shared_types::{
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::schema::STORE_FILE_NAME;
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
 };
@@ -91,7 +92,9 @@ use crate::sql::stack_records::{
 };
 use crate::sql::stack_resolution;
 use crate::sql::store;
-use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
+use crate::sql::tables::{
+    DURABLE_IMPORT_COMPLETION_TABLE, DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT,
+};
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
@@ -145,7 +148,12 @@ impl WorkerState {
             ));
         }
         match self.connection.as_mut() {
-            Some(connection) => Ok(connection),
+            Some(connection) => {
+                if self.gui_owner_lock.is_none() {
+                    ensure_peer_durable_ready(connection, &self.path)?;
+                }
+                Ok(connection)
+            }
             None => Err(sql_failure(
                 DISPATCH_OPERATION,
                 SQL_DATABASE_SUBJECT,
@@ -878,9 +886,35 @@ fn open_peer_sql_store_with_mode(
         restrict_sidecars(&path)?;
         apply_peer_migrations(&mut connection)?;
         restrict_sidecars(&path)?;
+        ensure_peer_durable_ready(&mut connection, &path)?;
         Ok(connection)
     })?;
     start_store(connection, path, None)
+}
+
+fn ensure_peer_durable_ready(connection: &mut SqliteConnection, path: &Path) -> Result<()> {
+    let source = path.with_file_name(STORE_FILE_NAME);
+    match std::fs::symlink_metadata(&source) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(sql_err(PEER_MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE)(error));
+        }
+    }
+    let source_path = source.to_str().ok_or_else(|| {
+        sql_failure(
+            PEER_MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "legacy source path is not UTF-8".to_owned(),
+        )
+    })?;
+    if !crate::redb_sqlite_migration::has_completion_connection(connection, source_path)? {
+        return Err(Error::StoreBusy {
+            operation: PEER_MIGRATION_OPERATION,
+            table: DURABLE_IMPORT_COMPLETION_TABLE.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {

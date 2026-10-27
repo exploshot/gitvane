@@ -136,6 +136,7 @@ struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
     relay_closed: Arc<AtomicBool>,
+    relay_attached: Arc<AtomicBool>,
     setup_failed: AtomicBool,
     notify: Notify,
 }
@@ -192,7 +193,7 @@ async fn expired_doorbell_outcome(
     if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
         return Ok(outcome);
     }
-    if !signal.relay_closed.load(Ordering::Acquire) {
+    if !relay_closed_after_attach(signal) {
         if let Ok(result) =
             tokio::time::timeout(MCP_RELAY_EXIT_GRACE, handle.terminal_waiter()).await
         {
@@ -202,7 +203,7 @@ async fn expired_doorbell_outcome(
         if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
             return Ok(outcome);
         }
-        if !signal.relay_closed.load(Ordering::Acquire) {
+        if !relay_closed_after_attach(signal) {
             return Ok(DoorbellOutcome::Failed(failure));
         }
     }
@@ -282,7 +283,7 @@ async fn send_inbox_doorbell_live(
             }
             result = async {
                 tokio::time::sleep_until(attempt_at).await;
-                if mcp_host_exit.relay_closed.load(Ordering::Acquire) {
+                if relay_closed_after_attach(mcp_host_exit) {
                     std::future::pending().await
                 } else {
                     handle.send_inbox_doorbell(fence, revision).await
@@ -348,8 +349,12 @@ async fn terminal_doorbell_outcome(
     Ok(DoorbellOutcome::RunEnded)
 }
 
+fn relay_closed_after_attach(signal: &McpHostExitSignal) -> bool {
+    signal.relay_closed.load(Ordering::Acquire) && signal.relay_attached.load(Ordering::Acquire)
+}
+
 fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
-    signal.relay_exited.load(Ordering::Acquire) || signal.relay_closed.load(Ordering::Acquire)
+    signal.relay_exited.load(Ordering::Acquire) || relay_closed_after_attach(signal)
 }
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
@@ -2699,6 +2704,7 @@ impl RunServices {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     relay_closed: Arc::new(AtomicBool::new(false)),
+                    relay_attached: Arc::new(AtomicBool::new(false)),
                     setup_failed: AtomicBool::new(false),
                     notify: Notify::new(),
                 });
@@ -2869,9 +2875,11 @@ impl RunServices {
                                     }
                                 },
                             };
+                            let channel = channel
+                                .with_relay_traffic(Arc::clone(&mcp_host_exit.relay_attached));
                             tokio::select! {
                                 result = host.serve(channel, mcp_grant, effective, Arc::clone(&mcp_host_exit.relay_closed)) => {
-                                    if !mcp_host_exit.relay_closed.load(Ordering::Acquire) {
+                                    if !relay_closed_after_attach(&mcp_host_exit) {
                                         mcp_host_exit.mark(false);
                                     } else {
                                         let grace = if result.is_ok() {

@@ -142,7 +142,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
             }
-            agents::microvm::session::McpHostChannel::for_test(run_id)
+            agents::microvm::session::McpHostChannel::for_test(run_id, Vec::new())
         })
     }
 

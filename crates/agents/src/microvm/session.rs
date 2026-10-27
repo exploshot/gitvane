@@ -1551,13 +1551,14 @@ pub struct McpHostChannel {
     peer_nonce: [u8; HOST_NONCE_BYTES],
     reader: Arc<Mutex<Box<dyn VmStream>>>,
     writer: Arc<Mutex<Box<dyn VmStream>>>,
+    relay_traffic: Arc<AtomicBool>,
 }
 
 impl McpHostChannel {
     #[cfg(feature = "test-support")]
-    pub fn for_test(run_id: AgentRunId) -> Result<Self> {
+    pub fn for_test(run_id: AgentRunId, relay_bytes: Vec<u8>) -> Result<Self> {
         let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
-        let stream = Box::new(io::Cursor::new(Vec::<u8>::new())) as Box<dyn VmStream>;
+        let stream = Box::new(io::Cursor::new(relay_bytes)) as Box<dyn VmStream>;
         let writer = stream
             .try_clone_stream()
             .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
@@ -1567,7 +1568,13 @@ impl McpHostChannel {
             peer_nonce: [0; HOST_NONCE_BYTES],
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
+            relay_traffic: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    pub fn with_relay_traffic(mut self, observed: Arc<AtomicBool>) -> Self {
+        self.relay_traffic = observed;
+        self
     }
 
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
@@ -1606,7 +1613,7 @@ impl McpHostChannel {
         }
         let stream = Arc::clone(&self.reader);
         let id = self.peer_session_id.clone();
-        tokio::task::spawn_blocking(move || {
+        let bytes = tokio::task::spawn_blocking(move || {
             let mut bytes = vec![0_u8; max_bytes];
             let count = stream
                 .lock()
@@ -1614,10 +1621,14 @@ impl McpHostChannel {
                 .read(&mut bytes)
                 .map_err(|_| failed(MicroVmStage::Stream, &id))?;
             bytes.truncate(count);
-            Ok(bytes)
+            Ok::<_, Error>(bytes)
         })
         .await
-        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?
+        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
+        if !bytes.is_empty() {
+            self.relay_traffic.store(true, Ordering::Release);
+        }
+        Ok(bytes)
     }
 }
 
@@ -2706,6 +2717,7 @@ impl MicroVmSession {
             peer_nonce: self.inner.nonce,
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
+            relay_traffic: Arc::new(AtomicBool::new(false)),
         })
     }
 

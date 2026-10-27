@@ -130,8 +130,16 @@ pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {}
+        Err(rustix::io::Errno::WOULDBLOCK) => {
+            return Err(Error::StoreBusy {
+                operation: MIGRATION_LOCK_OPERATION,
+                table: SQL_DATABASE_SUBJECT.to_owned(),
+            });
+        }
+        Err(error) => return Err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
+    }
     let result = work();
     drop(lock);
     result

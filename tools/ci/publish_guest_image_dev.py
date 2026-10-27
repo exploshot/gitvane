@@ -136,20 +136,17 @@ def publish(architecture, root=DIST):
         raise ValueError('GUEST_IMAGE_ARCH must name a supported architecture')
     origin, reference_repository = dev_registry()
     repository = reference_repository.partition('/')[2]
-    for selected_architecture in guest_image_pins.ARCHITECTURES:
-        image_root = root / selected_architecture
-        if not image_root.is_dir():
-            raise ValueError(f'guest image directory is missing: {image_root}')
+    image_root = root / architecture
+    if not image_root.is_dir():
+        raise ValueError(f'guest image directory is missing: {image_root}')
     records = []
-    for selected_architecture in guest_image_pins.ARCHITECTURES:
-        image_root = root / selected_architecture
-        for artifact in guest_image_pins.ARTIFACTS:
-            image = image_root / 'base' if artifact == 'base' else image_root / 'layers' / artifact
-            records.append(publish_artifact(origin, repository, selected_architecture, artifact, image))
-    if len(records) != len(guest_image_pins.ARCHITECTURES) * len(guest_image_pins.ARTIFACTS):
+    for artifact in guest_image_pins.ARTIFACTS:
+        image = image_root / 'base' if artifact == 'base' else image_root / 'layers' / artifact
+        records.append(publish_artifact(origin, repository, architecture, artifact, image))
+    if len(records) != len(guest_image_pins.ARTIFACTS):
         raise ValueError('incomplete guest image publish')
-    converted = guest_image_pins.convert(''.join(records), guest_image_pins.ARCHITECTURES,
-                                         reference_repository)
+    converted = guest_image_pins.convert(''.join(records), (architecture,),
+                                          reference_repository)
     output = root / architecture / 'dev-pins.txt'
     with tempfile.NamedTemporaryFile(mode='w', dir=output.parent, delete=False) as temporary:
         temporary.write(converted)

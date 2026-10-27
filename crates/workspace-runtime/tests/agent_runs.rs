@@ -5067,6 +5067,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         let retrying = services.get(running.run_id).await.expect("relay bind window state");
         assert_eq!(retrying.state, RunState::Running);
         tokio::time::advance(RELAY_BIND_TEST_MARGIN + QUEUED_RETRY_WAIT).await;
+        tokio::time::resume();
     }
     if matches!(
         send_failure.as_ref(),

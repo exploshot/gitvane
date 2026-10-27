@@ -85,6 +85,8 @@ mod remote_consent;
 mod repository_configuration;
 mod schema;
 mod secure_fs;
+mod store_busy;
+pub use store_busy::{STORE_BUSY_RETRIES, retry_store_busy, store_busy_backoff};
 #[cfg(test)]
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;

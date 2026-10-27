@@ -8,7 +8,10 @@ mod tests {
     use diesel_migrations::MigrationHarness;
 
     use crate::sql::connection::establish;
-    use crate::sql::error::{map_backend_error, sql_err, write_transaction};
+    use crate::sql::error::{
+        is_migration_harness_lock_message, is_sqlite_lock_message, map_backend_error, sql_err,
+        write_transaction,
+    };
     use crate::sql::migrate::{MIGRATIONS, apply_migrations};
     use shared_errors::{Error, ErrorClass};
 
@@ -16,6 +19,172 @@ mod tests {
     const SUBJECT: &str = "write_transaction_reservation";
     const SQLITE_EXTENDED_CODE_SHIFT: u32 = 8;
     const SQLITE_EXTENDED_VARIANT_COUNT: i32 = 4;
+    const EXPECTED_MAPPER_FAMILIES: usize = 4;
+    const BUSY_PROBE_STATEMENT: &str = "CREATE TABLE busy_probe (id INTEGER PRIMARY KEY)";
+
+    #[derive(Clone, Copy, Debug)]
+    enum MapperFamily {
+        SqlErr,
+        MapBackendError,
+        WriteTransaction,
+        MigrationHarness,
+    }
+
+    const MAPPER_FAMILIES: [MapperFamily; EXPECTED_MAPPER_FAMILIES] = [
+        MapperFamily::SqlErr,
+        MapperFamily::MapBackendError,
+        MapperFamily::WriteTransaction,
+        MapperFamily::MigrationHarness,
+    ];
+
+    fn map_family_failure(family: MapperFamily, contender: &mut SqliteConnection) -> Error {
+        match family {
+            MapperFamily::SqlErr => diesel::sql_query(BUSY_PROBE_STATEMENT)
+                .execute(contender)
+                .map_err(sql_err(OPERATION, SUBJECT))
+                .expect_err("sql_err probe must be refused by the held writer"),
+            MapperFamily::MapBackendError => {
+                let backend = diesel::sql_query(BUSY_PROBE_STATEMENT)
+                    .execute(contender)
+                    .expect_err("backend probe must be refused by the held writer");
+                map_backend_error(OPERATION, SUBJECT, backend)
+            }
+            MapperFamily::WriteTransaction => {
+                write_transaction(contender, OPERATION, SUBJECT, |_| Ok(()))
+                    .expect_err("write transaction must not reserve a held writer")
+            }
+            MapperFamily::MigrationHarness => apply_migrations(contender)
+                .expect_err("pending migration must wait for the held writer"),
+        }
+    }
+
+    fn mapped_under_held_writer(family: MapperFamily) -> Error {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("held-writer.sqlite3");
+        let mut contender = establish(&database).unwrap();
+        apply_migrations(&mut contender).unwrap();
+        assert!(!contender.applied_migrations().unwrap().is_empty());
+        contender.revert_last_migration(MIGRATIONS).unwrap();
+        contender.batch_execute("PRAGMA busy_timeout = 0").unwrap();
+        let mut writer = establish(&database).unwrap();
+        let mapped = writer
+            .immediate_transaction::<Error, diesel::result::Error, _>(|_| {
+                Ok(map_family_failure(family, &mut contender))
+            })
+            .unwrap();
+        apply_migrations(&mut contender).unwrap();
+        mapped
+    }
+
+    #[test]
+    fn sql_err_maps_a_held_writer_to_store_busy() {
+        let mapped = mapped_under_held_writer(MapperFamily::SqlErr);
+        assert!(matches!(mapped, Error::StoreBusy { .. }), "{mapped:?}");
+    }
+
+    #[test]
+    fn map_backend_error_maps_a_held_writer_to_store_busy() {
+        let mapped = mapped_under_held_writer(MapperFamily::MapBackendError);
+        assert!(matches!(mapped, Error::StoreBusy { .. }), "{mapped:?}");
+    }
+
+    #[test]
+    fn write_transaction_maps_a_held_writer_to_store_busy() {
+        let mapped = mapped_under_held_writer(MapperFamily::WriteTransaction);
+        assert!(matches!(mapped, Error::StoreBusy { .. }), "{mapped:?}");
+    }
+
+    #[test]
+    fn migration_harness_maps_a_held_writer_to_store_busy() {
+        let mapped = mapped_under_held_writer(MapperFamily::MigrationHarness);
+        assert!(matches!(mapped, Error::StoreBusy { .. }), "{mapped:?}");
+    }
+
+    #[test]
+    fn every_mapper_family_maps_a_held_writer_to_store_busy() {
+        let outcomes: Vec<_> = MAPPER_FAMILIES
+            .into_iter()
+            .map(|family| (family, mapped_under_held_writer(family)))
+            .collect();
+        let busy =
+            outcomes.iter().filter(|(_, mapped)| matches!(mapped, Error::StoreBusy { .. })).count();
+        let offenders: Vec<_> = outcomes
+            .iter()
+            .filter(|(_, mapped)| !matches!(mapped, Error::StoreBusy { .. }))
+            .collect();
+        assert!(offenders.is_empty(), "families not mapped to StoreBusy: {offenders:?}");
+        assert!(busy >= EXPECTED_MAPPER_FAMILIES, "busy families {busy}");
+    }
+
+    #[test]
+    fn lock_classifier_accepts_every_sqlite_lock_form() {
+        let busy = [
+            "database is locked",
+            "database table is locked",
+            "database table is locked: durable_app_settings",
+            "database schema is locked",
+            "database schema is locked: main",
+        ];
+        let not_busy = [
+            "",
+            "database is locked: main",
+            "database table is locked: ",
+            "database table is lockedx",
+            "database schema is locked:main",
+            "initialization failed: database is locked",
+            "Database is locked",
+            "database is locked ",
+            "Failed to run 2026-01-01-000000_probe with: database is locked",
+        ];
+        let accepted = busy.iter().filter(|message| is_sqlite_lock_message(message)).count();
+        assert!(accepted >= busy.len(), "accepted {accepted} of {}", busy.len());
+        let offenders: Vec<_> =
+            not_busy.iter().filter(|message| is_sqlite_lock_message(message)).collect();
+        assert!(offenders.is_empty(), "misclassified: {offenders:?}");
+
+        let harness = [
+            "Failed to run 2026-01-01-000000_probe with: database is locked",
+            "Failed to run 2026-01-01-000000_probe with: database table is locked: t",
+            "Failed to run 2026-01-01-000000_probe with: database schema is locked",
+        ];
+        let not_harness = [
+            "database is locked",
+            "Failed to run 2026-01-01-000000_probe with: UNIQUE constraint failed",
+            "Failed to run 2026-01-01-000000_probe: database is locked",
+            "migration Failed to run x with: database is locked",
+        ];
+        let harness_accepted =
+            harness.iter().filter(|message| is_migration_harness_lock_message(message)).count();
+        assert!(harness_accepted >= harness.len(), "accepted {harness_accepted}");
+        let harness_offenders: Vec<_> = not_harness
+            .iter()
+            .filter(|message| is_migration_harness_lock_message(message))
+            .collect();
+        assert!(harness_offenders.is_empty(), "misclassified: {harness_offenders:?}");
+    }
+
+    #[test]
+    fn nested_diesel_busy_variants_are_classified() {
+        let busy = || {
+            diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::Unknown,
+                Box::new("database schema is locked: main".to_owned()),
+            )
+        };
+        let on_commit = diesel::result::Error::RollbackErrorOnCommit {
+            rollback_error: Box::new(diesel::result::Error::RollbackTransaction),
+            commit_error: Box::new(busy()),
+        };
+        assert!(matches!(
+            map_backend_error(OPERATION, SUBJECT, on_commit),
+            Error::StoreBusy { .. }
+        ));
+        let configuration = diesel::ConnectionError::CouldntSetupConfiguration(busy());
+        assert!(matches!(sql_err(OPERATION, SUBJECT)(configuration), Error::StoreBusy { .. }));
+        let connection =
+            diesel::ConnectionError::BadConnection("database table is locked: t".to_owned());
+        assert!(matches!(sql_err(OPERATION, SUBJECT)(connection), Error::StoreBusy { .. }));
+    }
 
     #[derive(Debug)]
     struct WrappedBackend(diesel::result::Error);
@@ -150,28 +319,6 @@ mod tests {
             })
             .collect();
         assert!(offenders.is_empty(), "unclassified SQLite codes: {offenders:?}");
-    }
-
-    #[test]
-    fn migration_harness_busy_error_is_classified() {
-        let directory = tempfile::tempdir().unwrap();
-        let database = directory.path().join("migration.sqlite3");
-        let mut contender = establish(&database).unwrap();
-        apply_migrations(&mut contender).unwrap();
-        let applied = contender.applied_migrations().unwrap();
-        assert!(!applied.is_empty());
-        contender.revert_last_migration(MIGRATIONS).unwrap();
-        contender.batch_execute("PRAGMA busy_timeout = 0").unwrap();
-        let mut writer = establish(&database).unwrap();
-        writer
-            .immediate_transaction::<(), diesel::result::Error, _>(|_| {
-                let mapped = apply_migrations(&mut contender)
-                    .expect_err("pending migration must wait for the second writer");
-                assert!(matches!(mapped, Error::StoreBusy { .. }));
-                Ok(())
-            })
-            .unwrap();
-        apply_migrations(&mut contender).unwrap();
     }
 
     #[derive(diesel::QueryableByName)]

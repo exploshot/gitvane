@@ -291,15 +291,15 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => {
-            let mut binding =
-                binding.with_worker_host(workers).with_transport_credentials(credentials);
-            let mapping_store = workspace_runtime::app_data::app_data_dir()
-                .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
-                .map(Arc::new);
-            binding = binding.with_preview_mapping_storage(mapping_store);
-            binding.with_agent_run_host(run_host)
-        }
+        Ok(binding) => binding
+            .with_worker_host(workers)
+            .with_transport_credentials(credentials)
+            .with_preview_mapping_opener(|| {
+                workspace_runtime::app_data::app_data_dir()
+                    .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
+                    .map(Arc::new)
+            })
+            .with_agent_run_host(run_host),
         Err(primary) => {
             run_host_task.abort();
             let stopped = join_history_index(&history_index).await;

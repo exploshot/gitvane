@@ -118,11 +118,46 @@ const WORKER_OWNER_PREFIX: &str = "remote";
 const SHARED_LEASE_CHECK_INTERVAL: Duration = Duration::from_millis(100);
 const CONTAINED_LAUNCH_ACK_WAIT: Duration = Duration::from_secs(45);
 const PERSISTENT_CONFLICT_HOST: &str = "persistent conflict agent run host";
-const RUN_HOST_STARTUP_RETRIES: u32 = 4;
-const RUN_HOST_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
-const RUN_HOST_MAX_BACKOFF: Duration = Duration::from_secs(2);
+const STORE_OPEN_JOIN_FAILED: &str = "state store open did not finish";
 
 const OWNER_SEPARATOR: char = ':';
+
+type SqlStoreOpener = dyn Fn() -> Result<Arc<SqlStore>> + Send + Sync;
+
+struct OnDemandSqlStore {
+    open: Arc<SqlStoreOpener>,
+    store: tokio::sync::OnceCell<Arc<SqlStore>>,
+}
+
+impl OnDemandSqlStore {
+    fn new(open: Arc<SqlStoreOpener>) -> Self {
+        Self { open, store: tokio::sync::OnceCell::new() }
+    }
+
+    async fn get(&self) -> Result<Arc<SqlStore>> {
+        self.store
+            .get_or_try_init(|| open_retrying_store_busy(Arc::clone(&self.open)))
+            .await
+            .map(Arc::clone)
+    }
+}
+
+async fn open_retrying_store_busy(open: Arc<SqlStoreOpener>) -> Result<Arc<SqlStore>> {
+    let mut attempt = 0_u32;
+    loop {
+        let opener = Arc::clone(&open);
+        let outcome = tokio::task::spawn_blocking(move || (*opener)())
+            .await
+            .map_err(|_| refusal(STORE_OPEN_JOIN_FAILED))?;
+        match outcome {
+            Err(Error::StoreBusy { .. }) if attempt < store::STORE_BUSY_RETRIES => {
+                attempt = attempt.saturating_add(1);
+                tokio::time::sleep(store::store_busy_backoff(attempt)).await;
+            }
+            outcome => return outcome,
+        }
+    }
+}
 
 pub struct AgentRunHost {
     state: std::sync::RwLock<AgentRunHostState>,
@@ -164,13 +199,7 @@ impl AgentRunHost {
                 }
             }
             attempts = attempts.saturating_add(1);
-            let delay = if attempts >= RUN_HOST_STARTUP_RETRIES {
-                RUN_HOST_MAX_BACKOFF
-            } else {
-                let multiplier = 1_u32 << attempts.saturating_sub(1);
-                RUN_HOST_INITIAL_BACKOFF.saturating_mul(multiplier)
-            };
-            tokio::time::sleep(delay).await;
+            tokio::time::sleep(store::store_busy_backoff(attempts)).await;
         }
     }
 
@@ -813,7 +842,7 @@ pub struct DaemonReadBinding {
     agent_runs: Option<Arc<RunServices>>,
     conflict_host: Option<(Arc<RunServices>, Arc<SqlStore>)>,
     agent_run_host: Option<Arc<AgentRunHost>>,
-    preview_mapping_store: Option<Result<Arc<SqlStore>>>,
+    preview_mapping_store: Option<Arc<OnDemandSqlStore>>,
 }
 
 struct JobOwner {
@@ -1022,8 +1051,22 @@ impl DaemonReadBinding {
         self
     }
 
-    pub fn with_preview_mapping_storage(mut self, store: Result<Arc<SqlStore>>) -> Self {
-        self.preview_mapping_store = Some(store);
+    pub fn with_preview_mapping_storage(self, store: Result<Arc<SqlStore>>) -> Self {
+        self.with_preview_mapping_opener(move || store.clone())
+    }
+
+    async fn settings_store(&self) -> Result<Arc<SqlStore>> {
+        match self.preview_mapping_store.as_ref() {
+            Some(store) => store.get().await,
+            None => Err(Error::Validation { reason: SETTINGS_STORE_UNAVAILABLE.to_owned() }),
+        }
+    }
+
+    pub fn with_preview_mapping_opener(
+        mut self,
+        open: impl Fn() -> Result<Arc<SqlStore>> + Send + Sync + 'static,
+    ) -> Self {
+        self.preview_mapping_store = Some(Arc::new(OnDemandSqlStore::new(Arc::new(open))));
         self
     }
 
@@ -2675,15 +2718,18 @@ impl ReadHandler for DaemonReadBinding {
         };
         let request = match request.params {
             RepositoryOperation::PreviewMapping => {
+                let store = match self.preview_mapping_store.as_ref() {
+                    Some(store) => Some(store.get().await?),
+                    None => None,
+                };
                 return self.scope.with_valid_admission(&grant.admission, || {
                     operation_guard.checkpoint()?;
                     stop.checkpoint()?;
-                    let outcome = match self.preview_mapping_store.as_ref() {
-                        Some(Ok(store)) => workspace_runtime::preview_mapping::read_repository(
+                    let outcome = match store.as_ref() {
+                        Some(store) => workspace_runtime::preview_mapping::read_repository(
                             store,
                             grant.admission.local(),
                         ),
-                        Some(Err(error)) => return Err(error.clone()),
                         None => shared_types::preview::PreviewMappingOutcome::Unavailable(
                             shared_types::preview::PreviewMappingUnavailable::Storage,
                         ),
@@ -2692,20 +2738,12 @@ impl ReadHandler for DaemonReadBinding {
                 });
             }
             RepositoryOperation::Settings(RepositorySettingsOperation::Show) => {
+                let store = self.settings_store().await?;
                 return self.scope.with_valid_admission(&grant.admission, || {
                     operation_guard.checkpoint()?;
                     stop.checkpoint()?;
-                    let store = match self.preview_mapping_store.as_ref() {
-                        Some(Ok(store)) => store,
-                        Some(Err(error)) => return Err(error.clone()),
-                        None => {
-                            return Err(Error::Validation {
-                                reason: SETTINGS_STORE_UNAVAILABLE.to_owned(),
-                            });
-                        }
-                    };
                     let settings = workspace_runtime::repository_settings::execute(
-                        store,
+                        &store,
                         grant.admission.common(),
                         RepositorySettingsOperation::Show,
                     )?;
@@ -2908,15 +2946,7 @@ impl ReadHandler for DaemonReadBinding {
                 .await
                 .map(RepositoryResult::Mutation),
                 RepositoryOperation::Settings(operation) => {
-                    let store = match self.preview_mapping_store.as_ref() {
-                        Some(Ok(store)) => Arc::clone(store),
-                        Some(Err(error)) => return Err(error.clone()),
-                        None => {
-                            return Err(Error::Validation {
-                                reason: SETTINGS_STORE_UNAVAILABLE.to_owned(),
-                            });
-                        }
-                    };
+                    let store = self.settings_store().await?;
                     workspace_runtime::repository_settings::execute_admitted_guarded_set(
                         scope,
                         &self.scheduler,

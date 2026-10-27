@@ -2,13 +2,13 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, sync_channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use redb::{ReadableTable, ReadableTableMetadata};
 
 use crate::redb_sqlite_migration::{
-    LEGACY_IMPORT_WRITER_BUDGET, LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage,
-    LegacySqlImport, import_legacy_rows, legacy_import_writer_budget_remaining, read_rows,
+    LEGACY_IMPORT_BATCH_ROWS, LEGACY_ROW_CHANNEL_CAPACITY, LegacyRow, LegacyRowMessage,
+    LegacySqlImport, import_legacy_rows, read_rows,
 };
 use crate::schema::ACCOUNT_REGISTRY_TABLE;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
@@ -20,7 +20,7 @@ const FIRST_STREAM_ROW: &str = "row-000";
 const STREAM_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOW_PRODUCER_PAUSE: Duration = Duration::from_secs(4);
 const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const INTERRUPTED_ROW_COUNT: usize = 32;
+const INTERRUPTED_ROW_COUNT: usize = LEGACY_IMPORT_BATCH_ROWS as usize;
 const SLOW_STREAM_ROW_COUNT: usize = INTERRUPTED_ROW_COUNT - 1;
 const LARGE_IMPORT_ROW_COUNT: usize = INTERRUPTED_ROW_COUNT * 4 + 1;
 const LARGE_IMPORT_ROW_BYTES: usize = 64 * 1024;
@@ -60,13 +60,6 @@ unsafe impl GlobalAlloc for ProducerAllocator {
 
 #[global_allocator]
 static ALLOCATOR: ProducerAllocator = ProducerAllocator;
-
-#[test]
-fn legacy_writer_budget_detects_expiry() {
-    assert!(legacy_import_writer_budget_remaining(Instant::now()));
-    let expired = Instant::now().checked_sub(LEGACY_IMPORT_WRITER_BUDGET).unwrap();
-    assert!(!legacy_import_writer_budget_remaining(expired));
-}
 
 #[test]
 fn legacy_row_reader_allocation_stays_bounded_before_first_receive() {
@@ -228,7 +221,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
 }
 
 #[test]
-fn failed_late_row_rolls_back_all_rows_before_retry() {
+fn interrupted_import_resumes_after_one_committed_batch() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -262,7 +255,7 @@ fn failed_late_row_rolls_back_all_rows_before_retry() {
     let imported_before_retry: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported_before_retry, 0);
+    assert_eq!(imported_before_retry, LEGACY_IMPORT_BATCH_ROWS as i64);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -303,7 +296,7 @@ fn failed_late_row_rolls_back_all_rows_before_retry() {
 }
 
 #[test]
-fn failed_completion_marker_rolls_back_imported_rows() {
+fn failed_completion_marker_keeps_imported_rows_for_resume() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -333,7 +326,7 @@ fn failed_completion_marker_rolls_back_imported_rows() {
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported, 0);
+    assert_eq!(imported, 1);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -370,6 +363,7 @@ fn legacy_import_many_rows_completes() {
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
+    assert!(imported > 2 * LEGACY_IMPORT_BATCH_ROWS as i64);
     assert_eq!(imported, LARGE_IMPORT_ROW_COUNT as i64);
     let imported_bytes: i64 = connection
         .query_row("SELECT SUM(LENGTH(payload)) FROM durable_account_registry", [], |row| {

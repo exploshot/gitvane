@@ -26,7 +26,7 @@ export const IPC_ERROR_CODES = [
   'agent_tooling_model_rejected', 'agent_tooling_model_unavailable', 'agent_tooling_limit_exceeded', 'agent_tooling_protocol_rejected',
   'agent_tooling_stream_rejected', 'agent_tooling_server_activation_rejected',
   'agent_tooling_server_launch_rejected',
-  'microvm_refused', 'microvm_guest_layer_unavailable', 'microvm_user_layer_base_incompatible',
+  'microvm_refused', 'microvm_guest_layer_unavailable', 'microvm_guest_image_missing', 'microvm_user_layer_base_incompatible',
   'microvm_guest_layer_in_use', 'microvm_guest_base_view_in_use', 'microvm_egress_socket_stalled',
   'microvm_egress_dns_timed_out', 'microvm_failed', 'microvm_teardown',
   'feedback_attachment_invalid', 'feedback_attachment_limit', 'feedback_unsupported', 'feedback_log_unavailable', 'feedback_snapshot_failed',

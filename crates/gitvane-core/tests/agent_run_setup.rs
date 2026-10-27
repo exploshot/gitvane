@@ -541,7 +541,7 @@ async fn desktop_setup_wires_empty_account_lanes_and_refuses_without_vm() {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
-async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
+async fn unusable_packaged_resources_do_not_advertise_bare_cli_as_worker() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let binaries = directory.path().join("bin");
     std::fs::create_dir(&binaries).expect("CLI directory");
@@ -618,6 +618,5 @@ async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-    assert_eq!(outcomes[0], (true, false, expected_backend));
+    assert_eq!(outcomes[0], (true, false, None));
 }

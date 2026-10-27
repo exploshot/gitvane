@@ -414,6 +414,7 @@ pub struct RunServices {
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
     micro_vm_refusal: Option<MicroVmRefusal>,
+    installed_cli_layers: Option<Vec<AgentCli>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -494,11 +495,12 @@ impl RunServices {
             return Ok(None);
         }
         let cli = self.cli_for_run(RunKind::Conflict, None)?;
-        match self.launch.resolve_local_task(cli) {
+        match self
+            .validate_guest_launch(IsolationClass::MicroVm, cli)
+            .and_then(|()| self.validate_micro_vm_model(cli, None))
+        {
             Ok(_) => {}
-            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
-                return Ok(None);
-            }
+            Err(Error::MicroVmRefused { .. }) => return Ok(None),
             Err(error) => return Err(error),
         }
         Ok(Some(self.launch.resolve_guest_local_task(cli)?.program))
@@ -542,6 +544,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = false;
+        self.installed_cli_layers = None;
     }
 
     pub fn new(
@@ -609,6 +612,7 @@ impl RunServices {
             runner,
             runner_configured: cfg!(feature = "test-support"),
             micro_vm_refusal: None,
+            installed_cli_layers: None,
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -672,6 +676,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self.installed_cli_layers = None;
         if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
@@ -1227,6 +1232,12 @@ impl RunServices {
         mut self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
     ) -> Self {
+        self.installed_cli_layers = Some(
+            [AgentCli::Codex, AgentCli::ClaudeCode]
+                .into_iter()
+                .filter(|cli| runner.has_installed_cli_layer(*cli))
+                .collect(),
+        );
         let runner: Arc<dyn AgentRunner> = runner;
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
@@ -1243,6 +1254,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self.installed_cli_layers = None;
         Ok(self)
     }
 
@@ -1735,7 +1747,11 @@ impl RunServices {
         }
         let cli = self.cli_for_run(kind, input)?;
         match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
-            Ok(()) => Ok(None),
+            Ok(()) => match self.validate_micro_vm_model(cli, input) {
+                Ok(()) => Ok(None),
+                Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
+                Err(error) => Err(error),
+            },
             Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
             Err(error) => Err(error),
         }
@@ -1751,7 +1767,7 @@ impl RunServices {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
         let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => match self.launch.resolve_local_task(self.cli_for_run(kind, input)?) {
+            Ok(_) => match self.launch.resolve_explicit_local_task() {
                 Ok(_) => Some(IsolationClass::OsSandbox),
                 Err(Error::MicroVmRefused { .. }) => None,
                 Err(error) => return Err(error),
@@ -1774,10 +1790,11 @@ impl RunServices {
         let cli = self.cli_for_run(kind, input)?;
         if self.select_runner(IsolationClass::MicroVm).is_ok() {
             self.validate_guest_launch(IsolationClass::MicroVm, cli)?;
+            self.validate_micro_vm_model(cli, input)?;
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_local_task(cli)?;
+        self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -1820,6 +1837,28 @@ impl RunServices {
         if isolation == IsolationClass::MicroVm {
             self.launch.resolve_local_task(cli)?;
             self.launch.resolve_guest_local_task(cli)?;
+            if self.installed_cli_layers.as_ref().is_some_and(|layers| !layers.contains(&cli)) {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Artifact,
+                    reason: MicroVmRefusal::GuestLayerUnavailable,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
+        if self.installed_cli_layers.is_none()
+            || input.and_then(AgentRunInput::provider_model).is_some()
+        {
+            return Ok(());
+        }
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        if crate::operational_settings::model_for_cli(&settings, cli).is_none() {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingLaunchProfile,
+            });
         }
         Ok(())
     }
@@ -1830,7 +1869,7 @@ impl RunServices {
         cli: AgentCli,
     ) -> Result<agents::WorkerProcessLaunch> {
         match isolation {
-            IsolationClass::OsSandbox => self.launch.resolve_local_task(cli),
+            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
             IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
             IsolationClass::DirectProcess => {
                 self.launch.resolve_explicit_local_task().map_err(|error| match error {
@@ -1910,6 +1949,16 @@ impl RunServices {
             request.required_isolation =
                 self.effective_isolation_for(request.kind, Some(&request.input))?;
             request = self.authorize_request(request)?;
+        }
+        if request.required_isolation == IsolationClass::MicroVm
+            && self.installed_cli_layers.is_some()
+            && request.input.provider_model().is_none()
+        {
+            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+            let cli = self.cli_for_run(request.kind, Some(&request.input))?;
+            let model = crate::operational_settings::model_for_cli(&settings, cli)
+                .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+            request.input = request.input.with_provider_model(model);
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;

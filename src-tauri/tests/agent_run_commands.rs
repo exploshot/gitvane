@@ -27,7 +27,7 @@ use shared_types::agent_runtime::{
     AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunAttempt, RunKind,
 };
 #[cfg(target_os = "linux")]
-use shared_types::agent_tooling::{AgentRole, RunToolGrant};
+use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 #[cfg(target_os = "linux")]
 use shared_types::repository_configuration::EffectiveConfiguration;
 #[cfg(target_os = "linux")]
@@ -46,7 +46,9 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
-use store::guest_layer_cache::{BaseViewInstall, GuestLayerCache, GuestLayerStaging};
+use store::guest_layer_cache::{
+    BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
+};
 use tauri::Manager;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 #[cfg(target_os = "linux")]
@@ -70,6 +72,10 @@ const FIXTURE_ROOTFS: &[u8] = b"fixture-rootfs";
 const FIXTURE_SIDECAR: &[u8] = b"#!/bin/sh\nexit 0\n";
 #[cfg(target_os = "linux")]
 const FIXTURE_REVISION: &str = "11707dc2f618dd54ca8739b309ec4fc024de578b";
+#[cfg(target_os = "linux")]
+const FIXTURE_CODEX_MODEL: &str = "gpt-5";
+#[cfg(target_os = "linux")]
+const FIXTURE_CLAUDE_MODEL: &str = "claude-sonnet-4";
 #[cfg(target_os = "linux")]
 const CODEX_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002032";
 #[cfg(target_os = "linux")]
@@ -97,7 +103,7 @@ fn stage_fixture_file(staging: &GuestLayerStaging, name: &str, bytes: &[u8]) {
 }
 
 #[cfg(target_os = "linux")]
-fn install_bundle_fixture(resources: &Path, app_data: &Path) -> String {
+fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: bool) -> String {
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
     let manifest = serde_json::to_vec(&serde_json::json!({
         "arch": arch,
@@ -133,6 +139,21 @@ fn install_bundle_fixture(resources: &Path, app_data: &Path) -> String {
             disk_bytes: FIXTURE_ROOTFS.len() as u64,
         })
         .expect("installed base");
+    if install_cli_layer {
+        let cli_layer = app_data.join("codex-layer.squashfs");
+        fs::write(&cli_layer, FIXTURE_ROOTFS).expect("cli layer");
+        cache
+            .install(
+                InstalledGuestLayer {
+                    name: "codex".to_owned(),
+                    sha256: fixture_digest(FIXTURE_ROOTFS),
+                    bytes: FIXTURE_ROOTFS.len() as u64,
+                    nixpkgs_revision: None,
+                },
+                &cli_layer,
+            )
+            .expect("installed cli layer");
+    }
     let sidecars = resources.join("sidecars");
     fs::create_dir_all(&sidecars).expect("sidecars");
     for name in ["cloud-hypervisor", "virtiofsd"] {
@@ -161,6 +182,7 @@ fn install_bundle_fixture(resources: &Path, app_data: &Path) -> String {
 #[derive(Clone, Copy)]
 enum FixtureBundle {
     Installed,
+    BaseOnly,
     Missing,
     RunnerFailure,
 }
@@ -191,7 +213,7 @@ impl RunServiceIsolationProbe for FixtureIsolationProbe {
 
     fn locate_bundle(&self, resources: &Path, app_data: &Path) -> Result<Option<MicroVmBundle>> {
         match self.bundle {
-            FixtureBundle::Installed => {
+            FixtureBundle::Installed | FixtureBundle::BaseOnly => {
                 let owner = fs::metadata(resources.join("sidecars/virtiofsd"))
                     .expect("sidecar metadata")
                     .uid();
@@ -283,7 +305,7 @@ fn initialized_fixture_with_resource_resolution(
     let digest = if matches!(bundle, FixtureBundle::Missing) {
         String::new()
     } else {
-        install_bundle_fixture(&resources, &app_data)
+        install_bundle_fixture(&resources, &app_data, !matches!(bundle, FixtureBundle::BaseOnly))
     };
     if install_cli {
         let codex = binaries.join("codex");
@@ -291,6 +313,12 @@ fn initialized_fixture_with_resource_resolution(
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o555)).expect("codex permissions");
     }
     let store = Arc::new(store::open_app_sql_store(&app_data).expect("store"));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
+    settings.agents.codex_model =
+        Some(ModelField::new(FIXTURE_CODEX_MODEL.to_owned()).expect("model"));
+    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+        .expect("save settings");
     if install_accounts {
         for (id, tool) in [
             (CODEX_ACCOUNT_ID, AccountToolKind::Codex),
@@ -699,6 +727,7 @@ async fn agent_settings_preserves_path_discovery_refusal() {
 async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     let cases = [
         (FixtureBundle::Installed, None, true, None),
+        (FixtureBundle::BaseOnly, None, true, Some(MicroVmRefusal::GuestLayerUnavailable)),
         (FixtureBundle::RunnerFailure, None, true, Some(MicroVmRefusal::RunnerUnavailable)),
         (FixtureBundle::Missing, None, true, Some(MicroVmRefusal::GuestLayerUnavailable)),
         (
@@ -720,13 +749,44 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend = if expected_reason.is_none() {
-            Some(IsolationClass::MicroVm)
-        } else {
-            (install_cli && agents::os_sandbox::available()).then_some(IsolationClass::OsSandbox)
-        };
+        let expected_backend = expected_reason.is_none().then_some(IsolationClass::MicroVm);
         assert_eq!(status.effective_backend, expected_backend);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn startup_requires_selected_model_and_cli_layer() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, true, false);
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&fixture.services)));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
+            .expect("settings");
+    settings.agents.codex_model = None;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save settings");
+    let missing_model =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("missing model status");
+    assert_eq!(missing_model.effective_backend, None);
+    assert_eq!(missing_model.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+
+    let claude = fixture.binaries.join("claude");
+    fs::write(&claude, FIXTURE_SIDECAR).expect("claude executable");
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o555)).expect("claude permissions");
+    settings.agents.feature_cli = AgentCli::ClaudeCode;
+    settings.agents.claude_code_model =
+        Some(ModelField::new(FIXTURE_CLAUDE_MODEL.to_owned()).expect("claude model"));
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("save claude settings");
+    let missing_layer =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("missing layer status");
+    assert_eq!(missing_layer.effective_backend, None);
+    assert_eq!(missing_layer.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 
 #[cfg(target_os = "linux")]
@@ -762,8 +822,7 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
                 .await
                 .expect("agent settings status");
-        let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-        assert_eq!(status.effective_backend, expected_backend);
+        assert_eq!(status.effective_backend, None);
         assert_eq!(status.fallback_reason, Some(reason));
     }
 }
@@ -803,7 +862,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_cli_advertises_os_sandbox_fallback() {
+async fn installed_cli_does_not_advertise_worker_protocol_fallback() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -818,8 +877,7 @@ async fn installed_cli_advertises_os_sandbox_fallback() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-    assert_eq!(after.effective_backend, expected_backend);
+    assert_eq!(after.effective_backend, None);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

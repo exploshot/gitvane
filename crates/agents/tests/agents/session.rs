@@ -62,7 +62,9 @@ use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, BoundedText, IsolationClass, RunAttempt, RunGroupId,
     RunKind, RunState, WorktreeDisposition, WorktreeId,
 };
-use shared_types::agent_tooling::{CliSessionId, GitVaneTool, McpServerActivation, RunToolGrant};
+use shared_types::agent_tooling::{
+    CliSessionId, GitVaneTool, McpServerActivation, ModelField, RunToolGrant,
+};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, EventBytes, GuestArchitecture, GuestExit, MicroVmState,
     ScratchUsage, SessionDescription, SessionEvent, TeardownReport, TeardownResidue,
@@ -408,6 +410,7 @@ const CONTAINED_HEARTBEAT: Duration = Duration::from_millis(10);
 const CONTAINED_RUNTIME: Duration = Duration::from_secs(60);
 const CONTAINED_PROFILE: &str = "/bin/sh";
 const CONTAINED_GUEST_PROGRAM: &str = "codex";
+const CONTAINED_MODEL: &str = "gpt-5";
 const OVERRIDE_GUEST_PROGRAM: &str = "claude";
 const OVERRIDE_GUEST_ARGUMENT: &str = "--review";
 const OVERRIDE_GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
@@ -419,6 +422,10 @@ fn contained_guest_launch() -> GuestLaunchProfile {
         arguments: Vec::new(),
         environment_names: Vec::new(),
     }
+}
+
+fn contained_model() -> ModelField {
+    ModelField::new(CONTAINED_MODEL.to_owned()).expect("model")
 }
 const CONTAINED_OWNER: &str = "contained-owner";
 const CONTAINED_TASK: &str = "contained-task";
@@ -5122,7 +5129,8 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
             Vec::new(),
         )
-        .expect("input"),
+        .expect("input")
+        .with_provider_model(contained_model()),
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(
@@ -5191,6 +5199,10 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
             sent[1][GUEST_REQUEST_COMMAND_INDEX],
             agents::microvm::task_protocol::supported_executable(Path::new("/bin/claude"))
                 .expect("guest override command")
+        );
+        assert!(sent[1].windows(b"--output-format".len()).any(|part| part == b"--output-format"));
+        assert!(
+            sent[1].windows(CONTAINED_TASK.len()).any(|part| part == CONTAINED_TASK.as_bytes())
         );
         assert!(
             sent[1]
@@ -5342,7 +5354,8 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
             Vec::new(),
         )
-        .expect("input"),
+        .expect("input")
+        .with_provider_model(contained_model()),
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(
@@ -5503,7 +5516,8 @@ async fn setup_start_refusal_with_budget(
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("text"),
             Vec::new(),
         )
-        .expect("input"),
+        .expect("input")
+        .with_provider_model(contained_model()),
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(
@@ -5686,7 +5700,8 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
             Vec::new(),
         )
-        .expect("task input"),
+        .expect("task input")
+        .with_provider_model(contained_model()),
         timing: contained_timing(),
         launch: WorkerProcessLaunch {
             profile: Arc::new(
@@ -5725,6 +5740,16 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
             sent[0][GUEST_REQUEST_COMMAND_INDEX],
             agents::microvm::task_protocol::supported_executable(Path::new("/bin/codex"))
                 .expect("guest command")
+        );
+        assert!(sent[0].windows(b"--json".len()).any(|part| part == b"--json"));
+        assert!(
+            sent[0].windows(CONTAINED_MODEL.len()).any(|part| part == CONTAINED_MODEL.as_bytes())
+        );
+        assert!(
+            sent[0].windows(CONTAINED_TASK.len()).any(|part| part == CONTAINED_TASK.as_bytes())
+        );
+        assert!(
+            !sent[0].windows(b"\"instructions\"".len()).any(|part| part == b"\"instructions\"")
         );
     }
     let _output = handle.take_output().await.expect("run output receiver");

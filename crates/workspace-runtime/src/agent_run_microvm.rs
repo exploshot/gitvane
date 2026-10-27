@@ -17,6 +17,7 @@ use agents::{
 use rustix::fs::{Mode, OFlags, open};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_types::AgentCli;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
     RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
@@ -863,6 +864,12 @@ impl MicroVmBundle {
             EGRESS_REVISION,
             services,
         )?;
+        if ![AgentCli::Codex, AgentCli::ClaudeCode]
+            .into_iter()
+            .any(|cli| runner.has_installed_cli_layer(cli))
+        {
+            return Err(artifact_error(MicroVmRefusal::GuestLayerUnavailable));
+        }
         Ok(runner.with_layer_loader(Arc::new(move |name| {
             let root = app_data_dir.clone();
             let selector = name.to_owned();

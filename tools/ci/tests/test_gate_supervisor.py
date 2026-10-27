@@ -758,15 +758,17 @@ class GateSupervisorTests(unittest.TestCase):
             script = ('import time\n'
                       'for _ in range(12):\n'
                       ' print("alive",flush=True)\n'
-                      ' time.sleep(0.04)\n')
+                      ' time.sleep(0.12)\n')
             args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
-                             silence_seconds=0.2, stream=False,
+                             silence_seconds=1.0, stream=False,
                              command=[sys.executable, '-c', script])
-            token = gate.SILENCE_DEADLINE.set(time.monotonic() + 0.2)
+            token = gate.SILENCE_DEADLINE.set(time.monotonic() + args.silence_seconds)
             try:
                 with gate.preparation_deadline() as finish:
                     finish()
+                    started = time.monotonic()
                     self.assertEqual(gate.run(args), 0)
+                self.assertGreater(time.monotonic() - started, args.silence_seconds)
                 self.assertEqual(args.raw.read_text().count('alive'), 12)
                 self.assertFalse(args.log.exists())
             finally:

@@ -1,40 +1,29 @@
 # Desktop bundles
 
-Targets (NGG-38): macOS `aarch64-apple-darwin` and `x86_64-apple-darwin` (`.app`, `.dmg`),
-Linux `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (AppImage, `.deb`).
-No Windows.
+Targets: macOS `aarch64-apple-darwin` (`.app.zip`, `.dmg`), Linux
+`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` (AppImage, `.deb`).
 
-## Local
+The desktop workflow uses `arc-next-git-gui` for all three jobs. Linux x86_64
+builds on the build-host Dagger engine; Linux and macOS aarch64 build on the MacBook
+engine. The release job also runs on `arc-next-git-gui`.
+The two MacBook engine producer jobs share a GitHub concurrency group.
 
-Run `make tauri-bundle TAURI_BUNDLE_TARGET=<target>` on a clean tree and a configured
-Dagger engine; macOS targets also need `MACOS_SDK=<MacOSX.sdk path>`. The build takes
-the gate lock. Output is `dist/tauri-bundles/<target>/` with `source-revision.txt`; a
-failed export preserves the previous output.
+Publish the macOS SDK once on the Mac with `make macos-sdk-publish`. Pin the
+printed manifest digest in `tools/ci/macos-sdk.digest`. CI refuses the
+`sha256:pending` placeholder. The SDK and all three bundles travel through
+`registry.example`; each pull checks its manifest and blob
+digests. Bundle tags use `<GITHUB_SHA>-<target>`; the release job fetches by tag.
 
-- Linux (`Ci.tauriLinuxBundle`): builds the `.deb` and AppImage natively for the target,
-  embeds both Linux musl daemon bundles, writes `SHA256SUMS`, installs the `.deb` in
-  clean `debian:bookworm`, checks its daemon resource list, and launches both under
-  `xvfb-run` through `tools/ci/desktop_smoke.py`.
-- macOS (`Ci.tauriMacosBundle`): cross-builds the executable and assembles an unsigned
-  `.app` with the arm64 daemon bundle under
-  `Contents/Resources/daemon-bundles/aarch64-apple-darwin`. Signing, the launch smoke
-  and the `.dmg` run on a Mac with
-  `tools/ci/macos_package.sh <bundle-dir> <output-dir> <target>`.
+`Ci.tauriMacosReleaseBundle` signs the app with pinned `rcodesign` when
+`APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` are configured. When
+`APPLE_APP_STORE_CONNECT_API_KEY` is also configured, it submits and staples
+the DMG. `signing.txt` contains `unsigned`, `signed`, or `notarized`.
+The release job requires `notarized`, matching source revisions, and valid
+checksums before it creates a draft GitHub Release. The package validator
+checks the final app archive's signed code, sealed resources, and ticket header.
+It verifies the DMG's signed data and trailer against its trusted CMS signature
+and checks the stapled ticket header. Apple issues both tickets during the
+producer's successful notarization and stapling steps.
 
-The smoke has no `--version` flag to call: it launches the app twice with an isolated
-`HOME` and passes when the app creates `<app_data_dir>/state.sqlite3` and stays running.
-
-## CI
-
-`.github/workflows/desktop-bundles.yml` runs on `workflow_dispatch` and on `v*` tags.
-Each target uploads a `gitvane-<target>` workflow artifact. Without secrets, macOS
-bundles are ad-hoc signed and not notarized; `signing.txt` records the mode.
-
-Secrets, referenced by name: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`,
-`TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`.
-
-The `publish` job runs only for a tag ref dispatched with `publish: true`,
-in the `release` environment. It requires every Apple secret, notarized macOS bundles,
-and matching revisions and checksums, then creates a **draft** GitHub Release. Nothing
-is published automatically; a maintainer publishes the draft.
+The macOS app launch smoke and native git-engine tests are deferred to
+NGG-2071. Linux bundles retain the Dagger smoke tests.

@@ -3448,24 +3448,22 @@ describe('GcStackPanel', () => {
     const reasons = reparentRefusalReasons()
     expect(reasons.length).toBeGreaterThanOrEqual(EXPECTED_REPARENT_REFUSAL_COUNT)
     const rendered = new Set<string>()
+    const stack = deletedParentStack()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    const { wrapper, messages } = panel(deletedParentTips(stack))
+    await flushPromises()
 
     for (const reason of reasons) {
-      const stack = deletedParentStack()
-      const tips = deletedParentTips(stack)
-      mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-      mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
       mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
-
-      const { wrapper } = panel(tips)
-      await flushPromises()
-      useMessagesStore().clear()
-      const messageCount = useMessagesStore().items.length
+      messages.clear()
+      const messageCount = messages.items.length
       await wrapper.get('[data-stack-reparent-upstream-merge]').trigger('click')
       await flushPromises()
 
-      expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+      expect(messages.items).toHaveLength(messageCount + 1)
       expect(wrapper.find('[data-stack-reparent-upstream-merge-error]').exists()).toBe(false)
-      const entry = useMessagesStore().items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
+      const entry = messages.items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
       expect(entry?.severity).toBe('error')
       const message = `${entry?.text ?? ''} ${entry?.detail ?? ''}`
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
@@ -3476,7 +3474,6 @@ describe('GcStackPanel', () => {
       expect(wrapper.text()).not.toContain(entry?.text)
       expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
       rendered.add(message)
-      wrapper.unmount()
     }
 
     expect(rendered.size).toBe(reasons.length)

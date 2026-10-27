@@ -1,4 +1,4 @@
-import { DOMWrapper, enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { DOMWrapper, enableAutoUnmount, flushPromises, mount, shallowMount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -1989,8 +1989,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('publishes one failed branch removal with the sidebar and manager mounted', async () => {
     const { pinia, wrapper } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
-    await flushPromises()
+    shallowMount(GcWorktreeManager, { global: { plugins: [pinia] } })
     const error = { code: 'worktree' as const, message: 'Branch removal failed' }
     commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
@@ -1999,6 +1998,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
 
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
@@ -2008,8 +2008,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
     const { pinia, wrapper } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
-    await flushPromises()
+    shallowMount(GcWorktreeManager, { global: { plugins: [pinia] } })
     commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'error', error: branchSurvivesRefusal })
     seedWorktrees([worktrees[0]])
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
@@ -2017,6 +2016,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await flushPromises()
     await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
     expect(useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))).toHaveLength(1)
     expect(partial?.count).toBe(1)

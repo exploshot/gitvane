@@ -6,6 +6,9 @@ use diesel::prelude::*;
 use futures_util::{SinkExt, StreamExt};
 use gitvane_cli::{Cli, commands, reply::Reply};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
+};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
     IsolationClass, RunKind, RunState,
@@ -50,6 +53,9 @@ const TASK_INPUT: &str = "Wait for cancellation";
 const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
 const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
 const EMPTY_APP_DATA_ERROR: &str = "GITVANE_DATA_DIR must not be empty";
+const BUSY_ACCOUNT_ID: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
+const BUSY_ACCOUNT_TIMESTAMP: i64 = 1_757_000_000;
+const BUSY_ACCOUNT_CONCURRENCY: usize = 1;
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 struct Running(Child);
@@ -371,6 +377,23 @@ async fn busy_store_recovers_daemon_run_host_through_remote_requests() {
     let root = setup();
     let data = root.path().join("app-data");
     let initial_store = store::open_app_sql_store(&data).expect("initial sql store");
+    let (registry, revision) =
+        initial_store.load_configured_account_registry_revision().expect("empty account registry");
+    assert!(registry.accounts().is_empty());
+    let account = AccountProfile {
+        id: AccountId::try_from(BUSY_ACCOUNT_ID.to_owned()).expect("account id"),
+        tool: AccountToolKind::Codex,
+        label: "Busy store fixture".to_owned(),
+        credential: AccountCredentialReference::SubscriptionProfile,
+        enabled: true,
+        concurrency_cap: BUSY_ACCOUNT_CONCURRENCY,
+        created_at_unix_seconds: BUSY_ACCOUNT_TIMESTAMP,
+        updated_at_unix_seconds: BUSY_ACCOUNT_TIMESTAMP,
+    };
+    let (registry, _) = initial_store
+        .mutate_configured_account_registry(revision, store::AccountRegistryMutation::Add(account))
+        .expect("configured account");
+    assert_eq!(registry.accounts().len(), 1);
     initial_store.close().await.expect("close initial sql store");
     drop(initial_store);
     let path = store::sql_database_path(&data);

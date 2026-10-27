@@ -228,7 +228,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
 }
 
 #[test]
-fn failed_late_row_rolls_back_all_rows_before_retry() {
+fn failed_late_row_keeps_completed_batch_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -262,7 +262,7 @@ fn failed_late_row_rolls_back_all_rows_before_retry() {
     let imported_before_retry: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported_before_retry, 0);
+    assert_eq!(imported_before_retry, INTERRUPTED_ROW_COUNT as i64);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

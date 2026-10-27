@@ -563,6 +563,33 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('previews a provider image with patch hunks', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const path = 'image.png'
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: path, newPath: path, status: 'modified', binary: false,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 },
+      hunks: [{ selection: null, header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1,
+        newStart: 1, newLines: 1, lines: [] }] }
+    const imageFiles: ProviderChangedFile[] = [{ path, previousPath: null,
+      kind: 'modified', additions: 1, deletions: 1, binary: false,
+      patch: '@@ -1 +1 @@\n-before\n+after\n' }]
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles, selectedPath: path,
+      review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(imageFile.hunks.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, path, null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(0)
+    wrapper.unmount()
+  })
+
   it('uses the managed Before source when a linked merge base is absent', async () => {
     const baseOid = 'a'.repeat(40)
     const headOid = 'b'.repeat(40)

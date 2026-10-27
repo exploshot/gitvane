@@ -56,11 +56,8 @@ export function imageMimeForPath(path: string | null | undefined): string | null
   return extension === null ? null : IMAGE_MIME_BY_EXTENSION[extension] ?? null
 }
 
-export function isPreviewableImageDiff(file: { binary: boolean; oldPath: string | null; newPath: string | null;
-  hunks: readonly unknown[] }): boolean {
-  const image = isImagePath(file.newPath) || isImagePath(file.oldPath)
-  const svg = imageMimeForPath(file.newPath) === 'image/svg+xml' || imageMimeForPath(file.oldPath) === 'image/svg+xml'
-  return image && (file.binary || file.hunks.length === 0 || svg)
+export function isPreviewableImageDiff(file: { oldPath: string | null; newPath: string | null }): boolean {
+  return isImagePath(file.newPath) || isImagePath(file.oldPath)
 }
 
 function formattedBytes(size: number): string {

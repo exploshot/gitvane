@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -8,6 +9,7 @@ use shared_types::{DiffTarget, ImageBlobRead};
 use crate::common::commit_all;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const READ_ONLY_DIRECTORY_MODE: u32 = 0o555;
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
@@ -41,7 +43,7 @@ fn image_blob_read_rejects_invalid_and_non_blob_object_ids() {
 }
 
 #[test]
-fn working_image_is_published_as_an_immutable_blob() {
+fn working_image_is_previewed_without_writing_an_object() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let image = directory.path().join("image.png");
@@ -53,16 +55,38 @@ fn working_image_is_published_as_an_immutable_blob() {
     let mut changed = PNG_SIGNATURE.to_vec();
     changed.push(1);
     std::fs::write(&image, &changed).expect("changed image");
+    let objects = repo.path().join("objects");
+    let original_permissions = std::fs::metadata(&objects).expect("objects metadata").permissions();
+    std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(READ_ONLY_DIRECTORY_MODE))
+        .expect("read-only objects");
     let path = directory.path().to_str().expect("repository path");
     let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "image.png")
         .expect("image diff");
     let hash = file.new_blob.expect("new blob").oid.expect("working hash");
     let parsed = Oid::from_str(&hash).expect("hash object id");
     assert_eq!(parsed, Oid::hash_object(ObjectType::Blob, &changed).expect("content hash"));
-    assert_eq!(repo.find_blob(parsed).expect("published blob").content(), changed.as_slice());
+    assert!(!repo.odb().expect("object database").exists(parsed));
     std::fs::write(&image, PNG_SIGNATURE).expect("subsequent edit");
     assert!(matches!(git_engine::read_image_blob(path, &hash).expect("preview"),
         ImageBlobRead::Ready { bytes, size, .. } if bytes == changed && size == changed.len() as u64));
+    assert!(!repo.odb().expect("object database").exists(parsed));
+    let mut newer = changed.clone();
+    newer.push(2);
+    std::fs::write(&image, &newer).expect("later edit");
+    let later = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, "image.png")
+        .expect("later image diff");
+    let later_hash = later.new_blob.expect("later blob").oid.expect("later hash");
+    let later_oid = Oid::from_str(&later_hash).expect("later object id");
+    assert!(!repo.odb().expect("object database").exists(later_oid));
+    assert!(matches!(git_engine::read_image_blob(path, &later_hash).expect("later preview"),
+        ImageBlobRead::Ready { bytes, .. } if bytes == newer));
+    assert!(matches!(git_engine::read_image_blob(path, &hash).expect("retained preview"),
+        ImageBlobRead::Ready { bytes, .. } if bytes == changed));
+    let other_directory = tempfile::tempdir().expect("other temporary directory");
+    Repository::init(other_directory.path()).expect("other repository");
+    let other_path = other_directory.path().to_str().expect("other repository path");
+    assert!(git_engine::read_image_blob(other_path, &hash).is_err());
+    std::fs::set_permissions(&objects, original_permissions).expect("restore object permissions");
 }
 
 #[test]
@@ -85,7 +109,7 @@ fn oversized_working_image_has_no_preview_object_id() {
 }
 
 #[test]
-fn non_utf8_working_image_is_published_by_object_id() {
+fn non_utf8_working_image_is_previewed_by_object_id() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let relative = std::path::Path::new(OsStr::from_bytes(b"image-\xff.png"));

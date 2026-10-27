@@ -1,4 +1,8 @@
-use git2::ObjectType;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
@@ -6,6 +10,82 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMAGE_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
+const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
+
+struct ImageSnapshot {
+    repository: PathBuf,
+    oid: Oid,
+    bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+struct ImageSnapshots {
+    entries: VecDeque<ImageSnapshot>,
+    bytes: usize,
+}
+
+static IMAGE_SNAPSHOTS: OnceLock<Mutex<ImageSnapshots>> = OnceLock::new();
+
+fn snapshot_repository(repo: &Repository) -> Result<PathBuf, Error> {
+    repo.path()
+        .canonicalize()
+        .map_err(|error| Error::Git { operation: SNAPSHOT_OPERATION, detail: error.to_string() })
+}
+
+fn snapshots() -> &'static Mutex<ImageSnapshots> {
+    IMAGE_SNAPSHOTS.get_or_init(|| Mutex::new(ImageSnapshots::default()))
+}
+
+fn snapshot_error() -> Error {
+    Error::Git {
+        operation: SNAPSHOT_OPERATION,
+        detail: "image snapshot lock is unavailable".to_string(),
+    }
+}
+
+pub(crate) fn snapshot_working_image(repo: &Repository, bytes: Vec<u8>) -> Result<String, Error> {
+    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
+        return Err(Error::Validation {
+            reason: "image snapshot exceeds the preview limit".to_string(),
+        });
+    }
+    let oid = Oid::hash_object(ObjectType::Blob, &bytes)
+        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+    let oid_text = oid.to_string();
+    let repository = snapshot_repository(repo)?;
+    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    if let Some(index) =
+        cache.entries.iter().position(|entry| entry.repository == repository && entry.oid == oid)
+    {
+        let entry = cache.entries.remove(index).ok_or_else(snapshot_error)?;
+        cache.bytes -= entry.bytes.len();
+    }
+    while cache.bytes + bytes.len() > MAX_IMAGE_SNAPSHOT_BYTES
+        || cache.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
+    {
+        let oldest = cache.entries.pop_front().ok_or_else(snapshot_error)?;
+        cache.bytes -= oldest.bytes.len();
+    }
+    cache.bytes += bytes.len();
+    cache.entries.push_back(ImageSnapshot { repository, oid, bytes });
+    Ok(oid_text)
+}
+
+fn cached_image(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
+    let repository = snapshot_repository(repo)?;
+    let mut cache = snapshots().lock().map_err(|_| snapshot_error())?;
+    let Some(index) =
+        cache.entries.iter().position(|entry| entry.repository == repository && entry.oid == oid)
+    else {
+        return Ok(None);
+    };
+    let entry = cache.entries.remove(index).ok_or_else(snapshot_error)?;
+    let bytes = entry.bytes.clone();
+    cache.entries.push_back(entry);
+    Ok(Some(bytes))
+}
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
     let extension = path
@@ -90,6 +170,9 @@ fn after_doctype(text: &str) -> Option<&str> {
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
+    if let Some(bytes) = cached_image(&repo, oid)? {
+        return Ok(image_blob_read(&bytes));
+    }
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
     let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;
     if kind != ObjectType::Blob {

@@ -18,17 +18,10 @@ function textDiff(path: string): DiffFile {
 }
 
 describe('GcCommitDiffPreview image fallback', () => {
-  it('keeps text hunks visible for a text file named png', () => {
-    const file = textDiff('notes.png')
-    const wrapper = shallowMount(GcCommitDiffPreview, { props: { file, path: 'notes.png' } })
-    expect(file.hunks.length).toBeGreaterThan(0)
-    expect(wrapper.findAllComponents(GcImageComparison)).toHaveLength(0)
-    expect(wrapper.findAllComponents(GcVirtualDiff)).toHaveLength(1)
-  })
-
-  it('restores text hunks when SVG content is unsupported', async () => {
-    const file = textDiff('notes.svg')
-    const wrapper = shallowMount(GcCommitDiffPreview, { props: { file, path: 'notes.svg' } })
+  it.each(['png', 'svg'])('restores text hunks when %s content is unsupported', async extension => {
+    const path = `notes.${extension}`
+    const file = textDiff(path)
+    const wrapper = shallowMount(GcCommitDiffPreview, { props: { file, path } })
     expect(file.hunks.length).toBeGreaterThan(0)
     expect(wrapper.findAllComponents(GcImageComparison)).toHaveLength(1)
     wrapper.getComponent(GcImageComparison).vm.$emit('unsupported')

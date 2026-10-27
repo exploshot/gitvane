@@ -18,7 +18,7 @@ import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
-import { IMAGE_DIFF_COPY, imageMimeForPath, isImagePath, isPreviewableImageDiff } from '@/constants/imageDiff'
+import { IMAGE_DIFF_COPY, isImagePath, isPreviewableImageDiff } from '@/constants/imageDiff'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
@@ -131,9 +131,7 @@ const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.va
 const providerImageCandidate = computed(() => {
   const file = selectedFile.value
   if (file === null) return false
-  const image = isImagePath(file.path) || isImagePath(file.previousPath)
-  const svg = imageMimeForPath(file.path) === 'image/svg+xml' || imageMimeForPath(file.previousPath) === 'image/svg+xml'
-  return image && (file.patch === null || svg)
+  return isImagePath(file.path) || isImagePath(file.previousPath)
 })
 const effectiveDiffLayout = computed(() => {
   const kind = selectedFile.value?.kind

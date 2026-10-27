@@ -1747,11 +1747,7 @@ impl RunServices {
         }
         let cli = self.cli_for_run(kind, input)?;
         match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
-            Ok(()) => match self.validate_micro_vm_model(cli, input) {
-                Ok(()) => Ok(None),
-                Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
-                Err(error) => Err(error),
-            },
+            Ok(()) => Ok(None),
             Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
             Err(error) => Err(error),
         }

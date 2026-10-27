@@ -284,6 +284,7 @@ fn initialized_fixture(
         install_cli,
         install_accounts,
         FixtureResources::Present,
+        true,
     )
 }
 
@@ -294,6 +295,7 @@ fn initialized_fixture_with_resource_resolution(
     install_cli: bool,
     install_accounts: bool,
     resource_resolution: FixtureResources,
+    install_model: bool,
 ) -> InitializedFixture {
     let scratch = tempfile::tempdir().expect("scratch");
     let resources = scratch.path().join("resources");
@@ -313,12 +315,14 @@ fn initialized_fixture_with_resource_resolution(
         fs::set_permissions(&codex, fs::Permissions::from_mode(0o555)).expect("codex permissions");
     }
     let store = Arc::new(store::open_app_sql_store(&app_data).expect("store"));
-    let mut settings =
-        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
-    settings.agents.codex_model =
-        Some(ModelField::new(FIXTURE_CODEX_MODEL.to_owned()).expect("model"));
-    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
-        .expect("save settings");
+    if install_model {
+        let mut settings = workspace_runtime::operational_settings::app_settings(store.as_ref())
+            .expect("settings");
+        settings.agents.codex_model =
+            Some(ModelField::new(FIXTURE_CODEX_MODEL.to_owned()).expect("model"));
+        workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+            .expect("save settings");
+    }
     if install_accounts {
         for (id, tool) in [
             (CODEX_ACCOUNT_ID, AccountToolKind::Codex),
@@ -756,22 +760,27 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn startup_requires_selected_model_and_cli_layer() {
-    let fixture = initialized_fixture(FixtureBundle::Installed, None, true, false);
+async fn startup_reports_micro_vm_without_selected_model_and_requires_cli_layer() {
+    let fixture = initialized_fixture_with_resource_resolution(
+        FixtureBundle::Installed,
+        None,
+        true,
+        false,
+        FixtureResources::Present,
+        false,
+    );
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
     let mut settings =
         workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
-            .expect("settings");
-    settings.agents.codex_model = None;
-    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
-        .expect("save settings");
-    let missing_model =
+            .expect("default settings");
+    assert_eq!(settings.agents.codex_model, None);
+    let fresh_profile =
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
-            .expect("missing model status");
-    assert_eq!(missing_model.effective_backend, None);
-    assert_eq!(missing_model.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+            .expect("fresh profile status");
+    assert_eq!(fresh_profile.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(fresh_profile.fallback_reason, None);
 
     let claude = fixture.binaries.join("claude");
     fs::write(&claude, FIXTURE_SIDECAR).expect("claude executable");
@@ -815,6 +824,7 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             true,
             false,
             resolution,
+            true,
         );
         let app = tauri::test::mock_app();
         assert!(app.manage(fixture.services));

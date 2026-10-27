@@ -1751,7 +1751,7 @@ impl RunServices {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
         let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => match self.launch.resolve_explicit_local_task() {
+            Ok(_) => match self.launch.resolve_local_task(self.cli_for_run(kind, input)?) {
                 Ok(_) => Some(IsolationClass::OsSandbox),
                 Err(Error::MicroVmRefused { .. }) => None,
                 Err(error) => return Err(error),
@@ -1777,7 +1777,7 @@ impl RunServices {
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_explicit_local_task()?;
+        self.launch.resolve_local_task(cli)?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -1830,7 +1830,7 @@ impl RunServices {
         cli: AgentCli,
     ) -> Result<agents::WorkerProcessLaunch> {
         match isolation {
-            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
+            IsolationClass::OsSandbox => self.launch.resolve_local_task(cli),
             IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
             IsolationClass::DirectProcess => {
                 self.launch.resolve_explicit_local_task().map_err(|error| match error {

@@ -1734,7 +1734,7 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 }
 
 #[tokio::test]
-async fn os_sandbox_refuses_derived_cli_profile() {
+async fn os_sandbox_accepts_derived_cli_profile() {
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     launch
@@ -1745,13 +1745,13 @@ async fn os_sandbox_refuses_derived_cli_profile() {
         .expect("installed CLI profile");
     let fixture = fixture_with_launch(launch).await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    assert!(matches!(
-        services.effective_isolation(),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-    ));
+    assert_eq!(
+        services.effective_isolation().expect("derived CLI isolation"),
+        IsolationClass::OsSandbox
+    );
     assert_eq!(
         services.isolation_status_for(RunKind::Reviewer, None).expect("isolation status"),
-        (None, Some(MicroVmRefusal::RunnerUnavailable))
+        (Some(IsolationClass::OsSandbox), Some(MicroVmRefusal::RunnerUnavailable))
     );
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
@@ -1764,15 +1764,9 @@ async fn os_sandbox_refuses_derived_cli_profile() {
     let mut run_request = request(&fixture.path);
     run_request.required_isolation = IsolationClass::OsSandbox;
     let run_id = run_request.run_id;
-    let submitted = services.submit(run_request).await;
-    assert!(matches!(
-        submitted,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-    ));
-    assert!(matches!(
-        fixture.store.get_agent_run(run_id).await,
-        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
-    ));
+    let _submitted = services.submit(run_request).await;
+    let stored = fixture.store.get_agent_run(run_id).await.expect("admitted run");
+    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
 }
 
 #[tokio::test]

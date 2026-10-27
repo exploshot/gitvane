@@ -82,18 +82,14 @@ fn availability_propagates_shell_path_failure() {
 }
 
 #[test]
-fn settings_availability_propagates_shell_failure() {
+fn settings_availability_maps_shell_failure_to_unavailable() {
     let failure = Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
     };
-    assert!(matches!(
-        tool_available_for_status_from_resolution(Err(failure)),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-            ..
-        })
-    ));
+    assert!(
+        !tool_available_for_status_from_resolution(Err(failure)).expect("status remains available")
+    );
     assert!(
         tool_available_for_status_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
             .expect("installed CLI")

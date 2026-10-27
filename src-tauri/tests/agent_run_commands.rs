@@ -675,6 +675,25 @@ async fn agent_settings_keeps_backend_and_refusal_from_one_observation() {
     assert_eq!(status.fallback_reason, Some(MicroVmRefusal::RunnerUnavailable));
 }
 
+#[tokio::test]
+async fn agent_settings_preserves_path_discovery_refusal() {
+    let status = agent_settings_status_with(
+        RunLaunchConfig::default().with_search_paths(Vec::new()),
+        IsolationClass::OsSandbox,
+        Some(MicroVmRefusal::LaunchPathDiscoveryFailed(
+            shared_errors::GuestImageProbeFailure::TimedOut,
+        )),
+    )
+    .await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(
+        status.fallback_reason,
+        Some(MicroVmRefusal::LaunchPathDiscoveryFailed(
+            shared_errors::GuestImageProbeFailure::TimedOut
+        ))
+    );
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
@@ -701,7 +720,11 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend = expected_reason.is_none().then_some(IsolationClass::MicroVm);
+        let expected_backend = if expected_reason.is_none() {
+            Some(IsolationClass::MicroVm)
+        } else {
+            (install_cli && agents::os_sandbox::available()).then_some(IsolationClass::OsSandbox)
+        };
         assert_eq!(status.effective_backend, expected_backend);
     }
 }
@@ -739,7 +762,8 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
                 .await
                 .expect("agent settings status");
-        assert_eq!(status.effective_backend, None);
+        let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
+        assert_eq!(status.effective_backend, expected_backend);
         assert_eq!(status.fallback_reason, Some(reason));
     }
 }
@@ -779,7 +803,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_cli_does_not_advertise_bare_os_sandbox_run() {
+async fn installed_cli_advertises_os_sandbox_fallback() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -794,7 +818,8 @@ async fn installed_cli_does_not_advertise_bare_os_sandbox_run() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    assert_eq!(after.effective_backend, None);
+    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
+    assert_eq!(after.effective_backend, expected_backend);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

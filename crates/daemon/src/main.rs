@@ -295,7 +295,7 @@ async fn serve_claimed(
             let mut binding =
                 binding.with_worker_host(workers).with_transport_credentials(credentials);
             let mapping_store = workspace_runtime::app_data::app_data_dir()
-                .and_then(|data_dir| store::open_peer_sql_store(&data_dir))
+                .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
                 .map(Arc::new);
             binding = binding.with_preview_mapping_storage(mapping_store);
             binding.with_agent_run_host(run_host)
@@ -376,7 +376,7 @@ async fn initialize_agent_runs(
     let app_data_dir = workspace_runtime::app_data::run_data_directory(owned, || {
         runtime_data_directory(config_directory)
     })?;
-    let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
+    let store = Arc::new(store::try_open_cli_bus_sql_store(&app_data_dir)?);
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);

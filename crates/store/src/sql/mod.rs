@@ -285,5 +285,6 @@ pub use types::{
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
     ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
-    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
+    try_open_peer_sql_store,
 };

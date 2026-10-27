@@ -48,8 +48,9 @@ use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, apply_peer_migrations};
 use crate::sql::open::{
-    GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
-    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
+    GuiOwnerLock, MigrationLockMode, ReviewSubmissionLock, acquire_gui_owner_lock,
+    acquire_review_submission_lock, open_migrated, restrict_sidecars, sidecar_path,
+    sql_database_path, with_migration_lock, with_migration_lock_mode,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -848,10 +849,21 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
 
 // see NGG-471: peers must not sweep the GUI's in-flight drafts.
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    open_peer_sql_store_with_mode(app_data_dir, MigrationLockMode::Wait)
+}
+
+pub fn try_open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    open_peer_sql_store_with_mode(app_data_dir, MigrationLockMode::Try)
+}
+
+fn open_peer_sql_store_with_mode(
+    app_data_dir: &Path,
+    lock_mode: MigrationLockMode,
+) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    let connection = with_migration_lock(&path, || {
+    let connection = with_migration_lock_mode(&path, lock_mode, || {
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -873,6 +885,12 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 
 pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     let mut store = open_peer_sql_store(app_data_dir)?;
+    store.bus_enabled = true;
+    Ok(store)
+}
+
+pub fn try_open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    let mut store = try_open_peer_sql_store(app_data_dir)?;
     store.bus_enabled = true;
     Ok(store)
 }

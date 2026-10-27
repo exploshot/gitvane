@@ -112,6 +112,12 @@ pub fn open_migrated(path: &Path) -> Result<SqliteConnection> {
     with_migration_lock(path, || open_migrated_unlocked(path))
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MigrationLockMode {
+    Wait,
+    Try,
+}
+
 pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
     create_private_sqlite_file(path)?;
     let mut connection = establish(path)?;
@@ -124,13 +130,26 @@ pub(crate) fn open_migrated_unlocked(path: &Path) -> Result<SqliteConnection> {
 
 #[cfg(unix)]
 pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    with_migration_lock_mode(path, MigrationLockMode::Wait, work)
+}
+
+#[cfg(unix)]
+pub(crate) fn with_migration_lock_mode<T>(
+    path: &Path,
+    mode: MigrationLockMode,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 
     let lock_path = sidecar_path(path, MIGRATION_LOCK_SUFFIX);
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
         .map_err(sql_err(MIGRATION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
-    match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+    let operation = match mode {
+        MigrationLockMode::Wait => FlockOperation::LockExclusive,
+        MigrationLockMode::Try => FlockOperation::NonBlockingLockExclusive,
+    };
+    match flock(&lock, operation) {
         Ok(()) => {}
         Err(rustix::io::Errno::WOULDBLOCK) => {
             return Err(Error::StoreBusy {
@@ -147,7 +166,7 @@ pub(crate) fn with_migration_lock<T>(path: &Path, work: impl FnOnce() -> Result<
 
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub fn with_migration_lock_for_test<T>(path: &Path, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    with_migration_lock(path, work)
+    with_migration_lock_mode(path, MigrationLockMode::Try, work)
 }
 
 #[cfg(not(unix))]
@@ -157,6 +176,15 @@ pub(crate) fn with_migration_lock<T>(_: &Path, _work: impl FnOnce() -> Result<T>
         SQL_DATABASE_SUBJECT,
         MIGRATION_LOCK_UNSUPPORTED.to_string(),
     ))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn with_migration_lock_mode<T>(
+    path: &Path,
+    _mode: MigrationLockMode,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    with_migration_lock(path, work)
 }
 
 pub(crate) fn restrict_sidecars(path: &Path) -> Result<()> {

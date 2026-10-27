@@ -199,7 +199,11 @@ async fn send_inbox_doorbell_live(
             }
             result = async {
                 tokio::time::sleep_until(attempt_at).await;
-                handle.send_inbox_doorbell(fence, revision).await
+                if mcp_host_exit.relay_closed.load(Ordering::Acquire) {
+                    std::future::pending().await
+                } else {
+                    handle.send_inbox_doorbell(fence, revision).await
+                }
             } => {
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),

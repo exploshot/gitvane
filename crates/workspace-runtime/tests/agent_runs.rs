@@ -4349,7 +4349,7 @@ async fn queued_guest_mail_retries_until_relay_binds_and_run_proceeds() {
     assert!(attempts.load(Ordering::Acquire) >= 2);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn queued_guest_mail_reports_relay_unavailable_after_bind_window() {
     assert_eq!(inbox_relay_bind_window_for_test(), Duration::from_secs(30));
     let refused = Arc::new(AtomicUsize::new(0));
@@ -4483,7 +4483,7 @@ async fn relay_write_failure_during_guest_completion_completes_run() {
     .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn authenticated_host_failure_is_not_reported_as_relay_exit() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
@@ -4523,7 +4523,7 @@ async fn failed_run_waits_for_bounded_output_collection() {
     assert_eq!(attempts.load(Ordering::Acquire), 1);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn failed_guest_maps_no_output_for_reader_started_while_running() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
@@ -5056,12 +5056,13 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         _ => None,
     } {
         tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-            while attempts.load(Ordering::Acquire) == 0 {
+            while attempts.load(Ordering::Acquire) < 2 {
                 tokio::time::sleep(QUEUED_RETRY_WAIT).await;
             }
         })
         .await
-        .expect("first relay bind attempt");
+        .expect("relay retry before clock pause");
+        tokio::time::pause();
         tokio::time::advance(inbox_relay_bind_window_for_test() - RELAY_BIND_TEST_MARGIN).await;
         let retrying = services.get(running.run_id).await.expect("relay bind window state");
         assert_eq!(retrying.state, RunState::Running);

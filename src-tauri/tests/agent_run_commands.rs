@@ -574,6 +574,7 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     let cases = [
         MicroVmRefusal::RunnerUnavailable,
         MicroVmRefusal::GuestLayerUnavailable,
+        MicroVmRefusal::MissingGuestImage,
         MicroVmRefusal::MissingKvm,
         MicroVmRefusal::MissingEntitlement,
     ];
@@ -733,7 +734,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
         (FixtureBundle::Installed, None, true, None),
         (FixtureBundle::BaseOnly, None, true, None),
         (FixtureBundle::RunnerFailure, None, true, Some(MicroVmRefusal::RunnerUnavailable)),
-        (FixtureBundle::Missing, None, true, Some(MicroVmRefusal::GuestLayerUnavailable)),
+        (FixtureBundle::Missing, None, true, Some(MicroVmRefusal::MissingGuestImage)),
         (
             FixtureBundle::Installed,
             Some(MicroVmRefusal::MissingKvm),
@@ -760,7 +761,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn startup_reports_missing_model_then_micro_vm_without_installed_cli_layer() {
+async fn startup_reports_micro_vm_without_model_or_installed_cli_layer() {
     let fixture = initialized_fixture_with_resource_resolution(
         FixtureBundle::Installed,
         None,
@@ -779,8 +780,8 @@ async fn startup_reports_missing_model_then_micro_vm_without_installed_cli_layer
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
             .expect("fresh profile status");
-    assert_eq!(fresh_profile.effective_backend, None);
-    assert_eq!(fresh_profile.fallback_reason, Some(MicroVmRefusal::MissingModel));
+    assert_eq!(fresh_profile.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(fresh_profile.fallback_reason, None);
     assert!(matches!(
         fixture.services.effective_isolation_for(RunKind::Author, None),
         Err(Error::MicroVmRefused {
@@ -906,7 +907,7 @@ async fn installed_cli_does_not_advertise_worker_protocol_fallback() {
         .await
         .expect("status after CLI install");
     assert_eq!(after.effective_backend, None);
-    assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
+    assert_eq!(after.fallback_reason, Some(MicroVmRefusal::MissingGuestImage));
 }
 
 #[cfg(target_os = "linux")]

@@ -64,6 +64,8 @@ pub enum IpcErrorCode {
     MicroVmRefused,
     #[serde(rename = "microvm_guest_layer_unavailable")]
     MicroVmGuestLayerUnavailable,
+    #[serde(rename = "microvm_guest_image_missing")]
+    MicroVmGuestImageMissing,
     #[serde(rename = "microvm_user_layer_base_incompatible")]
     MicroVmUserLayerBaseIncompatible,
     #[serde(rename = "microvm_guest_layer_in_use")]
@@ -355,6 +357,10 @@ define_ipc_error_codes! {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..
     } => MicroVmGuestLayerUnavailable,
+    shared_errors::Error::MicroVmRefused {
+        reason: shared_errors::MicroVmRefusal::MissingGuestImage,
+        ..
+    } => MicroVmGuestImageMissing,
     shared_errors::Error::MicroVmRefused {
         reason: shared_errors::MicroVmRefusal::UserLayerBaseIncompatible,
         ..

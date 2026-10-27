@@ -2010,6 +2010,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_guest_layer_unavailable", IpcErrorCode::MicroVmGuestLayerUnavailable),
+        ("microvm_guest_image_missing", IpcErrorCode::MicroVmGuestImageMissing),
         ("microvm_user_layer_base_incompatible", IpcErrorCode::MicroVmUserLayerBaseIncompatible),
         ("microvm_guest_layer_in_use", IpcErrorCode::MicroVmGuestLayerInUse),
         ("microvm_guest_base_view_in_use", IpcErrorCode::MicroVmGuestBaseViewInUse),

@@ -93,6 +93,19 @@ fn uninstalled_guest_layer_has_unavailable_error_class_and_ipc_refusal() {
 }
 
 #[test]
+fn missing_guest_image_has_distinct_unavailable_error_class_and_ipc_refusal() {
+    let error = Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::MissingGuestImage,
+    };
+    assert_eq!(error.code(), "microvm_guest_image_missing");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Unavailable);
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::MicroVmGuestImageMissing);
+    assert_eq!(serde_json::to_value(&ipc).unwrap()["code"], "microvm_guest_image_missing");
+}
+
+#[test]
 fn incompatible_user_layer_has_distinct_conflict_code_and_ipc_refusal() {
     let error = Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,

@@ -1161,7 +1161,7 @@ async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() 
     .with_micro_vm_runner(Arc::new(runner));
     assert_eq!(
         services.isolation_status_for(RunKind::Author, None).expect("status without model"),
-        (None, Some(MicroVmRefusal::MissingModel))
+        (Some(IsolationClass::MicroVm), None)
     );
     let mut settings =
         workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");

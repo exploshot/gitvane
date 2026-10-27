@@ -41,12 +41,12 @@ pub fn run_packaged_linux_probe(
 ) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
     let resource = packaged_gui_resource_directory(executable)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
+        reason: MicroVmRefusal::RunnerUnavailable,
     })?;
     let data = workspace_runtime::app_data::app_data_dir()?;
     let bundle = locate_installed_bundle(&resource, &data)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
+        reason: MicroVmRefusal::MissingGuestImage,
     })?;
     bundle.probe_linux_guest()
 }
@@ -344,7 +344,7 @@ pub fn initialize_run_services(
             None
         }
         (Err(Error::MicroVmRefused { reason, .. }), _) => Some(reason),
-        (Ok(()), Ok(None)) => Some(MicroVmRefusal::GuestLayerUnavailable),
+        (Ok(()), Ok(None)) => Some(MicroVmRefusal::MissingGuestImage),
         (Ok(()), Err(Error::MicroVmRefused { reason, .. })) => Some(reason),
         (Ok(()), Err(error)) | (Err(error), _) => {
             eprintln!("{ISOLATION_UNAVAILABLE}: {error}");

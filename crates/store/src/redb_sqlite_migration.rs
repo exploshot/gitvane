@@ -44,6 +44,7 @@ const LEGACY_SCHEMA_VERSION: u32 = 11;
 const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
+const IMPORT_BATCH_SUBJECT: &str = "legacy durable batch";
 const IMPORT_RECORD_OPERATION: &str = "durable_put_if_absent_or_same";
 const IMPORT_SECURITY_RECORD_OPERATION: &str = "durable_security_put_if_absent_or_same";
 const IMPORT_CONFLICT: &str = "existing durable record conflicts with legacy migration";
@@ -250,11 +251,22 @@ pub(crate) fn import_legacy_rows(
     while remaining > 0 {
         let batch_rows = remaining.min(LEGACY_IMPORT_BATCH_ROWS);
         let batch = read_spool_batch(&mut spool, batch_rows)?;
-        retry_store_busy(|| import_spool_batch(connection, &batch))?;
+        retry_store_busy(|| {
+            write_transaction(connection, MIGRATION_OPERATION, IMPORT_BATCH_SUBJECT, |connection| {
+                import_spool_batch(connection, &batch)
+            })
+        })?;
         remaining -= batch_rows;
     }
     retry_store_busy(|| {
-        write_legacy_completion(connection, source_path, source_version, &counts_json)
+        write_transaction(
+            connection,
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            |connection| {
+                write_legacy_completion(connection, source_path, source_version, &counts_json)
+            },
+        )
     })?;
     Ok(LegacySqlImport::Imported { counts })
 }

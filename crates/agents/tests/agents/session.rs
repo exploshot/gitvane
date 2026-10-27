@@ -410,6 +410,7 @@ const CONTAINED_HEARTBEAT: Duration = Duration::from_millis(10);
 const CONTAINED_RUNTIME: Duration = Duration::from_secs(60);
 const CONTAINED_PROFILE: &str = "/bin/sh";
 const CONTAINED_GUEST_PROGRAM: &str = "codex";
+const ON_DEMAND_CLI_LAYER_BYTES: &[u8] = b"on-demand codex layer";
 const CONTAINED_MODEL: &str = "gpt-5";
 const OVERRIDE_GUEST_PROGRAM: &str = "claude";
 const OVERRIDE_GUEST_ARGUMENT: &str = "--review";
@@ -5678,6 +5679,16 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
     let requests = Arc::clone(&fixture.doorbell_requests);
     let early_exit = Arc::clone(&fixture.early_exit);
     let exit_notify = Arc::clone(&fixture.exit_notify);
+    let cli_layer_path = fixture._root.path().join("codex-layer");
+    fs::write(&cli_layer_path, ON_DEMAND_CLI_LAYER_BYTES).expect("codex layer");
+    let cli_layer = GuestLayerDisk::new(
+        CONTAINED_GUEST_PROGRAM.to_owned(),
+        cli_layer_path,
+        sha2::Sha256::digest(ON_DEMAND_CLI_LAYER_BYTES).into(),
+        ON_DEMAND_CLI_LAYER_BYTES.len() as u64,
+    );
+    let cli_layer_loads = Arc::new(AtomicUsize::new(0));
+    let load_count = Arc::clone(&cli_layer_loads);
     let context = RunContext {
         account_lease: None,
         egress_account_id: None,
@@ -5731,8 +5742,15 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         REVISION,
         fixture.services,
     )
-    .expect("runner");
+    .expect("runner")
+    .with_layer_loader(Arc::new(move |selector| {
+        assert_eq!(selector, CONTAINED_GUEST_PROGRAM);
+        load_count.fetch_add(1, Ordering::SeqCst);
+        let layer = cli_layer.clone();
+        Box::pin(async move { Ok(layer) })
+    }));
     let handle = runner.start(context).await.expect("run start");
+    assert_eq!(cli_layer_loads.load(Ordering::SeqCst), 1);
     {
         let sent = requests.lock().expect("requests");
         assert_eq!(sent.len(), 1);
@@ -5776,6 +5794,88 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn non_subscription_run_without_fetchable_cli_layer_refuses_at_launch() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let requests = Arc::clone(&fixture.doorbell_requests);
+    let context = RunContext {
+        account_lease: None,
+        egress_account_id: None,
+        run_id,
+        attempt: RunAttempt::new(1),
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
+            Vec::new(),
+        )
+        .expect("task input")
+        .with_provider_model(contained_model()),
+        timing: contained_timing(),
+        launch: WorkerProcessLaunch {
+            profile: Arc::new(
+                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
+                    .expect("profile"),
+            ),
+            input: None,
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        },
+        guest_launch: Some(contained_guest_launch()),
+        lane_launch: None,
+        guest_mcp: None,
+        environment: None,
+        restored_environment_key: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner")
+    .with_layer_loader(Arc::new(|_| {
+        Box::pin(async {
+            Err::<GuestLayerDisk, Error>(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestLayerUnavailable,
+            })
+        })
+    }));
+    let failure = match runner.start(context).await {
+        Err(error) => error,
+        Ok(_) => panic!("missing CLI layer must refuse launch"),
+    };
+    assert!(matches!(
+        failure,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        }
+    ));
+    assert!(requests.lock().expect("requests").is_empty());
 }
 
 #[tokio::test]

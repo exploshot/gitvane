@@ -1053,3 +1053,130 @@ fn bundle_refuses_missing_or_invalid_artifacts() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+const CODEX_LAYER: &str = "codex";
+#[cfg(target_os = "linux")]
+const LAUNCH_EXECUTABLE: &str = "/bin/sh";
+#[cfg(target_os = "linux")]
+const STATUS_WORKERS: usize = 1;
+
+#[cfg(target_os = "linux")]
+struct RefusingGateway;
+
+#[cfg(target_os = "linux")]
+impl agents::microvm::session::SessionGateway for RefusingGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> shared_errors::Result<Vec<u8>> {
+        Err(Error::AgentRun { reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable })
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; agents::microvm::protocol::HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: agents::microvm::session::GatewayEgressRequest,
+    ) -> agents::microvm::session::GatewayFuture<'_> {
+        Box::pin(async {
+            Err(Error::AgentRun {
+                reason: shared_errors::AgentRunError::EnvironmentNetworkUnavailable,
+            })
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct RefusingLayerFetcher;
+
+#[cfg(target_os = "linux")]
+impl shared_types::guest_artifact::GuestLayerFetch<GuestLayerStaging> for RefusingLayerFetcher {
+    fn fetch<'a>(
+        &'a self,
+        _pin: &'a shared_types::guest_artifact::GuestArtifactPin,
+        _name: &'a str,
+        _staging: &'a GuestLayerStaging,
+    ) -> shared_types::guest_artifact::GuestLayerFetchFuture<'a> {
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestLayerUnavailable,
+            })
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() {
+    use shared_types::agent_runtime::{IsolationClass, RunKind};
+
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    fixture(&resource, &app_data);
+    let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
+    let scheduler =
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
+    let runner = locate_fixture(&resource, &app_data)
+        .expect("base-only bundle")
+        .runner(
+            Arc::clone(&store),
+            Arc::new(RefusingGateway),
+            scheduler.clone(),
+            Arc::new(RefusingLayerFetcher),
+        )
+        .expect("base-only runner");
+    let mut launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
+    launch
+        .ensure_local_task_profile_with_executable(
+            shared_types::AgentCli::Codex,
+            Some(PathBuf::from(LAUNCH_EXECUTABLE)),
+        )
+        .expect("typed launch profile");
+    let leases = Arc::new(
+        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+            .expect("leases"),
+    );
+    let services = workspace_runtime::agent_runs::RunServices::new(
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::clone(&store),
+        scheduler,
+        leases,
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("run services")
+    .with_micro_vm_runner(Arc::new(runner));
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("status before install"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+    let source = resource.join("codex-layer");
+    fs::write(&source, DISK_BYTES).expect("layer source");
+    GuestLayerCache::new(&app_data)
+        .expect("cache")
+        .install(
+            store::guest_layer_cache::InstalledGuestLayer {
+                name: CODEX_LAYER.to_owned(),
+                sha256: digest(DISK_BYTES),
+                bytes: DISK_BYTES.len() as u64,
+                nixpkgs_revision: None,
+            },
+            &source,
+        )
+        .expect("installed layer");
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("status after install"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+}

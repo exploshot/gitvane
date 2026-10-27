@@ -19,7 +19,6 @@ use shared_errors::microvm::ResidueKind;
 use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
-use shared_types::AgentCli;
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{AgentRunId, IsolationClass, RunAttempt};
 use shared_types::microvm::{
@@ -4566,14 +4565,6 @@ pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
 impl MicroVmRunner {
-    pub fn has_installed_cli_layer(&self, cli: AgentCli) -> bool {
-        let name = match cli {
-            AgentCli::Codex => CODEX_CLI,
-            AgentCli::ClaudeCode => CLAUDE_CLI_LAYER,
-        };
-        self.artifacts.layers.iter().any(|layer| layer.name == name)
-    }
-
     pub fn new(
         architecture: shared_types::microvm::GuestArchitecture,
         manifest_digest: String,
@@ -4800,9 +4791,9 @@ impl AgentRunner for MicroVmRunner {
             let guest_launch = context.guest_launch.clone().ok_or_else(|| {
                 refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile)
             })?;
-            let guest_program = match guest_launch.program.as_str() {
-                CODEX_CLI => CODEX_PROGRAM,
-                CLAUDE_CLI => CLAUDE_PROGRAM,
+            let (guest_program, guest_cli_layer) = match guest_launch.program.as_str() {
+                CODEX_CLI => (CODEX_PROGRAM, CODEX_CLI),
+                CLAUDE_CLI => (CLAUDE_PROGRAM, CLAUDE_CLI_LAYER),
                 _ => {
                     return Err(refused(
                         MicroVmStage::Preflight,
@@ -4902,33 +4893,6 @@ impl AgentRunner for MicroVmRunner {
                         MicroVmRefusal::InvalidGuestProtocol,
                     ));
                 }
-                let needed_layer = match profile.cli.as_str() {
-                    CODEX_CLI => CODEX_CLI,
-                    CLAUDE_CLI => CLAUDE_CLI_LAYER,
-                    _ => {
-                        return Err(refused(
-                            MicroVmStage::Artifact,
-                            MicroVmRefusal::GuestLayerUnavailable,
-                        ));
-                    }
-                };
-                if environment.is_none()
-                    && !spec.artifacts.layers.iter().any(|layer| layer.name == needed_layer)
-                {
-                    let fetch = layer_loader.as_ref().ok_or_else(|| {
-                        refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
-                    })?;
-                    let layer = fetch(needed_layer).await.map_err(|_| {
-                        refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
-                    })?;
-                    if layer.name != needed_layer {
-                        return Err(refused(
-                            MicroVmStage::Artifact,
-                            MicroVmRefusal::GuestLayerUnavailable,
-                        ));
-                    }
-                    spec.artifacts.layers.push(layer);
-                }
                 let mut command = guest_subscription_command(command, &profile.cli)?;
                 command.arguments.extend(guest_launch.arguments.iter().cloned());
                 for (name, value) in &guest_environment {
@@ -5002,6 +4966,23 @@ impl AgentRunner for MicroVmRunner {
                     command.environment.push((name.to_owned(), value.to_owned()));
                 }
                 guest_command = command;
+            }
+            if environment.is_none()
+                && !spec.artifacts.layers.iter().any(|layer| layer.name == guest_cli_layer)
+            {
+                let fetch = layer_loader.as_ref().ok_or_else(|| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                })?;
+                let layer = fetch(guest_cli_layer).await.map_err(|_| {
+                    refused(MicroVmStage::Artifact, MicroVmRefusal::GuestLayerUnavailable)
+                })?;
+                if layer.name != guest_cli_layer {
+                    return Err(refused(
+                        MicroVmStage::Artifact,
+                        MicroVmRefusal::GuestLayerUnavailable,
+                    ));
+                }
+                spec.artifacts.layers.push(layer);
             }
             let layer_path = if let Some(environment) = environment.as_ref() {
                 if let Some(prepared) = environment.prepared_key.as_ref() {

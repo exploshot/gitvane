@@ -414,7 +414,7 @@ pub struct RunServices {
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
     micro_vm_refusal: Option<MicroVmRefusal>,
-    installed_cli_layers: Option<Vec<AgentCli>>,
+    micro_vm_runner_attached: bool,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -544,7 +544,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = false;
-        self.installed_cli_layers = None;
+        self.micro_vm_runner_attached = false;
     }
 
     pub fn new(
@@ -612,7 +612,7 @@ impl RunServices {
             runner,
             runner_configured: cfg!(feature = "test-support"),
             micro_vm_refusal: None,
-            installed_cli_layers: None,
+            micro_vm_runner_attached: false,
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -676,7 +676,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        self.installed_cli_layers = None;
+        self.micro_vm_runner_attached = false;
         if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
@@ -1232,12 +1232,7 @@ impl RunServices {
         mut self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
     ) -> Self {
-        self.installed_cli_layers = Some(
-            [AgentCli::Codex, AgentCli::ClaudeCode]
-                .into_iter()
-                .filter(|cli| runner.has_installed_cli_layer(*cli))
-                .collect(),
-        );
+        self.micro_vm_runner_attached = true;
         let runner: Arc<dyn AgentRunner> = runner;
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
@@ -1254,7 +1249,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        self.installed_cli_layers = None;
+        self.micro_vm_runner_attached = false;
         Ok(self)
     }
 
@@ -1833,19 +1828,12 @@ impl RunServices {
         if isolation == IsolationClass::MicroVm {
             self.launch.resolve_local_task(cli)?;
             self.launch.resolve_guest_local_task(cli)?;
-            if self.installed_cli_layers.as_ref().is_some_and(|layers| !layers.contains(&cli)) {
-                return Err(Error::MicroVmRefused {
-                    stage: MicroVmStage::Artifact,
-                    reason: MicroVmRefusal::GuestLayerUnavailable,
-                });
-            }
         }
         Ok(())
     }
 
     fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
-        if self.installed_cli_layers.is_none()
-            || input.and_then(AgentRunInput::provider_model).is_some()
+        if !self.micro_vm_runner_attached || input.and_then(AgentRunInput::provider_model).is_some()
         {
             return Ok(());
         }
@@ -1947,7 +1935,7 @@ impl RunServices {
             request = self.authorize_request(request)?;
         }
         if request.required_isolation == IsolationClass::MicroVm
-            && self.installed_cli_layers.is_some()
+            && self.micro_vm_runner_attached
             && request.input.provider_model().is_none()
         {
             let settings = crate::operational_settings::app_settings(self.store.as_ref())?;

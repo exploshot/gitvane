@@ -731,7 +731,7 @@ async fn agent_settings_preserves_path_discovery_refusal() {
 async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     let cases = [
         (FixtureBundle::Installed, None, true, None),
-        (FixtureBundle::BaseOnly, None, true, Some(MicroVmRefusal::GuestLayerUnavailable)),
+        (FixtureBundle::BaseOnly, None, true, None),
         (FixtureBundle::RunnerFailure, None, true, Some(MicroVmRefusal::RunnerUnavailable)),
         (FixtureBundle::Missing, None, true, Some(MicroVmRefusal::GuestLayerUnavailable)),
         (
@@ -760,7 +760,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn startup_reports_micro_vm_without_selected_model_and_requires_cli_layer() {
+async fn startup_reports_micro_vm_without_selected_model_or_installed_cli_layer() {
     let fixture = initialized_fixture_with_resource_resolution(
         FixtureBundle::Installed,
         None,
@@ -790,12 +790,12 @@ async fn startup_reports_micro_vm_without_selected_model_and_requires_cli_layer(
         Some(ModelField::new(FIXTURE_CLAUDE_MODEL.to_owned()).expect("claude model"));
     workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
         .expect("save claude settings");
-    let missing_layer =
+    let uninstalled_layer =
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
-            .expect("missing layer status");
-    assert_eq!(missing_layer.effective_backend, None);
-    assert_eq!(missing_layer.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
+            .expect("uninstalled layer status");
+    assert_eq!(uninstalled_layer.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(uninstalled_layer.fallback_reason, None);
 }
 
 #[cfg(target_os = "linux")]

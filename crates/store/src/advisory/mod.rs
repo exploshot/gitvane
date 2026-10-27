@@ -22,7 +22,7 @@ use shared_types::{
 };
 
 use crate::secure_fs::create_private_file;
-use crate::sql::error::{sql_err, transaction, write_transaction};
+use crate::sql::error::{sql_boxed_err, sql_err, transaction, write_transaction};
 use crate::sql::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
 
 pub const ADVISORY_DATABASE_FILE_NAME: &str = "advisories.sqlite3";
@@ -70,7 +70,9 @@ impl AdvisoryStore {
             ))
             .map_err(database_error)?;
         queries::validate_migration_history(&mut connection)?;
-        connection.run_pending_migrations(ADVISORY_MIGRATIONS).map_err(database_error)?;
+        connection
+            .run_pending_migrations(ADVISORY_MIGRATIONS)
+            .map_err(sql_boxed_err(OPERATION, ADVISORY_DATABASE_FILE_NAME))?;
         let bytes = queries::occupied_bytes(&mut connection)?;
         check_budget(bytes, budget_bytes)?;
         Ok(Self { connection, path, budget_bytes })
@@ -280,7 +282,7 @@ fn invalid(detail: &str) -> Error {
     }
 }
 
-fn database_error<E: std::fmt::Display>(error: E) -> Error {
+fn database_error<E: std::error::Error + 'static>(error: E) -> Error {
     sql_err(OPERATION, ADVISORY_DATABASE_FILE_NAME)(error)
 }
 

@@ -10,7 +10,7 @@ mod test_worker_backend;
 mod worker_backend;
 mod worker_catalog;
 
-use daemon_binding::{DaemonReadBinding, WorkerHost};
+use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
 use providers_remote::{
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
     RemoteServer, TransportLimits, daemon_ready_line,
@@ -275,21 +275,15 @@ async fn serve_claimed(
     })()
     .map_err(owned_runtime::lifecycle)?;
     let (scope, scheduler, services, leases, repositories, graph_cache, history_index) = setup;
-    let run_host = match initialize_agent_runs(
+    let run_host = Arc::new(AgentRunHost::new());
+    let run_host_task = tokio::spawn(recover_agent_run_host(
+        Arc::clone(&run_host),
         Arc::clone(&scope),
         scheduler.clone(),
         Arc::clone(&leases),
-        &runtime.config.path,
+        runtime.config.path.clone(),
         owned,
-    )
-    .await
-    {
-        Ok(host) => Some(host),
-        Err(error) => {
-            eprintln!("agent run host unavailable: {error}");
-            None
-        }
-    };
+    ));
     let binding = match DaemonReadBinding::with_repositories_and_watches(
         scope,
         scheduler,
@@ -297,21 +291,17 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => {
-            let mut binding =
-                binding.with_worker_host(workers).with_transport_credentials(credentials);
-            let mapping_store = workspace_runtime::app_data::app_data_dir()
-                .and_then(|data_dir| store::open_peer_sql_store(&data_dir))
-                .map(Arc::new);
-            binding = binding.with_preview_mapping_storage(mapping_store);
-            match run_host {
-                Some((services, store)) => binding
-                    .with_agent_runs(Arc::clone(&services))
-                    .with_conflict_host(services, store),
-                None => binding,
-            }
-        }
+        Ok(binding) => binding
+            .with_worker_host(workers)
+            .with_transport_credentials(credentials)
+            .with_preview_mapping_opener(|| {
+                workspace_runtime::app_data::app_data_dir()
+                    .and_then(|data_dir| store::try_open_peer_sql_store(&data_dir))
+                    .map(Arc::new)
+            })
+            .with_agent_run_host(run_host),
         Err(primary) => {
+            run_host_task.abort();
             let stopped = join_history_index(&history_index).await;
             return owned_runtime::combine(
                 Err(owned_runtime::lifecycle(primary)),
@@ -325,6 +315,7 @@ async fn serve_claimed(
     runtime.work_started();
     let mut connections = JoinSet::new();
     let outcome = serve_listener(runtime, &binding, &mut connections, stop).await;
+    run_host_task.abort();
     let connections_drained = owned_runtime::abort_and_join_connections(&mut connections).await;
     let drained = binding.shutdown_and_drain().await.map_err(owned_runtime::lifecycle);
     let index_joined = join_history_index(&history_index).await;
@@ -348,6 +339,33 @@ async fn serve_claimed(
     )
 }
 
+async fn recover_agent_run_host(
+    host: Arc<AgentRunHost>,
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    leases: Arc<agents::LeaseService>,
+    config_directory: PathBuf,
+    owned: bool,
+) {
+    if let Err(error) = host
+        .recover(
+            || {
+                let scope = Arc::clone(&scope);
+                let scheduler = scheduler.clone();
+                let leases = Arc::clone(&leases);
+                let config_directory = config_directory.clone();
+                async move {
+                    initialize_agent_runs(scope, scheduler, leases, &config_directory, owned).await
+                }
+            },
+            |error| eprintln!("agent run host unavailable: {error}"),
+        )
+        .await
+    {
+        eprintln!("agent run host unavailable: {error}");
+    }
+}
+
 async fn initialize_agent_runs(
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
@@ -358,7 +376,7 @@ async fn initialize_agent_runs(
     let app_data_dir = workspace_runtime::app_data::run_data_directory(owned, || {
         runtime_data_directory(config_directory)
     })?;
-    let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
+    let store = Arc::new(store::try_open_cli_bus_sql_store(&app_data_dir)?);
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);

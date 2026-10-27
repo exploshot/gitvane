@@ -1,6 +1,6 @@
-use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass};
+use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason};
 
-const EXPECTED_RUN_ERRORS: usize = 39;
+const EXPECTED_RUN_ERRORS: usize = 42;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -177,15 +177,30 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (AgentRunError::Persistence, "agent_run_persistence", ErrorClass::Internal),
         (AgentRunError::RandomUnavailable, "agent_run_random_unavailable", ErrorClass::Internal),
     ];
+    let run_host_cases = [
+        (RunHostUnavailableReason::StoreBusy, "agent_run_host_busy", ErrorClass::Busy),
+        (RunHostUnavailableReason::Starting, "agent_run_host_starting", ErrorClass::Unavailable),
+        (
+            RunHostUnavailableReason::InitializationFailed,
+            "agent_run_host_unavailable",
+            ErrorClass::Unavailable,
+        ),
+    ];
     let mapped_code_count = ERROR_CODES
         .iter()
         .filter(|code| code.starts_with("agent_run_") || code.starts_with("agent_environment_"))
         .count();
     assert!(mapped_code_count >= EXPECTED_RUN_ERRORS);
-    assert_eq!(cases.len(), mapped_code_count);
+    assert_eq!(cases.len() + run_host_cases.len(), mapped_code_count);
     let mut codes = std::collections::HashSet::new();
     for (reason, code, class) in cases {
         let error = Error::AgentRun { reason };
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert!(codes.insert(error.code()));
+    }
+    for (reason, code, class) in run_host_cases {
+        let error = Error::AgentRunHostUnavailable { reason };
         assert_eq!(error.code(), code);
         assert_eq!(error.class(), class);
         assert!(codes.insert(error.code()));

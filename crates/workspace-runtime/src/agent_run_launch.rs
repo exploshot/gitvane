@@ -176,8 +176,17 @@ impl RunLaunchConfig {
                     if metadata.is_file()
                         && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0 =>
                 {
-                    executable = Some(candidate);
-                    break;
+                    match std::fs::canonicalize(&candidate) {
+                        Ok(path) => {
+                            executable = Some(path);
+                            break;
+                        }
+                        Err(error) => {
+                            if probe_failure.is_none() {
+                                probe_failure = Some(error.kind().into());
+                            }
+                        }
+                    }
                 }
                 Ok(_) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

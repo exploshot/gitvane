@@ -604,6 +604,10 @@ async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
         let effective = match services.effective_isolation() {
             Ok(backend) => Some(backend),
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::MissingLaunchProfile,
+                ..
+            }) => None,
             Err(error) => panic!("unexpected isolation error: {error}"),
         };
         outcomes.push((
@@ -614,6 +618,5 @@ async fn unusable_packaged_resources_use_os_sandbox_with_installed_cli() {
     }
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[0], outcomes[1]);
-    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-    assert_eq!(outcomes[0], (true, false, expected_backend));
+    assert_eq!(outcomes[0], (true, false, None));
 }

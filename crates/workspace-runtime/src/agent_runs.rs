@@ -1751,7 +1751,7 @@ impl RunServices {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
         let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => match self.launch.resolve_local_task(self.cli_for_run(kind, input)?) {
+            Ok(_) => match self.launch.resolve_explicit_local_task() {
                 Ok(_) => Some(IsolationClass::OsSandbox),
                 Err(Error::MicroVmRefused { .. }) => None,
                 Err(error) => return Err(error),
@@ -1777,7 +1777,7 @@ impl RunServices {
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_local_task(cli)?;
+        self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -1811,6 +1811,11 @@ impl RunServices {
         crate::operational_settings::cli_for_role(&settings, kind)
     }
 
+    pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
+        let cli = self.cli_for_run(kind, None)?;
+        Ok(input.with_selected_cli(cli))
+    }
+
     fn validate_guest_launch(&self, isolation: IsolationClass, cli: AgentCli) -> Result<()> {
         if isolation == IsolationClass::MicroVm {
             self.launch.resolve_local_task(cli)?;
@@ -1825,7 +1830,7 @@ impl RunServices {
         cli: AgentCli,
     ) -> Result<agents::WorkerProcessLaunch> {
         match isolation {
-            IsolationClass::OsSandbox => self.launch.resolve_local_task(cli),
+            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
             IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
             IsolationClass::DirectProcess => {
                 self.launch.resolve_explicit_local_task().map_err(|error| match error {
@@ -1869,6 +1874,12 @@ impl RunServices {
                 request.input = request.input.with_selected_cli(cli);
             }
         } else {
+            if let Some(selected) = request.input.selected_cli() {
+                let configured = self.cli_for_run(request.kind, None)?;
+                if selected != configured {
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                }
+            }
             let account_lanes_active = self.account_lanes_active()?;
             if account_lanes_active
                 || request.required_isolation == IsolationClass::MicroVm
@@ -1879,9 +1890,10 @@ impl RunServices {
                     RunKind::Author
                     | RunKind::Reviewer
                     | RunKind::Conflict
-                    | RunKind::LocalTask => {
-                        crate::operational_settings::cli_for_role(&settings, request.kind)?
-                    }
+                    | RunKind::LocalTask => match request.input.selected_cli() {
+                        Some(selected) => selected,
+                        None => crate::operational_settings::cli_for_role(&settings, request.kind)?,
+                    },
                     RunKind::UserLayerBuild => {
                         return Err(run_error(AgentRunError::InvalidRequest));
                     }

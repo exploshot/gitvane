@@ -296,7 +296,7 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
                 .profile
                 .executable()
                 .to_path_buf(),
-            scratch.path().join("bin").join(program)
+            scratch.path().join("bin").join(program).canonicalize().expect("canonical CLI")
         );
         assert_eq!(config.resolve_guest_local_task(cli).expect("guest profile").program, program);
     }
@@ -321,7 +321,19 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
             .profile
             .executable()
             .to_path_buf(),
-        scratch.path().join("bin/codex")
+        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
+    );
+    let intermediate = scratch.path().join("intermediate");
+    fs::create_dir(&intermediate).expect("intermediate directory");
+    let non_normal =
+        RunLaunchConfig::default().with_search_paths(vec![intermediate.join("..").join("bin")]);
+    assert_eq!(
+        non_normal
+            .resolve_local_task(AgentCli::Codex)
+            .expect("normalized executable")
+            .profile
+            .executable(),
+        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
     );
 }
 

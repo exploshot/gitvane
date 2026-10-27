@@ -1734,7 +1734,7 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 }
 
 #[tokio::test]
-async fn os_sandbox_admits_derived_cli_profile() {
+async fn os_sandbox_refuses_derived_cli_profile() {
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
     launch
@@ -1745,10 +1745,13 @@ async fn os_sandbox_admits_derived_cli_profile() {
         .expect("installed CLI profile");
     let fixture = fixture_with_launch(launch).await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
-    assert_eq!(services.effective_isolation().expect("OS sandbox"), IsolationClass::OsSandbox);
+    assert!(matches!(
+        services.effective_isolation(),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
     assert_eq!(
         services.isolation_status_for(RunKind::Reviewer, None).expect("isolation status"),
-        (Some(IsolationClass::OsSandbox), Some(MicroVmRefusal::RunnerUnavailable))
+        (None, Some(MicroVmRefusal::RunnerUnavailable))
     );
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
@@ -1764,11 +1767,12 @@ async fn os_sandbox_admits_derived_cli_profile() {
     let submitted = services.submit(run_request).await;
     assert!(matches!(
         submitted,
-        Err(Error::AgentRun { reason: AgentRunError::RunnerLost { run_id: lost } })
-            if lost == run_id.to_hex()
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
-    let stored = fixture.store.get_agent_run(run_id).await.expect("admitted run");
-    assert_eq!(stored.run.required_isolation, IsolationClass::OsSandbox);
+    assert!(matches!(
+        fixture.store.get_agent_run(run_id).await,
+        Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
+    ));
 }
 
 #[tokio::test]
@@ -1799,7 +1803,7 @@ async fn micro_vm_run_reports_missing_launch_profile_before_admission() {
 }
 
 #[tokio::test]
-async fn author_submission_selects_backend_for_persisted_cli() {
+async fn author_submission_rejects_cli_change_after_backend_selection() {
     let scratch = tempfile::tempdir().expect("scratch");
     let binaries = scratch.path().join("bin");
     std::fs::create_dir(&binaries).expect("binaries");
@@ -1817,23 +1821,26 @@ async fn author_submission_selects_backend_for_persisted_cli() {
     let mut settings =
         workspace_runtime::operational_settings::app_settings(fixture.store.as_ref())
             .expect("settings");
-    settings.agents.feature_cli = AgentCli::ClaudeCode;
+    settings.agents.feature_cli = AgentCli::Codex;
     workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
         .expect("save settings");
     let mut requested = request(&fixture.path);
     requested.kind = RunKind::Author;
     requested.required_isolation = IsolationClass::MicroVm;
-    requested.input = requested.input.with_selected_cli(AgentCli::Codex);
+    requested.input = services.pin_run_cli(RunKind::Author, requested.input).expect("pin CLI");
     assert_eq!(
         services
             .effective_isolation_for(RunKind::Author, Some(&requested.input))
-            .expect("spoofed CLI isolation"),
+            .expect("selected CLI isolation"),
         IsolationClass::MicroVm
     );
+    settings.agents.feature_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
+        .expect("change settings");
     let run_id = requested.run_id;
     assert!(matches!(
-        services.submit_external_author(requested).await,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        services.submit(requested).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
     ));
     assert!(matches!(
         fixture.store.get_agent_run(run_id).await,
@@ -1937,6 +1944,8 @@ async fn flow_author_uses_author_cli_when_reviewer_cli_is_missing() {
     assert_eq!(runs.rows().len(), 1);
     assert_eq!(runs.rows()[0].kind, RunKind::Author);
     assert_eq!(runs.rows()[0].required_isolation, IsolationClass::MicroVm);
+    let record = fixture.store.get_agent_run(runs.rows()[0].run_id).await.expect("flow run");
+    assert_eq!(record.input.expect("flow input").selected_cli(), Some(AgentCli::Codex));
 }
 
 async fn direct_runner_fixture(argument: &str) -> (Fixture, Arc<DirectProcessRunner>) {

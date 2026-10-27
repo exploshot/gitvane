@@ -37,7 +37,8 @@ use std::future::Future;
 #[cfg(target_os = "linux")]
 use std::io::Write;
 #[cfg(target_os = "linux")]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "linux")]
 use std::path::Path;
 use std::path::PathBuf;
@@ -614,6 +615,24 @@ async fn agent_settings_reports_micro_vm_for_derived_profile() {
 }
 
 #[tokio::test]
+async fn agent_settings_accepts_cli_in_path_with_parent_component() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let binaries = scratch.path().join("bin");
+    let intermediate = scratch.path().join("intermediate");
+    std::fs::create_dir(&binaries).expect("binaries");
+    std::fs::create_dir(&intermediate).expect("intermediate");
+    let executable = binaries.join("codex");
+    std::fs::write(&executable, b"#!/bin/sh\nexit 0\n").expect("codex");
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o555))
+        .expect("permissions");
+    let launch =
+        RunLaunchConfig::default().with_search_paths(vec![intermediate.join("..").join("bin")]);
+    let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
+    assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(status.fallback_reason, None);
+}
+
+#[tokio::test]
 async fn agent_settings_refuses_guest_override_for_another_cli() {
     let mut launch = RunLaunchConfig::default();
     launch
@@ -682,13 +701,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
     for (bundle, virtualization, install_cli, expected_reason) in cases {
         let status = installed_resource_status(bundle, virtualization, install_cli).await;
         assert_eq!(status.fallback_reason, expected_reason);
-        let expected_backend = if expected_reason.is_none() {
-            Some(IsolationClass::MicroVm)
-        } else if install_cli && agents::os_sandbox::available() {
-            Some(IsolationClass::OsSandbox)
-        } else {
-            None
-        };
+        let expected_backend = expected_reason.is_none().then_some(IsolationClass::MicroVm);
         assert_eq!(status.effective_backend, expected_backend);
     }
 }
@@ -726,8 +739,7 @@ async fn startup_reports_missing_resources_and_preserves_read_failure() {
             ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
                 .await
                 .expect("agent settings status");
-        let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-        assert_eq!(status.effective_backend, expected_backend);
+        assert_eq!(status.effective_backend, None);
         assert_eq!(status.fallback_reason, Some(reason));
     }
 }
@@ -767,7 +779,7 @@ async fn reviewer_capability_reads_account_added_after_startup() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_cli_enables_os_sandbox_without_guest_image() {
+async fn installed_cli_does_not_advertise_bare_os_sandbox_run() {
     let fixture = initialized_fixture(FixtureBundle::Missing, None, false, false);
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&fixture.services)));
@@ -782,8 +794,7 @@ async fn installed_cli_enables_os_sandbox_without_guest_image() {
     let after = ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("status after CLI install");
-    let expected_backend = agents::os_sandbox::available().then_some(IsolationClass::OsSandbox);
-    assert_eq!(after.effective_backend, expected_backend);
+    assert_eq!(after.effective_backend, None);
     assert_eq!(after.fallback_reason, Some(MicroVmRefusal::GuestLayerUnavailable));
 }
 

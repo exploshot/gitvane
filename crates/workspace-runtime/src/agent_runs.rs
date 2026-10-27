@@ -4548,15 +4548,6 @@ impl RunServices {
             if current_state == RunState::Failed && result.is_err() {
                 return self.read_failed_output_or_reference(run_id).await;
             }
-            if matches!(current_state, RunState::Failed | RunState::RecoveryBlocked) {
-                return result.and_then(|output| {
-                    AgentRunOutput::new(
-                        output.text().clone(),
-                        output.proposals().to_vec(),
-                        RunTerminal::Failed,
-                    )
-                });
-            }
             return result;
         }
     }
@@ -6264,8 +6255,6 @@ async fn validate_runner_output_until_stop(
             None,
         ));
     }
-    let interrupted =
-        interrupted || stop_slot.is_some_and(|slot| slot.stop_output.load(Ordering::Acquire));
     let terminal = if interrupted { RunTerminal::Failed } else { terminal };
     let stdout = String::from_utf8(stdout)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;

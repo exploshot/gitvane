@@ -136,7 +136,6 @@ struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
     relay_closed: Arc<AtomicBool>,
-    relay_attached: Arc<AtomicBool>,
     setup_failed: AtomicBool,
     notify: Notify,
 }
@@ -167,7 +166,7 @@ async fn mcp_host_resolution(
     if !mcp_host_ends_retry(signal) {
         return Ok(None);
     }
-    if signal.setup_failed.load(Ordering::Acquire) && !relay_end_evidence(signal) {
+    if signal.setup_failed.load(Ordering::Acquire) {
         tokio::select! {
             biased;
             result = handle.terminal_waiter() => result?,
@@ -193,7 +192,7 @@ async fn expired_doorbell_outcome(
     if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
         return Ok(outcome);
     }
-    if !relay_closed_after_attach(signal) {
+    if !relay_closed(signal) {
         if let Ok(result) =
             tokio::time::timeout(MCP_RELAY_EXIT_GRACE, handle.terminal_waiter()).await
         {
@@ -203,7 +202,7 @@ async fn expired_doorbell_outcome(
         if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
             return Ok(outcome);
         }
-        if !relay_closed_after_attach(signal) {
+        if !relay_closed(signal) {
             return Ok(DoorbellOutcome::Failed(failure));
         }
     }
@@ -253,13 +252,16 @@ async fn send_inbox_doorbell_live(
     let mut first_delivery_attempt = None;
     let mut next_attempt = tokio::time::Instant::now();
     let mut retry_interval = INBOX_DOORBELL_RETRY_INTERVAL;
-    let mut retry_failure = None;
     loop {
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
             return Ok(outcome);
+        }
+        if relay_end_evidence(mcp_host_exit) {
+            return expired_doorbell_outcome(handle, mcp_host_exit, relay_failure(mcp_host_exit))
+                .await;
         }
         let deadline = first_delivery_attempt.map(|at| at + INBOX_RELAY_BIND_WINDOW);
         let attempt_at = next_attempt;
@@ -270,46 +272,52 @@ async fn send_inbox_doorbell_live(
                 return terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
             _ = &mut notified => {}
-            result = async move {
-                tokio::time::sleep_until(deadline.ok_or_else(persistence)?).await;
-                Ok::<(), Error>(())
-            }, if retry_failure.is_some() => {
-                result?;
+            _ = async {
+                if let Some(deadline) = deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if deadline.is_some() => {
                 return expired_doorbell_outcome(
                     handle,
                     mcp_host_exit,
-                    retry_failure.ok_or_else(persistence)?,
+                    RunFailure::InboxRelayUnavailable,
                 ).await;
             }
             result = async {
                 tokio::time::sleep_until(attempt_at).await;
-                if relay_closed_after_attach(mcp_host_exit) {
+                if relay_closed(mcp_host_exit) {
                     std::future::pending().await
                 } else {
-                    handle.send_inbox_doorbell(fence, revision).await
+                    let started_at = tokio::time::Instant::now();
+                    (started_at, handle.send_inbox_doorbell(fence, revision).await)
                 }
             } => {
+                let (attempt_started, result) = result;
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
-                        if !retryable_doorbell_error(&error) {
+                        if !relay_not_bound(&error) {
                             eprintln!("agent inbox doorbell stopped: {error}");
                             return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
-                        let failure = if relay_not_bound(&error) {
-                            relay_failure(mcp_host_exit)
-                        } else {
-                            inbox_run_failure(&error)
-                        };
-                        retry_failure = Some(failure);
-                        let deadline = *first_delivery_attempt
-                            .get_or_insert_with(tokio::time::Instant::now)
-                            + INBOX_RELAY_BIND_WINDOW;
                         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
                             return Ok(outcome);
                         }
+                        if relay_end_evidence(mcp_host_exit) {
+                            return expired_doorbell_outcome(
+                                handle,
+                                mcp_host_exit,
+                                relay_failure(mcp_host_exit),
+                            ).await;
+                        }
+                        let deadline = *first_delivery_attempt.get_or_insert(attempt_started)
+                            + INBOX_RELAY_BIND_WINDOW;
                         if tokio::time::Instant::now() >= deadline {
-                            return expired_doorbell_outcome(handle, mcp_host_exit, failure).await;
+                            return expired_doorbell_outcome(
+                                handle,
+                                mcp_host_exit,
+                                RunFailure::InboxRelayUnavailable,
+                            ).await;
                         }
                         eprintln!("agent inbox doorbell retry: {error}");
                         next_attempt = tokio::time::Instant::now() + retry_interval;
@@ -336,7 +344,7 @@ async fn terminal_doorbell_outcome(
             return Ok(DoorbellOutcome::RunEnded);
         }
         if signal.setup_failed.load(Ordering::Acquire) {
-            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayExited));
         }
         if matches!(
             liveness,
@@ -349,17 +357,18 @@ async fn terminal_doorbell_outcome(
     Ok(DoorbellOutcome::RunEnded)
 }
 
-fn relay_closed_after_attach(signal: &McpHostExitSignal) -> bool {
-    signal.relay_closed.load(Ordering::Acquire) && signal.relay_attached.load(Ordering::Acquire)
+fn relay_closed(signal: &McpHostExitSignal) -> bool {
+    signal.relay_closed.load(Ordering::Acquire)
 }
 
 fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
-    signal.relay_exited.load(Ordering::Acquire) || relay_closed_after_attach(signal)
+    signal.relay_exited.load(Ordering::Acquire)
+        || relay_closed(signal)
+        || signal.setup_failed.load(Ordering::Acquire)
 }
 
 fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
-    signal.ended.load(Ordering::Acquire)
-        && (relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire))
+    signal.ended.load(Ordering::Acquire) && relay_end_evidence(signal)
 }
 
 fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
@@ -412,19 +421,6 @@ fn relay_not_bound(error: &Error) -> bool {
             ..
         }
     )
-}
-
-fn retryable_doorbell_error(error: &Error) -> bool {
-    relay_not_bound(error)
-        || matches!(
-            error.root_cause(),
-            Error::MicroVmRefused {
-                reason: MicroVmRefusal::GuestTaskBusy
-                    | MicroVmRefusal::GuestTaskTimedOut
-                    | MicroVmRefusal::GuestStreamClosed,
-                ..
-            } | Error::MicroVmFailed { .. }
-        )
 }
 
 pub trait RunMcpHost: Send + Sync {
@@ -2704,7 +2700,6 @@ impl RunServices {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     relay_closed: Arc::new(AtomicBool::new(false)),
-                    relay_attached: Arc::new(AtomicBool::new(false)),
                     setup_failed: AtomicBool::new(false),
                     notify: Notify::new(),
                 });
@@ -2875,11 +2870,9 @@ impl RunServices {
                                     }
                                 },
                             };
-                            let channel = channel
-                                .with_relay_traffic(Arc::clone(&mcp_host_exit.relay_attached));
                             tokio::select! {
                                 result = host.serve(channel, mcp_grant, effective, Arc::clone(&mcp_host_exit.relay_closed)) => {
-                                    if !relay_closed_after_attach(&mcp_host_exit) {
+                                    if !relay_closed(&mcp_host_exit) {
                                         mcp_host_exit.mark(false);
                                     } else {
                                         let grace = if result.is_ok() {

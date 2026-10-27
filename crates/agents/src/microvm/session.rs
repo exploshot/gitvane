@@ -1551,7 +1551,6 @@ pub struct McpHostChannel {
     peer_nonce: [u8; HOST_NONCE_BYTES],
     reader: Arc<Mutex<Box<dyn VmStream>>>,
     writer: Arc<Mutex<Box<dyn VmStream>>>,
-    relay_traffic: Arc<AtomicBool>,
 }
 
 impl McpHostChannel {
@@ -1568,13 +1567,7 @@ impl McpHostChannel {
             peer_nonce: [0; HOST_NONCE_BYTES],
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
-            relay_traffic: Arc::new(AtomicBool::new(false)),
         })
-    }
-
-    pub fn with_relay_traffic(mut self, observed: Arc<AtomicBool>) -> Self {
-        self.relay_traffic = observed;
-        self
     }
 
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
@@ -1625,9 +1618,6 @@ impl McpHostChannel {
         })
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
-        if !bytes.is_empty() {
-            self.relay_traffic.store(true, Ordering::Release);
-        }
         Ok(bytes)
     }
 }
@@ -2717,7 +2707,6 @@ impl MicroVmSession {
             peer_nonce: self.inner.nonce,
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
-            relay_traffic: Arc::new(AtomicBool::new(false)),
         })
     }
 

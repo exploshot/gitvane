@@ -34,7 +34,7 @@ class GuestImageWorkflowTests(unittest.TestCase):
         self.assertEqual(actual, EXPECTED_ARCHITECTURES)
         install = next(step for step in build['steps'] if step.get('name') == 'Install Dagger')
         self.assertIn('dagger_v${DAGGER_VERSION}_linux_amd64.tar.gz', install['run'])
-        self.assertIn('$DAGGER_SHA256', install['run'])
+        self.assertIn('$DAGGER_SHA256_LINUX_AMD64', install['run'])
         self.assertEqual(build['env']['_EXPERIMENTAL_DAGGER_RUNNER_HOST'], '${{ matrix.engine }}')
         make = next(step for step in build['steps'] if step.get('name') == 'Build native guest image')
         self.assertIn('guest-image GUEST_IMAGE_ARCH=', make['run'])

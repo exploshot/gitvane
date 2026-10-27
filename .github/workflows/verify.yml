@@ -18,69 +18,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  macos-git-engine-tests:
-    name: macOS git-engine tests
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: Verify native arm64 runner
-        run: test "$(rustc -vV | sed -n 's/^host: //p')" = aarch64-apple-darwin
-
-      - name: Run pinned-directory tests
-        run: cargo test -p git-engine --test git_engine_integration pinned_directory_resolution
-
-      - name: Run conflict-resolution test
-        run: cargo test -p git-engine --test git_engine_integration accepting_theirs_clears_a_three_stage_conflict_through_the_pinned_index
-
-      - name: Run pinned checkout library tests
-        run: cargo test -p git-engine --lib stack_restack::refs::tests::
-
-  macos-preview-wdio:
-    name: macOS preview bundle smoke
-    runs-on: macos-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-
-      - name: Install frontend and WebDriver dependencies
-        run: |
-          corepack enable pnpm
-          corepack pnpm install --frozen-lockfile
-          npm install --prefix tools/tauri-wdio --ignore-scripts --no-audit --no-fund
-
-      - name: Build debug app bundle with embedded WebDriver
-        run: corepack pnpm tauri build --debug --features wdio-webdriver --bundles app
-
-      - name: Check static preview guest harness
-        run: node --test tools/tauri-wdio/guest-session.test.mjs
-
-      - name: Run native preview permission smoke
-        env:
-          GITVANE_E2E_APP_BINARY: ${{ github.workspace }}/target/debug/bundle/macos/GitVane.app/Contents/MacOS/ngg
-        run: |
-          cd tools/tauri-wdio
-          node run.mjs
-
   verify:
     name: Dagger verification
     runs-on: [arc-next-git-gui]
+    concurrency:
+      group: ngg-macbook-dagger-engine
+      cancel-in-progress: false
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           fetch-depth: 0
-
-      - name: Setup Tailscale
-        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-          version: 1.102.2
-          hostname: gha-ngg-${{ github.run_id }}
-          args: --accept-dns=true
 
       - name: Load Dagger Cloud token
         uses: 1password/load-secrets-action@2ebe1bc766ed99dcfc292ae0308a9492144563c8

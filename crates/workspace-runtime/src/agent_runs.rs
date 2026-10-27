@@ -134,7 +134,6 @@ enum DoorbellOutcome {
 
 struct McpHostExitSignal {
     ended: AtomicBool,
-    closing: AtomicBool,
     relay_exited: AtomicBool,
     relay_closed: Arc<AtomicBool>,
     setup_failed: AtomicBool,
@@ -145,12 +144,6 @@ impl McpHostExitSignal {
     fn mark(&self, relay_exited: bool) {
         self.relay_exited.store(relay_exited, Ordering::Release);
         self.ended.store(true, Ordering::Release);
-        self.closing.store(false, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-
-    fn mark_closing(&self) {
-        self.closing.store(true, Ordering::Release);
         self.notify.notify_waiters();
     }
 
@@ -166,27 +159,11 @@ enum InboxWorkerOutcome {
     TerminalError(Error),
 }
 
-async fn await_mcp_host_resolution(
-    handle: &RunHandle,
-    signal: &McpHostExitSignal,
-) -> Result<Option<DoorbellOutcome>> {
-    loop {
-        let notified = signal.notify.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if mcp_host_ends_retry(signal) {
-            return Ok(Some(DoorbellOutcome::Failed(relay_failure(signal))));
-        }
-        if !signal.closing.load(Ordering::Acquire) && !relay_end_evidence(signal) {
-            return Ok(None);
-        }
-        tokio::select! {
-            _ = &mut notified => {},
-            result = handle.terminal_waiter() => {
-                result?;
-                return terminal_doorbell_outcome(handle, signal).await.map(Some);
-            }
-        }
+fn mcp_host_resolution(signal: &McpHostExitSignal) -> Option<DoorbellOutcome> {
+    if mcp_host_ends_retry(signal) {
+        Some(DoorbellOutcome::Failed(relay_failure(signal)))
+    } else {
+        None
     }
 }
 
@@ -204,7 +181,7 @@ async fn send_inbox_doorbell_live(
         let notified = mcp_host_exit.notify.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if let Some(outcome) = await_mcp_host_resolution(handle, mcp_host_exit).await? {
+        if let Some(outcome) = mcp_host_resolution(mcp_host_exit) {
             return Ok(outcome);
         }
         let deadline = *first_delivery_attempt.get_or_insert_with(tokio::time::Instant::now)
@@ -232,7 +209,7 @@ async fn send_inbox_doorbell_live(
                             return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
                         relay_unbound_seen = true;
-                        if let Some(outcome) = await_mcp_host_resolution(handle, mcp_host_exit).await? {
+                        if let Some(outcome) = mcp_host_resolution(mcp_host_exit) {
                             return Ok(outcome);
                         }
                         if tokio::time::Instant::now() >= deadline {
@@ -2601,7 +2578,6 @@ impl RunServices {
                 let handle = Arc::new(handle);
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
-                    closing: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
                     relay_closed: Arc::new(AtomicBool::new(false)),
                     setup_failed: AtomicBool::new(false),
@@ -2659,12 +2635,7 @@ impl RunServices {
                                     let notified = inbox_mcp_host_exit.notify.notified();
                                     tokio::pin!(notified);
                                     notified.as_mut().enable();
-                                    match await_mcp_host_resolution(
-                                        &inbox_handle,
-                                        &inbox_mcp_host_exit,
-                                    )
-                                    .await?
-                                    {
+                                    match mcp_host_resolution(&inbox_mcp_host_exit) {
                                         Some(DoorbellOutcome::Failed(failure)) => {
                                             return Ok(Some(failure));
                                         }
@@ -2694,12 +2665,7 @@ impl RunServices {
                                         }
                                         result = inbox_handle.terminal_waiter() => return result.map(|()| None),
                                         _ = &mut notified => {
-                                            match await_mcp_host_resolution(
-                                                &inbox_handle,
-                                                &inbox_mcp_host_exit,
-                                            )
-                                            .await?
-                                            {
+                                            match mcp_host_resolution(&inbox_mcp_host_exit) {
                                                 Some(DoorbellOutcome::Failed(failure)) => {
                                                     return Ok(Some(failure));
                                                 }
@@ -2788,7 +2754,6 @@ impl RunServices {
                                     if !mcp_host_exit.relay_closed.load(Ordering::Acquire) {
                                         mcp_host_exit.mark(false);
                                     } else {
-                                        mcp_host_exit.mark_closing();
                                         let grace = if result.is_ok() {
                                             MCP_RELAY_CLEAN_EXIT_GRACE
                                         } else {

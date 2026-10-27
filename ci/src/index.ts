@@ -990,8 +990,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : filter.length === 0 ? [] : ['--', filter]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOnlyTarget) {
+      const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
       container = container
-        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)])
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     }
     return this.rustTestContainer(container)

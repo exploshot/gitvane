@@ -31,8 +31,8 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
-MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1}
+MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40, 'package': 1000}
+MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1, 'package': 1}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
 SERIAL_TEST_BINARIES = frozenset({('providers-remote', 'ssh_bootstrap')})
@@ -192,12 +192,19 @@ def validate_manifest_executables(manifest):
             raise ValueError(f'missing test executable from target snapshot: {path}')
 
 
-def prepare(path, mode, root_tests=()):
-    if mode not in ('workspace', 'lease'):
+def prepare(path, mode, root_tests=(), package=None, target=None):
+    if mode not in ('workspace', 'lease', 'package'):
         raise ValueError(f'unknown test mode: {mode}')
+    if mode == 'package' and (not package or not target):
+        raise ValueError('package test mode requires a package and target')
     skips = [test['name'].rsplit('::', 1)[-1] for test in root_tests]
     packages = package_metadata()
-    args = WORKSPACE_ARGS if mode == 'workspace' else LEASE_ARGS
+    if mode == 'workspace':
+        args = WORKSPACE_ARGS
+    elif mode == 'lease':
+        args = LEASE_ARGS
+    else:
+        args = ('--locked', '-p', package, '--test', target)
     command = [sys.executable, str(SNAPSHOT), 'test', *args,
                '--no-run', '--message-format=json']
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
@@ -256,7 +263,7 @@ def prepare(path, mode, root_tests=()):
     ordered = sorted(binaries, key=lambda binary:
                      (binary['package'], binary['target'], binary['executable']))
     selected = check_discovery(list(built.values()), ordered, mode, skips,
-                               root_tests if mode == 'workspace' else None)
+                               root_tests if mode in ('workspace', 'package') else None)
     serial_selected = check_serial_inventory(ordered, mode, skips)
     selected_binaries = sum(bool(shard_names(binary, mode, skips))
                             for binary in ordered)
@@ -514,13 +521,13 @@ def run(path, shard, shard_count):
 
 def run_root(path):
     manifest = json.loads(Path(path).read_text())
-    if manifest['mode'] != 'workspace':
-        raise ValueError('root-only tests require a workspace manifest')
+    if manifest['mode'] not in ('workspace', 'package'):
+        raise ValueError('root-only tests require a workspace or package manifest')
     root_tests = manifest['rootTests']
     if not root_tests:
         raise ValueError('root-only test inventory is empty')
     validate_manifest_executables(manifest)
-    check_discovery(manifest['built'], manifest['binaries'], 'workspace',
+    check_discovery(manifest['built'], manifest['binaries'], manifest['mode'],
                     manifest['skips'], root_tests)
     passed = 0
     for test in root_tests:
@@ -576,6 +583,9 @@ def main(arguments):
             prepare(arguments[1], arguments[2], json.loads(arguments[3]))
         elif arguments[2] == 'lease' and len(arguments) == 3:
             prepare(arguments[1], arguments[2])
+        elif arguments[2] == 'package' and len(arguments) == 6:
+            prepare(arguments[1], arguments[2], json.loads(arguments[5]),
+                    arguments[3], arguments[4])
         else:
             raise ValueError('invalid prepare arguments')
     elif len(arguments) == 4 and arguments[0] == 'run':

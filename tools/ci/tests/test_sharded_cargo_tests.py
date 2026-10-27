@@ -50,6 +50,22 @@ class ShardedCargoTests(unittest.TestCase):
              '--message-format=json'],
             stdout=shards.subprocess.PIPE, text=True)
 
+    def test_package_prepare_compiles_only_the_selected_target(self):
+        process = mock.Mock(stdout=[])
+        process.wait.return_value = 101
+        root_test = {'package': 'store', 'target': 'store_integration',
+                     'name': 'sql_permissions::requires_root'}
+        with mock.patch.object(shards, 'package_metadata', return_value={}), \
+                mock.patch.object(shards.subprocess, 'Popen', return_value=process) as launch:
+            with self.assertRaisesRegex(ValueError, 'cargo test --no-run exited 101'):
+                shards.prepare('unused.json', 'package', [root_test],
+                               'store', 'store_integration')
+        launch.assert_called_once_with(
+            [sys.executable, str(shards.SNAPSHOT), 'test', '--locked',
+             '-p', 'store', '--test', 'store_integration', '--no-run',
+             '--message-format=json'],
+            stdout=shards.subprocess.PIPE, text=True)
+
     def test_copy_root_is_shared_with_ci_and_cache_is_unmounted(self):
         root = SCRIPT.parents[2]
         config = root / 'ci/src/sharded_cargo_paths.json'
@@ -250,6 +266,29 @@ class ShardedCargoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'root-only test identities differ'):
                 shards.check_discovery([item], [item], 'workspace',
                                        ['requires_root'], [])
+
+    def test_package_root_only_exclusion_and_outcome_are_accounted(self):
+        item = binary('store', 'store_integration',
+                      ['sql_permissions::requires_root', 'sql_permissions::ordinary',
+                       'sql_permissions::another'])
+        root_test = {'package': 'store', 'target': 'store_integration',
+                     'name': 'sql_permissions::requires_root'}
+        data = manifest('package', [item], ['requires_root'])
+        data['rootTests'] = [root_test]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'manifest.json'
+            path.write_text(json.dumps(data))
+            with mock.patch.object(shards, 'validate_manifest_executables'), \
+                    mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)) as runner, \
+                    mock.patch.object(shards, 'MIN_TEST_BINARIES', {'package': 1}), \
+                    mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'package': 1}), \
+                    redirect_stdout(io.StringIO()):
+                shards.run_root(path)
+                runner.assert_called_once_with(item, [root_test['name']], False)
+                data['rootTests'] = []
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, 'root-only test inventory is empty'):
+                    shards.run_root(path)
 
     def test_root_only_ignored_or_missing_outcome_fails(self):
         with tempfile.TemporaryDirectory() as directory:

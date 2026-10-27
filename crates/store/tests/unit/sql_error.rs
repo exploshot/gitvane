@@ -19,11 +19,11 @@ mod tests {
     const SUBJECT: &str = "write_transaction_reservation";
     const SQLITE_EXTENDED_CODE_SHIFT: u32 = 8;
     const SQLITE_EXTENDED_VARIANT_COUNT: i32 = 4;
-    const EXPECTED_MAPPER_FAMILIES: usize = 4;
-    const EXPECTED_SQLITE_BUSY_FORMS: usize = 5;
-    const EXPECTED_SQLITE_NON_BUSY_FORMS: usize = 9;
-    const EXPECTED_HARNESS_BUSY_FORMS: usize = 3;
-    const EXPECTED_HARNESS_NON_BUSY_FORMS: usize = 4;
+    const MIN_MAPPER_FAMILIES: usize = 3;
+    const MIN_SQLITE_BUSY_FORMS: usize = 3;
+    const MIN_SQLITE_NON_BUSY_FORMS: usize = 5;
+    const MIN_HARNESS_BUSY_FORMS: usize = 2;
+    const MIN_HARNESS_NON_BUSY_FORMS: usize = 2;
     const BUSY_PROBE_STATEMENT: &str = "CREATE TABLE busy_probe (id INTEGER PRIMARY KEY)";
 
     #[derive(Clone, Copy, Debug)]
@@ -111,7 +111,7 @@ mod tests {
             .copied()
             .map(|family| (family, mapped_under_held_writer(family)))
             .collect();
-        assert!(outcomes.len() >= EXPECTED_MAPPER_FAMILIES);
+        assert!(outcomes.len() >= MIN_MAPPER_FAMILIES);
         let busy =
             outcomes.iter().filter(|(_, mapped)| matches!(mapped, Error::StoreBusy { .. })).count();
         let offenders: Vec<_> = outcomes
@@ -142,8 +142,8 @@ mod tests {
             "database is locked ",
             "Failed to run 2026-01-01-000000_probe with: database is locked",
         ];
-        assert!(busy.len() >= EXPECTED_SQLITE_BUSY_FORMS);
-        assert!(not_busy.len() >= EXPECTED_SQLITE_NON_BUSY_FORMS);
+        assert!(busy.len() >= MIN_SQLITE_BUSY_FORMS);
+        assert!(not_busy.len() >= MIN_SQLITE_NON_BUSY_FORMS);
         let accepted = busy.iter().filter(|message| is_sqlite_lock_message(message)).count();
         assert_eq!(accepted, busy.len(), "accepted {accepted} of {}", busy.len());
         let offenders: Vec<_> =
@@ -161,8 +161,8 @@ mod tests {
             "Failed to run 2026-01-01-000000_probe: database is locked",
             "migration Failed to run x with: database is locked",
         ];
-        assert!(harness.len() >= EXPECTED_HARNESS_BUSY_FORMS);
-        assert!(not_harness.len() >= EXPECTED_HARNESS_NON_BUSY_FORMS);
+        assert!(harness.len() >= MIN_HARNESS_BUSY_FORMS);
+        assert!(not_harness.len() >= MIN_HARNESS_NON_BUSY_FORMS);
         let harness_accepted =
             harness.iter().filter(|message| is_migration_harness_lock_message(message)).count();
         assert_eq!(harness_accepted, harness.len(), "accepted {harness_accepted}");

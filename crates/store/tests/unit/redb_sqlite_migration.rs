@@ -221,7 +221,7 @@ fn slow_legacy_reader_does_not_reserve_writer_before_completion() {
 }
 
 #[test]
-fn interrupted_import_rolls_back_all_rows_before_retry() {
+fn interrupted_import_resumes_after_committed_batch() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -255,7 +255,7 @@ fn interrupted_import_rolls_back_all_rows_before_retry() {
     let imported_before_retry: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported_before_retry, 0);
+    assert_eq!(imported_before_retry, INTERRUPTED_ROW_COUNT as i64);
     let incomplete: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -296,7 +296,7 @@ fn interrupted_import_rolls_back_all_rows_before_retry() {
 }
 
 #[test]
-fn failed_completion_marker_rolls_back_imported_rows() {
+fn failed_completion_marker_leaves_rows_for_retry() {
     let root = tempfile::tempdir().unwrap();
     let store = crate::open_app_sql_store(root.path()).unwrap();
     let source = root.path().join("state.redb").to_str().unwrap().to_owned();
@@ -326,11 +326,41 @@ fn failed_completion_marker_rolls_back_imported_rows() {
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(imported, 0);
+    assert_eq!(imported, 1);
     let completed: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
     assert_eq!(completed, 0);
+    connection.execute_batch("DROP TRIGGER interrupt_completion").unwrap();
+
+    let (sender, receiver) = sync_channel(LEGACY_ROW_CHANNEL_CAPACITY);
+    let source = root.path().join("state.redb").to_str().unwrap().to_owned();
+    std::thread::scope(|scope| {
+        let importer = scope.spawn(|| {
+            store.call_blocking(move |connection| import_legacy_rows(connection, &source, receiver))
+        });
+        sender
+            .send(LegacyRowMessage::Row(LegacyRow {
+                table: DURABLE_ACCOUNT_REGISTRY_TABLE,
+                security: false,
+                key: "marker-failure".to_owned(),
+                payload: vec![1],
+            }))
+            .unwrap();
+        sender.send(LegacyRowMessage::Complete).unwrap();
+        let LegacySqlImport::Imported { counts } = importer.join().unwrap().unwrap() else {
+            panic!("retry must finish the import");
+        };
+        assert_eq!(counts[DURABLE_ACCOUNT_REGISTRY_TABLE], 1);
+    });
+    let imported: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(imported, 1);
+    let completed: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(completed, 1);
 }
 
 #[test]

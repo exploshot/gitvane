@@ -922,7 +922,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
-    if (isTransientBusy({ code })) {
+    if (isTransientBusy({ code }) && !exhaustedTransient) {
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null

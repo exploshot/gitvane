@@ -1366,7 +1366,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
               if (this.active.manifest !== null && this.active.manifest.scope.headOid === manifest.scope.headOid
                 && useMessagesStore().items.some(item => item.key === pageOwnerKey)) await this.requestPage(ordinal, true, true)
             })() },
-          } : null, false, record.pageErrorCodes[ordinal], false, pageOwnerKey)
+          } : null, false, record.pageErrorCodes[ordinal], false, pageOwnerKey, true)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

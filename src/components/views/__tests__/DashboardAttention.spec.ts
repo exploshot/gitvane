@@ -72,7 +72,7 @@ describe('Dashboard attention', () => {
     const path = '/busy/repository'
     const pinia = createActivePinia()
     useRecentRepositories(pinia).recordRepository(path, 1)
-    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated', message: 'Workers busy' } }
+    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated' as const, message: 'Workers busy' } }
     const grants = { status: 'ok' as const, data: { grants: [], unreadableCount: 0 } }
     const probe = vi.spyOn(commands, 'probeRepositoryPath')
     let attempts = 0

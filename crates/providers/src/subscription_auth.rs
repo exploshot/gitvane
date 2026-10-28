@@ -1,5 +1,6 @@
-use agents::{read_selected_cli_credential, write_selected_cli_credential};
+use agents::{read_selected_cli_credential, replace_selected_cli_credential_if_unchanged};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{SecondsFormat, Utc};
 use reqwest::{Method, Request, StatusCode, Url, header::CONTENT_TYPE};
 use serde_json::{Value, json};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
@@ -14,6 +15,7 @@ use crate::transport::HttpTransport;
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
 const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_ACCESS_REFRESH_WINDOW_SECONDS: u64 = 5 * 60;
+const MILLISECONDS_PER_SECOND: u64 = 1_000;
 const MAX_REFRESH_RESPONSE_BYTES: usize = 64 * 1024;
 const JSON_CONTENT_TYPE: &str = "application/json";
 const REFRESH_REASON: &str = "proactive_expiry";
@@ -33,7 +35,7 @@ fn now_seconds() -> Result<u64> {
         .map_err(|_| refresh_failed())
 }
 
-fn access_claims(token: &str) -> Result<(u64, Option<String>)> {
+fn access_claims(token: &str) -> Result<(u64, String)> {
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(signature), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -50,7 +52,9 @@ fn access_claims(token: &str) -> Result<(u64, Option<String>)> {
         .get("https://api.openai.com/auth")
         .and_then(|auth| auth.get("chatgpt_account_id"))
         .and_then(Value::as_str)
-        .map(str::to_owned);
+        .filter(|account_id| !account_id.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(refresh_failed)?;
     Ok((expiration, account_id))
 }
 
@@ -112,8 +116,7 @@ pub async fn prepare_guest_subscription_credential(
     transport: &Arc<dyn HttpTransport>,
 ) -> Result<Vec<u8>> {
     if tool != AccountToolKind::Codex {
-        return read_selected_cli_credential(tool, profile_root, directory)
-            .map_err(|_| unavailable());
+        return prepare_claude_credential(profile_root, directory);
     }
     static REFRESH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     let _guard = REFRESH_LOCK.get_or_init(|| Mutex::new(())).lock().await;
@@ -126,9 +129,10 @@ pub async fn prepare_guest_subscription_credential(
     let tokens = codex_tokens(&credential)?;
     let access = tokens.get("access_token").and_then(Value::as_str).ok_or_else(refresh_failed)?;
     let (expiration, account_id) = access_claims(access)?;
-    let stored_account_id = tokens.get("account_id").and_then(Value::as_str);
-    if stored_account_id.is_some() && account_id.as_deref() != stored_account_id {
-        return Err(refresh_failed());
+    match tokens.get("account_id") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(stored_account_id)) if stored_account_id == &account_id => {}
+        _ => return Err(refresh_failed()),
     }
     let now = now_seconds()?;
     if expiration <= now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
@@ -146,8 +150,8 @@ pub async fn prepare_guest_subscription_credential(
             .filter(|value| !value.is_empty())
             .ok_or_else(refresh_failed)?;
         let (next_expiration, next_account_id) = access_claims(next_access)?;
-        if next_expiration <= now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
-            || (account_id.is_some() && next_account_id != account_id)
+        if next_expiration <= now_seconds()?.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
+            || next_account_id != account_id
         {
             return Err(refresh_failed());
         }
@@ -163,16 +167,58 @@ pub async fn prepare_guest_subscription_credential(
             .ok_or_else(refresh_failed)?;
         tokens.insert("access_token".to_owned(), Value::String(next_access.to_owned()));
         tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
-        if let Some(id_token) = response.get("id_token").and_then(Value::as_str) {
-            access_claims(id_token)?;
+        if let Some(id_token_value) = response.get("id_token") {
+            let id_token = id_token_value.as_str().ok_or_else(refresh_failed)?;
+            let (_, id_account_id) = access_claims(id_token)?;
+            if id_account_id != account_id {
+                return Err(refresh_failed());
+            }
             tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
         }
+        credential["last_refresh"] =
+            Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
         let persisted = serde_json::to_vec(&credential).map_err(|_| refresh_failed())?;
-        write_selected_cli_credential(tool, profile_root, directory, &persisted)
-            .map_err(|_| refresh_failed())?;
+        replace_selected_cli_credential_if_unchanged(
+            tool,
+            profile_root,
+            directory,
+            &bytes,
+            &persisted,
+        )
+        .map_err(|_| refresh_failed())?;
+    }
+    if expiration > now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
+        credential["last_refresh"] =
+            Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
     }
     let tokens =
         credential.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(refresh_failed)?;
     tokens.insert("refresh_token".to_owned(), Value::String(String::new()));
+    serde_json::to_vec(&credential).map_err(|_| refresh_failed())
+}
+
+fn prepare_claude_credential(profile_root: &Path, directory: &Path) -> Result<Vec<u8>> {
+    let bytes = read_selected_cli_credential(AccountToolKind::ClaudeCode, profile_root, directory)
+        .map_err(|_| unavailable())?;
+    let mut credential: Value = serde_json::from_slice(&bytes).map_err(|_| refresh_failed())?;
+    let oauth = credential
+        .get_mut("claudeAiOauth")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(refresh_failed)?;
+    let expires_at = oauth.get("expiresAt").and_then(Value::as_u64).ok_or_else(refresh_failed)?;
+    let now_millis =
+        now_seconds()?.checked_mul(MILLISECONDS_PER_SECOND).ok_or_else(refresh_failed)?;
+    let refresh_window_millis = CODEX_ACCESS_REFRESH_WINDOW_SECONDS
+        .checked_mul(MILLISECONDS_PER_SECOND)
+        .ok_or_else(refresh_failed)?;
+    if expires_at <= now_millis.saturating_add(refresh_window_millis) {
+        return Err(refresh_failed());
+    }
+    oauth
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(refresh_failed)?;
+    oauth.remove("refreshToken");
     serde_json::to_vec(&credential).map_err(|_| refresh_failed())
 }

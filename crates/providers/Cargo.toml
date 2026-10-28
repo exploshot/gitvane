@@ -17,6 +17,7 @@ agents = { workspace = true }
 node-semver = { workspace = true }
 semver = { workspace = true }
 httpdate = { workspace = true }
+chrono = { workspace = true }
 zip = { workspace = true }
 tempfile = { workspace = true }
 image = { workspace = true }

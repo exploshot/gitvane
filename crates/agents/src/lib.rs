@@ -46,7 +46,7 @@ pub use process::{
 mod vendor_auth_probe;
 pub use model_lanes::checked_profile_directory;
 pub use vendor_auth_probe::{
-    read_selected_cli_credential, vendor_auth_probe, write_selected_cli_credential,
+    read_selected_cli_credential, replace_selected_cli_credential_if_unchanged, vendor_auth_probe,
 };
 
 mod advisory;

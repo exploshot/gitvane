@@ -97,10 +97,11 @@ fn read_credential(
     Ok(Some(bytes))
 }
 
-pub fn write_selected_cli_credential(
+pub fn replace_selected_cli_credential_if_unchanged(
     tool: AccountToolKind,
     profile_root: &Path,
     profile: &Path,
+    expected: &[u8],
     bytes: &[u8],
 ) -> Result<()> {
     if profile.parent() != Some(profile_root) || bytes.len() > CREDENTIAL_BYTE_CAP as usize {
@@ -128,6 +129,11 @@ pub fn write_selected_cli_credential(
         .and_then(|()| pending.write_all(bytes))
         .and_then(|()| pending.sync_all());
     if written.is_err() {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    let current = read_credential(tool, profile_root, profile);
+    if !matches!(current, Ok(Some(ref current)) if current == expected) {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
         return Err(unavailable());
     }

@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use providers::subscription_auth::prepare_guest_subscription_credential;
 use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
 use reqwest::{Request, StatusCode, header::HeaderMap};
@@ -18,13 +19,20 @@ const PRIVATE_FILE_MODE: u32 = 0o600;
 struct RefreshTransport {
     response: HttpResponse,
     requests: Mutex<Vec<Request>>,
+    on_send: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl HttpTransport for RefreshTransport {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         self.requests.lock().expect("requests").push(request);
+        let on_send = self.on_send.lock().expect("on_send").take();
         let response = self.response.clone();
-        Box::pin(async move { Ok(response) })
+        Box::pin(async move {
+            if let Some(on_send) = on_send {
+                on_send();
+            }
+            Ok(response)
+        })
     }
 }
 
@@ -36,6 +44,7 @@ fn transport(status: StatusCode, body: Value) -> (Arc<dyn HttpTransport>, Arc<Re
             body: serde_json::to_vec(&body).expect("response"),
         },
         requests: Mutex::new(Vec::new()),
+        on_send: Mutex::new(None),
     });
     (transport.clone(), transport)
 }
@@ -82,6 +91,10 @@ async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
     assert_eq!(guest["tokens"]["refresh_token"], "");
     assert_eq!(disk["tokens"]["access_token"], FRESH_ACCESS);
     assert_eq!(disk["tokens"]["refresh_token"], NEW_REFRESH);
+    let refreshed_at = disk["last_refresh"].as_str().expect("last refresh");
+    assert_ne!(refreshed_at, "2026-10-12T00:00:00Z");
+    assert_eq!(guest["last_refresh"], refreshed_at);
+    assert!(chrono::DateTime::parse_from_rfc3339(refreshed_at).is_ok());
     assert_ne!(serde_json::to_vec(&disk).expect("disk JSON"), original);
     assert_eq!(
         std::fs::metadata(directory.join("auth.json")).expect("metadata").permissions().mode()
@@ -153,4 +166,142 @@ async fn failed_codex_refresh_refuses_guest_staging_with_typed_relogin_reason() 
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("stored credential"), original);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+
+#[tokio::test]
+async fn concurrent_codex_login_is_preserved_during_refresh() {
+    let (_root, profile_root, directory, original) = fixture();
+    let mut replacement: Value = serde_json::from_slice(&original).expect("credential");
+    replacement["tokens"]["access_token"] = Value::String(FRESH_ACCESS.to_owned());
+    replacement["tokens"]["refresh_token"] = Value::String("host-rotated".to_owned());
+    let replacement = serde_json::to_vec(&replacement).expect("replacement");
+    let path = directory.join("auth.json");
+    let expected = replacement.clone();
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
+    );
+    *mock.on_send.lock().expect("on_send") = Some(Box::new(move || {
+        std::fs::write(path, replacement).expect("concurrent login");
+    }));
+    let outcome = prepare_guest_subscription_credential(
+        AccountToolKind::Codex,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), expected);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
+async fn missing_original_account_claim_refuses_refresh() {
+    let (_root, profile_root, directory, original) = fixture();
+    let mut credential: Value = serde_json::from_slice(&original).expect("credential");
+    credential["tokens"]["access_token"] =
+        Value::String("e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln".to_owned());
+    std::fs::write(directory.join("auth.json"), serde_json::to_vec(&credential).expect("json"))
+        .expect("credential");
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
+    );
+    let outcome = prepare_guest_subscription_credential(
+        AccountToolKind::Codex,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+}
+
+#[tokio::test]
+async fn mismatched_refreshed_id_token_refuses_staging() {
+    let (_root, profile_root, directory, original) = fixture();
+    let claims = json!({
+        "exp": 4102444800_u64,
+        "https://api.openai.com/auth": { "chatgpt_account_id": "other-account" }
+    });
+    let mismatched_id = format!(
+        "e30.{}.c2ln",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).expect("claims"))
+    );
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({
+            "access_token": FRESH_ACCESS,
+            "refresh_token": NEW_REFRESH,
+            "id_token": mismatched_id
+        }),
+    );
+    let outcome = prepare_guest_subscription_credential(
+        AccountToolKind::Codex,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), original);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
+async fn claude_guest_credential_excludes_refresh_token() {
+    let (_root, profile_root, directory, _) = fixture();
+    let original = serde_json::to_vec(&json!({
+        "claudeAiOauth": {
+            "accessToken": "fixture-access",
+            "refreshToken": "fixture-refresh",
+            "expiresAt": 4102444800000_u64
+        }
+    }))
+    .expect("credential");
+    std::fs::write(directory.join(".credentials.json"), &original).expect("credential");
+    let (network, mock) = transport(StatusCode::OK, json!({}));
+    let guest = prepare_guest_subscription_credential(
+        AccountToolKind::ClaudeCode,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await
+    .expect("guest credential");
+    let guest: Value = serde_json::from_slice(&guest).expect("guest json");
+    assert_eq!(guest["claudeAiOauth"]["accessToken"], "fixture-access");
+    assert!(guest["claudeAiOauth"].get("refreshToken").is_none());
+    assert_eq!(std::fs::read(directory.join(".credentials.json")).expect("credential"), original);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+
+    let mut expired: Value = serde_json::from_slice(&original).expect("credential");
+    expired["claudeAiOauth"]["expiresAt"] = Value::from(0_u64);
+    std::fs::write(
+        directory.join(".credentials.json"),
+        serde_json::to_vec(&expired).expect("json"),
+    )
+    .expect("expired credential");
+    let outcome = prepare_guest_subscription_credential(
+        AccountToolKind::ClaudeCode,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+}

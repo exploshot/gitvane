@@ -13,7 +13,10 @@ use gitvane_core::agent_run_setup::{
     packaged_cli_resource_directory, selected_cli_profile_for_account, submit_agent_run,
 };
 use gitvane_core::model_providers::model_provider_profile_root;
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
+use providers::transport::{
+    HttpResponse, HttpTransport, ReqwestTransport, ResponseFuture, TransportConfig,
+};
+use reqwest::{Request, StatusCode, header::HeaderMap};
 use shared_errors::{
     AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, GuestImageProbeFailure,
     MicroVmRefusal, MicroVmStage, Result,
@@ -30,7 +33,7 @@ use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::configured_pool;
@@ -48,6 +51,30 @@ const MODEL_FAMILY: &str = "codex";
 const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const VALID_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
+const EXPIRED_ACCESS_TOKEN: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
+
+struct SelectionRefreshTransport {
+    status: StatusCode,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl HttpTransport for SelectionRefreshTransport {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.requests.lock().expect("requests").push(request);
+        let status = self.status;
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status,
+                headers: HeaderMap::new(),
+                body: serde_json::to_vec(&serde_json::json!({
+                    "access_token": VALID_ACCESS_TOKEN,
+                    "refresh_token": "rotated-refresh"
+                }))
+                .expect("response"),
+            })
+        })
+    }
+}
 
 #[cfg(all(target_os = "macos", debug_assertions))]
 #[test]
@@ -268,6 +295,67 @@ fn profile(id: &str) -> AccountProfile {
         created_at_unix_seconds: ACCOUNT_TIMESTAMP,
         updated_at_unix_seconds: ACCOUNT_TIMESTAMP,
     }
+}
+
+#[tokio::test]
+async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = open_app_sql_store(directory.path()).expect("sql store");
+    let selected = profile(SECOND_ACCOUNT_ID);
+    let (_, revision) = store.load_configured_account_registry_revision().expect("empty registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(selected.clone()),
+        )
+        .expect("selected account");
+    let (registry, _) = store.load_configured_account_registry_revision().expect("registry");
+    let selected_path =
+        model_provider_profile_root(directory.path()).join(selected.directory_name());
+    std::fs::create_dir_all(&selected_path).expect("selected directory");
+    let credential = serde_json::to_vec(&serde_json::json!({
+        "auth_mode": "chatgpt",
+        "tokens": {
+            "access_token": EXPIRED_ACCESS_TOKEN,
+            "refresh_token": "old-refresh",
+            "account_id": "fixture-account"
+        },
+        "last_refresh": "2026-10-12T00:00:00Z"
+    }))
+    .expect("credential");
+    let path = selected_path.join("auth.json");
+    std::fs::write(&path, &credential).expect("expired credential");
+    let success = Arc::new(SelectionRefreshTransport {
+        status: StatusCode::OK,
+        requests: Mutex::new(Vec::new()),
+    });
+    let network: Arc<dyn HttpTransport> = success.clone();
+    assert!(
+        selected_cli_profile_for_account(&registry, directory.path(), &selected.id, &network)
+            .await
+            .is_ok()
+    );
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("stored credential"))
+            .expect("stored json");
+    assert_eq!(stored["tokens"]["access_token"], VALID_ACCESS_TOKEN);
+    assert_eq!(stored["tokens"]["refresh_token"], "rotated-refresh");
+    assert_eq!(success.requests.lock().expect("requests").len(), 1);
+
+    std::fs::write(&path, &credential).expect("expired credential");
+    let failed = Arc::new(SelectionRefreshTransport {
+        status: StatusCode::UNAUTHORIZED,
+        requests: Mutex::new(Vec::new()),
+    });
+    let network: Arc<dyn HttpTransport> = failed.clone();
+    let outcome =
+        selected_cli_profile_for_account(&registry, directory.path(), &selected.id, &network).await;
+    assert!(matches!(
+        outcome,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    assert_eq!(std::fs::read(&path).expect("stored credential"), credential);
+    assert_eq!(failed.requests.lock().expect("requests").len(), 1);
 }
 
 #[tokio::test]

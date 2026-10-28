@@ -23,6 +23,7 @@ pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
+const CODEX_APPS_DISABLED: &str = "features.apps=false";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
@@ -719,6 +720,8 @@ impl CodexDriver {
         let mut arguments = vec![
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
+            "-c".to_owned(),
+            CODEX_APPS_DISABLED.to_owned(),
             "-c".to_owned(),
             format!("mcp_servers.gitvane.command=\"{GUEST_MCP_RELAY}\""),
             "-c".to_owned(),

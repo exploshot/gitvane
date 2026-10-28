@@ -291,7 +291,7 @@ fn stage_refuses_a_reused_guest_with_a_changed_index() {
     let _share = fixture.share();
     let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     let mut guest_index = Index::open(&staged.join(GIT_INDEX)).expect("guest index");
-    assert!(guest_index.len() > 0);
+    assert!(!guest_index.is_empty());
     guest_index.clear().expect("clear guest index");
     guest_index.write().expect("write guest index");
     assert_unsafe(

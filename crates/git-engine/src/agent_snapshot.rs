@@ -170,7 +170,10 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
         let host_head_reference = host
             .find_reference(HEAD_FILE)
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-        let original_symbolic_head = host_head_reference.symbolic_target().map(str::to_owned);
+        let original_symbolic_head = host_head_reference
+            .symbolic_target()
+            .map(|target| target.map(str::to_owned))
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
         let host_head = host_head_reference
             .peel_to_commit()
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;

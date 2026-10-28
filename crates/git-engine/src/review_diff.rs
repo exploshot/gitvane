@@ -137,6 +137,8 @@ impl ReviewDiffFileEvidence {
                 new_path,
                 status: self.status,
                 binary: self.binary,
+                old_blob: None,
+                new_blob: None,
                 hunks,
                 context: None,
                 context_unavailable_reason: None,
@@ -165,9 +167,9 @@ pub fn checked_review_file_diff(
         checkpoint,
     )?;
     let target = path.as_bytes();
-    if !single_delta_matches_current_path(&diff, target)? {
+    let Some(delta_index) = selected_delta_index(&diff, target, expected_previous_path)? else {
         return Ok(None);
-    }
+    };
     let (evidence, _) =
         collect_review_diff_files(&diff, ReviewDiffRetention::CurrentPath(target), checkpoint)?;
     let evidence = evidence
@@ -178,14 +180,33 @@ pub fn checked_review_file_diff(
         return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
     }
     checkpoint()?;
-    let projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let mut projected = project_review_diff_evidence(&repository, base_oid, head_oid, &evidence)?;
+    let delta = diff
+        .get_delta(delta_index)
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    if projected.status != shared_types::DiffFileStatus::Added {
+        projected.old_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.old_file().id().to_string()),
+            bytes: delta.old_file().size(),
+        });
+    }
+    if projected.status != shared_types::DiffFileStatus::Deleted {
+        projected.new_blob = Some(shared_types::DiffBlob {
+            oid: Some(delta.new_file().id().to_string()),
+            bytes: delta.new_file().size(),
+        });
+    }
     checkpoint()?;
     Ok(Some(projected))
 }
 
-fn single_delta_matches_current_path(diff: &Diff<'_>, target: &[u8]) -> Result<bool, Error> {
-    let mut matched = false;
-    for delta in diff.deltas() {
+fn selected_delta_index(
+    diff: &Diff<'_>,
+    target: &[u8],
+    expected_previous_path: Option<&str>,
+) -> Result<Option<usize>, Error> {
+    let mut matched = None;
+    for (index, delta) in diff.deltas().enumerate() {
         let current = match file_status(delta.status()) {
             DiffFileStatus::Deleted => delta.old_file().path_bytes(),
             _ => match delta.new_file().path_bytes() {
@@ -196,12 +217,29 @@ fn single_delta_matches_current_path(diff: &Diff<'_>, target: &[u8]) -> Result<b
         if current != Some(target) {
             continue;
         }
-        if matched {
+        if matched.is_some() {
             return Err(Error::Validation { reason: DUPLICATE_CURRENT_PATH_REASON.to_string() });
         }
-        matched = true;
+        matched = Some(index);
     }
-    Ok(matched)
+    let Some(index) = matched else {
+        return Ok(None);
+    };
+    let delta = diff
+        .get_delta(index)
+        .ok_or_else(|| Error::Diff { detail: SELECTED_FILE_ABSENT_DETAIL.to_string() })?;
+    let previous = match (delta.old_file().path_bytes(), delta.new_file().path_bytes()) {
+        (Some(old), Some(new))
+            if old != new && file_status(delta.status()) != DiffFileStatus::Added =>
+        {
+            Some(old)
+        }
+        _ => None,
+    };
+    if previous != expected_previous_path.map(str::as_bytes) {
+        return Err(Error::Validation { reason: PREVIOUS_PATH_MISMATCH_REASON.to_string() });
+    }
+    Ok(Some(index))
 }
 
 fn textual_blob_side(side: &GitDiffFile<'_>) -> bool {

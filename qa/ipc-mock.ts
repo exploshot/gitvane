@@ -933,6 +933,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   },
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
+  get_review_image_diff: unavailableQaCommand,
+  read_review_image_blob: unavailableQaCommand,
   create_local_pull_request: (): LocalPullRequestCreateOutcome => ({
     kind: 'Created',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
@@ -1319,6 +1321,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     context: null, contextUnavailableReason: null, oldPath: null, newPath: null,
     status: 'modified', binary: false, hunks: [],
   }),
+  read_image_blob: unavailableQaCommand,
   get_diff_file_stats: (): DiffFileStats[] => [],
   get_diff_context: (): DiffLine[] => [],
   read_working_file: (): WorkingFileRead => ({ kind: 'unavailable', path: '', reason: 'missing' }),

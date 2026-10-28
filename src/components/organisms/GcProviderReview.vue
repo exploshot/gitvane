@@ -29,9 +29,10 @@ import type { PendingCommentSummary, SelectableVerdict } from '@/constants/revie
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import type { ReviewTabSection } from '@/stores/reviewTabs'
-import type { ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { ProviderKind, ProviderReviewAction, ProviderReviewComment, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor, ReviewPriority, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind | null;
+  review?: WorkspaceReview | null;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: ReviewTabSection; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
   filesTruncated?: number; filesAutoPaging?: boolean; filesPageError?: string | null; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
@@ -220,6 +221,7 @@ function updateAction(event: Event): void {
     <div v-if="section === 'constellation'" class="review-constellation-host"><slot name="constellation" /></div>
     <div v-else-if="section === 'files'" class="review-files">
       <GcPrDiffViewer ref="diffViewer" :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
+        :review="review"
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
         :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode"
         :priority-by-path="priorityByPath" :stack-scope="stackScope"

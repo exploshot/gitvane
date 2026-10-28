@@ -139,7 +139,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
     leaseSubject = null
   }
   function waitForLease(path: string, owner: number, attempt: number,
-    subject = SAVED_PR_VIEW_COPY.accountPending): void {
+    subject: string = SAVED_PR_VIEW_COPY.accountPending): void {
     if (leaseSubject !== null && leaseSubject !== subject) clearLease()
     leaseSubject = subject
     leaseTask ??= tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath: path,

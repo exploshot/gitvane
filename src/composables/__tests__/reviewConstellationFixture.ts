@@ -19,6 +19,8 @@ export function constellationProps(): Required<ReviewConstellationProps> {
     recovery: null,
     repositoryUnavailable: false,
     fileDiffs: {},
+    repoPath: null,
+    review: null,
     reviewTabId: null,
     baseOid: null,
     headOid: null,

@@ -1942,10 +1942,17 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     })
     .await
     .expect("flow author deadline");
-    assert!(matches!(
-        outcome,
-        Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
-    ));
+    let outcome_detail = match &outcome {
+        Ok(result) => result.outcome.clone(),
+        Err(error) => format!("{error:?}"),
+    };
+    assert!(
+        matches!(
+            outcome,
+            Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
+        ),
+        "unexpected author flow outcome: {outcome_detail}"
+    );
     let ids = run_ids.lock().expect("run IDs").clone();
     assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
     let mut failed = 0;

@@ -127,6 +127,8 @@ fn diff(path: &str, content: &str) -> ReadResult {
         new_path: Some(path.to_owned()),
         status: DiffFileStatus::Modified,
         binary: false,
+        old_blob: None,
+        new_blob: None,
         hunks: vec![DiffHunk {
             selection: None,
             header: "@@ -1 +1 @@\n".to_owned(),

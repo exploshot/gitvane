@@ -838,7 +838,7 @@ class GuestEgressTests(unittest.TestCase):
         account = '22222222-2222-2222-2222-222222222222'
         response_body = json.dumps({'accounts': [{
             'id': 'acct-subscription',
-            'workspace_backend_origin': 'https://chatgpt.com',
+            'workspace_backend_origin': 'https://gov.chatgpt.com',
             'account_routing_override': 'us',
         }]}).encode()
         forwarded = []
@@ -907,14 +907,37 @@ class GuestEgressTests(unittest.TestCase):
                          module.CHATGPT_PROXY_TLS_ORIGIN)
         self.assertEqual(delivered['accounts'][0]['account_routing_override'], 'us_cr')
 
-    def test_codex_workspace_routing_refuses_unproxied_backend_origin(self):
-        body = json.dumps({'accounts': [{
-            'id': 'acct-subscription',
-            'workspace_backend_origin': 'https://other.example',
-            'account_routing_override': 'us',
-        }]}).encode()
-        with self.assertRaises(ValueError):
-            module.proxied_workspace_routing_response(body)
+    def test_codex_workspace_routing_proxies_valid_backend_origins(self):
+        origins = ('https://chatgpt.com', 'https://gov.chatgpt.com',
+                   'https://gov.chatgpt.com/',
+                   'https://example.com:8443', 'https://GOV.chatgpt.com:443')
+        self.assertGreater(len(origins), 0)
+        for origin in origins:
+            with self.subTest(origin=origin):
+                body = json.dumps({'accounts': [{
+                    'id': 'acct-subscription',
+                    'workspace_backend_origin': origin,
+                    'account_routing_override': 'us',
+                }]}).encode()
+                delivered = json.loads(module.proxied_workspace_routing_response(body))
+                self.assertEqual(delivered['accounts'][0]['workspace_backend_origin'],
+                                 module.CHATGPT_PROXY_TLS_ORIGIN)
+
+    def test_codex_workspace_routing_rejects_invalid_backend_origins(self):
+        origins = ('http://gov.chatgpt.com', 'https://other.example/backend-api/',
+                   'https://other.example?query', 'https://other.example#fragment',
+                   'https://user:pass@other.example', 'https://other.example:bad',
+                   'https://')
+        self.assertGreater(len(origins), 0)
+        for origin in origins:
+            with self.subTest(origin=origin):
+                body = json.dumps({'accounts': [{
+                    'id': 'acct-subscription',
+                    'workspace_backend_origin': origin,
+                    'account_routing_override': 'us',
+                }]}).encode()
+                with self.assertRaises(ValueError):
+                    module.proxied_workspace_routing_response(body)
 
     def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
         account = '22222222-2222-2222-2222-222222222222'

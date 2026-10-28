@@ -27,7 +27,6 @@ MODEL_ORIGINS = {
     "chatgpt": "chatgpt.com",
 }
 CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
-CHATGPT_BACKEND_ORIGIN = "https://chatgpt.com"
 CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
 ROUTING_NO_CONSTRAINT = "NO_CONSTRAINT"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
@@ -128,10 +127,20 @@ def proxied_workspace_routing_response(body):
         if not isinstance(account, dict):
             raise ValueError("invalid workspace routing account")
         origin = account.get("workspace_backend_origin")
-        if origin in (CHATGPT_BACKEND_ORIGIN, ROUTING_NO_CONSTRAINT):
-            account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
-        else:
-            raise ValueError("unsupported workspace backend origin")
+        if origin != ROUTING_NO_CONSTRAINT:
+            if not isinstance(origin, str) or origin.strip() != origin:
+                raise ValueError("invalid workspace backend origin")
+            try:
+                parsed = urlsplit(origin)
+                _port = parsed.port
+            except ValueError as error:
+                raise ValueError("invalid workspace backend origin") from error
+            if parsed.scheme != "https" or not parsed.hostname \
+                    or parsed.username is not None or parsed.password is not None \
+                    or parsed.path not in ("", "/") or "?" in origin or "#" in origin \
+                    or "\\" in origin or any(character.isspace() for character in origin):
+                raise ValueError("invalid workspace backend origin")
+        account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
     return json.dumps(response, separators=(",", ":")).encode()
 
 

@@ -1070,7 +1070,11 @@ impl EgressProxy {
         {
             return Err(EgressRefusal::HostNotAllowed);
         }
-        if host == CODEX_AUTH_HOST && (url.path() != CODEX_AUTH_PATH || url.query().is_some()) {
+        if host == CODEX_AUTH_HOST
+            && (url.path() != CODEX_AUTH_PATH
+                || url.query().is_some()
+                || request.method != EgressMethod::Post)
+        {
             return Err(EgressRefusal::HostNotAllowed);
         }
         let authority = request

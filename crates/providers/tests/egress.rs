@@ -384,7 +384,10 @@ fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
     let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
     let (policy, credentials) =
         ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
-    assert_eq!(credentials.model_hosts(), vec![CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST]);
+    assert_eq!(
+        credentials.model_hosts(),
+        vec![CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST, CODEX_AUTH_HOST]
+    );
     for host in [CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST] {
         assert!(policy.hosts().iter().any(|entry| entry.host() == host));
     }
@@ -546,6 +549,14 @@ async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
         headers: Vec::new(),
     };
     assert_denied(proxy.authorize(&id, &nonce, &wrong_method, &resolver));
+    let broad_policy = EgressPolicy::new(vec![
+        AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Get, EgressMethod::Post])
+            .expect("auth host"),
+    ]);
+    let broad_id = session('c');
+    let (mut broad_proxy, broad_nonce) =
+        EgressProxy::new(broad_id.clone(), broad_policy).expect("proxy");
+    assert_denied(broad_proxy.authorize(&broad_id, &broad_nonce, &wrong_method, &resolver));
 }
 
 #[tokio::test]

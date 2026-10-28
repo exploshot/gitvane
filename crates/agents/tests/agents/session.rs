@@ -5144,6 +5144,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                format!(
+                    "http://127.0.0.1:43175/codex-auth/{}/oauth/token",
+                    selected_account.as_str()
+                ),
+            ),
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],

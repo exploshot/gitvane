@@ -34,6 +34,7 @@ const GIT_HEAD_LOCK: &str = "HEAD.lock";
 const GIT_INDEX_LOCK: &str = "index.lock";
 const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
 const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
@@ -526,6 +527,126 @@ fn stage_finishes_a_committed_reconcile_before_restaging() {
         .expect("finish cleanup and restage");
     assert!(!journal.exists());
     assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+fn orphan_stage_index_baseline(fixture: &Fixture) -> PathBuf {
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    fs::remove_dir_all(&staged).expect("interrupted guest install");
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    assert!(baseline.is_file());
+    baseline
+}
+
+#[test]
+fn stage_recovers_a_baseline_orphaned_before_guest_install() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("recover orphaned baseline and restage"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    assert!(staged.is_dir());
+    assert!(baseline.is_file());
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("restaged guest is reusable"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+}
+
+#[test]
+fn discard_recovers_a_baseline_orphaned_after_guest_removal() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    share.discard_unstarted().expect("finish interrupted discard");
+    assert!(!baseline.exists());
+    assert!(!baseline.with_file_name(STAGE_DISCARD_MARKER).exists());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("repeated discard is idempotent");
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect worktree");
+    assert!(!inspection.dirty);
+}
+
+#[test]
+fn stage_completes_a_discard_interrupted_during_guest_removal() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    let marker = host.path().join(STAGE_DISCARD_MARKER);
+    fs::rename(&baseline, &marker).expect("discard intent");
+    fs::remove_file(staged.join(GIT_HEAD)).expect("partial guest removal");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("finish discard and restage");
+    assert!(!marker.exists());
+    assert!(baseline.is_file());
+    assert!(staged.join(GIT_HEAD).is_file());
+}
+
+#[test]
+fn stage_finishes_a_committed_reconcile_after_baseline_removal() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    fs::remove_file(&baseline).expect("baseline removed before journal retirement");
+    let journal = baseline.with_file_name(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("retire journal and restage");
+    assert!(!journal.exists());
+    assert!(baseline.is_file());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+}
+
+#[test]
+fn stage_refuses_an_orphaned_baseline_that_is_not_a_digest_file() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    fs::write(&baseline, b"foreign").expect("foreign baseline");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert_eq!(fs::read(&baseline).expect("baseline kept"), b"foreign");
+    fs::remove_file(&baseline).expect("drop foreign baseline");
+    fs::create_dir(&baseline).expect("baseline directory");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(baseline.is_dir());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_refuses_a_discard_marker_beside_a_live_baseline() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    let marker = host.path().join(STAGE_DISCARD_MARKER);
+    fs::copy(&baseline, &marker).expect("conflicting discard marker");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(staged.join(GIT_HEAD).is_file());
+    assert!(baseline.is_file());
+    assert!(marker.is_file());
 }
 
 fn copy_guest_gitdir(source: &Path, target: &Path) {

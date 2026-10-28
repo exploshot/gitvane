@@ -35,6 +35,7 @@ const RECONCILE_INDEX_BACKUP: &str = "index";
 const RECONCILE_COMPLETE_FILE: &str = "complete";
 const RECONCILE_COMPLETE_BYTES: &[u8] = b"complete\n";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
 const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -105,6 +106,7 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
         .and_then(|reference| reference.peel_to_commit())
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
     let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&source, &directory)?;
     match fs::symlink_metadata(&directory) {
         Ok(metadata) => {
             if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -160,24 +162,76 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
 }
 
 pub fn discard_unstarted_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
     let (source, _guard) =
         open_admitted_linked_worktree_for_write(worktree, STAGE_WORKTREE_OPERATION)
             .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&source, &directory)?;
+    if !guest_directory_present(&directory)? {
+        return Ok(());
+    }
     let head = source
         .head()
         .and_then(|reference| reference.peel_to_commit())
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
-    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let metadata = fs::symlink_metadata(&directory)
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
-    }
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     verify_unstarted_gitdir(&source, &directory, head.id())?;
-    fs::remove_dir_all(&directory)
-        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
-    remove_stage_index_baseline(&source, MicroVmStage::Artifact)?;
-    sync_directory(worktree)
+    fs::rename(source.path().join(STAGE_INDEX_BASELINE), source.path().join(STAGE_DISCARD_MARKER))
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(source.path()).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    remove_unstarted_guest_directory(&directory)?;
+    remove_host_file(&source, STAGE_DISCARD_MARKER, stage)
+}
+
+fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    let baseline = host_regular_file(host, STAGE_INDEX_BASELINE)?;
+    if host_regular_file(host, STAGE_DISCARD_MARKER)?.is_some() {
+        if baseline.is_some() {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        remove_unstarted_guest_directory(directory)?;
+        return remove_host_file(host, STAGE_DISCARD_MARKER, stage);
+    }
+    let Some(baseline) = baseline else {
+        return Ok(());
+    };
+    if guest_directory_present(directory)? {
+        return Ok(());
+    }
+    if usize::try_from(baseline.len()).ok() != Some(<Sha256 as Digest>::output_size()) {
+        return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+    }
+    remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+fn host_regular_file(host: &Repository, name: &str) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(host.path().join(name)) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(Some(metadata)),
+        Ok(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+    }
+}
+
+fn guest_directory_present(directory: &Path) -> Result<bool> {
+    match fs::symlink_metadata(directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+    }
+}
+
+fn remove_unstarted_guest_directory(directory: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    if guest_directory_present(directory)? {
+        fs::remove_dir_all(directory)
+            .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    }
+    let worktree =
+        directory.parent().ok_or_else(|| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
 }
 
 fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> Result<()> {
@@ -304,8 +358,15 @@ fn verify_stage_index_baseline(host: &Repository) -> Result<()> {
 }
 
 fn remove_stage_index_baseline(host: &Repository, stage: MicroVmStage) -> Result<()> {
-    fs::remove_file(host.path().join(STAGE_INDEX_BASELINE))
-        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+fn remove_host_file(host: &Repository, name: &str, stage: MicroVmStage) -> Result<()> {
+    match fs::remove_file(host.path().join(name)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
     sync_directory(host.path()).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
 }
 

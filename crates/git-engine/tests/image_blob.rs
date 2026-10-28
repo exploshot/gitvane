@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::sync::{Mutex, MutexGuard};
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -13,6 +14,11 @@ const SNAPSHOT_COUNT: usize = 21;
 const RETAINED_SNAPSHOT_COUNT: usize = 17;
 const SNAPSHOT_FLOOR: usize = 2;
 const LOCATOR_OVERFLOW_COUNT: usize = 513;
+static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn isolate_snapshots() -> MutexGuard<'static, ()> {
+    SNAPSHOT_TEST_LOCK.lock().expect("snapshot test lock")
+}
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
@@ -47,6 +53,7 @@ fn image_blob_read_rejects_invalid_and_non_blob_object_ids() {
 
 #[test]
 fn edited_working_image_keeps_immutable_object_id_without_writing_an_object() {
+    let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let image = directory.path().join("image.png");
@@ -114,6 +121,7 @@ fn missing_blob_does_not_search_untracked_or_ignored_images() {
 
 #[test]
 fn working_image_snapshots_remain_readable_across_many_diffs() {
+    let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     for index in 0..SNAPSHOT_COUNT {
@@ -166,6 +174,7 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
 
 #[test]
 fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
+    let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut git_index = repo.index().expect("index");
@@ -209,6 +218,7 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
 
 #[test]
 fn worktree_wip_diff_returns_typed_unavailable_beyond_locator_budget() {
+    let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut git_index = repo.index().expect("index");
@@ -279,6 +289,7 @@ fn oversized_working_image_has_no_preview_object_id() {
 
 #[test]
 fn non_utf8_working_image_is_previewed_by_object_id() {
+    let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let relative = std::path::Path::new(OsStr::from_bytes(b"image-\xff.png"));

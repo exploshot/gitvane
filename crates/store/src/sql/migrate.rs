@@ -3,7 +3,7 @@ use diesel::prelude::*;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use shared_errors::{Error, Result};
 
-use crate::sql::error::{sql_err, sql_failure};
+use crate::sql::error::{sql_boxed_err, sql_err, sql_failure};
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::review_analysis::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
@@ -45,7 +45,7 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
 
     connection
         .run_pending_migrations(MIGRATIONS)
-        .map_err(sql_err(MIGRATE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_boxed_err(MIGRATE_OPERATION, SQL_DATABASE_SUBJECT))?;
 
     let applied = applied_migration_count(connection)?;
     if applied > embedded {
@@ -60,9 +60,9 @@ pub(crate) fn apply_peer_migrations(connection: &mut SqliteConnection) -> Result
     if migration_table_present(connection)? {
         let applied = connection
             .applied_migrations()
-            .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+            .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
         let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-            .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+            .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
         if applied
             .iter()
             .any(|version| !embedded.iter().any(|migration| &migration.name().version() == version))
@@ -92,9 +92,9 @@ pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()>
 
     let applied = connection
         .applied_migrations()
-        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_boxed_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
     let mut embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_boxed_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
     let applied_count = u32::try_from(applied.len())
         .map_err(sql_err(RESTORE_SOURCE_OPERATION, SQL_DATABASE_SUBJECT))?;
     let embedded_count = u32::try_from(embedded.len())
@@ -132,13 +132,13 @@ pub(crate) fn ensure_restorable(connection: &mut SqliteConnection) -> Result<()>
 pub(crate) fn applied_migration_count(connection: &mut SqliteConnection) -> Result<u32> {
     let applied = connection
         .applied_migrations()
-        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
     u32::try_from(applied.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))
 }
 
 pub(crate) fn embedded_migration_count() -> Result<u32> {
     let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_boxed_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
     u32::try_from(embedded.len()).map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))
 }
 

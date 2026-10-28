@@ -352,6 +352,31 @@ fn durable_view_rows(root: &Path) -> Vec<(String, Vec<u8>)> {
     sqlite_rows(&connection, "durable_worktree_view_state", false)
 }
 
+fn assert_durable_table_population(connection: &rusqlite::Connection) {
+    let mut query = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'durable_*' AND name != 'durable_import_completion'")
+        .unwrap();
+    let actual: std::collections::BTreeSet<String> =
+        query.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert!(!actual.is_empty());
+    let expected: std::collections::BTreeSet<String> =
+        TABLES.into_iter().map(str::to_owned).collect();
+    assert_eq!(actual, expected);
+}
+
+fn assert_no_imported_rows(connection: &rusqlite::Connection, existing_table: Option<&str>) {
+    assert_durable_table_population(connection);
+    for table in TABLES {
+        if Some(table) == existing_table {
+            continue;
+        }
+        let count: i64 = connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "{table} must remain empty after migration failure");
+    }
+}
+
 fn assert_unverifiable_worktree_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
     assert_eq!(load.recoveries.len(), 1);
     assert!(matches!(
@@ -374,22 +399,21 @@ fn assert_replaced_worktree_recovery(load: &store::WorktreeViewStateLoad, path: 
 }
 
 #[test]
-fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
+fn malformed_legacy_rows_roll_back_all_imported_rows() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), true);
     let sql = store::open_app_sql_store(root.path()).unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
     let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
-    for table in TABLES {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 0, "malformed import must leave {table} empty");
-    }
+    assert_no_imported_rows(&connection, None);
+    let marker: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(marker, 0);
 }
 
 #[test]
-fn mid_table_conflict_rolls_back_legacy_import() {
+fn mid_table_conflict_rolls_back_all_imported_rows() {
     const ROWS_BEYOND_RENDEZVOUS: usize = 16;
     const CONFLICT_ROW_INDEX: usize = ROWS_BEYOND_RENDEZVOUS / 2;
     let root = tempfile::tempdir().unwrap();
@@ -422,6 +446,11 @@ fn mid_table_conflict_rolls_back_legacy_import() {
         error,
         shared_errors::Error::Store { operation: "durable_put_if_absent_or_same", .. }
     ));
+    assert_no_imported_rows(&connection, Some("durable_account_registry"));
+    let conflicting: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_account_registry", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(conflicting, 1);
     let imported: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();
@@ -1121,7 +1150,7 @@ fn schema_twelve_marker_with_a_legacy_table_is_refused() {
 }
 
 #[test]
-fn late_security_conflict_rolls_back_earlier_legacy_rows_and_the_completion_marker() {
+fn late_security_conflict_rolls_back_before_retry() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
     let sql = store::open_app_sql_store(root.path()).unwrap();
@@ -1134,13 +1163,11 @@ fn late_security_conflict_rolls_back_earlier_legacy_rows_and_the_completion_mark
         )
         .unwrap();
     assert!(store::migrate_legacy_durable_state(&database, &sql, &path).is_err());
-    for table in TABLES {
-        let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
-            .unwrap();
-        let expected = if table == "durable_authorized_repositories" { 1 } else { 0 };
-        assert_eq!(count, expected, "rollback must remove imported rows from {table}");
-    }
+    assert_no_imported_rows(&connection, Some("durable_authorized_repositories"));
+    let conflicting: i64 = connection
+        .query_row("SELECT COUNT(*) FROM durable_authorized_repositories", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(conflicting, 1);
     let marker: i64 = connection
         .query_row("SELECT COUNT(*) FROM durable_import_completion", [], |row| row.get(0))
         .unwrap();

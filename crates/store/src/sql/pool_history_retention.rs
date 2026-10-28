@@ -4,7 +4,7 @@ use shared_types::agent_history::{
     PoolHistoryRetentionOutcome, PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus,
 };
 
-use crate::sql::error::write_transaction;
+use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::model_account_pool::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
 };
@@ -99,7 +99,7 @@ fn load_optional_row(connection: &mut diesel::SqliteConnection) -> Result<Option
     let rows: Vec<SettingsRow> = pool_history_retention_settings::table
         .select(SettingsRow::as_select())
         .load(connection)
-        .map_err(|_| unavailable())?;
+        .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
     if rows.len() > 1 {
         return Err(unavailable());
     }
@@ -161,7 +161,7 @@ fn write_settings_on_connection(
             pool_history_retention_settings::capacity_sample_limit.eq(row.capacity_sample_limit),
         ))
         .execute(connection)
-        .map_err(|_| unavailable())?;
+        .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
     Ok(())
 }
 
@@ -211,7 +211,7 @@ impl SqlStore {
                     pool_history_retention_settings::sweep_failure_reason.eq(None::<String>),
                 ))
                 .execute(connection)
-                .map_err(|_| unavailable())?;
+                .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
                 if changed != EXPECTED_SWEEP_ROWS {
                     return Err(unavailable());
                 }
@@ -240,7 +240,7 @@ impl SqlStore {
                 pool_history_retention_settings::sweep_failure_reason.eq(reason),
             ))
             .execute(connection)
-            .map_err(|_| unavailable())?;
+            .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
             if changed != EXPECTED_SWEEP_ROWS {
                 return Err(unavailable());
             }
@@ -267,7 +267,7 @@ impl SqlStore {
                 pool_history_retention_settings::sweep_failure_reason.eq(reason),
             ))
             .execute(connection)
-            .map_err(|_| unavailable())?;
+            .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
             Ok(())
         })
     }

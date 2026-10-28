@@ -22,6 +22,9 @@ pub mod microvm;
 mod migrate;
 mod model_account_pool;
 mod model_pool_history;
+#[cfg(test)]
+#[path = "../../tests/unit/model_pool_history.rs"]
+mod model_pool_history_tests;
 pub mod network_mount;
 mod open;
 mod pool_history_retention;
@@ -282,5 +285,6 @@ pub use types::{
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
     ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SqlStore, contain_job_panic,
-    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
+    try_open_peer_sql_store,
 };

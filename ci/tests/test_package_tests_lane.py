@@ -8,6 +8,17 @@ CI_SOURCE = ROOT / 'ci/src/index.ts'
 
 
 class PackageTestsLane(unittest.TestCase):
+    def test_root_only_prepare_is_scoped_to_the_selected_package_target(self):
+        source = CI_SOURCE.read_text()
+        bodies = re.findall(r'private async packageTestsBody\(.*?\n  \}', source,
+                            re.DOTALL)
+        self.assertEqual(len(bodies), 1)
+        body = bodies[0]
+        self.assertIn("ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)", body)
+        self.assertIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)", body)
+        self.assertNotIn("SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace'", body)
+        self.assertIn("SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST", body)
+
     def test_builds_structural_helper_before_selected_package_tests(self):
         source = CI_SOURCE.read_text()
         bodies = re.findall(

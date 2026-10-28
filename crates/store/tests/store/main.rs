@@ -237,5 +237,7 @@ mod sql_types;
 mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
+#[path = "../store_busy_retry.rs"]
+mod store_busy_retry;
 #[path = "../worktree_view_state.rs"]
 mod worktree_view_state;

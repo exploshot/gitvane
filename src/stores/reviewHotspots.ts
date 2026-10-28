@@ -53,11 +53,12 @@ function createSession() {
           break
         } catch (reason: unknown) {
           if (!current()) return
-          if (!isTransientBusy(reason) || attempt >= REVIEW_READ_BUSY_MAX_ATTEMPTS) throw reason
+          if (!isTransientBusy(reason)) throw reason
           await new Promise<void>(resolve => {
             cancelDelay = resolve
             timer = setTimeout(() => { timer = null; cancelDelay = null; resolve() },
-              REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+              REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER
+                ** (Math.min(attempt, REVIEW_READ_BUSY_MAX_ATTEMPTS) - 1))
           })
           if (!current()) return
         }

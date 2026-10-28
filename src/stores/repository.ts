@@ -146,8 +146,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
   if (worktrees.length === 0) return { status: 'ok', data: [] }
   const requested = new Map(worktrees.map(worktree => [worktree.path, worktree]))
   const readFailure = async (error: IpcError): Promise<Result<WorktreeRow[], IpcError>> => {
-    if (isRepositoryChangeCode(error.code)
-      || isTransientBusy(error) && !isSchedulerSaturated(error)) return { status: 'error', error }
+    if (isRepositoryChangeCode(error.code) || isTransientBusy(error)) return { status: 'error', error }
     if (error.code !== REPOSITORY_SESSION_ERROR_CODE || !worktrees.some(worktree => worktree.path !== repoPath)) {
       if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) return { status: 'error', error }
       return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error })) }
@@ -196,8 +195,7 @@ async function fetchWorktreeRows(repoPath: string, worktrees: Worktree[], lane: 
     return { status: 'ok', data: worktrees.map(worktree => results.get(worktree.path)!) }
   } catch (reason: unknown) {
     const error = repositoryIpcError(reason, WORKTREE_COPY.unavailable)
-    if (isRepositoryChangeCode(error.code)
-      || isTransientBusy(error) && !isSchedulerSaturated(error)) return { status: 'error', error }
+    if (isRepositoryChangeCode(error.code) || isTransientBusy(error)) return { status: 'error', error }
     if (!REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
       return { status: 'ok', data: worktrees.map(worktree => ({ worktree, state: null, error: worktreeError(reason) })) }
     }
@@ -322,7 +320,7 @@ function recordWorktreeUnavailable(state: RepositoryTabState, error: IpcError): 
 }
 
 function failRepositoryRefresh(state: RepositoryTabState, error: IpcError): void {
-  if (isRepositoryChangeCode(error.code) || isTransientBusy(error) && !isSchedulerSaturated(error)) {
+  if (isRepositoryChangeCode(error.code) || isTransientBusy(error)) {
     state.refreshError = null
     state.refreshState = 'idle'
     return
@@ -2212,14 +2210,14 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: WORKTREE_COPY.loading })
       const deferTransient = (error: IpcError, live: RepositoryTabSlice): boolean => {
-        if (!isRepositoryChangeCode(error.code)
-          && (!isTransientBusy(error) || isSchedulerSaturated(error))) return false
+        if (!isRepositoryChangeCode(error.code) && !isTransientBusy(error)) return false
         live.state.worktreeLoadState = live.state.worktreeRows.length > 0 ? 'ready' : 'idle'
         tasks.abandon(task)
         setTimeout(() => {
           const current = this.resolveTab(scope)
           if (current !== null && current.state.repoPath === repoPath
-            && current.handles.worktreeGeneration === generation && current.state.loadState === 'ready'
+            && current.handles.worktreeGeneration === generation
+            && current.state.unavailableScope !== 'repository'
             && !current.state.worktreeMutationPending) void this.loadWorktrees(scope, lazy)
         }, REPOSITORY_REFRESH.watchRetryInitialMs)
         return true
@@ -2338,8 +2336,7 @@ export const useRepositoryStore = defineStore('repository', {
       const settled = current()
       if (settled === null) return
       if (updates.status === 'error') {
-        if (isRepositoryChangeCode(updates.error.code)
-          || isTransientBusy(updates.error) && !isSchedulerSaturated(updates.error)) {
+        if (isRepositoryChangeCode(updates.error.code) || isTransientBusy(updates.error)) {
           setTimeout(() => {
             if (current() !== null) void this.loadLazyWorktreeStatuses(scope)
           }, REPOSITORY_REFRESH.watchRetryInitialMs)

@@ -59,6 +59,7 @@ const REGISTRY_CLOSED: &str = "remote registry closed";
 const READ_JOB_ONLY: &str = "remote read jobs accept only repository reads";
 const TRANSPORT_JOB: &str = "remote pulls require a job identity; fetch and push accept none";
 const HOST_CREDENTIAL_UNAVAILABLE: &str = "remote host credentials are unavailable";
+const INVALID_JOB_FAILURE_CODE: &str = "remote job failure code is invalid";
 type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
@@ -601,8 +602,8 @@ impl RemoteConnections {
         let response = response.and_then(|response| matched(response, &operation));
         let failure = match &response {
             Ok(RpcResponse::Success(_)) => None,
-            Ok(RpcResponse::Failure(failure)) => Some(failure.error.message.as_str().to_owned()),
-            Err(error) => Some(error.to_string()),
+            Ok(RpcResponse::Failure(failure)) => Some(job_failure(failure)?),
+            Err(error) => Some((error.to_string(), error.code().to_owned())),
         };
         let completion = state.jobs.complete(&job, registration, fence.is_ok(), failure);
         if matches!(&response, Err(Error::RemoteTransport { .. } | Error::RemoteProtocol { .. })) {
@@ -665,7 +666,7 @@ impl RemoteConnections {
             Some(response) => transport_reply(response, &operation),
             None => Ok(TransportReply::OutcomeUnknown),
         };
-        let settlement = transport_settlement(&reply);
+        let settlement = transport_settlement(&reply)?;
         let mut state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
         state.jobs.settle_transport(&job, registration, settlement)?;
         reply
@@ -1160,11 +1161,17 @@ fn transport_reply(
         Err(error) => Err(error),
     }
 }
+fn job_failure(failure: &RpcErrorResponse) -> shared_errors::Result<(String, String)> {
+    let code = serde_json::to_value(rpc_failure_ipc_error(failure.clone()).code)
+        .map_err(|error| transport(error.to_string()))?;
+    let code = code.as_str().ok_or_else(|| transport(INVALID_JOB_FAILURE_CODE))?.to_owned();
+    Ok((failure.error.message.as_str().to_owned(), code))
+}
 fn transport_settlement(
     reply: &shared_errors::Result<TransportReply>,
-) -> read_jobs::TransportSettlement {
+) -> shared_errors::Result<read_jobs::TransportSettlement> {
     use read_jobs::TransportSettlement as Settlement;
-    match reply {
+    Ok(match reply {
         Ok(TransportReply::Settled(response)) => match response.as_ref() {
             RpcResponse::Success(success) => match &success.result {
                 RepositoryResult::Transport(TransportResult::Pull(outcome))
@@ -1176,12 +1183,17 @@ fn transport_settlement(
             },
             RpcResponse::Failure(failure) => match failure.error.code {
                 RpcFailureCode::OutcomeUnknown => Settlement::OutcomeUnknown,
-                _ => Settlement::Failed(failure.error.message.as_str().to_owned()),
+                _ => {
+                    let (detail, code) = job_failure(failure)?;
+                    Settlement::Failed { detail, code }
+                }
             },
         },
         Ok(TransportReply::OutcomeUnknown) => Settlement::OutcomeUnknown,
-        Err(error) => Settlement::Failed(error.to_string()),
-    }
+        Err(error) => {
+            Settlement::Failed { detail: error.to_string(), code: error.code().to_owned() }
+        }
+    })
 }
 fn fenced(operation: &RepositoryOperation) -> bool {
     matches!(

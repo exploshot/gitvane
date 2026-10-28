@@ -2776,11 +2776,15 @@ fn pre_dispatch_transport_errors_fail_without_claiming_unknown_outcomes() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let lost = transport_reply(Err(transport(CONNECTION_CLOSED)), &operation);
     assert!(matches!(lost, Err(Error::RemoteTransport { .. })));
-    assert!(matches!(transport_settlement(&lost), TransportSettlement::Failed(_)));
+    assert!(
+        matches!(transport_settlement(&lost), Ok(TransportSettlement::Failed { code, .. }) if code == "remote_transport")
+    );
     let invalid = Error::Validation { reason: TRANSPORT_JOB.to_owned() };
     let refused = transport_reply(Err(invalid), &operation);
     assert!(matches!(refused, Err(Error::Validation { .. })));
-    assert!(matches!(transport_settlement(&refused), TransportSettlement::Failed(_)));
+    assert!(
+        matches!(transport_settlement(&refused), Ok(TransportSettlement::Failed { code, .. }) if code == "validation")
+    );
 }
 
 #[test]
@@ -2788,7 +2792,9 @@ fn peer_close_before_dispatch_remains_typed() {
     let operation = RepositoryOperation::Transport(pull(PullPolicy::Rebase));
     let reply = transport_reply(Err(Error::RemotePeerClosed), &operation);
     assert!(matches!(reply, Err(Error::RemotePeerClosed)));
-    assert!(matches!(transport_settlement(&reply), TransportSettlement::Failed(_)));
+    assert!(
+        matches!(transport_settlement(&reply), Ok(TransportSettlement::Failed { code, .. }) if code == "remote_peer_closed")
+    );
 }
 
 #[test]
@@ -2845,10 +2851,65 @@ fn transport_jobs_never_overlap_and_settle_or_abandon_truthfully() {
     let failed = job_id(EXCLUSIVE_KEY, 5);
     let (_, registration) =
         jobs.register(&failed, &owner, Weak::new(), false, JobKind::Transport).unwrap();
-    let settlement = TransportSettlement::Failed(HOST_BUSY.to_owned());
+    let settlement = TransportSettlement::Failed {
+        detail: HOST_BUSY.to_owned(),
+        code: "scheduler_saturated".to_owned(),
+    };
     jobs.settle_transport(&failed, registration, settlement).unwrap();
     assert_eq!(
         phase(&jobs, &failed),
-        JobPhase::Failed { detail: HOST_BUSY.to_owned(), code: None }
+        JobPhase::Failed {
+            detail: HOST_BUSY.to_owned(),
+            code: Some("scheduler_saturated".to_owned())
+        }
+    );
+}
+
+#[test]
+fn remote_busy_failures_keep_their_pollable_codes() {
+    let failure = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::ExecutionFailed,
+            message: ProtocolText::try_from(HOST_BUSY.to_owned()).unwrap(),
+            data: None,
+            typed: Some(Box::new(
+                RpcTypedFailure::new("scheduler_saturated", shared_errors::ErrorClass::Busy)
+                    .unwrap(),
+            )),
+            git_exit: None,
+        },
+    };
+    let mut jobs = ReadJobs::default();
+    let owner = Arc::new(());
+    let read = job_id(EXCLUSIVE_KEY, 1);
+    let (_, read_registration) =
+        jobs.register(&read, &owner, Weak::new(), false, JobKind::Read).unwrap();
+    jobs.complete(&read, read_registration, true, Some(job_failure(&failure).unwrap())).unwrap();
+    assert_eq!(
+        phase(&jobs, &read),
+        JobPhase::Failed {
+            detail: HOST_BUSY.to_owned(),
+            code: Some("scheduler_saturated".to_owned())
+        }
+    );
+
+    let transport = job_id(EXCLUSIVE_KEY, 2);
+    let (_, transport_registration) =
+        jobs.register(&transport, &owner, Weak::new(), false, JobKind::Transport).unwrap();
+    let reply = Ok(TransportReply::Settled(Box::new(RpcResponse::Failure(failure))));
+    let settlement = transport_settlement(&reply).unwrap();
+    jobs.settle_transport(&transport, transport_registration, settlement).unwrap();
+    assert_eq!(
+        phase(&jobs, &transport),
+        JobPhase::Failed {
+            detail: HOST_BUSY.to_owned(),
+            code: Some("scheduler_saturated".to_owned())
+        }
     );
 }

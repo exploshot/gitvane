@@ -3,18 +3,20 @@ import { commands } from '@/api/ipcCommands'
 import { GUEST_LAYER_COPY, GUEST_LAYER_JOB_KEYS, GUEST_LAYER_ROWS } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { issueJobId } from '@/utils/jobId'
-import { isJobSuperseded } from '@/utils/ipcError'
+import { isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import type { GuestLayerStatus } from '@/types/generated/bindings'
 
 export type GuestLayerName = typeof GUEST_LAYER_ROWS[number]['name']
 export type GuestLayerViewState = 'absent' | 'fetching' | 'installed' | 'digestMismatch' | 'unavailable'
 
-function deferredReplay(retry: () => void): { request: () => void; finish: () => void } {
+function deferredReplay(retry: () => void): { request: () => void; finish: () => void; cancel: () => void } {
   let running = true
   let requested = false
+  let cancelled = false
   return {
-    request: () => { if (running) requested = true; else retry() },
+    request: () => { if (cancelled) return; if (running) requested = true; else retry() },
     finish: () => { running = false; if (requested) retry() },
+    cancel: () => { cancelled = true; requested = false },
   }
 }
 
@@ -110,13 +112,15 @@ export const useGuestLayersStore = defineStore('guestLayers', {
           { kind: 'guest-layer', phase: 'running', subject },
           async submitJob => {
             const key = name === null ? GUEST_LAYER_JOB_KEYS.removeAll : `${GUEST_LAYER_JOB_KEYS.remove}:${name}`
-            const job = await issueJobId(key)
-            submitJob(job, replay.request)
-            const result = await commands.removeGuestLayer(name, job)
+            const result = await retryTransientRead(async () => {
+              const job = await issueJobId(key)
+              submitJob(job, replay.request)
+              return commands.removeGuestLayer(name, job)
+            }, { wait: () => this.pending !== null })
             if (result.status === 'error') throw result.error
             return result.data
           },
-          { pollDuringRun: true, exhaustedTransient: true, retry: {
+          { pollDuringRun: true, retry: {
             available: () => this.pending === null,
             run: () => { void this.removeSelected(name, subject) },
           } },
@@ -126,7 +130,7 @@ export const useGuestLayersStore = defineStore('guestLayers', {
         if (!isJobSuperseded(reason)) await this.load()
       } finally {
         this.pending = null
-        replay.finish()
+        replay.cancel()
       }
     },
     async prune(): Promise<void> {

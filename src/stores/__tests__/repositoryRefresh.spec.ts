@@ -486,30 +486,60 @@ describe('repository refresh reconciliation', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('retries a busy worktree load without publishing a failure', async () => {
+  it.each(['repository_scope_busy', 'scheduler_saturated'] as const)(
+    'retries a %s worktree load without publishing a failure', async code => {
+      vi.useFakeTimers()
+      try {
+        const store = ready()
+        const busy: IpcError = { code, message: 'Repository metadata is changing.' }
+        commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
+          .mockResolvedValueOnce({ status: 'error', error: busy })
+          .mockResolvedValueOnce({ status: 'error', error: busy })
+        const load = store.loadWorktrees()
+        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
+          * (1 + TRANSIENT_READ_RETRY.multiplier))
+        await load
+
+        expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+        expect(store.worktreeLoadState).toBe('ready')
+        expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
+        expect(store.worktreeError).toBeNull()
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
+        expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+
+        await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+        expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+        expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+  it('retries saturated worktree reads while the initial repository load is pending', async () => {
     vi.useFakeTimers()
     try {
       const store = ready()
-      const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
-      commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
-        .mockResolvedValueOnce({ status: 'error', error: busy })
-        .mockResolvedValueOnce({ status: 'error', error: busy })
+      store.$patch({ loadState: 'loading', worktreeLoadState: 'idle', worktreeRows: [] })
+      const busy: IpcError = { code: 'scheduler_saturated', message: 'Workers busy' }
+      for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+        commands.getWorktreeStates.mockResolvedValueOnce({ status: 'error', error: busy })
+      }
       const load = store.loadWorktrees()
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
         * (1 + TRANSIENT_READ_RETRY.multiplier))
       await load
-
-      expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-      expect(store.worktreeLoadState).toBe('ready')
-      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(dirty)
-      expect(store.worktreeError).toBeNull()
+      expect(store.worktreeRows).toHaveLength(0)
+      expect(store.worktreeLoadState).toBe('idle')
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
-      expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
 
       await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
       expect(commands.getWorktreeStates).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
-      expect(store.worktreeRows.find(row => row.worktree.path === linked.path)?.state?.status).toEqual(clean)
+      expect(store.worktreeRows.length).toBeGreaterThan(0)
+      expect(store.worktreeLoadState).toBe('ready')
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
     } finally {
       vi.useRealTimers()
     }

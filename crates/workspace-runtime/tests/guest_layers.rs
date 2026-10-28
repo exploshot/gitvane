@@ -945,6 +945,27 @@ fn pin_parser_rejects_missing_architecture() {
     }
 }
 
+#[test]
+fn dev_pin_parser_accepts_one_complete_architecture() {
+    let fixture = include_str!("fixtures/dev_guest_image_pins.txt");
+    let architectures = ["x86_64-linux", "aarch64-linux"];
+    assert_eq!(fixture.lines().count(), architectures.len() * STATUS_ARTIFACTS.len());
+    for architecture in architectures {
+        let single = fixture
+            .lines()
+            .filter(|line| line.starts_with(&format!("{architecture}/")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(single.lines().count(), STATUS_ARTIFACTS.len());
+        let parsed = guest_pin_records::parse(&single, None).expect("single-architecture dev pins");
+        assert_eq!(parsed.records.len(), STATUS_ARTIFACTS.len());
+        assert!(parsed.records.iter().all(|record| record.architecture == architecture));
+        let incomplete = single.lines().skip(1).collect::<Vec<_>>().join("\n");
+        assert!(guest_pin_records::parse(&incomplete, None).is_err());
+    }
+    assert!(guest_pin_records::parse("", None).is_err());
+}
+
 #[cfg(not(debug_assertions))]
 #[test]
 fn release_build_embeds_only_committed_guest_pins() {

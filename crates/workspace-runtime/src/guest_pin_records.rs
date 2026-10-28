@@ -93,9 +93,11 @@ pub fn parse<'a>(
             manifest_bytes,
         });
     }
-    if architectures.len() != ARCHITECTURES.len()
-        || records.len() != ARCHITECTURES.len() * ARTIFACTS.len()
-        || ARCHITECTURES.iter().any(|architecture| {
+    let repository = repository.ok_or(PinParseError)?;
+    let release = repository == RELEASE_REPOSITORY;
+    if (release && architectures.len() != ARCHITECTURES.len())
+        || records.len() != architectures.len() * ARTIFACTS.len()
+        || architectures.iter().any(|architecture| {
             ARTIFACTS
                 .iter()
                 .any(|artifact| !seen.contains(format!("{architecture}/{artifact}").as_str()))
@@ -103,5 +105,5 @@ pub fn parse<'a>(
     {
         return Err(PinParseError);
     }
-    Ok(PinSet { repository: repository.ok_or(PinParseError)?, records })
+    Ok(PinSet { repository, records })
 }

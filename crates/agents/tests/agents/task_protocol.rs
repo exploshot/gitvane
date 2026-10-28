@@ -113,6 +113,10 @@ fn agent_environment_request_requires_overlay_mode() {
     let cli_without_setup = encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, false)
         .expect("git-enabled CLI request");
     assert_eq!(cli_without_setup[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_GIT_FLAG);
+    let builder =
+        encode_request(&task("/bin/true", TEST_RUNTIME, TEST_OUTPUT_UPDATES).for_agent_git())
+            .expect("git-enabled builder request");
+    assert_eq!(builder[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_GIT_FLAG);
 }
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);

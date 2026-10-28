@@ -288,6 +288,41 @@ fn stage_refuses_a_reused_guest_with_an_advanced_head() {
 }
 
 #[test]
+fn stage_refuses_a_reused_guest_with_hooks() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let hooks = staged.join("hooks");
+    fs::create_dir(&hooks).expect("guest hooks directory");
+    let hook = hooks.join("pre-commit");
+    fs::write(&hook, b"exit 0\n").expect("guest hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("executable guest hook");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(hook.exists());
+}
+
+#[test]
+fn discarding_an_unstarted_share_restores_a_clean_worktree() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert!(staged.is_dir());
+    share.discard_unstarted().expect("discard unstarted guest gitdir");
+    assert!(!staged.exists());
+    assert!(!fixture.identity.canonical_path.join(MOUNT_NONCE_FILE).exists());
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect worktree");
+    assert!(!inspection.dirty);
+}
+
+#[test]
 fn stage_refuses_a_reused_guest_with_a_changed_index() {
     let fixture = Fixture::new();
     let _share = fixture.share();

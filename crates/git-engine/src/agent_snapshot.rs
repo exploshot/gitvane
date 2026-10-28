@@ -104,30 +104,7 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
             if !metadata.is_dir() || metadata.file_type().is_symlink() {
                 return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
             }
-            inspect_guest_tree(&directory)
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
-            reject_guest_repository_redirects(&directory)
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
-            if fs::read(directory.join(CONFIG_FILE))
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?
-                != MICROVM_WORKTREE_CONFIG.as_bytes()
-            {
-                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
-            }
-            if fs::read(directory.join(HEAD_FILE))
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?
-                != format!("{}\n", head.id()).as_bytes()
-            {
-                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
-            }
-            let host_index = source
-                .index()
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
-            let guest_index = Index::open(&directory.join(INDEX_FILE))
-                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
-            if !indexes_match(&host_index, &guest_index) {
-                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
-            }
+            verify_unstarted_gitdir(&source, &directory, head.id())?;
             return Ok(guest_path);
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -159,6 +136,50 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
     fs::rename(&staged_path, &directory)
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
     Ok(guest_path)
+}
+
+pub fn discard_unstarted_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
+    let (source, _guard) =
+        open_admitted_linked_worktree_for_write(worktree, STAGE_WORKTREE_OPERATION)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+    let head = source
+        .head()
+        .and_then(|reference| reference.peel_to_commit())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let metadata = fs::symlink_metadata(&directory)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
+    }
+    verify_unstarted_gitdir(&source, &directory, head.id())?;
+    fs::remove_dir_all(&directory)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(worktree)
+}
+
+fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> Result<()> {
+    let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree);
+    inspect_guest_tree(directory).map_err(|_| invalid())?;
+    reject_guest_repository_redirects(directory).map_err(|_| invalid())?;
+    match fs::symlink_metadata(directory.join(HOOKS_DIRECTORY)) {
+        Ok(_) => return Err(invalid()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(invalid()),
+    }
+    if fs::read(directory.join(CONFIG_FILE)).map_err(|_| invalid())?
+        != MICROVM_WORKTREE_CONFIG.as_bytes()
+        || fs::read(directory.join(HEAD_FILE)).map_err(|_| invalid())?
+            != format!("{head}\n").as_bytes()
+    {
+        return Err(invalid());
+    }
+    let host_index = source.index().map_err(|_| invalid())?;
+    let guest_index = Index::open(&directory.join(INDEX_FILE)).map_err(|_| invalid())?;
+    if !indexes_match(&host_index, &guest_index) {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {

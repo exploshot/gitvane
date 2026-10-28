@@ -323,6 +323,8 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
             WORKSPACE_PREVIEW
         } else if task.uses_environment_overlay() {
             WORKSPACE_AGENT_OVERLAY
+        } else if task.uses_agent_git() {
+            WORKSPACE_AGENT_GIT
         } else {
             WORKSPACE_TASK
         },

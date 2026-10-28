@@ -1,5 +1,8 @@
 use crate::RepositoryLeaseFence;
-use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, stage_microvm_worktree_gitdir};
+use git_engine::{
+    AgentWorktreeIdentity, discard_unstarted_microvm_worktree_gitdir, inspect_agent_worktree,
+    stage_microvm_worktree_gitdir,
+};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
 };
@@ -86,7 +89,6 @@ impl WorktreeShare {
     ) -> Result<Self> {
         let directory = open_directory(&identity.canonical_path, MicroVmStage::Preflight)?;
         validate_owner(identity, active_checkout, MicroVmStage::Preflight)?;
-        stage_microvm_worktree_gitdir(&identity.canonical_path)?;
         let metadata =
             directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Preflight))?;
         check_directory_identity(
@@ -114,8 +116,56 @@ impl WorktreeShare {
             directories,
             mount_nonce: None,
         };
-        share.create_mount_nonce()?;
+        if let Err(error) = share.create_mount_nonce() {
+            return Err(match share.clear_mount_identity() {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        if let Err(error) = stage_microvm_worktree_gitdir(&identity.canonical_path) {
+            return Err(match share.clear_mount_identity() {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        share.directories = match share.scan() {
+            Ok(directories) => directories,
+            Err(error) => {
+                return Err(match share.discard_unstarted() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
+        };
         Ok(share)
+    }
+
+    pub fn discard_unstarted(&mut self) -> Result<()> {
+        let staged = self
+            .directory
+            .metadata()
+            .map_err(|_| unsafe_worktree(MicroVmStage::Reconcile))
+            .and_then(|metadata| {
+                check_directory_identity(
+                    &self.identity.canonical_path,
+                    metadata.dev(),
+                    metadata.ino(),
+                    metadata.uid(),
+                    MicroVmStage::Reconcile,
+                )
+            })
+            .and_then(|()| {
+                validate_owner(&self.identity, &self.active_checkout, MicroVmStage::Reconcile)
+            })
+            .and_then(|()| {
+                discard_unstarted_microvm_worktree_gitdir(&self.identity.canonical_path)
+            });
+        let nonce = self.clear_mount_identity();
+        match (staged, nonce) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
+        }
     }
 
     pub fn revalidate(&self) -> Result<()> {

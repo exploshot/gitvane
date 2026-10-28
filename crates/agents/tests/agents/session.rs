@@ -3665,12 +3665,15 @@ async fn preflight_order_and_refusal_population() {
     assert_eq!(failures.len(), 5);
     for (failure, stage, calls) in failures {
         let fixture = Fixture::new(Some(failure));
+        let worktree = fixture.worktree.canonical_path.clone();
         let result = MicroVmSession::start(fixture.spec, fixture.services).await;
         assert!(
             matches!(&result, Err(Error::MicroVmRefused { stage: actual, .. }) if *actual == stage)
                 || matches!(&result, Err(Error::MicroVmFailed { stage: actual, .. }) if *actual == stage)
         );
         assert!(fixture.log.lock().expect("log").len() >= calls);
+        assert!(!worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+        assert!(!worktree.join(".gitvane-mount-nonce").exists());
     }
     let fixture = Fixture::new(None);
     let (session, _events) =
@@ -3682,6 +3685,18 @@ async fn preflight_order_and_refusal_population() {
     );
     assert_eq!(log[8], "ready");
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn scratch_creation_failure_removes_the_guest_git_stage() {
+    let fixture = Fixture::new(None);
+    let worktree = fixture.worktree.canonical_path.clone();
+    let scratch = fixture._root.path().join("scratch");
+    fs::rename(&scratch, fixture._root.path().join("moved-scratch")).expect("move scratch root");
+    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(result, Err(Error::MicroVmRefused { stage: MicroVmStage::Preflight, .. })));
+    assert!(!worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    assert!(!worktree.join(".gitvane-mount-nonce").exists());
 }
 
 #[tokio::test]
@@ -3750,18 +3765,24 @@ async fn changed_worktree_refuses_before_artifact_preflight() {
 #[tokio::test]
 async fn changed_worktree_refuses_immediately_before_launch() {
     let fixture = Fixture::new(Some(Failure::WorktreeMovedBeforeLaunch));
+    let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
     assert!(matches!(
-        result,
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
+        result.as_ref().err().expect("changed worktree").root_cause(),
+        Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }
     ));
     let log = fixture.log.lock().expect("log");
     assert!(!log.contains(&"launch"));
     drop(log);
     let records = fixture.records.lock().expect("records");
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].session.state, MicroVmState::Stopped);
+    assert_eq!(records[0].session.state, MicroVmState::Stopping);
+    assert!(records[0].residue.iter().any(|item| item.kind == ResidueKind::Overlay));
     assert!(!Path::new(&records[0].scratch_path).exists());
+    assert!(
+        worktree.with_extension("moved").join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir()
+    );
+    assert!(!worktree.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
 
 #[tokio::test]

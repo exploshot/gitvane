@@ -1826,7 +1826,7 @@ impl StartupGuard {
         let scratch =
             self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
         let backend = self.backend.take();
-        drop(self.share.take());
+        let mut share = self.share.take();
         let (mut state, mut lookup_error) = match self.services.records.unsettled().await {
             Ok(records) => (
                 records
@@ -1878,11 +1878,19 @@ impl StartupGuard {
                 if profile_exchange_failed {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
-                self.fail_start(scratch, backend.as_ref(), state, residue, cancelled).await
+                self.fail_start(scratch, backend.as_ref(), share, state, residue, cancelled).await
             }
             None => {
                 let closed = self.services.transport.close(&self.id);
                 let stopped = stop_without_record_state(&self.id, backend).await;
+                let git_cleanup = if stopped.is_ok() {
+                    match share.as_mut() {
+                        Some(share) => share.discard_unstarted(),
+                        None => Err(failed(MicroVmStage::Reconcile, &self.id)),
+                    }
+                } else {
+                    Err(failed(MicroVmStage::Stop, &self.id))
+                };
                 let mut residue = vec![
                     residue_item(ResidueKind::Record, &self.id),
                     residue_item(ResidueKind::Overlay, &self.id),
@@ -1911,6 +1919,7 @@ impl StartupGuard {
                         closed?;
                         stopped?;
                         discard_unstarted(scratch)?;
+                        git_cleanup?;
                         if let Some(error) = gateway_error {
                             return Err(error);
                         }
@@ -1980,21 +1989,40 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Preflight, &spec.description.session_id))?;
         let preflight_id = spec.description.session_id.clone();
         let preflight_backend = Arc::clone(&services.backend);
-        let (mut spec, share) = tokio::task::spawn_blocking(move || {
-            let share = WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
-            preflight_backend.verify_artifacts(&spec)?;
-            preflight_backend.verify_host(&spec)?;
-            preflight_backend.verify_sandbox(&spec)?;
+        let (mut spec, mut share) = tokio::task::spawn_blocking(move || {
+            let mut share =
+                WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
+            let verified = preflight_backend
+                .verify_artifacts(&spec)
+                .and_then(|()| preflight_backend.verify_host(&spec))
+                .and_then(|()| preflight_backend.verify_sandbox(&spec));
+            if let Err(error) = verified {
+                return Err(match share.discard_unstarted() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
             Ok::<_, Error>((spec, share))
         })
         .await
         .map_err(|_| failed(MicroVmStage::Preflight, &preflight_id))??;
-        let scratch = ScratchLayer::create(
-            &spec.description.session_id,
-            &spec.scratch_root,
-            &BaseImage::new(spec.artifacts.base_disk.clone(), spec.artifacts.base_disk_sha256),
-            ScratchQuota::new(spec.limits.scratch_bytes)?,
-        )?;
+        let scratch = ScratchQuota::new(spec.limits.scratch_bytes).and_then(|quota| {
+            ScratchLayer::create(
+                &spec.description.session_id,
+                &spec.scratch_root,
+                &BaseImage::new(spec.artifacts.base_disk.clone(), spec.artifacts.base_disk_sha256),
+                quota,
+            )
+        });
+        let scratch = match scratch {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                return Err(match share.discard_unstarted() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
+        };
         let mut guard = StartupGuard::new(
             spec.description.session_id.clone(),
             services.clone(),
@@ -3949,6 +3977,7 @@ impl StartupGuard {
         self,
         scratch: ScratchLayer,
         backend: Option<&Arc<BackendHandle>>,
+        mut share: Option<WorktreeShare>,
         state: MicroVmState,
         mut residue: Vec<TeardownResidue>,
         cancelled: bool,
@@ -4018,6 +4047,9 @@ impl StartupGuard {
             residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
         }
         if backend_stopped {
+            if !matches!(share.as_mut(), Some(share) if share.discard_unstarted().is_ok()) {
+                residue.push(residue_item(ResidueKind::Overlay, id));
+            }
             match scratch.discard() {
                 Ok(items) => residue.extend(items),
                 Err(_) => residue.push(residue_item(ResidueKind::Overlay, id)),

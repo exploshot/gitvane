@@ -109,7 +109,6 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
     assert!(discovered >= SNAPSHOT_FLOOR);
     assert_eq!(discovered, SNAPSHOT_COUNT);
     assert_eq!(expected.len(), RETAINED_SNAPSHOT_COUNT);
-    let oldest = expected.first().expect("first snapshot").0.clone();
     std::fs::write(directory.path().join("image-0.png"), PNG_SIGNATURE).expect("later edit");
     for (oid, bytes) in &expected {
         let parsed = Oid::from_str(oid).expect("object id");
@@ -128,7 +127,6 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
         assert!(matches!(git_engine::read_image_blob(path, &oid).expect("recent preview"),
             ImageBlobRead::Ready { bytes: actual, .. } if actual == bytes));
     }
-    assert!(matches!(git_engine::read_image_blob(path, &oldest), Err(Error::Git { .. })));
 }
 
 #[test]
@@ -146,7 +144,7 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     let mut changed = HashMap::new();
     for index in 0..SNAPSHOT_COUNT {
         let name = format!("image-{index}.png");
-        let mut bytes = vec![index as u8; git_engine::MAX_IMAGE_BLOB_BYTES - 1];
+        let mut bytes = vec![index as u8; git_engine::MAX_IMAGE_BLOB_BYTES];
         bytes[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
         std::fs::write(directory.path().join(&name), &bytes).expect("changed image");
         changed.insert(name, bytes);
@@ -156,6 +154,9 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     assert!(files.len() >= SNAPSHOT_FLOOR);
     assert_eq!(files.len(), SNAPSHOT_COUNT);
     assert_eq!(changed.len(), SNAPSHOT_COUNT);
+    for name in changed.keys() {
+        std::fs::write(directory.path().join(name), PNG_SIGNATURE).expect("subsequent edit");
+    }
     let mut previewed = 0;
     for file in files {
         let name = file.new_path.expect("image path");

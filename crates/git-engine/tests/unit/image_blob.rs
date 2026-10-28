@@ -21,13 +21,16 @@ fn full_protected_batch_keeps_locator_count_bounded_and_issues_every_oid() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut batch = begin_snapshot_batch().expect("snapshot batch");
-    let retained = MAX_IMAGE_SNAPSHOT_BYTES / MAX_IMAGE_BLOB_BYTES;
+    let retained = MAX_IMAGE_SNAPSHOT_ENTRIES;
     let image_count = retained + MAX_IMAGE_SNAPSHOT_LOCATORS + EXTRA_IMAGE_COUNT;
     let mut issued = 0;
     for index in 0..image_count {
-        let size = if index < retained { MAX_IMAGE_BLOB_BYTES } else { SMALL_IMAGE_BYTES };
         let oid = batch
-            .snapshot_working_image(&repo, &format!("image-{index}.png"), &image_bytes(index, size))
+            .snapshot_working_image(
+                &repo,
+                &format!("image-{index}.png"),
+                &image_bytes(index, SMALL_IMAGE_BYTES),
+            )
             .expect("snapshot outcome");
         assert!(!oid.is_empty());
         issued += 1;

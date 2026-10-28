@@ -12,8 +12,8 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
-const MAX_IMAGE_SNAPSHOT_BYTES: usize = 80 * 1024 * 1024;
 const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
+const MAX_IMAGE_SNAPSHOT_BYTES: usize = MAX_IMAGE_SNAPSHOT_ENTRIES * MAX_IMAGE_BLOB_BYTES;
 const MAX_IMAGE_SNAPSHOT_LOCATORS: usize = 256;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";

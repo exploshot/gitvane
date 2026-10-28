@@ -29,6 +29,7 @@ MODEL_ORIGINS = {
 }
 CHATGPT_MODEL_PATH = "backend-api/codex/"
 CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
+CHATGPT_BUNDLE_PATH = "backend-api/wham/config/bundle"
 CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
 CHATGPT_WORKSPACE_HOSTS = frozenset((MODEL_ORIGINS["chatgpt"], "gov.chatgpt.com"))
 HTTPS_SCHEME = "https"
@@ -501,14 +502,15 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or any(value not in ROUTING_HEADER_OVERRIDES
                        for value in self.headers.get_all(ACCOUNT_ROUTING_HEADER, ()))
                 or not (parts[3].startswith(CHATGPT_MODEL_PATH) or
-                        (parts[3] == CHATGPT_ROUTING_PATH and method == "GET" and not target.query))):
+                        (parts[3] in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH)
+                         and method == "GET" and self.path == target.path))):
             self.send_error(HTTP_BAD_REQUEST)
             return
         else:
             host = MODEL_ORIGINS[parts[1]]
             if parts[1] == "chatgpt":
                 chatgpt_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
-                if parts[3] != CHATGPT_ROUTING_PATH:
+                if parts[3] not in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH):
                     host = WORKSPACE_ROUTES.get(parts[2], chatgpt_account_id)
             upstream = f"https://{host}/{parts[3]}"
             if target.query:

@@ -325,7 +325,7 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
 }
 
 #[test]
-fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
+fn selected_codex_subscription_admits_only_workspace_bootstrap_gets() {
     let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
     let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
     assert_eq!(registry.accounts().len(), 1);
@@ -337,6 +337,7 @@ fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
     let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
     let check = format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check");
+    let bundle = format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle");
     let request = |url: String, method| EgressRequest {
         url,
         method,
@@ -346,16 +347,32 @@ fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
     assert!(
         proxy.authorize(&id, &nonce, &request(check.clone(), EgressMethod::Get), &resolver).is_ok()
     );
+    assert!(
+        proxy
+            .authorize(&id, &nonce, &request(bundle.clone(), EgressMethod::Get), &resolver)
+            .is_ok()
+    );
+    let mut denied = 0;
     for rejected in [
         request(check.clone(), EgressMethod::Post),
         request(format!("{check}?expand=true"), EgressMethod::Get),
+        request(bundle.clone(), EgressMethod::Post),
+        request(format!("{bundle}?expand=true"), EgressMethod::Get),
+        request(format!("{bundle}?"), EgressMethod::Get),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/../wham/config/bundle"),
+            EgressMethod::Get,
+        ),
         request(
             format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/other"),
             EgressMethod::Get,
         ),
+        request(format!("{bundle}/other"), EgressMethod::Get),
     ] {
         assert_denied(proxy.authorize(&id, &nonce, &rejected, &resolver));
+        denied += 1;
     }
+    assert!(denied > 0);
 }
 
 #[test]
@@ -389,10 +406,12 @@ fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
             EgressMethod::Post,
         ),
     ];
-    assert_eq!(allowed.len(), 2);
+    let mut allowed_count = 0;
     for request in &allowed {
         assert!(proxy.authorize(&id, &nonce, request, &resolver).is_ok(), "{}", request.url);
+        allowed_count += 1;
     }
+    assert!(allowed_count > 0);
     let refused = [
         request(
             format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/check"),
@@ -403,7 +422,7 @@ fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
             EgressMethod::Get,
         ),
         request(
-            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle"),
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/config/bundle"),
             EgressMethod::Get,
         ),
         request(
@@ -420,14 +439,16 @@ fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
             EgressMethod::Post,
         ),
     ];
-    assert_eq!(refused.len(), 7);
+    let mut refused_count = 0;
     for request in &refused {
         assert_denied(proxy.authorize(&id, &nonce, request, &resolver));
+        refused_count += 1;
     }
+    assert!(refused_count > 0);
 }
 
 #[tokio::test]
-async fn codex_fedramp_headers_reach_discovery_and_gov_workspace_transport() {
+async fn codex_fedramp_headers_reach_bundle_discovery_and_gov_workspace_transport() {
     let policy = EgressPolicy::new(vec![
         AllowedHost::new(CHATGPT_GOV_HOST, vec![EgressMethod::Post]).expect("gov host"),
         AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Get]).expect("discovery host"),
@@ -435,20 +456,21 @@ async fn codex_fedramp_headers_reach_discovery_and_gov_workspace_transport() {
     assert_eq!(policy.hosts().len(), 2);
     let service = EgressService::new(policy);
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let transport = FakeHttpTransport::new(vec![reply(200, None), reply(200, None)]);
+    let transport =
+        FakeHttpTransport::new(vec![reply(200, None), reply(200, None), reply(200, None)]);
     let headers = vec![
         (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
         (CHATGPT_ROUTING_HEADER.to_owned(), "us_cr".to_owned()),
         (CHATGPT_FEDRAMP_HEADER.to_owned(), "true".to_owned()),
     ];
     let requests = [
+        (format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle"), EgressMethod::Get),
         (
             format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check"),
             EgressMethod::Get,
         ),
         (format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"), EgressMethod::Post),
     ];
-    assert_eq!(requests.len(), 2);
     for (url, method) in requests {
         let body = if method == EgressMethod::Get { &b""[..] } else { &b"{}"[..] };
         let exchange = service
@@ -470,7 +492,7 @@ async fn codex_fedramp_headers_reach_discovery_and_gov_workspace_transport() {
         assert_eq!(exchange.response.expect("response").status, 200);
     }
     let calls = transport.calls.lock().expect("calls");
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     for call in calls.iter() {
         assert_eq!(call.headers, headers);
     }

@@ -850,9 +850,12 @@ class GuestEgressTests(unittest.TestCase):
              'workspace_backend_origin': module.ROUTING_NO_CONSTRAINT,
              'account_routing_override': module.ROUTING_NO_CONSTRAINT},
         ]}).encode()
-        replies = [routed, b'ok', b'ok', b'ok', unconstrained, b'ok']
+        bundle_response = b'{"config_toml":null,"requirements_toml":null}'
+        replies = [bundle_response, routed, bundle_response, b'ok', b'ok', b'ok',
+                   unconstrained, b'ok']
         forwarded = []
         check = 'backend-api/wham/accounts/check'
+        bundle = 'backend-api/wham/config/bundle'
         model = 'backend-api/codex/responses'
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
@@ -893,7 +896,12 @@ class GuestEgressTests(unittest.TestCase):
                             ('POST', f'/chatgpt/{account}/{check}', {}),
                             ('GET', f'/chatgpt/{account}/{check}?expand=true', {}),
                             ('GET', f'/chatgpt/{account}/backend-api/wham/accounts/other', {}),
-                            ('GET', f'/chatgpt/{account}/backend-api/wham/config/bundle', {}),
+                            ('POST', f'/chatgpt/{account}/{bundle}', {}),
+                            ('GET', f'/chatgpt/{account}/{bundle}?expand=true', {}),
+                            ('GET', f'/chatgpt/{account}/{bundle}?', {}),
+                            ('GET', f'/chatgpt/{account}/{bundle}/other', {}),
+                            ('GET', f'/chatgpt/{account}/backend-api/codex/../wham/config/bundle',
+                             {}),
                             ('POST', f'/chatgpt/{account}/backend-api/codex/../wham/accounts/check',
                              {}),
                             ('GET', f'/chatgpt/{account}/backend-api/codex/%2e%2e/wham/accounts/check',
@@ -906,9 +914,13 @@ class GuestEgressTests(unittest.TestCase):
                             with self.subTest(method=method, route=route):
                                 status, _ = send(client, method, route, extra=extra)
                                 self.assertEqual(status, module.HTTP_BAD_REQUEST)
+                        status, body = send(client, 'GET', f'/chatgpt/{account}/{bundle}')
+                        self.assertEqual((status, body), (HTTP_OK, bundle_response))
                         status, body = send(client, 'GET', f'/chatgpt/{account}/{check}')
                         self.assertEqual(status, HTTP_OK)
                         delivered = json.loads(body)
+                        status, body = send(client, 'GET', f'/chatgpt/{account}/{bundle}')
+                        self.assertEqual((status, body), (HTTP_OK, bundle_response))
                         routing = {module.ACCOUNT_ROUTING_HEADER: module.ROUTING_US}
                         for route, chatgpt_account in [
                                 (f'/chatgpt/{account}/{model}', SELECTED_CHATGPT_ACCOUNT),
@@ -936,7 +948,9 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(delivered['accounts'][1]['account_routing_override'],
                                  module.ROUTING_US)
                 self.assertEqual([(entry['method'], entry['url']) for entry in forwarded], [
+                    ('GET', f'https://chatgpt.com/{bundle}'),
                     ('GET', f'https://chatgpt.com/{check}'),
+                    ('GET', f'https://chatgpt.com/{bundle}'),
                     ('POST', f'https://gov.chatgpt.com/{model}'),
                     ('POST', f'https://chatgpt.com/{model}'),
                     ('POST', f'https://chatgpt.com/{model}'),
@@ -944,7 +958,7 @@ class GuestEgressTests(unittest.TestCase):
                     ('POST', f'https://chatgpt.com/{model}'),
                 ])
                 self.assertIn(['x-openai-account-routing-override', module.ROUTING_US],
-                              forwarded[1]['headers'])
+                              forwarded[3]['headers'])
                 self.assertGreater(len(forwarded), 0)
                 for entry in forwarded:
                     self.assertIn([module.FEDRAMP_HEADER, 'true'], entry['headers'])

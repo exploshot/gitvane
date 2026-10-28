@@ -46,6 +46,7 @@ const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
+const MODEL_CHATGPT_BUNDLE_PATH: &str = "/backend-api/wham/config/bundle";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
@@ -1043,9 +1044,10 @@ impl EgressProxy {
         if chatgpt_workspace_host(host)
             && !url.path().starts_with(MODEL_CHATGPT_PATH)
             && !(host == MODEL_CHATGPT_HOST
-                && url.path() == MODEL_CHATGPT_ROUTING_PATH
+                && [MODEL_CHATGPT_ROUTING_PATH, MODEL_CHATGPT_BUNDLE_PATH].contains(&url.path())
                 && request.method == EgressMethod::Get
-                && url.query().is_none())
+                && request.url.strip_prefix("https://").and_then(|value| value.strip_prefix(host))
+                    == Some(url.path()))
         {
             return Err(EgressRefusal::HostNotAllowed);
         }

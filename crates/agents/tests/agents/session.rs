@@ -5757,6 +5757,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         let layer = cli_layer.clone();
         Box::pin(async move { Ok(layer) })
     }));
+    let expected_stdin = serde_json::to_vec(&context.input).expect("complete run input");
     let handle = runner.start(context).await.expect("run start");
     assert_eq!(cli_layer_loads.load(Ordering::SeqCst), 1);
     {
@@ -5788,8 +5789,12 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         assert!(
             sent[0].windows(CONTAINED_TASK.len()).any(|part| part == CONTAINED_TASK.as_bytes())
         );
+        let request_prefix =
+            sent[0].strip_suffix(&expected_stdin).expect("complete run input at end");
         assert!(
-            !sent[0].windows(b"\"instructions\"".len()).any(|part| part == b"\"instructions\"")
+            !request_prefix
+                .windows(b"\"instructions\"".len())
+                .any(|part| part == b"\"instructions\"")
         );
     }
     let _output = handle.take_output().await.expect("run output receiver");

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use shared_types::agent_runtime::MAX_PAGE_ROWS;
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
@@ -386,7 +388,7 @@ fn model_required_refusal_uses_typed_ipc_reason() {
 
 #[test]
 fn agent_run_refusals_preserve_code() {
-    use shared_errors::AgentRunError;
+    use shared_errors::{AgentRunError, RunHostUnavailableReason};
 
     let reasons = [
         AgentRunError::InvalidRequest,
@@ -418,19 +420,36 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::Persistence,
         AgentRunError::RandomUnavailable,
     ];
-    let mapped_code_count =
-        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    let host_reasons = [
+        (RunHostUnavailableReason::StoreBusy, "agent_run_host_busy"),
+        (RunHostUnavailableReason::Starting, "agent_run_host_starting"),
+        (RunHostUnavailableReason::InitializationFailed, "agent_run_host_unavailable"),
+    ];
+    let mapped_codes: BTreeSet<_> = shared_errors::ERROR_CODES
+        .iter()
+        .copied()
+        .filter(|code| code.starts_with("agent_run_"))
+        .collect();
     assert!(!reasons.is_empty());
-    assert_eq!(reasons.len(), mapped_code_count);
+    assert_eq!(reasons.len() + host_reasons.len(), mapped_codes.len());
+    let mut observed_codes = BTreeSet::new();
     let offenders: Vec<_> = reasons
         .into_iter()
         .filter_map(|reason| {
             let error = shared_errors::Error::AgentRun { reason };
+            assert!(observed_codes.insert(error.code()));
             let mapped = refusal(&error).expect("agent run refusal must be mapped");
             (!mapped.matches_code(error.code())).then_some(error.code())
         })
         .collect();
     assert!(offenders.is_empty(), "mismatched IPC codes: {offenders:?}");
+    for (reason, code) in host_reasons {
+        let error = shared_errors::Error::AgentRunHostUnavailable { reason };
+        assert_eq!(error.code(), code);
+        assert!(refusal(&error).is_none());
+        assert!(observed_codes.insert(error.code()));
+    }
+    assert_eq!(observed_codes, mapped_codes);
 }
 
 #[test]

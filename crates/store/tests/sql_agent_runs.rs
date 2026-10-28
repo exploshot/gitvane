@@ -1105,16 +1105,17 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
     assert!(capacity >= AGENT_RUN_PAGE_LIMIT as usize);
     let mut regular = Vec::with_capacity(capacity);
-    for _ in 0..capacity {
+    for index in 0..capacity {
+        let kind = if index == 0 { HISTORY_OUTPUT_KIND } else { "log" };
         regular.push(
             store
                 .write_agent_artifact(
                     directory.path(),
                     run_id,
                     None,
-                    "log".to_owned(),
+                    kind.to_owned(),
                     HISTORY_ARTIFACT_BYTES.to_vec(),
-                    running.run.updated_at_ms,
+                    running.run.updated_at_ms + index as i64,
                 )
                 .await
                 .expect("regular artifact"),
@@ -1347,6 +1348,18 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .collect();
     assert!(!terminal_detail.artifacts.is_empty());
     assert_eq!(serial_artifacts.len(), 1);
+    let oldest_output_id = &regular.first().expect("oldest output artifact").id;
+    assert!(terminal_detail.artifacts.iter().any(|artifact| &artifact.id == oldest_output_id));
+    let output = reopened
+        .read_agent_artifact_chunk(
+            directory.path(),
+            oldest_output_id.clone(),
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("oldest output remains readable");
+    assert_eq!(output.bytes, HISTORY_ARTIFACT_BYTES);
     let serial = reopened
         .read_agent_artifact_chunk(
             directory.path(),
@@ -1384,7 +1397,7 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .expect("running");
     let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
     assert!(capacity >= AGENT_RUN_PAGE_LIMIT as usize);
-    let mut latest_output = None;
+    let mut output_ids = Vec::with_capacity(capacity);
     for index in 0..capacity {
         let artifact = store
             .write_agent_artifact(
@@ -1397,8 +1410,9 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
             )
             .await
             .expect("protected output artifact");
-        latest_output = Some(artifact.id);
+        output_ids.push(artifact.id);
     }
+    assert_eq!(output_ids.len(), capacity);
     let (mut failed, step) =
         advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
     failed.run.failure = Some(RunFailure::RunnerLost);
@@ -1419,13 +1433,57 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .await
         .expect("failure transition at protected capacity");
     assert_eq!(store.get_agent_run(run_id).await.expect("terminal run"), failed);
-    let detail = store
+    let mut detail = store
         .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
         .await
         .expect("protected artifact detail");
     assert_eq!(detail.artifacts.len(), capacity);
-    assert!(detail.artifacts.iter().any(|artifact| artifact.kind == HISTORY_SERIAL_KIND));
-    assert!(detail.artifacts.iter().any(|artifact| Some(&artifact.id) == latest_output.as_ref()));
+    let cursor = detail.next_artifact_id.take().expect("protected artifact cursor");
+    let next = store
+        .get_agent_run_detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("protected artifact overflow page");
+    assert!(next.next_artifact_id.is_none());
+    detail.artifacts.extend(next.artifacts);
+    assert_eq!(detail.artifacts.len(), capacity + 1);
+    assert_eq!(
+        detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
+        output_ids.len()
+    );
+    assert_eq!(
+        detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
+        1
+    );
+    for id in &output_ids {
+        assert!(detail.artifacts.iter().any(|artifact| &artifact.id == id));
+    }
+    let oldest = store
+        .read_agent_artifact_chunk(
+            directory.path(),
+            output_ids.first().expect("oldest output").clone(),
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("oldest output remains readable");
+    assert_eq!(oldest.bytes, HISTORY_ARTIFACT_BYTES);
+    let serial_id = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == HISTORY_SERIAL_KIND)
+        .expect("serial artifact")
+        .id
+        .clone();
+    let serial = store
+        .read_agent_artifact_chunk(
+            directory.path(),
+            serial_id,
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("serial remains readable");
+    assert_eq!(serial.bytes, HISTORY_ARTIFACT_BYTES);
 }
 
 #[tokio::test]

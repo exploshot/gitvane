@@ -38,6 +38,7 @@ use crate::sql::worker::SqlStore;
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
+const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 1;
 pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -46,6 +47,7 @@ const STAGING_SUFFIX: &str = ".stage";
 const ORPHAN_CURSOR_FILE: &str = ".agent-artifact-orphan-scan-cursor";
 const ARTIFACT_ID_BYTES: usize = 16;
 const ARTIFACT_KIND_MAX_BYTES: usize = 128;
+const RUN_OUTPUT_ARTIFACT_PATTERN: &str = "run-output-%";
 const HISTORY_OPERATION: &str = "agent_history";
 const HISTORY_TABLE: &str = "agent_artifacts";
 const EGRESS_LEDGER_TABLE: &str = "agent_egress_denials";
@@ -898,21 +900,33 @@ impl SqlStore {
                         if !replace_when_full {
                             return Err(invalid());
                         }
-                        let old: ArtifactRow = agent_artifacts::table
+                        let old: Option<ArtifactRow> = agent_artifacts::table
                             .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                            .filter(agent_artifacts::kind.not_like(RUN_OUTPUT_ARTIFACT_PATTERN))
                             .order((
                                 agent_artifacts::created_at_ms.asc(),
                                 agent_artifacts::id.asc(),
                             ))
                             .first(connection)
+                            .optional()
                             .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                        if !valid_artifact_id(&old.relative_path) {
-                            return Err(unavailable());
+                        if old.is_none()
+                            && count >= AGENT_ARTIFACTS_PER_RUN_MAX + AGENT_FAILURE_ARTIFACT_RESERVE
+                        {
+                            return Err(invalid());
                         }
-                        diesel::delete(agent_artifacts::table.find(&old.id))
-                            .execute(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                        Some(old.relative_path)
+                        match old {
+                            Some(old) => {
+                                if !valid_artifact_id(&old.relative_path) {
+                                    return Err(unavailable());
+                                }
+                                diesel::delete(agent_artifacts::table.find(&old.id))
+                                    .execute(connection)
+                                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                                Some(old.relative_path)
+                            }
+                            None => None,
+                        }
                     } else {
                         None
                     };

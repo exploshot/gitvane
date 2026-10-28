@@ -126,14 +126,27 @@ impl AgentHistoryService {
             .await
     }
 
-    pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<String> {
-        let detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
+    pub async fn run_output_text(&self, run_id: AgentRunId) -> Result<Option<String>> {
+        let mut detail = self.detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT).await?;
         let kind = format!("{RUN_OUTPUT_ARTIFACT_PREFIX}{}", detail.run.attempt.value());
-        let mut matching = detail.artifacts.iter().filter(|artifact| artifact.kind == kind);
-        let artifact = matching.next().ok_or_else(|| Error::AgentHistory {
-            reason: AgentHistoryRejection::ArtifactMissing { artifact_id: run_id.to_hex() },
-        })?;
-        if matching.next().is_some() || artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
+        let mut artifact = None;
+        loop {
+            for candidate in detail.artifacts {
+                if candidate.kind == kind && artifact.replace(candidate).is_some() {
+                    return Err(Error::AgentHistory {
+                        reason: AgentHistoryRejection::StorageUnavailable,
+                    });
+                }
+            }
+            let Some(cursor) = detail.next_artifact_id else {
+                break;
+            };
+            detail = self.detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT).await?;
+        }
+        let Some(artifact) = artifact else {
+            return Ok(None);
+        };
+        if artifact.size_bytes > u64::from(RUN_OUTPUT_READ_BYTES) {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
         }
         let chunk = self.artifact_chunk(artifact.id.clone(), 0, RUN_OUTPUT_READ_BYTES).await?;
@@ -141,6 +154,7 @@ impl AgentHistoryService {
             return Err(Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable });
         }
         String::from_utf8(chunk.bytes)
+            .map(Some)
             .map_err(|_| Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable })
     }
 

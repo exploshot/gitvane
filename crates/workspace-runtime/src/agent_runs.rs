@@ -393,7 +393,7 @@ fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
 }
 
 fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
-    if relay_end_evidence(signal) {
+    if relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire) {
         RunFailure::InboxRelayExited
     } else {
         RunFailure::InboxRelayUnavailable
@@ -4588,12 +4588,8 @@ impl RunServices {
             return Err(no_output());
         };
         let history = AgentHistoryService::new(Arc::clone(&self.store), root);
-        let text = match history.run_output_text(run_id).await {
-            Ok(text) => text,
-            Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } }) => {
-                return Err(no_output());
-            }
-            Err(error) => return Err(error),
+        let Some(text) = history.run_output_text(run_id).await? else {
+            return Err(no_output());
         };
         let text = BoundedText::new(text)
             .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;

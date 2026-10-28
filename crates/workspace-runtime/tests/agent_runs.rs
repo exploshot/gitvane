@@ -3646,7 +3646,11 @@ async fn subscription_inbox_wake_reaches_driver(
             Arc::clone(&fixture.store),
             fixture._scratch.path().to_path_buf(),
         );
-        let artifact = history.run_output_text(running.run_id).await.expect("run output artifact");
+        let artifact = history
+            .run_output_text(running.run_id)
+            .await
+            .expect("run output artifact")
+            .expect("recorded run output");
         assert_eq!(artifact, text);
         return;
     }
@@ -4625,7 +4629,6 @@ async fn queued_guest_mail_refusal_wins_concurrent_terminal_exit() {
 
 #[tokio::test]
 async fn relay_end_evidence_cases_report_exited() {
-    let mut observed = 0;
     let exited = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayExits(Arc::clone(&exited), Arc::new(Notify::new()))),
@@ -4634,30 +4637,20 @@ async fn relay_end_evidence_cases_report_exited() {
     )
     .await;
     assert_eq!(exited.load(Ordering::Acquire), 1);
-    observed += 1;
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayClosesCleanly(Arc::new(Notify::new()), Arc::new(Notify::new()))),
         None,
         None,
     )
     .await;
-    observed += 1;
-    let attempts = Arc::new(AtomicUsize::new(0));
+    let setup_failed = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
-        Some(DoorbellFailure::RelayChannelEof(
-            Arc::clone(&attempts),
-            Arc::new(Mutex::new(None)),
-            Arc::new(Notify::new()),
-            Arc::new(Notify::new()),
-            RELAY_ATTACH_TEST_BYTES,
-        )),
+        Some(DoorbellFailure::ChannelFails(Arc::clone(&setup_failed), Arc::new(Notify::new()))),
         None,
         None,
     )
     .await;
-    assert!(attempts.load(Ordering::Acquire) >= 2);
-    observed += 1;
-    assert!(observed >= 3);
+    assert_eq!(setup_failed.load(Ordering::Acquire), 1);
 }
 
 #[tokio::test]
@@ -4679,7 +4672,7 @@ async fn relay_attach_timeout_eof_without_traffic_reports_relay_exited() {
 }
 
 #[tokio::test]
-async fn host_channel_setup_failure_reports_relay_unavailable() {
+async fn host_channel_setup_failure_reports_relay_exited() {
     let setup_failed = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::ChannelFails(Arc::clone(&setup_failed), Arc::new(Notify::new()))),
@@ -5202,7 +5195,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Some(
             DoorbellFailure::RelayNeverBinds(_) | DoorbellFailure::SlowRelayNeverBinds(_, _, _),
         ) => Some(RunFailure::InboxRelayUnavailable),
-        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
+        Some(DoorbellFailure::ChannelFails(_, _)) => Some(RunFailure::InboxRelayExited),
         Some(DoorbellFailure::HostBusFails(_, _)) => Some(RunFailure::InboxRelayUnavailable),
         Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, _, _)) => {
             Some(RunFailure::InboxRelayExited)
@@ -5638,7 +5631,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         if expect_partial_output {
             let read_services = services.clone().with_output_gates_for_test(None, None);
-            if tamper_output_artifact {
+            let output_artifact = if tamper_output_artifact {
                 let history = AgentHistoryService::new(
                     Arc::clone(&fixture.store),
                     fixture._scratch.path().to_path_buf(),
@@ -5668,7 +5661,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     })
                 ));
                 std::fs::write(&path, original).expect("restored artifact bytes");
-            }
+                Some((path, artifacts[0].id.clone()))
+            } else {
+                None
+            };
             let (first, second) = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
                 tokio::join!(
                     read_services.read_validated_output(running.run_id),
@@ -5706,6 +5702,17 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
             assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+            if let Some((path, artifact_id)) = output_artifact {
+                std::fs::remove_file(path).expect("remove persisted output artifact");
+                assert!(matches!(
+                    restarted.read_validated_output(running.run_id).await,
+                    Err(Error::AgentHistory {
+                        reason: shared_errors::AgentHistoryRejection::ArtifactMissing {
+                            artifact_id: missing_id
+                        }
+                    }) if missing_id == artifact_id
+                ));
+            }
         }
         assert!(!bus.has_subscriber_for_test(&recipient).expect("subscriber state"));
         let page = bus

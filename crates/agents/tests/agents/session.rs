@@ -848,6 +848,7 @@ const GUEST_REQUEST_WORKSPACE_INDEX: usize = 23;
 const GUEST_REQUEST_SETUP_MODE: u8 = 2;
 const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
+const GUEST_CLI_REQUEST_MAGIC: &[u8] = b"GVT2";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"printf x";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
@@ -2228,24 +2229,28 @@ impl BackendDriver for FakeDriver {
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         Ok(Box::new(FakeDoorbellStream {
             reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
+            log: Arc::clone(&self.log),
             requests: Arc::clone(&self.doorbell_requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
+            cli_request: false,
         }))
     }
 }
 
 struct FakeDoorbellStream {
     reply: Cursor<Vec<u8>>,
+    log: Log,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     fail_cancel_write: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
+    cli_request: bool,
 }
 
 fn measured_payload_directory(worktree: &Path) -> PathBuf {
@@ -2288,6 +2293,12 @@ fn assert_guest_io_requested(requests: &[Vec<u8>]) {
 
 impl Read for FakeDoorbellStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.cli_request
+            && self.reply.position() >= GUEST_ACK_FRAME_BYTES as u64
+            && self.reply.position() < self.reply.get_ref().len() as u64
+        {
+            self.log.lock().expect("log").push("cli_output_read");
+        }
         if self.blocked_guest_read.load(Ordering::Acquire)
             && self.reply.position() == self.reply.get_ref().len() as u64
         {
@@ -2299,6 +2310,8 @@ impl Read for FakeDoorbellStream {
 
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.cli_request = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
+            == Some(GUEST_CLI_REQUEST_MAGIC);
         if self.fail_cancel_write.load(Ordering::Acquire) && bytes == b"\0\0\0\x04CAN1" {
             return Err(std::io::Error::other("cancellation send refused"));
         }
@@ -2375,12 +2388,14 @@ impl VmStream for FakeDoorbellStream {
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         Ok(Box::new(Self {
             reply: self.reply.clone(),
+            log: Arc::clone(&self.log),
             requests: Arc::clone(&self.requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
+            cli_request: self.cli_request,
         }))
     }
 }
@@ -5071,13 +5086,44 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         .await
         .expect("resume command");
     assert_eq!(guest_command.stdin_mode, GuestStdinMode::ClosedAfterPayload);
-    let mut expected_command = guest_command.clone();
-    let override_position = expected_command.arguments.len() - 1;
-    expected_command.arguments.insert(override_position, CODEX_GUEST_OVERRIDE.to_owned());
-    expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
-    expected_command
-        .environment
-        .push(("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()));
+    let expected_command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec![
+            "-c".to_owned(),
+            format!(
+                "openai_base_url=\"http://127.0.0.1:43175/openai/{}/v1\"",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
+            format!(
+                "chatgpt_base_url=\"http://127.0.0.1:43175/chatgpt/{}/backend-api/\"",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
+            "approval_policy=\"never\"".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.args=[]".to_owned(),
+            "exec".to_owned(),
+            "--json".to_owned(),
+            "--model".to_owned(),
+            CONTAINED_MODEL.to_owned(),
+            "--sandbox".to_owned(),
+            "workspace-write".to_owned(),
+            CODEX_GUEST_OVERRIDE.to_owned(),
+            "-".to_owned(),
+        ],
+        environment: vec![
+            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
+        ],
+        stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"
+            .to_vec(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
+        input: input.clone(),
+        resume_session: Some(session_id.clone()),
+    };
     let expected = agents::microvm::task_protocol::encode_cli_request(
         &expected_command,
         RUNTIME,
@@ -5261,6 +5307,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             GuestExit::Code { code: SUCCESS_EXIT_CODE }
         ))))
     ));
+    {
+        let log = log.lock().expect("log");
+        let closed = log.iter().position(|entry| *entry == "close_stdin").expect("stdin closed");
+        let read =
+            log.iter().position(|entry| *entry == "cli_output_read").expect("CLI output read");
+        assert!(closed < read);
+    }
     runner.stop(&handle).await.expect("stop");
 }
 

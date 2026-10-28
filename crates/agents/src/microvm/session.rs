@@ -2801,14 +2801,14 @@ impl MicroVmSession {
             crate::MAX_WORKER_OUTPUT_UPDATES,
             environment_overlay,
         )?;
-        self.launch_guest_request(request).await?;
-        match command.stdin_mode {
-            GuestStdinMode::ClosedAfterPayload => self.close_stdin().await,
-            GuestStdinMode::Interactive => Ok(()),
-        }
+        self.launch_guest_request(request, command.stdin_mode).await
     }
 
-    async fn launch_guest_request(&self, request: Vec<u8>) -> Result<()> {
+    async fn launch_guest_request(
+        &self,
+        request: Vec<u8>,
+        stdin_mode: GuestStdinMode,
+    ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
@@ -2829,6 +2829,9 @@ impl MicroVmSession {
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        if stdin_mode == GuestStdinMode::ClosedAfterPayload {
+            self.close_stdin().await?;
+        }
         let inner = Arc::clone(&self.inner);
         let _reader = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;

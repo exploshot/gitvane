@@ -81,8 +81,7 @@ fn read_credential(
         return Err(unavailable());
     }
     let mut bytes = Vec::new();
-    credential
-        .by_ref()
+    Read::by_ref(&mut credential)
         .take(CREDENTIAL_BYTE_CAP + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;

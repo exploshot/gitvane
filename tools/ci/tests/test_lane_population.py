@@ -508,7 +508,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 56),
+            ('providers', 'crates/providers/tests/providers/main.rs', 57),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path
@@ -522,6 +522,9 @@ pub(crate) fn conditional() {}
                 self.assertIn('advisory_sync::rejected_package_marker_survives_missing_and_invalid_identifiers', names)
                 self.assertIn('advisory_sync::rejection_before_package_identity_has_no_marker', names)
                 self.assertIn('egress::production_gateway_public_tls_denial_rebinding_and_redirect', names)
+                self.assertIn('subscription_auth::expired_codex_profile_refreshes_on_host_before_guest_staging', names)
+                self.assertIn('subscription_auth::near_expiry_codex_profile_refreshes_before_staging', names)
+                self.assertIn('subscription_auth::failed_codex_refresh_refuses_guest_staging_with_typed_relogin_reason', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
             added = set(module.ADDED_TEST_NAMES.get(package, ()))

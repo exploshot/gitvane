@@ -402,6 +402,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::PoolCooling,
         AgentRunError::PoolNoAccounts,
         AgentRunError::AccountCredentialUnavailable,
+        AgentRunError::SubscriptionRefreshFailed,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
         AgentRunError::IsolationUnavailable { required: "microVm".into() },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },

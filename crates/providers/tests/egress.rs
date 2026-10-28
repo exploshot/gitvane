@@ -40,6 +40,8 @@ const DISABLED_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
 const MODEL_HOST: &str = "api.anthropic.com";
 const DISABLED_MODEL_HOST: &str = "api.openai.com";
 const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
+const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const CHATGPT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
@@ -353,6 +355,109 @@ fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
     ] {
         assert_denied(proxy.authorize(&id, &nonce, &rejected, &resolver));
     }
+}
+
+#[test]
+fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert_eq!(credentials.model_hosts(), vec![CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST]);
+    for host in [CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST] {
+        assert!(policy.hosts().iter().any(|entry| entry.host() == host));
+    }
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let request = |url: String, method| EgressRequest {
+        url,
+        method,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    let allowed = [
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+    ];
+    assert_eq!(allowed.len(), 2);
+    for request in &allowed {
+        assert!(proxy.authorize(&id, &nonce, request, &resolver).is_ok(), "{}", request.url);
+    }
+    let refused = [
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/check"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/other"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/../wham/accounts/check"),
+            EgressMethod::Post,
+        ),
+        request(format!("https://{CHATGPT_GOV_HOST}/api/auth/session"), EgressMethod::Get),
+        request(
+            "https://other.chatgpt.com/backend-api/codex/responses".to_owned(),
+            EgressMethod::Post,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}:8443/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+    ];
+    assert_eq!(refused.len(), 7);
+    for request in &refused {
+        assert_denied(proxy.authorize(&id, &nonce, request, &resolver));
+    }
+}
+
+#[tokio::test]
+async fn codex_account_and_routing_headers_reach_gov_workspace_transport() {
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(CHATGPT_GOV_HOST, vec![EgressMethod::Post]).expect("gov host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 1);
+    let service = EgressService::new(policy);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let headers = vec![
+        (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
+        (CHATGPT_ROUTING_HEADER.to_owned(), "us_cr".to_owned()),
+    ];
+    let exchange = service
+        .execute(
+            session('a'),
+            EgressRequest {
+                url: format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"),
+                method: EgressMethod::Post,
+                account_id: MODEL_ACCOUNT_ID.to_owned(),
+                headers: headers.clone(),
+            },
+            b"{}",
+            &resolver,
+            &transport,
+            &NoCredentials,
+        )
+        .await
+        .expect("gov decision");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].headers, headers);
 }
 
 #[tokio::test]

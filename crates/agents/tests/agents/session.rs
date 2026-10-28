@@ -4973,7 +4973,7 @@ fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
         guest.environment,
         vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
-            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-cert.pem".to_owned()),
+            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
         ]
     );
 }
@@ -5124,7 +5124,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
-            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-cert.pem".to_owned()),
+            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
         stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"

@@ -42,6 +42,8 @@ const MAX_REQUEST_BODY_BYTES: usize = MAX_EGRESS_BODY_BYTES;
 const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
+const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
 const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
@@ -450,8 +452,8 @@ pub struct ProfileCredentials {
 }
 
 impl ProfileCredentials {
-    pub fn model_host(&self) -> Option<&'static str> {
-        self.model_entries.first().map(|entry| entry.host)
+    pub fn model_hosts(&self) -> Vec<&'static str> {
+        self.model_entries.iter().map(|entry| entry.host).collect()
     }
 
     pub fn from_profiles(profiles: &[ProviderProfile]) -> Result<(EgressPolicy, Self)> {
@@ -528,11 +530,13 @@ impl ProfileCredentials {
                 .iter()
                 .find(|account| &account.id == selected_account && account.enabled)
                 .ok_or_else(refused)?;
-            let host = match account.tool {
-                AccountToolKind::ClaudeCode => MODEL_ANTHROPIC_HOST,
+            let hosts: &[&'static str] = match account.tool {
+                AccountToolKind::ClaudeCode => &[MODEL_ANTHROPIC_HOST],
                 AccountToolKind::Codex => match &account.credential {
-                    AccountCredentialReference::SubscriptionProfile => MODEL_CHATGPT_HOST,
-                    _ => MODEL_OPENAI_HOST,
+                    AccountCredentialReference::SubscriptionProfile => {
+                        &MODEL_CHATGPT_WORKSPACE_HOSTS
+                    }
+                    _ => &[MODEL_OPENAI_HOST],
                 },
             };
             let handle = match &account.credential {
@@ -540,16 +544,18 @@ impl ProfileCredentials {
                 AccountCredentialReference::SubscriptionProfile => None,
                 AccountCredentialReference::Endpoint { .. } => return Err(refused()),
             };
-            if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
-                policy
-                    .hosts
-                    .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+            for host in hosts.iter().copied() {
+                if !policy.hosts.iter().any(|allowed| allowed.host() == host) {
+                    policy
+                        .hosts
+                        .push(AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])?);
+                }
+                credentials.model_entries.push(ModelCredential {
+                    host,
+                    account_id: account.id.as_str().to_owned(),
+                    handle: handle.clone(),
+                });
             }
-            credentials.model_entries.push(ModelCredential {
-                host,
-                account_id: account.id.as_str().to_owned(),
-                handle,
-            });
         }
         Ok((policy, credentials))
     }
@@ -738,6 +744,7 @@ impl EgressService {
         let session = &proxy.session.clone();
         let header_host =
             Url::parse(&request.url).ok().and_then(|url| url.host_str().map(str::to_owned));
+        let chatgpt_host = header_host.as_deref().is_some_and(chatgpt_workspace_host);
         if request.headers.len() > MAX_GUEST_HEADERS
             || request.headers.iter().any(|(name, value)| {
                 !matches!(
@@ -750,16 +757,15 @@ impl EgressService {
                         | CHATGPT_ACCOUNT_HEADER
                         | ACCOUNT_ROUTING_HEADER
                         | CONTENT_ENCODING_HEADER
-                ) || (name == CHATGPT_ACCOUNT_HEADER
-                    && header_host.as_deref() != Some(MODEL_CHATGPT_HOST))
+                ) || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
                     || (name == ACCOUNT_ROUTING_HEADER
-                        && (header_host.as_deref() != Some(MODEL_CHATGPT_HOST)
+                        && (!chatgpt_host
                             || !matches!(
                                 value.as_str(),
                                 ACCOUNT_ROUTING_US | ACCOUNT_ROUTING_US_CR
                             )))
                     || (name == CONTENT_ENCODING_HEADER
-                        && (header_host.as_deref() != Some(MODEL_CHATGPT_HOST)
+                        && (!chatgpt_host
                             || request.method != EgressMethod::Post
                             || value != ZSTD_CONTENT_ENCODING))
                     || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
@@ -768,14 +774,10 @@ impl EgressService {
             || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (!request.headers.is_empty()
+                && !chatgpt_host
                 && !matches!(
                     header_host.as_deref(),
-                    Some(
-                        MODEL_OPENAI_HOST
-                            | MODEL_ANTHROPIC_HOST
-                            | MODEL_CHATGPT_HOST
-                            | PACKAGE_NIX_CACHE_HOST
-                    )
+                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | PACKAGE_NIX_CACHE_HOST)
                 ))
         {
             proxy.record(
@@ -1034,9 +1036,10 @@ impl EgressProxy {
             }
             _ => return Err(EgressRefusal::InvalidRequest),
         };
-        if host == MODEL_CHATGPT_HOST
+        if chatgpt_workspace_host(host)
             && !url.path().starts_with(MODEL_CHATGPT_PATH)
-            && !(url.path() == MODEL_CHATGPT_ROUTING_PATH
+            && !(host == MODEL_CHATGPT_HOST
+                && url.path() == MODEL_CHATGPT_ROUTING_PATH
                 && request.method == EgressMethod::Get
                 && url.query().is_none())
         {
@@ -1245,6 +1248,10 @@ fn valid_host(host: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
         })
+}
+
+fn chatgpt_workspace_host(host: &str) -> bool {
+    MODEL_CHATGPT_WORKSPACE_HOSTS.contains(&host)
 }
 
 fn host_matches(allowed: &str, actual: &str) -> bool {

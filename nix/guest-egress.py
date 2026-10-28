@@ -11,7 +11,7 @@ import time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
@@ -26,15 +26,26 @@ MODEL_ORIGINS = {
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
 }
+CHATGPT_MODEL_PATH = "backend-api/codex/"
 CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
 CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
+CHATGPT_WORKSPACE_HOSTS = frozenset((MODEL_ORIGINS["chatgpt"], "gov.chatgpt.com"))
+HTTPS_SCHEME = "https"
+HTTPS_DEFAULT_PORT = 443
+ORIGIN_ROOT_PATHS = ("", "/")
+PARENT_SEGMENT = ".."
 ROUTING_NO_CONSTRAINT = "NO_CONSTRAINT"
+ROUTING_US = "us"
+ROUTING_US_CR = "us_cr"
+ROUTING_OVERRIDES = frozenset((ROUTING_NO_CONSTRAINT, ROUTING_US, ROUTING_US_CR))
+ROUTING_HEADER_OVERRIDES = frozenset((ROUTING_US, ROUTING_US_CR))
+CHATGPT_ACCOUNT_HEADER = "chatgpt-account-id"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
-    "chatgpt-account-id", "content-encoding", ACCOUNT_ROUTING_HEADER,
+    CHATGPT_ACCOUNT_HEADER, "content-encoding", ACCOUNT_ROUTING_HEADER,
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -119,29 +130,65 @@ def is_stream_request(body):
     return isinstance(request, dict) and request.get("stream") is True
 
 
-def proxied_workspace_routing_response(body):
+def workspace_backend_host(origin):
+    if not isinstance(origin, str) or origin.strip() != origin \
+            or any(character.isspace() or character == "\\" for character in origin):
+        raise ValueError("invalid workspace backend origin")
+    try:
+        parsed = urlsplit(origin)
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("invalid workspace backend origin") from error
+    host = parsed.hostname
+    if parsed.scheme != HTTPS_SCHEME or parsed.username is not None or parsed.password is not None \
+            or parsed.path not in ORIGIN_ROOT_PATHS or parsed.query or parsed.fragment \
+            or "?" in origin or "#" in origin or port not in (None, HTTPS_DEFAULT_PORT) \
+            or host not in CHATGPT_WORKSPACE_HOSTS:
+        raise ValueError("workspace backend origin not allowed")
+    return host
+
+
+def proxied_workspace_routing_response(body, selected_account_id):
     response = json.loads(body)
-    if not isinstance(response, dict) or not isinstance(response.get("accounts"), list):
+    if not isinstance(response, dict):
         raise ValueError("invalid workspace routing response")
-    for account in response["accounts"]:
-        if not isinstance(account, dict):
-            raise ValueError("invalid workspace routing account")
-        origin = account.get("workspace_backend_origin")
-        if origin != ROUTING_NO_CONSTRAINT:
-            if not isinstance(origin, str) or origin.strip() != origin:
-                raise ValueError("invalid workspace backend origin")
-            try:
-                parsed = urlsplit(origin)
-                _port = parsed.port
-            except ValueError as error:
-                raise ValueError("invalid workspace backend origin") from error
-            if parsed.scheme != "https" or not parsed.hostname \
-                    or parsed.username is not None or parsed.password is not None \
-                    or parsed.path not in ("", "/") or "?" in origin or "#" in origin \
-                    or "\\" in origin or any(character.isspace() for character in origin):
-                raise ValueError("invalid workspace backend origin")
-        account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
-    return json.dumps(response, separators=(",", ":")).encode()
+    accounts = response.get("accounts")
+    if not isinstance(accounts, list):
+        return body, None
+    selected = [account for account in accounts
+                if isinstance(account, dict) and account.get("id") == selected_account_id]
+    if len(selected) != 1:
+        return body, None
+    account = selected[0]
+    origin = account.get("workspace_backend_origin")
+    if origin is None or origin == ROUTING_NO_CONSTRAINT:
+        return body, None
+    if account.get("account_routing_override") not in ROUTING_OVERRIDES:
+        raise ValueError("invalid workspace routing override")
+    host = workspace_backend_host(origin)
+    account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
+    return json.dumps(response, separators=(",", ":")).encode(), host
+
+
+class WorkspaceRoutes:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.hosts = {}
+
+    def get(self, account_id, chatgpt_account_id):
+        with self.lock:
+            return self.hosts.get((account_id, chatgpt_account_id), MODEL_ORIGINS["chatgpt"])
+
+    def set(self, account_id, chatgpt_account_id, host):
+        with self.lock:
+            key = (account_id, chatgpt_account_id)
+            if host is None:
+                self.hosts.pop(key, None)
+            else:
+                self.hosts[key] = host
+
+
+WORKSPACE_ROUTES = WorkspaceRoutes()
 
 
 class ReplyMailbox:
@@ -394,13 +441,23 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
             self.send_error(HTTP_BAD_REQUEST)
             return
-        elif parts[1] == "chatgpt" and not (
-                parts[3].startswith("backend-api/codex/") or
-                (parts[3] == CHATGPT_ROUTING_PATH and method == "GET" and not target.query)):
+        elif parts[1] == "chatgpt" and (
+                PARENT_SEGMENT in PurePosixPath("/" + unquote(parts[3])).parts
+                or any(value not in ROUTING_HEADER_OVERRIDES
+                       for value in self.headers.get_all(ACCOUNT_ROUTING_HEADER, ()))
+                or not (parts[3].startswith(CHATGPT_MODEL_PATH) or
+                        (parts[3] == CHATGPT_ROUTING_PATH and method == "GET" and not target.query))):
             self.send_error(HTTP_BAD_REQUEST)
             return
         else:
-            upstream = f"https://{MODEL_ORIGINS[parts[1]]}/{parts[3]}"
+            host = MODEL_ORIGINS[parts[1]]
+            if parts[1] == "chatgpt":
+                chatgpt_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
+                if parts[3] == CHATGPT_ROUTING_PATH:
+                    WORKSPACE_ROUTES.set(parts[2], chatgpt_account_id, None)
+                else:
+                    host = WORKSPACE_ROUTES.get(parts[2], chatgpt_account_id)
+            upstream = f"https://{host}/{parts[3]}"
             if target.query:
                 upstream += f"?{target.query}"
             account_id = parts[2]
@@ -454,7 +511,11 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     if not chunk or len(payload) + len(chunk) > remaining:
                         raise ValueError("invalid egress response length")
                     payload.extend(chunk)
-                content = proxied_workspace_routing_response(bytes(payload))
+                selected_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
+                if not selected_account_id:
+                    raise ValueError("missing workspace routing account")
+                content, host = proxied_workspace_routing_response(bytes(payload), selected_account_id)
+                WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
                 remaining = len(content)
             self.send_response(status)
             if streaming:

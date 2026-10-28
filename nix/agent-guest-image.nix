@@ -82,6 +82,22 @@ let
       cp gitvane-preview-proxy "$out/bin/"
     '';
   };
+  egressCertificateConfig = pkgs.writeText "gitvane-egress-openssl.cnf" ''
+    [req]
+    distinguished_name = egress_name
+    [egress_name]
+    [egress_ca]
+    basicConstraints = critical,CA:TRUE,pathlen:0
+    keyUsage = critical,keyCertSign
+    subjectKeyIdentifier = hash
+    [egress_leaf]
+    basicConstraints = critical,CA:FALSE
+    keyUsage = critical,digitalSignature,keyEncipherment
+    extendedKeyUsage = serverAuth
+    subjectAltName = IP:127.0.0.1
+    subjectKeyIdentifier = hash
+    authorityKeyIdentifier = keyid
+  '';
   egressClient = pkgs.writeShellScriptBin "gitvane-egress" ''
     exec /bin/python3 /etc/gitvane/egress.py request "$@"
   '';
@@ -225,6 +241,7 @@ let
     { name = "busybox"; package = busybox; }
     { name = "e2fsprogs"; package = pkgs.e2fsprogs; }
     { name = "git"; package = git; }
+    { name = "openssl"; package = pkgs.openssl; }
     { name = "nodejs"; package = nodejs; }
     { name = "npm"; package = nodejs.npm; }
     { name = "python3"; package = python3; }
@@ -375,6 +392,19 @@ let
     ${busybox}/bin/chmod ${temporaryMode} /tmp
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
+    step egress-certificate
+    ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
+      -config ${egressCertificateConfig} -extensions egress_ca \
+      -keyout /run/gitvane/egress-ca-key.pem -out /run/gitvane/egress-ca.pem \
+      -days 365 -subj /CN=gitvane-egress-ca >/dev/null 2>&1
+    ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
+      -config ${egressCertificateConfig} -extensions egress_leaf \
+      -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
+      -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
+      -days 365 -subj /CN=gitvane-egress >/dev/null 2>&1
+    ${busybox}/bin/rm -f /run/gitvane/egress-ca-key.pem
+    ${busybox}/bin/chmod 0400 /run/gitvane/egress-key.pem
+    ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem /run/gitvane/egress-ca.pem
     step worktree-virtiofs
     printf 'gitvane-init: awaiting worktree virtiofs\n'
     attempt=0

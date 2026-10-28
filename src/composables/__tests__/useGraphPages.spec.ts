@@ -161,7 +161,8 @@ describe('history snapshot paging', () => {
     [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'rejection'],
     [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'result'],
     [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'rejection'],
-  ] as const)('bounds first-page %s races delivered as %s and permits Retry', async (code, delivery) => {
+  ] as const)('bounds first-page %s races delivered as %s and recovers without a message', async (code, delivery) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const { repository, pages } = setup()
     const failure = { code, message: 'References changed' }
     if (delivery === 'result') getCommitGraphPage.mockResolvedValue({ status: 'error', error: failure })
@@ -170,14 +171,13 @@ describe('history snapshot paging', () => {
     expect(getCommitGraphPage).toHaveBeenCalledTimes(GRAPH_PAGES.snapshotRestartLimit + 1)
     expect(repository.commitGraph).toHaveLength(0)
     expect(pages.busy.value).toBe(false)
-    expect(pages.error.value).toBe(GRAPH_PAGES.snapshotChanged)
+    expect(pages.error.value).toBeNull()
     const messages = useMessagesStore()
-    expect(messages.items).toMatchObject([{ text: GRAPH_PAGES.snapshotChanged, count: 1 }])
-    const action = messages.items[0]
-    expect(action?.action).toBeDefined()
-    getCommitGraphPage.mockReset()
-    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
-    await messages.act(action!.id)
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
+    await vi.advanceTimersByTimeAsync(GRAPH_PAGES.snapshotRetryMs)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(GRAPH_PAGES.snapshotRestartLimit + 2)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
     expect(messages.items).toHaveLength(0)
   })
@@ -703,7 +703,7 @@ describe('history snapshot paging', () => {
     expect(addMessage).not.toHaveBeenCalled()
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
-  it('stops after bounded snapshot recaptures and retries from the first page', async () => {
+  it('resumes from the first page after bounded snapshot recaptures without a message', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()
     let snapshotNumber = 0
@@ -718,12 +718,13 @@ describe('history snapshot paging', () => {
     expect(await pages.loadMore()).toBe(false)
     expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartLimit + 2)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartLimit + 1).sha])
-    expect(pages.error.value).toBe(GRAPH_PAGES.snapshotChanged)
-    expect(messages.items).toMatchObject([{ text: GRAPH_PAGES.snapshotChanged, count: 1 }])
-    const failure = messages.items[0]
-    expect(failure?.action).toBeDefined()
+    expect(pages.error.value).toBeNull()
+    expect(messages.items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
     getCommitGraphPage.mockResolvedValue(respond(page([node(100)], null, 'snapshot-stable')))
-    await messages.act(failure!.id)
+    await vi.waitFor(() => expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartLimit + 3),
+      { timeout: GRAPH_PAGES.snapshotRetryMs * 2 })
+    await flushPromises()
     expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartLimit + 3)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(100).sha])
     expect(pages.error.value).toBeNull()

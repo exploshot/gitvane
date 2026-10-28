@@ -87,6 +87,7 @@ export function useGraphPages() {
   let failedPage = 0
   let generation = 0
   let disposed = false
+  let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null
   const queryKey = `history-pages-${crypto.randomUUID()}`
   const activeJob = shallowRef<JobId | null>(null)
   let pendingEdges = new Map<string, number[]>()
@@ -185,6 +186,8 @@ export function useGraphPages() {
   function cancel(): Promise<void> { return stop(true) }
   function reset(): void {
     void stop(false)
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
+    snapshotRetryTimer = null
     initialized.value = false; more.value = true; truncated.value = false
     cursor.value = null; snapshot = null; snapshotRefs = null; refsBySha.value = null; error.value = null
     loadedPages = 0
@@ -221,6 +224,8 @@ export function useGraphPages() {
 
   async function loadMore(target: string | null = null, minimumPage: number | null = null): Promise<boolean> {
     if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
+    snapshotRetryTimer = null
     if (target !== null && !oid(target)) { error.value = GRAPH_PAGES.invalid; return false }
     if (target !== null && repository.commitGraph.some(node => node.sha === target)) return true
     const reachedMinimumPage = () => minimumPage === null || loadedPages >= minimumPage
@@ -240,7 +245,10 @@ export function useGraphPages() {
       cursor.value = null; snapshot = null; snapshotRefs = null
       loadedPages = 0; pendingEdges = new Map()
       if (snapshotRestarts > GRAPH_PAGES.snapshotRestartLimit) {
-        reportFailure(GRAPH_PAGES.snapshotChanged, context, 'validation')
+        snapshotRetryTimer = setTimeout(() => {
+          snapshotRetryTimer = null
+          if (current()) void loadMore(target, minimumPage)
+        }, GRAPH_PAGES.snapshotRetryMs)
         return false
       }
       return current()
@@ -416,6 +424,7 @@ export function useGraphPages() {
   }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => {
     disposed = true
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
     if (registeredPath !== null) unregisterPageRetry(messages, registeredPath, retryOwner)
     void stop(false)
   })

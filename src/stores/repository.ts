@@ -84,6 +84,7 @@ function repositoryFailureRetry(repoPath: string, error: IpcError, retry: () => 
 
 function publishDiffFailure(repoPath: string | null, target: DiffTarget, path: string | null, error: IpcError,
   retry: () => Promise<void>): void {
+  if (isRepositoryChangeCode(error.code)) return
   const subject = JSON.stringify([repoPath, target, path])
   useMessagesStore().add({ key: `diff-file:${subject}`, identity: { kind: 'diff', subject },
     severity: 'error', source: DIFF_COPY.heading, text: error.message,
@@ -2785,8 +2786,8 @@ export const useRepositoryStore = defineStore('repository', {
           && live.handles.loadGeneration === loadGeneration && live.state.repoPath === repoPath
           && live.state[pathKey] === path ? live : null
       }
-      const retryBusy = (error: IpcError): boolean => {
-        if (!isTransientBusy(error)) return false
+      const retryTransient = (error: IpcError): boolean => {
+        if (!isTransientBusy(error) && !isRepositoryChangeCode(error.code)) return false
         const live = current()
         if (live !== null) {
           live.state[loadStateKey] = 'idle'
@@ -2809,7 +2810,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (isSuperseded(result)) { live.state[loadStateKey] = 'idle'; return }
           if (result.status === 'error') {
             if (isJobSuperseded(result.error)) { live.state[loadStateKey] = 'idle'; return }
-            if (retryBusy(result.error)) return
+            if (retryTransient(result.error)) return
             const error: IpcError = { ...result.error, message: WORKBENCH_COPY.fileDiffError(path, result.error.message) }
             live.state[errorKey] = error
             live.state[loadStateKey] = 'error'
@@ -2834,7 +2835,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           if (isJobSuperseded(reason)) { live.state[loadStateKey] = 'idle'; return }
           const ipcError = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-          if (retryBusy(ipcError)) return
+          if (retryTransient(ipcError)) return
           const error: IpcError = { ...ipcError, message: WORKBENCH_COPY.fileDiffError(path, ipcError.message) }
           live.state[errorKey] = error
           live.state[loadStateKey] = 'error'

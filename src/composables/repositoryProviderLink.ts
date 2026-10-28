@@ -63,8 +63,8 @@ function unavailableForCode(code: string): RepositoryProviderLink | null {
   return null
 }
 
-async function resolveProviderLink(repoPath: string, allowUnverified: boolean, active?: () => boolean): Promise<RepositoryProviderLink> {
-  const providers = useProvidersStore()
+async function resolveProviderLink(repoPath: string, allowUnverified: boolean, active?: () => boolean,
+  providers = useProvidersStore()): Promise<RepositoryProviderLink> {
   let outcome: Awaited<ReturnType<typeof commands.resolveRepositoryProviderLink>>
   try {
     outcome = active === undefined
@@ -120,6 +120,7 @@ export function resolveRepositoryIssueProviderLink(repoPath: string, active?: ()
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {
   const repository = useRepositoryStore()
+  const providers = useProvidersStore()
   const links = usePullRequestProviderLinksStore()
   const accountId = ref<string | null>(null)
   const failure = ref<string | null>(null)
@@ -127,16 +128,22 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   let generation = 0
   let leaseTimer: ReturnType<typeof setTimeout> | null = null
   let leaseTask: BackgroundTaskId | null = null
+  let leaseSubject: string | null = null
+  let credentialPending = false
 
   function clearLease(): void {
     if (leaseTimer !== null) clearTimeout(leaseTimer)
     leaseTimer = null
     if (leaseTask !== null) tasks.abandon(leaseTask)
     leaseTask = null
+    leaseSubject = null
   }
-  function waitForLease(path: string, owner: number, attempt: number): void {
+  function waitForLease(path: string, owner: number, attempt: number,
+    subject = SAVED_PR_VIEW_COPY.accountPending): void {
+    if (leaseSubject !== null && leaseSubject !== subject) clearLease()
+    leaseSubject = subject
     leaseTask ??= tasks.begin({ kind: 'component-progress', phase: 'queued', repoPath: path,
-      subject: SAVED_PR_VIEW_COPY.accountPending, identityKey: path })
+      subject, identityKey: path })
     tasks.reveal(leaseTask)
     const delay = Math.min(REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS,
       REPOSITORY_PROVIDER_LEASE_RETRY_MS * REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER ** Math.min(attempt, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT))
@@ -154,8 +161,17 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
   async function resolve(path: string | null, owner: number, attempt: number): Promise<void> {
     if (path === null) return
     try {
-      const link = await links.resolve(path, () => resolveRepositoryProviderLink(path), () => owner === generation, 'account')
+      if (credentialPending) await bootstrapProviderAccounts(providers, true)
       if (owner !== generation) return
+      const link = await links.resolve(path, () => resolveProviderLink(path, false, undefined, providers),
+        () => owner === generation, 'account')
+      if (owner !== generation) return
+      if (link.kind === 'credentialStoreUnavailable' && isCredentialPending(link.code)) {
+        credentialPending = true
+        waitForLease(path, owner, attempt, CREDENTIAL_STORE_COPY.unavailable)
+        return
+      }
+      credentialPending = false
       if (link.kind === 'error' && isTransientBusy(link.code)) {
         waitForLease(path, owner, attempt)
         return
@@ -173,6 +189,11 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       }
     } catch (reason: unknown) {
       if (owner === generation) {
+        if (isCredentialPending(reason)) {
+          credentialPending = true
+          waitForLease(path, owner, attempt, CREDENTIAL_STORE_COPY.unavailable)
+          return
+        }
         if (isNonFailureOperation(reason)) { clearLease(); return }
         if (isTransientBusy(ipcErrorCode(reason))) {
           waitForLease(path, owner, attempt)
@@ -190,6 +211,7 @@ export function useRepositoryProviderAccount(repoPath: () => string | null) {
       clearLease()
       accountId.value = null
       failure.value = null
+      credentialPending = false
       void resolve(path !== null && path === activePath && loadState !== 'ready' ? null : path, generation, 0)
     }, { immediate: true })
   onScopeDispose(() => { generation += 1; clearLease() })

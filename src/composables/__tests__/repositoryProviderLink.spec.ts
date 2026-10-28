@@ -7,7 +7,7 @@ import { resolveRepositoryProviderLink, useRepositoryProviderAccount } from '@/c
 import { bootstrapProviderAccounts, resetProviderAccountsBootstrap } from '@/composables/useProviderAccountsBootstrap'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
-import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
@@ -166,6 +166,34 @@ describe('useRepositoryProviderAccount', () => {
     expect(accountId.value).toBe(linked.providerAccountId)
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it.each(['link', 'account'] as const)('resolves a %s keychain approval without repository input changes', async source => {
+    vi.useFakeTimers()
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    if (source === 'link') {
+      bindings.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {
+        code: CREDENTIAL_STORE_PENDING_CODE, message: 'Awaiting approval',
+      } })
+    } else {
+      bindings.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: {
+        code: CREDENTIAL_STORE_PENDING_CODE, message: 'Awaiting approval',
+      } })
+    }
+    const { accountId, failure } = setup()
+    await flushPromises()
+    expect(accountId.value).toBeNull()
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.some(task => task.repoPath === REPO_PATH
+      && task.subject === CREDENTIAL_STORE_COPY.unavailable)).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(REPOSITORY_PROVIDER_LEASE_RETRY_MS)
+    expect(bindings.resolveRepositoryProviderLink).toHaveBeenCalledTimes(2)
+    expect(accountId.value).toBe(linked.providerAccountId)
+    expect(failure.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued.filter(task => task.repoPath === REPO_PATH)).toHaveLength(0)
+    if (source === 'account') expect(bindings.listProviderAccounts).toHaveBeenCalledTimes(2)
   })
   it('keeps repeated lease contention queued until the account resolves', async () => {
     vi.useFakeTimers()

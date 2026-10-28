@@ -11,6 +11,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { transientRetryDelayMs } from '@/utils/ipcError'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
@@ -170,6 +171,36 @@ describe('repository diff slice', () => {
     await flushPromises()
     expect(getDiffFile).toHaveBeenCalledTimes(2)
     expect(getDiffFile.mock.calls[0]?.[3].sequence).not.toBe(getDiffFile.mock.calls[1]?.[3].sequence)
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.diffFiles).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each([
+    [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'result'],
+    [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'rejection'],
+    [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'result'],
+    [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'rejection'],
+  ] as const)('recovers a selected-file %s %s after the short retry window without a Message', async (code, delivery) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    const changed = { code, message: 'Repository changed on disk' }
+    for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      if (delivery === 'result') getDiffFile.mockResolvedValueOnce({ status: 'error', error: changed })
+      else getDiffFile.mockRejectedValueOnce(changed)
+    }
+    const loading = store.loadDiff()
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1) + transientRetryDelayMs(2))
+    await loading
+    expect(getDiffFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.diffLoadState).toBe('idle')
+    expect(store.diffError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(getDiffFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
     expect(store.diffLoadState).toBe('ready')
     expect(store.diffFiles).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(0)

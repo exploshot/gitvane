@@ -2,7 +2,7 @@ use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use shared_errors::{AgentHistoryRejection, AgentRunError, ConflictAgentRefusal, Error, Result};
+use shared_errors::{AgentRunError, ConflictAgentRefusal, Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, IsolationClass, RunKind,
@@ -311,13 +311,14 @@ pub async fn proposal(
         }
     }
     let history = AgentHistoryService::new(Arc::clone(&store), history_root.to_path_buf());
-    let output = match history.run_output_text(run_id).await {
-        Ok(output) => output,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } }) => {
+    let output = match history.run_output_text(run_id).await? {
+        Some(output) => output,
+        None => {
             services.read_validated_output(run_id).await?;
-            history.run_output_text(run_id).await?
+            history.run_output_text(run_id).await?.ok_or_else(|| Error::AgentRun {
+                reason: AgentRunError::NoOutput { run_id: run_id.to_hex() },
+            })?
         }
-        Err(error) => return Err(error),
     };
     let parsed = proposal_from_output(&current_bundle, &output)?;
     store::save_conflict_agent_draft(

@@ -482,6 +482,7 @@ impl RunMcpHost for TestMcpHost {
         _channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
+        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }

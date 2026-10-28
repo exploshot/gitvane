@@ -7,6 +7,7 @@ use shared_types::AgentRunId;
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::Mutex;
 
@@ -52,10 +53,13 @@ pub struct RelayReader<C> {
     channel: Arc<C>,
     pending: Vec<u8>,
     rejection_evidence: Option<Vec<u8>>,
+    closed: bool,
+    exit_signal: Option<Arc<AtomicBool>>,
 }
 
 pub struct RelaySender<C> {
     channel: Arc<C>,
+    exit_signal: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Default)]
@@ -90,7 +94,18 @@ impl RelayResponseBuffer {
 
 impl<C: RelayChannel> RelayReader<C> {
     pub fn new(channel: C) -> Self {
-        Self { channel: Arc::new(channel), pending: Vec::new(), rejection_evidence: None }
+        Self {
+            channel: Arc::new(channel),
+            pending: Vec::new(),
+            rejection_evidence: None,
+            closed: false,
+            exit_signal: None,
+        }
+    }
+
+    pub fn with_exit_signal(mut self, exit_signal: Option<Arc<AtomicBool>>) -> Self {
+        self.exit_signal = exit_signal;
+        self
     }
 
     pub fn channel(&self) -> &C {
@@ -98,11 +113,25 @@ impl<C: RelayChannel> RelayReader<C> {
     }
 
     pub fn sender(&self) -> RelaySender<C> {
-        RelaySender { channel: Arc::clone(&self.channel) }
+        RelaySender {
+            channel: Arc::clone(&self.channel),
+            exit_signal: self.exit_signal.as_ref().map(Arc::clone),
+        }
     }
 
     pub fn take_rejection_evidence(&mut self) -> Option<Vec<u8>> {
         self.rejection_evidence.take()
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
+    fn mark_closed(&mut self) {
+        self.closed = true;
+        if let Some(signal) = &self.exit_signal {
+            signal.store(true, Ordering::Release);
+        }
     }
 
     fn reject_line(&mut self) -> Error {
@@ -124,13 +153,13 @@ impl<C: RelayChannel> RelayReader<C> {
             if self.pending.len() >= MAX_RELAY_LINE_BYTES {
                 return Err(self.reject_line());
             }
-            let bytes = if self.pending.is_empty() {
-                self.channel.read(RELAY_READ_BYTES).await?
+            let read = if self.pending.is_empty() {
+                self.channel.read(RELAY_READ_BYTES).await
             } else {
                 match tokio::time::timeout(RELAY_READ_TIMEOUT, self.channel.read(RELAY_READ_BYTES))
                     .await
                 {
-                    Ok(result) => result?,
+                    Ok(result) => result,
                     Err(_) => {
                         self.rejection_evidence = Some(std::mem::take(&mut self.pending));
                         return Err(Error::AgentTooling {
@@ -139,7 +168,15 @@ impl<C: RelayChannel> RelayReader<C> {
                     }
                 }
             };
+            let bytes = match read {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.mark_closed();
+                    return Err(error);
+                }
+            };
             if bytes.is_empty() {
+                self.mark_closed();
                 return if self.pending.is_empty() { Ok(None) } else { Err(self.reject_line()) };
             }
             if self.pending.len() + bytes.len() > MAX_RELAY_LINE_BYTES {
@@ -160,7 +197,15 @@ impl<C: RelayChannel> RelaySender<C> {
         let mut line = Vec::with_capacity(bytes.len() + 1);
         line.extend_from_slice(bytes);
         line.push(b'\n');
-        self.channel.write(&line).await
+        match self.channel.write(&line).await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if let Some(signal) = &self.exit_signal {
+                    signal.store(true, Ordering::Release);
+                }
+                Err(error)
+            }
+        }
     }
 }
 

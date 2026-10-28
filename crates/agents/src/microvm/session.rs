@@ -1557,6 +1557,22 @@ pub struct McpHostChannel {
 }
 
 impl McpHostChannel {
+    #[cfg(feature = "test-support")]
+    pub fn for_test(run_id: AgentRunId, relay_bytes: Vec<u8>) -> Result<Self> {
+        let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
+        let stream = Box::new(io::Cursor::new(relay_bytes)) as Box<dyn VmStream>;
+        let writer = stream
+            .try_clone_stream()
+            .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
+        Ok(Self {
+            peer_session_id,
+            peer_run_id: run_id,
+            peer_nonce: [0; HOST_NONCE_BYTES],
+            reader: Arc::new(Mutex::new(stream)),
+            writer: Arc::new(Mutex::new(writer)),
+        })
+    }
+
     pub fn peer_session_id(&self) -> &MicroVmSessionId {
         &self.peer_session_id
     }
@@ -1593,7 +1609,7 @@ impl McpHostChannel {
         }
         let stream = Arc::clone(&self.reader);
         let id = self.peer_session_id.clone();
-        tokio::task::spawn_blocking(move || {
+        let bytes = tokio::task::spawn_blocking(move || {
             let mut bytes = vec![0_u8; max_bytes];
             let count = stream
                 .lock()
@@ -1601,10 +1617,11 @@ impl McpHostChannel {
                 .read(&mut bytes)
                 .map_err(|_| failed(MicroVmStage::Stream, &id))?;
             bytes.truncate(count);
-            Ok(bytes)
+            Ok::<_, Error>(bytes)
         })
         .await
-        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?
+        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
+        Ok(bytes)
     }
 }
 
@@ -4640,6 +4657,10 @@ struct RunnerVmHandle {
 }
 
 impl MicroVmBackendHandle for RunnerVmHandle {
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        self.session.inner.backend.console_tail()
+    }
+
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         let inner = Arc::clone(&self.session.inner);
         Box::pin(async move {

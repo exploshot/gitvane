@@ -289,6 +289,9 @@ const HISTORY_PAGE_LIMIT: u32 = 10;
 const HISTORY_BATCH_LIMIT: u32 = 2;
 const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
+const HISTORY_OUTPUT_KIND: &str = "run-output-1";
+const HISTORY_SERIAL_KIND: &str = "guest-serial-tail-1";
+const HISTORY_OUTPUT_TIMESTAMP_BASE: i64 = 1000;
 const HISTORY_EGRESS_DENIAL_HOST: &str = "blocked.example.test";
 const HISTORY_EGRESS_DENIAL_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const HISTORY_REASON_VARIANT_INDEX: usize = 1;
@@ -1102,16 +1105,17 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
     assert!(capacity >= AGENT_RUN_PAGE_LIMIT as usize);
     let mut regular = Vec::with_capacity(capacity);
-    for _ in 0..capacity {
+    for index in 0..capacity {
+        let kind = if index == 0 { HISTORY_OUTPUT_KIND } else { "log" };
         regular.push(
             store
                 .write_agent_artifact(
                     directory.path(),
                     run_id,
                     None,
-                    "log".to_owned(),
+                    kind.to_owned(),
                     HISTORY_ARTIFACT_BYTES.to_vec(),
-                    running.run.updated_at_ms,
+                    running.run.updated_at_ms + index as i64,
                 )
                 .await
                 .expect("regular artifact"),
@@ -1130,7 +1134,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .await;
     assert!(matches!(
         overflow,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity })
     ));
 
     let (execution, execution_step) = advance(
@@ -1155,7 +1159,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .await;
     assert!(matches!(
         execution_overflow,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity })
     ));
     assert_eq!(store.get_agent_run(run_id).await.expect("unchanged run"), running);
 
@@ -1308,6 +1312,199 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     assert!(!persisted.egress_denials.is_empty());
     assert_eq!(persisted.egress_denials, detail.egress_denials);
     assert_eq!(persisted.egress_denial_overflow, detail.egress_denial_overflow);
+    let (mut failed, failure_step) = advance(
+        &current,
+        RunState::Failed,
+        RunStepKind::Execution,
+        HISTORY_EGRESS_DENIAL_SEQUENCE + denial_capacity as u64 + 3,
+    );
+    failed.run.failure = Some(RunFailure::RunnerLost);
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    reopened
+        .write_agent_failure_artifact_with_transition(
+            directory.path(),
+            run_id,
+            current.run.revision,
+            failed.clone(),
+            failure_step,
+            AgentArtifactWriteInput {
+                kind: HISTORY_SERIAL_KIND.to_owned(),
+                bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                created_at_ms: failed.run.updated_at_ms,
+            },
+        )
+        .await
+        .expect("failure advances at artifact capacity");
+    assert_eq!(reopened.get_agent_run(run_id).await.expect("terminal failure"), failed);
+    let mut terminal_detail = reopened
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("terminal detail at artifact capacity");
+    assert_eq!(terminal_detail.artifacts.len(), regular.len());
+    let cursor = terminal_detail.next_artifact_id.take().expect("failure artifact cursor");
+    let overflow = reopened
+        .get_agent_run_detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failure artifact overflow page");
+    assert!(overflow.next_artifact_id.is_none());
+    terminal_detail.artifacts.extend(overflow.artifacts);
+    assert_eq!(terminal_detail.artifacts.len(), regular.len() + 1);
+    let serial_artifacts: Vec<_> = terminal_detail
+        .artifacts
+        .iter()
+        .filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND)
+        .collect();
+    assert!(!terminal_detail.artifacts.is_empty());
+    assert_eq!(serial_artifacts.len(), 1);
+    for artifact in &regular {
+        assert!(terminal_detail.artifacts.iter().any(|entry| entry.id == artifact.id));
+        let stored = reopened
+            .read_agent_artifact_chunk(
+                directory.path(),
+                artifact.id.clone(),
+                0,
+                HISTORY_ARTIFACT_BYTES.len() as u32,
+            )
+            .await
+            .expect("regular artifact remains readable");
+        assert_eq!(stored.bytes, HISTORY_ARTIFACT_BYTES);
+    }
+    let oldest_output_id = &regular.first().expect("oldest output artifact").id;
+    assert!(terminal_detail.artifacts.iter().any(|artifact| &artifact.id == oldest_output_id));
+    let output = reopened
+        .read_agent_artifact_chunk(
+            directory.path(),
+            oldest_output_id.clone(),
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("oldest output remains readable");
+    assert_eq!(output.bytes, HISTORY_ARTIFACT_BYTES);
+    let serial = reopened
+        .read_agent_artifact_chunk(
+            directory.path(),
+            serial_artifacts[0].id.clone(),
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("serial artifact at capacity");
+    assert_eq!(serial.bytes, HISTORY_ARTIFACT_BYTES);
+}
+
+#[tokio::test]
+async fn terminal_failure_survives_full_output_artifact_capacity() {
+    let directory = scratch();
+    let store = store::open_app_sql_store(directory.path()).expect("store");
+    let initial = record(ARTIFACT_OWNER_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
+    let run_id = initial.run.run_id;
+    store.insert_agent_run(initial.clone()).await.expect("run");
+    let (preparing, admission) =
+        advance(&initial, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
+    store
+        .transition_agent_run(run_id, initial.run.revision, preparing.clone(), admission)
+        .await
+        .expect("preparing");
+    let (running, started) = advance(
+        &preparing,
+        RunState::Running,
+        RunStepKind::RunnerStart,
+        SECOND_TRANSITION_SEQUENCE,
+    );
+    store
+        .transition_agent_run(run_id, preparing.run.revision, running.clone(), started)
+        .await
+        .expect("running");
+    let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
+    assert!(capacity >= AGENT_RUN_PAGE_LIMIT as usize);
+    let mut output_ids = Vec::with_capacity(capacity);
+    for index in 0..capacity {
+        let artifact = store
+            .write_agent_artifact(
+                directory.path(),
+                run_id,
+                None,
+                HISTORY_OUTPUT_KIND.to_owned(),
+                HISTORY_ARTIFACT_BYTES.to_vec(),
+                HISTORY_OUTPUT_TIMESTAMP_BASE + index as i64,
+            )
+            .await
+            .expect("protected output artifact");
+        output_ids.push(artifact.id);
+    }
+    assert_eq!(output_ids.len(), capacity);
+    let (mut failed, step) =
+        advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
+    failed.run.failure = Some(RunFailure::RunnerLost);
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    store
+        .write_agent_failure_artifact_with_transition(
+            directory.path(),
+            run_id,
+            running.run.revision,
+            failed.clone(),
+            step,
+            AgentArtifactWriteInput {
+                kind: HISTORY_SERIAL_KIND.to_owned(),
+                bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                created_at_ms: failed.run.updated_at_ms,
+            },
+        )
+        .await
+        .expect("failure transition at protected capacity");
+    assert_eq!(store.get_agent_run(run_id).await.expect("terminal run"), failed);
+    let mut detail = store
+        .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("protected artifact detail");
+    assert_eq!(detail.artifacts.len(), capacity);
+    let cursor = detail.next_artifact_id.take().expect("protected artifact cursor");
+    let next = store
+        .get_agent_run_detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("protected artifact overflow page");
+    assert!(next.next_artifact_id.is_none());
+    detail.artifacts.extend(next.artifacts);
+    assert_eq!(detail.artifacts.len(), capacity + 1);
+    assert_eq!(
+        detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
+        output_ids.len()
+    );
+    assert_eq!(
+        detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
+        1
+    );
+    for id in &output_ids {
+        assert!(detail.artifacts.iter().any(|artifact| &artifact.id == id));
+    }
+    let oldest = store
+        .read_agent_artifact_chunk(
+            directory.path(),
+            output_ids.first().expect("oldest output").clone(),
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("oldest output remains readable");
+    assert_eq!(oldest.bytes, HISTORY_ARTIFACT_BYTES);
+    let serial_id = detail
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.kind == HISTORY_SERIAL_KIND)
+        .expect("serial artifact")
+        .id
+        .clone();
+    let serial = store
+        .read_agent_artifact_chunk(
+            directory.path(),
+            serial_id,
+            0,
+            HISTORY_ARTIFACT_BYTES.len() as u32,
+        )
+        .await
+        .expect("serial remains readable");
+    assert_eq!(serial.bytes, HISTORY_ARTIFACT_BYTES);
 }
 
 #[tokio::test]

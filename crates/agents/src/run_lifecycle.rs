@@ -35,7 +35,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
-use store::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, SqlStore};
+use store::{AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentRunRecord, SqlStore};
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 pub type AgentRunFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -363,6 +363,9 @@ pub trait MicroVmBackendHandle: Send + Sync {
     fn isolation(&self) -> IsolationClass;
     fn terminal_status(&self) -> watch::Receiver<RunnerLiveness>;
     fn probe_liveness(&self) -> AgentRunFuture<bool>;
+    fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        Ok(None)
+    }
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>>;
     fn cancel(&self);
     fn stop(&self) -> AgentRunFuture<TeardownReport>;
@@ -531,6 +534,13 @@ impl RunHandle {
         }
     }
 
+    pub fn console_tail(&self) -> Result<Option<Vec<u8>>> {
+        match self.runner.as_ref() {
+            RunHandleKind::MicroVmSession(backend) => backend.console_tail(),
+            RunHandleKind::DirectProcess(_, _) => Ok(None),
+        }
+    }
+
     pub fn inspect_micro_vm(&self) -> AgentRunFuture<RunnerLiveness> {
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
@@ -562,6 +572,7 @@ impl RunHandle {
         let attempt = self.attempt;
         match self.runner.as_ref() {
             RunHandleKind::MicroVmSession(backend) => {
+                let observed_before_stop = *self.status.borrow();
                 let stop = backend.stop();
                 let session_id = backend.session_id();
                 let status = self.status.clone();
@@ -593,7 +604,15 @@ impl RunHandle {
                         && teardown.overlay_removed
                         && teardown.residue.is_empty()
                     {
-                        match observed_liveness(IsolationClass::MicroVm, *status.borrow()) {
+                        let observed_after_stop = *status.borrow();
+                        let observed = match observed_liveness(
+                            IsolationClass::MicroVm,
+                            observed_before_stop,
+                        ) {
+                            exited @ RunnerLiveness::Exited(_) => exited,
+                            _ => observed_liveness(IsolationClass::MicroVm, observed_after_stop),
+                        };
+                        match observed {
                             RunnerLiveness::Exited(exit) => RunnerStopVerdict::Exited(exit),
                             RunnerLiveness::Alive
                             | RunnerLiveness::Fenced
@@ -1676,6 +1695,35 @@ impl RunLifecycle {
         Ok(next)
     }
 
+    async fn transition_with_failure_artifact(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        transition: RunTransition,
+        now_ms: i64,
+        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+    ) -> Result<AgentRunRecord> {
+        let Some((root, input)) = artifact else {
+            return self.transition(run_id, revision, transition, now_ms).await;
+        };
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.revision != revision {
+            return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
+        }
+        let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
+        self.store
+            .write_agent_failure_artifact_with_transition(
+                &root,
+                run_id,
+                revision,
+                next.clone(),
+                step,
+                input,
+            )
+            .await?;
+        Ok(next)
+    }
+
     pub async fn prepare<P: RepositoryLeasePermit>(
         &self,
         run_id: AgentRunId,
@@ -2616,6 +2664,18 @@ impl RunLifecycle {
         handle: &RunHandle,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
+        self.settle_with_failure_artifact(run_id, revision, permit, handle, now_ms, None).await
+    }
+
+    pub async fn settle_with_failure_artifact<P: RepositoryLeasePermit>(
+        &self,
+        run_id: AgentRunId,
+        revision: u64,
+        permit: &P,
+        handle: &RunHandle,
+        now_ms: i64,
+        failure_artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+    ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
             return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
@@ -2625,7 +2685,22 @@ impl RunLifecycle {
         }
         self.check_permit(&current, permit)?;
         self.check_handle(&current, handle)?;
-        let liveness = self.runner.inspect(handle).await;
+        let stopped = if handle.isolation() == IsolationClass::MicroVm {
+            handle
+                .settled_stop
+                .lock()
+                .await
+                .as_ref()
+                .filter(|report| report.confirmed() && report.publication_settled)
+                .map(RunnerStopReport::verdict)
+        } else {
+            None
+        };
+        let liveness = match stopped {
+            Some(RunnerStopVerdict::Exited(exit)) => Ok(RunnerLiveness::Exited(exit)),
+            Some(RunnerStopVerdict::Fenced) => Ok(RunnerLiveness::Fenced),
+            _ => self.runner.inspect(handle).await,
+        };
         if matches!(&liveness, Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)))) {
             let stop = match self.stop_with_fence(&current, permit, handle).await {
                 Ok(stop) => stop,
@@ -2699,11 +2774,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition(
+                    .transition_with_failure_artifact(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::EgressSocketStalled),
                         now_ms,
+                        failure_artifact,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {
@@ -2722,11 +2798,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition(
+                    .transition_with_failure_artifact(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::RunnerLost),
                         now_ms,
+                        failure_artifact,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {
@@ -2806,10 +2883,6 @@ impl RunLifecycle {
             return Err(fenced(&record.run));
         }
         if handle.isolation() == IsolationClass::MicroVm
-            && matches!(
-                record.run.state,
-                RunState::Completed | RunState::Failed | RunState::Cancelled
-            )
             && let Some(report) = handle.settled_stop.lock().await.as_ref()
             && report.confirmed()
             && report.publication_settled
@@ -2842,6 +2915,9 @@ impl RunLifecycle {
         checked.map_err(|_| fenced(&record.run))?;
         released.map_err(|_| fenced(&record.run))?;
         report.publication_settled = true;
+        if handle.isolation() == IsolationClass::MicroVm && report.confirmed() {
+            *handle.settled_stop.lock().await = Some(report.clone());
+        }
         Ok(report)
     }
 

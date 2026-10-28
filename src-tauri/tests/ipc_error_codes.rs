@@ -33,8 +33,8 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 28;
-const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 5;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 29;
+const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -216,6 +216,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             AgentRunError::OutputTerminalMissing { run_id: "run".into() },
             IpcErrorCode::AgentRunOutputTerminalMissing,
         ),
+        (AgentRunError::NoOutput { run_id: "run".into() }, IpcErrorCode::AgentRunNoOutput),
         (
             AgentRunError::OutputInvalid { run_id: "run".into() },
             IpcErrorCode::AgentRunOutputInvalid,
@@ -263,6 +264,7 @@ fn agent_history_errors_keep_distinct_typed_ipc_codes() {
             AgentHistoryRejection::ArtifactDigestMismatch { artifact_id: "artifact".into() },
             IpcErrorCode::AgentHistoryArtifactDigestMismatch,
         ),
+        (AgentHistoryRejection::ArtifactCapacity, IpcErrorCode::AgentHistoryArtifactCapacity),
         (AgentHistoryRejection::StorageUnavailable, IpcErrorCode::AgentHistoryStorageUnavailable),
     ];
     assert_eq!(cases.len(), EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT);

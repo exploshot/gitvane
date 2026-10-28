@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason};
 
-const EXPECTED_RUN_ERRORS: usize = 42;
+const EXPECTED_RUN_ERRORS: usize = 43;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -153,6 +153,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::OutputTerminalMissing { run_id: "run".into() },
             "agent_run_output_terminal_missing",
             ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::NoOutput { run_id: "run".into() },
+            "agent_run_no_output",
+            ErrorClass::NotFound,
         ),
         (
             AgentRunError::OutputInvalid { run_id: "run".into() },

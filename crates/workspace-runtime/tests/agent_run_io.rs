@@ -20,12 +20,16 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{AgentEgressDenialRecordInput, open_app_sql_store, sql_database_path};
+use store::{
+    AGENT_ARTIFACTS_PER_RUN_MAX, AgentEgressDenialRecordInput, open_app_sql_store,
+    sql_database_path,
+};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
     DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_denial,
     validate_egress_denial_host, validate_runner_output, validate_runner_output_with_limit,
+    validate_runner_output_with_stop_for_test,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -64,6 +68,7 @@ const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
+const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
 
 #[test]
 fn egress_denial_host_validation_rejects_request_secrets() {
@@ -624,6 +629,58 @@ async fn artifact_write_failure_preserves_output_and_unread_marker_for_retry() {
 }
 
 #[tokio::test]
+async fn artifact_capacity_returns_bounded_output_without_retrying_storage() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = fixture().await;
+        let gate = Arc::new(RunGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        fixture.services =
+            fixture.services.clone().with_output_before_finish_for_test(Arc::clone(&gate));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        tokio::time::timeout(SETTLEMENT_DEADLINE, gate.reached.notified())
+            .await
+            .expect("collected output");
+        let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
+        assert!(capacity >= RUN_DETAIL_PAGE_LIMIT as usize);
+        let mut inserted = 0;
+        for index in 0..capacity {
+            fixture
+                .store
+                .write_agent_artifact(
+                    fixture._scratch.path(),
+                    run.run_id,
+                    None,
+                    CAPACITY_FILL_ARTIFACT_KIND.to_owned(),
+                    RAW_MARKER.to_vec(),
+                    i64::try_from(index).expect("artifact timestamp"),
+                )
+                .await
+                .expect("capacity artifact");
+            inserted += 1;
+        }
+        assert_eq!(inserted, capacity);
+        gate.release.notify_one();
+        let output =
+            fixture.services.read_validated_output(run.run_id).await.expect("bounded output");
+        assert_eq!(output.text().as_str(), COMPLETE_OUTPUT);
+        let detail = fixture
+            .store
+            .get_agent_run_detail(run.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("capacity detail");
+        let artifact_population = detail.artifacts.len();
+        assert!(artifact_population > 0);
+        assert_eq!(artifact_population, RUN_DETAIL_PAGE_LIMIT as usize);
+        assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed"));
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
 async fn invalid_direct_output_bytes_are_refused() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
         let fixture = fixture_with_argument(INVALID_OUTPUT_ARGUMENT).await;
@@ -1147,6 +1204,55 @@ async fn missing_terminal_is_refused() {
         validate_runner_output(handle.run_id(), &mut stream).await,
         Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
     ));
+}
+
+#[tokio::test]
+async fn partial_output_requires_explicit_stop_before_stream_end() {
+    for (stopped, stream_error) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(SessionEvent::Stdout {
+                sequence: FIRST_SEQUENCE,
+                bytes: EventBytes::try_from(FIRST_FAKE_OUTPUT.to_vec()).expect("partial output"),
+            })
+            .await
+            .expect("send partial output");
+        if stream_error {
+            sender
+                .send(SessionEvent::Stdout {
+                    sequence: FIRST_SEQUENCE,
+                    bytes: EventBytes::try_from(SECOND_FAKE_OUTPUT.to_vec())
+                        .expect("duplicate output"),
+                })
+                .await
+                .expect("send duplicate output");
+        }
+        drop(sender);
+        let mut stream = handle.take_output().await.expect("stream");
+        let stop_output = std::sync::atomic::AtomicBool::new(stopped);
+        let stop_notify = tokio::sync::Notify::new();
+        let result = validate_runner_output_with_stop_for_test(
+            handle.run_id(),
+            &mut stream,
+            &stop_output,
+            &stop_notify,
+        )
+        .await;
+        if stopped {
+            let output = result.expect("stopped partial output");
+            assert_eq!(output.text().as_str().as_bytes(), FIRST_FAKE_OUTPUT);
+            assert_eq!(output.terminal(), RunTerminal::Failed);
+        } else {
+            if stream_error {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
+                ));
+            }
+        }
+    }
 }
 
 #[tokio::test]

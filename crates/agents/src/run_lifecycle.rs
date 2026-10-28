@@ -1698,15 +1698,15 @@ impl RunLifecycle {
         Ok(next)
     }
 
-    async fn transition_with_failure_artifact(
+    async fn transition_with_failure_artifacts(
         &self,
         run_id: AgentRunId,
         revision: u64,
         transition: RunTransition,
         now_ms: i64,
-        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+        artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRunRecord> {
-        let Some((root, input)) = artifact else {
+        let Some((root, inputs)) = artifacts else {
             return self.transition(run_id, revision, transition, now_ms).await;
         };
         let current = self.store.get_agent_run(run_id).await?;
@@ -1715,13 +1715,13 @@ impl RunLifecycle {
         }
         let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
         self.store
-            .write_agent_failure_artifact_with_transition(
+            .write_agent_failure_artifacts_with_transition(
                 &root,
                 run_id,
                 revision,
                 next.clone(),
                 step,
-                input,
+                inputs,
             )
             .await?;
         Ok(next)
@@ -2677,17 +2677,17 @@ impl RunLifecycle {
         handle: &RunHandle,
         now_ms: i64,
     ) -> Result<AgentRunRecord> {
-        self.settle_with_failure_artifact(run_id, revision, permit, handle, now_ms, None).await
+        self.settle_with_failure_artifacts(run_id, revision, permit, handle, now_ms, None).await
     }
 
-    pub async fn settle_with_failure_artifact<P: RepositoryLeasePermit>(
+    pub async fn settle_with_failure_artifacts<P: RepositoryLeasePermit>(
         &self,
         run_id: AgentRunId,
         revision: u64,
         permit: &P,
         handle: &RunHandle,
         now_ms: i64,
-        failure_artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+        failure_artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRunRecord> {
         let current = self.store.get_agent_run(run_id).await?;
         if current.run.revision != revision {
@@ -2787,12 +2787,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition_with_failure_artifact(
+                    .transition_with_failure_artifacts(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::EgressSocketStalled),
                         now_ms,
-                        failure_artifact,
+                        failure_artifacts,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {
@@ -2811,12 +2811,12 @@ impl RunLifecycle {
                 self.wait_publication(&current, handle).await?;
                 self.validate_permit(&current, permit)?;
                 let failed = self
-                    .transition_with_failure_artifact(
+                    .transition_with_failure_artifacts(
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::RunnerLost),
                         now_ms,
-                        failure_artifact,
+                        failure_artifacts,
                     )
                     .await?;
                 if failed.run.worktree_id.is_some() {

@@ -95,8 +95,17 @@ const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
+const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
+const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
+const CLI_SESSION_FIELD_SEPARATORS: [char; 2] = [':', '='];
+const CLI_SESSION_KEY_PADDING: [char; 4] = [' ', '\t', '"', '\\'];
+const CLI_SESSION_VALUE_PADDING: [char; 2] = [' ', '\t'];
+const CLI_SESSION_ESCAPE: char = '\\';
+const CLI_SESSION_ESCAPED_QUOTE: &str = "\\\"";
+const CLI_SESSION_QUOTES: [&str; 2] = [CLI_SESSION_ESCAPED_QUOTE, "\""];
+const CLI_SESSION_VALUE_TERMINATORS: [char; 7] = [',', ';', '}', ']', ')', '"', '\\'];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -550,6 +559,8 @@ struct OutputSlot {
     artifact_id: AsyncMutex<Option<String>>,
     artifact_capacity: AtomicBool,
     serial_artifact_kind: String,
+    stderr_artifact_kind: String,
+    stderr_tail: AsyncMutex<Vec<u8>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -563,24 +574,106 @@ fn guest_serial_artifact(
     slot: &OutputSlot,
     handle: &RunHandle,
     run_id: AgentRunId,
-) -> Result<Option<(PathBuf, AgentArtifactWriteInput)>> {
-    let Some(root) = &slot.artifact_root else {
-        return Ok(None);
-    };
+) -> Result<Option<AgentArtifactWriteInput>> {
     let Some(bytes) = handle.console_tail()? else {
         return Ok(None);
     };
     if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
         return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
     }
-    Ok(Some((
-        root.clone(),
-        AgentArtifactWriteInput {
-            kind: slot.serial_artifact_kind.clone(),
-            bytes,
+    Ok(Some(AgentArtifactWriteInput {
+        kind: slot.serial_artifact_kind.clone(),
+        bytes,
+        created_at_ms: now_ms()?,
+    }))
+}
+
+fn cli_session_value_start(text: &str) -> Option<usize> {
+    let separated = text.trim_start_matches(CLI_SESSION_KEY_PADDING);
+    let value = separated.strip_prefix(CLI_SESSION_FIELD_SEPARATORS)?;
+    Some(text.len() - value.trim_start_matches(CLI_SESSION_VALUE_PADDING).len())
+}
+
+fn quoted_cli_session_value_len(value: &str, quote: &str) -> usize {
+    let mut escaped = false;
+    let mut length = 0;
+    for (index, character) in value.char_indices() {
+        if !escaped && value[index..].starts_with(quote) {
+            break;
+        }
+        escaped = !escaped && character == CLI_SESSION_ESCAPE;
+        length = index + character.len_utf8();
+    }
+    length
+}
+
+fn bare_cli_session_value_len(value: &str) -> usize {
+    let after = value.trim_start_matches(|character: char| {
+        !character.is_whitespace() && !CLI_SESSION_VALUE_TERMINATORS.contains(&character)
+    });
+    value.len() - after.len()
+}
+
+fn redact_cli_stderr_text(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut remaining = text;
+    while let Some((offset, field)) = CLI_SESSION_FIELDS
+        .iter()
+        .filter_map(|field| remaining.find(field).map(|offset| (offset, *field)))
+        .min_by_key(|(offset, _)| *offset)
+    {
+        let key_end = offset + field.len();
+        redacted.push_str(&remaining[..key_end]);
+        remaining = &remaining[key_end..];
+        let Some(value_start) = cli_session_value_start(remaining) else {
+            continue;
+        };
+        redacted.push_str(&remaining[..value_start]);
+        remaining = &remaining[value_start..];
+        match CLI_SESSION_QUOTES.iter().find(|quote| remaining.starts_with(**quote)) {
+            Some(quote) => {
+                redacted.push_str(quote);
+                let value = &remaining[quote.len()..];
+                remaining = &value[quoted_cli_session_value_len(value, quote)..];
+            }
+            None => remaining = &remaining[bare_cli_session_value_len(remaining)..],
+        }
+        redacted.push_str(CLI_STDERR_REDACTED_VALUE);
+    }
+    redacted.push_str(remaining);
+    redacted
+}
+
+async fn failure_artifacts(
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+) -> Result<Option<(PathBuf, Vec<AgentArtifactWriteInput>)>> {
+    let Some(root) = &slot.artifact_root else {
+        return Ok(None);
+    };
+    let mut artifacts = Vec::new();
+    let stderr = slot.stderr_tail.lock().await.clone();
+    if !stderr.is_empty() {
+        let mut text = String::new();
+        for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
+            let body = line.trim_end_matches('\n');
+            text.push_str(&redact_cli_stderr_text(body));
+            text.push_str(&line[body.len()..]);
+        }
+        artifacts.push(AgentArtifactWriteInput {
+            kind: slot.stderr_artifact_kind.clone(),
+            bytes: text.into_bytes(),
             created_at_ms: now_ms()?,
-        },
-    )))
+        });
+    }
+    if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
+        artifacts.push(serial);
+    }
+    if artifacts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((root.clone(), artifacts)))
 }
 
 #[cfg(feature = "test-support")]
@@ -1080,14 +1173,14 @@ impl RunServices {
         current: &AgentRunRecord,
         transition: RunTransition,
     ) -> Result<AgentRun> {
-        self.terminal_transition_with_artifact(current, transition, None).await
+        self.terminal_transition_with_artifacts(current, transition, None).await
     }
 
-    async fn terminal_transition_with_artifact(
+    async fn terminal_transition_with_artifacts(
         &self,
         current: &AgentRunRecord,
         transition: RunTransition,
-        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+        artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRun> {
         #[cfg(feature = "test-support")]
         if self
@@ -1097,18 +1190,18 @@ impl RunServices {
         {
             return Err(persistence());
         }
-        let run = match artifact {
-            Some((root, input)) => {
+        let run = match artifacts {
+            Some((root, inputs)) => {
                 let now = now_ms()?.max(current.run.updated_at_ms);
                 let (next, step) = apply_run_transition(current, &transition, now)?;
                 self.store
-                    .write_agent_failure_artifact_with_transition(
+                    .write_agent_failure_artifacts_with_transition(
                         &root,
                         current.run.run_id,
                         current.run.revision,
                         next.clone(),
                         step,
-                        input,
+                        inputs,
                     )
                     .await?;
                 next.run
@@ -1126,9 +1219,10 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        let artifact =
-            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?;
-        self.terminal_transition_with_artifact(current, RunTransition::Failed(failure), artifact)
+        let artifacts =
+            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await?;
+        self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
             .await
     }
 
@@ -1209,7 +1303,7 @@ impl RunServices {
             return Err(persistence());
         }
         let stop = self.stop_terminal_guest(current, entry).await?;
-        let artifact = if matches!(
+        let artifacts = if matches!(
             stop.as_ref().map(RunnerStopReport::verdict),
             Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                 code: SUCCESS_GUEST_EXIT_CODE
@@ -1217,16 +1311,16 @@ impl RunServices {
         ) {
             None
         } else {
-            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?
+            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id).await?
         };
         self.lifecycle
-            .settle_with_failure_artifact(
+            .settle_with_failure_artifacts(
                 current.run.run_id,
                 current.run.revision,
                 entry.permit.as_ref(),
                 entry.handle.as_ref(),
                 now,
-                artifact,
+                artifacts,
             )
             .await
     }
@@ -3222,6 +3316,11 @@ impl RunServices {
                         "{GUEST_SERIAL_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
+                    stderr_artifact_kind: format!(
+                        "{CLI_STDERR_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    stderr_tail: AsyncMutex::new(Vec::new()),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -3250,6 +3349,7 @@ impl RunServices {
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
+                            Some(&slot.stderr_tail),
                         )
                         .await
                     }
@@ -6478,6 +6578,7 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+        None,
     )
     .await
 }
@@ -6500,6 +6601,7 @@ pub async fn validate_runner_output_with_stop_for_test(
             await_on_interruption: false,
             pending_inbox_failure: None,
         },
+        None,
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -6518,6 +6620,7 @@ async fn validate_runner_output_until_stop(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
     stop_signals: OutputStopSignals<'_>,
+    stderr_tail: Option<&AsyncMutex<Vec<u8>>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let OutputStopSignals {
         stop: stop_output,
@@ -6598,6 +6701,9 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stderr.extend_from_slice(chunk.as_slice());
+                    if let Some(tail) = stderr_tail {
+                        tail.lock().await.extend_from_slice(chunk.as_slice());
+                    }
                 } else {
                     invalid = true;
                 }

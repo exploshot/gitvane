@@ -38,7 +38,7 @@ use crate::sql::worker::SqlStore;
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
-const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 1;
+const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 2;
 pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -820,20 +820,20 @@ impl SqlStore {
         .await
     }
 
-    pub async fn write_agent_failure_artifact_with_transition(
+    pub async fn write_agent_failure_artifacts_with_transition(
         &self,
         app_data_dir: &Path,
         run_id: AgentRunId,
         revision: u64,
         next: AgentRunRecord,
         step: AgentRunStep,
-        input: AgentArtifactWriteInput,
+        inputs: Vec<AgentArtifactWriteInput>,
     ) -> Result<()> {
-        self.write_agent_artifact_record(
+        self.write_agent_artifacts_record(
             app_data_dir,
             run_id,
             Some(step.sequence),
-            input,
+            inputs,
             Some((revision, next, step)),
             true,
         )
@@ -850,35 +850,77 @@ impl SqlStore {
         transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
         failure_artifact: bool,
     ) -> Result<AgentArtifact> {
-        let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
-        if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
-            || kind.is_empty()
-            || kind.len() > ARTIFACT_KIND_MAX_BYTES
-            || kind.chars().any(char::is_control)
-            || created_at_ms < 0
+        self.write_agent_artifacts_record(
+            app_data_dir,
+            run_id,
+            step_sequence,
+            vec![input],
+            transition,
+            failure_artifact,
+        )
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(unavailable)
+    }
+
+    async fn write_agent_artifacts_record(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        step_sequence: Option<u64>,
+        inputs: Vec<AgentArtifactWriteInput>,
+        transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
+        failure_artifact: bool,
+    ) -> Result<Vec<AgentArtifact>> {
+        if inputs.is_empty()
+            || inputs.iter().any(|input| {
+                input.bytes.len() > AGENT_ARTIFACT_MAX_BYTES
+                    || input.kind.is_empty()
+                    || input.kind.len() > ARTIFACT_KIND_MAX_BYTES
+                    || input.kind.chars().any(char::is_control)
+                    || input.created_at_ms < 0
+            })
         {
             return Err(invalid());
         }
         let root = artifact_root(app_data_dir)?;
-        let id = artifact_id()?;
-        let staged = root.join(format!("{id}{STAGING_SUFFIX}"));
-        let destination = root.join(&id);
-        let mut file = create_private_staging_file(&staged).map_err(|_| unavailable())?;
-        file.file_mut().write_all(&bytes).map_err(|_| unavailable())?;
-        file.file_mut().sync_all().map_err(|_| unavailable())?;
-        file.publish_as(&destination).map_err(|_| unavailable())?;
-        let row = ArtifactRow {
-            id: id.clone(),
-            run_id: run_id.to_hex(),
-            step_sequence: step_sequence
-                .map(|value| i64::try_from(value).map_err(|_| invalid()))
-                .transpose()?,
-            kind,
-            relative_path: id,
-            sha256_hex: digest_hex(&bytes),
-            size_bytes: i64::try_from(bytes.len()).map_err(|_| invalid())?,
-            created_at_ms,
-            expires_at_ms: None,
+        let sequence =
+            step_sequence.map(|value| i64::try_from(value).map_err(|_| invalid())).transpose()?;
+        let mut destinations = Vec::with_capacity(inputs.len());
+        let staged_rows = (|| -> Result<Vec<ArtifactRow>> {
+            let mut rows = Vec::with_capacity(inputs.len());
+            for AgentArtifactWriteInput { kind, bytes, created_at_ms } in inputs {
+                let id = artifact_id()?;
+                let staged = root.join(format!("{id}{STAGING_SUFFIX}"));
+                let destination = root.join(&id);
+                let mut file = create_private_staging_file(&staged).map_err(|_| unavailable())?;
+                file.file_mut().write_all(&bytes).map_err(|_| unavailable())?;
+                file.file_mut().sync_all().map_err(|_| unavailable())?;
+                file.publish_as(&destination).map_err(|_| unavailable())?;
+                destinations.push(destination);
+                rows.push(ArtifactRow {
+                    id: id.clone(),
+                    run_id: run_id.to_hex(),
+                    step_sequence: sequence,
+                    kind,
+                    relative_path: id,
+                    sha256_hex: digest_hex(&bytes),
+                    size_bytes: i64::try_from(bytes.len()).map_err(|_| invalid())?,
+                    created_at_ms,
+                    expires_at_ms: None,
+                });
+            }
+            Ok(rows)
+        })();
+        let rows = match staged_rows {
+            Ok(rows) => rows,
+            Err(error) => {
+                for destination in destinations {
+                    fs::remove_file(destination).map_err(|_| unavailable())?;
+                }
+                return Err(error);
+            }
         };
         let result = self
             .call(move |connection| {
@@ -897,23 +939,28 @@ impl SqlStore {
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                     let limit = AGENT_ARTIFACTS_PER_RUN_MAX
                         + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
-                    if count >= limit {
+                    let artifact_count = i64::try_from(rows.len()).map_err(|_| invalid())?;
+                    if count.checked_add(artifact_count).ok_or_else(invalid)? > limit {
                         return Err(Error::AgentHistory {
                             reason: AgentHistoryRejection::ArtifactCapacity,
                         });
                     }
-                    diesel::insert_into(agent_artifacts::table)
-                        .values(&row)
-                        .execute(connection)
-                        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    to_artifact(row)
+                    for row in &rows {
+                        diesel::insert_into(agent_artifacts::table)
+                            .values(row)
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                    }
+                    rows.into_iter().map(to_artifact).collect()
                 })
             })
             .await;
         match result {
-            Ok(artifact) => Ok(artifact),
+            Ok(artifacts) => Ok(artifacts),
             Err(error) => {
-                fs::remove_file(&destination).map_err(|_| unavailable())?;
+                for destination in destinations {
+                    fs::remove_file(destination).map_err(|_| unavailable())?;
+                }
                 Err(error)
             }
         }

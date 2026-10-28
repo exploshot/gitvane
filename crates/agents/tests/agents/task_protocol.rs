@@ -9,8 +9,8 @@ use agents::microvm::task_protocol::{
     encode_inbox_doorbell, encode_request, supported_executable, supported_preview_command,
 };
 use agents::{
-    GuestCommandSpec, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    GuestCommandSpec, GuestStdinMode, GuestTask, MAX_WORKER_PROFILE_ARGUMENTS,
+    MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
@@ -177,6 +177,7 @@ fn cli_command() -> GuestCommandSpec {
         arguments: vec!["exec".to_owned(), "-".to_owned()],
         environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
         stdin: CLI_INPUT.as_bytes().to_vec(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: AgentRunInput::new(
             BoundedText::new(CLI_INPUT.to_owned()).expect("input text"),
             Vec::new(),

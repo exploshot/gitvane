@@ -42,9 +42,10 @@ use agents::microvm::session::{
 use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AccountLease, AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunner, ContainedFuture,
-    ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile,
-    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
+    AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
+    ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
+    GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
     RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
     SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
@@ -847,6 +848,7 @@ const GUEST_REQUEST_WORKSPACE_INDEX: usize = 23;
 const GUEST_REQUEST_SETUP_MODE: u8 = 2;
 const GUEST_REQUEST_AGENT_OVERLAY_MODE: u8 = 3;
 const GUEST_REQUEST_MAGIC: &[u8] = b"GVT1";
+const GUEST_CLI_REQUEST_MAGIC: &[u8] = b"GVT2";
 const GUEST_FIRST_OUTPUT_SCRIPT: &[u8] = b"printf x";
 const GUEST_IO_SCRIPT: &[u8] = include_bytes!("../../../../tools/benchmarks/microvm/guest_io.py");
 const GUEST_ACK_FRAME_BYTES: usize = 8;
@@ -2227,24 +2229,28 @@ impl BackendDriver for FakeDriver {
     fn connect_vsock(&self, _port: u32) -> Result<Box<dyn VmStream>> {
         Ok(Box::new(FakeDoorbellStream {
             reply: Cursor::new(self.doorbell_reply.lock().expect("guest reply").clone()),
+            log: Arc::clone(&self.log),
             requests: Arc::clone(&self.doorbell_requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
+            cli_request: false,
         }))
     }
 }
 
 struct FakeDoorbellStream {
     reply: Cursor<Vec<u8>>,
+    log: Log,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
     measured_io_complete: Arc<Notify>,
     blocked_guest_read: Arc<AtomicBool>,
     fail_cancel_write: Arc<AtomicBool>,
     failure: Option<Failure>,
     worktree_path: PathBuf,
+    cli_request: bool,
 }
 
 fn measured_payload_directory(worktree: &Path) -> PathBuf {
@@ -2287,6 +2293,12 @@ fn assert_guest_io_requested(requests: &[Vec<u8>]) {
 
 impl Read for FakeDoorbellStream {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.cli_request
+            && self.reply.position() >= GUEST_ACK_FRAME_BYTES as u64
+            && self.reply.position() < self.reply.get_ref().len() as u64
+        {
+            self.log.lock().expect("log").push("cli_output_read");
+        }
         if self.blocked_guest_read.load(Ordering::Acquire)
             && self.reply.position() == self.reply.get_ref().len() as u64
         {
@@ -2298,6 +2310,8 @@ impl Read for FakeDoorbellStream {
 
 impl Write for FakeDoorbellStream {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.cli_request = bytes.get(GUEST_REQUEST_PREFIX_BYTES..GUEST_REQUEST_COMMAND_INDEX)
+            == Some(GUEST_CLI_REQUEST_MAGIC);
         if self.fail_cancel_write.load(Ordering::Acquire) && bytes == b"\0\0\0\x04CAN1" {
             return Err(std::io::Error::other("cancellation send refused"));
         }
@@ -2374,12 +2388,14 @@ impl VmStream for FakeDoorbellStream {
     fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
         Ok(Box::new(Self {
             reply: self.reply.clone(),
+            log: Arc::clone(&self.log),
             requests: Arc::clone(&self.requests),
             measured_io_complete: Arc::clone(&self.measured_io_complete),
             blocked_guest_read: Arc::clone(&self.blocked_guest_read),
             fail_cancel_write: Arc::clone(&self.fail_cancel_write),
             failure: self.failure,
             worktree_path: self.worktree_path.clone(),
+            cli_request: self.cli_request,
         }))
     }
 }
@@ -2773,6 +2789,8 @@ struct FakeTransport {
     mounted_root: Arc<Mutex<Option<MountReport>>>,
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    stdin_closes: Arc<Mutex<Vec<usize>>>,
 }
 
 fn guest_mcp_reply(frame: &GuestFrame, payload: Vec<u8>) -> Result<GuestFrame> {
@@ -3070,6 +3088,8 @@ impl GuestTransport for FakeTransport {
 
     fn close_stdin(&self, _sequence: u64) -> Result<()> {
         self.log.lock().expect("log").push("close_stdin");
+        let launched = self.doorbell_requests.lock().expect("requests").len();
+        self.stdin_closes.lock().expect("stdin closes").push(launched);
         if self.stream_failed.load(Ordering::Acquire) {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
@@ -3235,6 +3255,7 @@ struct Fixture {
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
+    stdin_closes: Arc<Mutex<Vec<usize>>>,
     services: SessionServices,
     backend_service: Arc<dyn SessionBackend>,
     record_service: Arc<dyn SessionRecords>,
@@ -3477,6 +3498,7 @@ impl Fixture {
         let exchange_active = Arc::new(AtomicBool::new(false));
         let mounted_root = Arc::new(Mutex::new(None));
         let mounted_path = Arc::new(Mutex::new(None));
+        let stdin_closes = Arc::new(Mutex::new(Vec::new()));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
@@ -3531,6 +3553,8 @@ impl Fixture {
             mounted_root,
             mounted_path,
             exchange_active: Arc::clone(&exchange_active),
+            doorbell_requests: Arc::clone(&doorbell_requests),
+            stdin_closes: Arc::clone(&stdin_closes),
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
@@ -3571,6 +3595,7 @@ impl Fixture {
             early_exit,
             exit_notify,
             exchange_active,
+            stdin_closes,
             services,
             backend_service,
             record_service,
@@ -3584,6 +3609,16 @@ impl Fixture {
             limits,
         }
     }
+}
+
+fn assert_stdin_closed_after_cli_launch(log: &Log, stdin_closes: &Mutex<Vec<usize>>, sent: usize) {
+    assert!(sent >= 1);
+    assert_eq!(*stdin_closes.lock().expect("stdin closes"), vec![sent]);
+    let log = log.lock().expect("log");
+    let closed = log.iter().position(|entry| *entry == "close_stdin").expect("stdin closed");
+    let before_close = &log[..closed];
+    assert!(!before_close.is_empty());
+    assert!(!before_close.contains(&"revoke"));
 }
 
 fn session_id() -> MicroVmSessionId {
@@ -3996,6 +4031,45 @@ async fn failed_guest_stream_closes_transport_without_socket_residue() {
     assert!(log.contains(&"close_stdin"));
     assert!(log.contains(&"transport_close"));
     assert!(log.contains(&"backend_stop"));
+}
+
+#[tokio::test]
+async fn failed_stdin_close_is_retried_during_stop() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stream_failed.store(true, Ordering::Release);
+    assert!(matches!(
+        session.close_stdin().await,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+    ));
+    fixture.stream_failed.store(false, Ordering::Release);
+    let report = session.stop(STOP_GRACE).await.expect("stop");
+    assert!(report.residue.is_empty());
+    assert_eq!(fixture.stdin_closes.lock().expect("stdin closes").as_slice(), &[0, 0]);
+}
+
+#[tokio::test]
+async fn failed_stdin_close_is_accounted_when_stop_fails() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let id = session.description().session_id.clone();
+    fixture.stream_failed.store(true, Ordering::Release);
+    assert!(matches!(
+        session.close_stdin().await,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+    ));
+    fixture.stop_fails.store(true, Ordering::Release);
+    let error = session.stop(STOP_GRACE).await.expect_err("failed teardown");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert!(!residue.is_empty());
+    assert!(residue.iter().any(|item| {
+        item.kind == ResidueKind::Socket && item.identifier == format!("{id}:stdin")
+    }));
+    assert_eq!(fixture.stdin_closes.lock().expect("stdin closes").as_slice(), &[0, 0]);
 }
 
 #[test]
@@ -4875,6 +4949,7 @@ fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> 
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect(),
         stdin: Vec::new(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: AgentRunInput::new(
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
             Vec::new(),
@@ -4988,6 +5063,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     *fixture.doorbell_reply.lock().expect("guest reply") = guest_reply;
     let requests = Arc::clone(&fixture.doorbell_requests);
     let log = Arc::clone(&fixture.log);
+    let stdin_closes = Arc::clone(&fixture.stdin_closes);
     let (_lease, worktree_handle) = contained_service(&fixture);
     let input = AgentRunInput::new(
         BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
@@ -4996,23 +5072,58 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     .expect("task input");
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
-    let guest_command = GuestCommandSpec {
-        program: "/bin/codex",
-        arguments: vec!["exec".to_owned(), "-".to_owned()],
-        environment: vec![
+    let request = AgentLaunchRequest::new(
+        input.clone(),
+        vec![contained_model()],
+        vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
             ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), selected_account.as_str().to_owned()),
         ],
-        stdin: CONTAINED_TASK.as_bytes().to_vec(),
+    )
+    .expect("launch request");
+    let guest_command = CodexDriver::new(contained_model(), None)
+        .resume_session(&session_id, &AgentResumeRequest::new(request))
+        .await
+        .expect("resume command");
+    assert_eq!(guest_command.stdin_mode, GuestStdinMode::ClosedAfterPayload);
+    let expected_command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec![
+            "-c".to_owned(),
+            format!(
+                "openai_base_url=\"http://127.0.0.1:43175/openai/{}/v1\"",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
+            format!(
+                "chatgpt_base_url=\"http://127.0.0.1:43175/chatgpt/{}/backend-api/\"",
+                selected_account.as_str()
+            ),
+            "-c".to_owned(),
+            "approval_policy=\"never\"".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
+            "-c".to_owned(),
+            "mcp_servers.gitvane.args=[]".to_owned(),
+            "exec".to_owned(),
+            "--json".to_owned(),
+            "--model".to_owned(),
+            CONTAINED_MODEL.to_owned(),
+            "--sandbox".to_owned(),
+            "workspace-write".to_owned(),
+            CODEX_GUEST_OVERRIDE.to_owned(),
+            "-".to_owned(),
+        ],
+        environment: vec![
+            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
+        ],
+        stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"
+            .to_vec(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
-        resume_session: Some(session_id),
+        resume_session: Some(session_id.clone()),
     };
-    let mut expected_command = guest_command.clone();
-    expected_command.arguments.insert(1, CODEX_GUEST_OVERRIDE.to_owned());
-    expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
-    expected_command
-        .environment
-        .push(("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()));
     let expected = agents::microvm::task_protocol::encode_cli_request(
         &expected_command,
         RUNTIME,
@@ -5132,6 +5243,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     }
     let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 2);
+    assert_stdin_closed_after_cli_launch(&log, &stdin_closes, sent.len());
     let setup_command =
         agents::microvm::task_protocol::supported_executable(Path::new("/bin/true"))
             .expect("setup command");
@@ -5195,6 +5307,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             GuestExit::Code { code: SUCCESS_EXIT_CODE }
         ))))
     ));
+    {
+        let log = log.lock().expect("log");
+        let closed = log.iter().position(|entry| *entry == "close_stdin").expect("stdin closed");
+        let read =
+            log.iter().position(|entry| *entry == "cli_output_read").expect("CLI output read");
+        assert!(closed < read);
+    }
     runner.stop(&handle).await.expect("stop");
 }
 

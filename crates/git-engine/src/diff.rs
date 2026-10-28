@@ -294,7 +294,7 @@ fn selectable_diff(
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         let snapshot = if selected_path.is_some() {
             crate::staging::snapshot(repo)?
@@ -443,7 +443,7 @@ fn tree_diff_files(
             None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
         };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -486,7 +486,7 @@ fn workdir_diff_files(
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -592,6 +592,7 @@ pub fn get_worktree_wip_diff_with_progress(
         &DiffTarget::TreeToWorkdir { sha: base.to_string() },
         None,
         None,
+        Some(&final_paths),
     )?;
     let mut retained = Vec::with_capacity(files.len());
     let first_pass_units = u32::try_from(files.len()).map_err(|_| Error::Diff {
@@ -1021,7 +1022,7 @@ fn get_diff_path_validated(
             }
         }
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, target, None, selected)?;
+        attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
         Ok(files)
     })
 }
@@ -1244,7 +1245,9 @@ fn attach_selected_context(
     target: &DiffTarget,
     requested: Option<&str>,
     selected: Option<usize>,
+    retained_paths: Option<&HashSet<Vec<u8>>>,
 ) -> Result<(), Error> {
+    let mut snapshot_batch = crate::image_blob::begin_snapshot_batch()?;
     for (position, file) in files.iter_mut().enumerate() {
         let delta = match selected {
             Some(index) => diff.get_delta(index),
@@ -1257,6 +1260,9 @@ fn attach_selected_context(
             continue;
         }
         let path = delta.new_file().path_bytes().ok_or_else(missing_diff_file)?;
+        if retained_paths.is_some_and(|paths| !paths.contains(path)) {
+            continue;
+        }
         let Some(metadata) = existing_repo_file_metadata_raw(repo, path)? else {
             continue;
         };
@@ -1265,12 +1271,17 @@ fn attach_selected_context(
         let oid = if image_path {
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
                 let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-                match crate::working_file::snapshot_working_image(repo, name)? {
+                match crate::working_file::snapshot_working_image(repo, name, &mut snapshot_batch)?
+                {
                     crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
                         size = actual;
                         Some(oid)
                     }
                     crate::working_file::WorkingImageHash::TooLarge { size: actual } => {
+                        size = actual;
+                        None
+                    }
+                    crate::working_file::WorkingImageHash::Unavailable { size: actual } => {
                         size = actual;
                         None
                     }
@@ -1283,6 +1294,7 @@ fn attach_selected_context(
         };
         file.new_blob = Some(DiffBlob { oid, bytes: size });
     }
+    drop(snapshot_batch);
     match (requested, selected) {
         (Some(_), None) => Ok(()),
         (_, Some(index)) => {

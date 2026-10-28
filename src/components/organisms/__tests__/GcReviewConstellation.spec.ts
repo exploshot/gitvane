@@ -487,10 +487,14 @@ describe('GcReviewConstellation', () => {
     expect(Object.keys(fileDiffs).length).toBeGreaterThan(0)
     expect(binaryReview.sectionTree).toBeNull()
     const wrapper = mount(GcReviewConstellation, { props: { analysis: imagePlan, density: '10x',
-      fileDiffs, repoPath, review, baseOid, headOid } })
+      repoPath, review, baseOid, headOid } })
     const fileCards = wrapper.findAll('[data-review-canvas-file="runtime"]')
     expect(fileCards).toHaveLength(1)
-    await fileCards[0]!.trigger('click')
+    const requests = wrapper.emitted<[readonly string[]]>('requestFileDiffs') ?? []
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.some(([ids]) => ids.includes('runtime'))).toBe(true)
+    await wrapper.setProps({ fileDiffs })
+    await wrapper.get('[data-review-canvas-file="runtime"]').trigger('click')
     await nextTick()
     const preview = wrapper.findAllComponents(GcImageComparison)
     expect(preview).toHaveLength(1)

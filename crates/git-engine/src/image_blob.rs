@@ -1,8 +1,8 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -27,6 +27,11 @@ struct SnapshotStore {
     total_bytes: usize,
 }
 
+pub(crate) struct SnapshotBatch {
+    store: MutexGuard<'static, SnapshotStore>,
+    protected: HashSet<(PathBuf, Oid)>,
+}
+
 static SNAPSHOTS: OnceLock<Mutex<SnapshotStore>> = OnceLock::new();
 
 fn snapshot_error(detail: impl ToString) -> Error {
@@ -47,39 +52,64 @@ fn repository_key(repo: &Repository) -> Result<PathBuf, Error> {
     repo.path().canonicalize().map_err(snapshot_error)
 }
 
-pub(crate) fn snapshot_working_image(repo: &Repository, bytes: &[u8]) -> Result<String, Error> {
-    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
-        return Err(snapshot_error("image exceeds preview limit"));
+pub(crate) fn begin_snapshot_batch() -> Result<SnapshotBatch, Error> {
+    Ok(SnapshotBatch {
+        store: snapshots().lock().map_err(snapshot_error)?,
+        protected: HashSet::new(),
+    })
+}
+
+impl SnapshotBatch {
+    pub(crate) fn snapshot_working_image(
+        &mut self,
+        repo: &Repository,
+        bytes: &[u8],
+    ) -> Result<Option<String>, Error> {
+        if bytes.len() > MAX_IMAGE_BLOB_BYTES {
+            return Err(snapshot_error("image exceeds preview limit"));
+        }
+        let oid = Oid::hash_object(ObjectType::Blob, bytes)
+            .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+        let key = (repository_key(repo)?, oid);
+        if self.store.entries.contains_key(&key) {
+            self.protected.insert(key);
+            return Ok(Some(oid.to_string()));
+        }
+        let mut file = tempfile::tempfile().map_err(snapshot_error)?;
+        file.write_all(bytes).map_err(snapshot_error)?;
+        while self.store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
+            || self.store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
+        {
+            let Some(position) = self
+                .store
+                .insertion_order
+                .iter()
+                .position(|candidate| !self.protected.contains(candidate))
+            else {
+                return Ok(None);
+            };
+            let oldest = self
+                .store
+                .insertion_order
+                .remove(position)
+                .ok_or_else(|| snapshot_error("snapshot order missing"))?;
+            let removed = self
+                .store
+                .entries
+                .remove(&oldest)
+                .ok_or_else(|| snapshot_error("snapshot entry missing"))?;
+            self.store.total_bytes = self
+                .store
+                .total_bytes
+                .checked_sub(removed.size)
+                .ok_or_else(|| snapshot_error("snapshot size inconsistent"))?;
+        }
+        self.store.total_bytes += bytes.len();
+        self.store.insertion_order.push_back(key.clone());
+        self.store.entries.insert(key.clone(), SnapshotEntry { file, size: bytes.len() });
+        self.protected.insert(key);
+        Ok(Some(oid.to_string()))
     }
-    let oid = Oid::hash_object(ObjectType::Blob, bytes)
-        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
-    let key = (repository_key(repo)?, oid);
-    let mut store = snapshots().lock().map_err(snapshot_error)?;
-    if store.entries.contains_key(&key) {
-        return Ok(oid.to_string());
-    }
-    let mut file = tempfile::tempfile().map_err(snapshot_error)?;
-    file.write_all(bytes).map_err(snapshot_error)?;
-    while store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
-        || store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
-    {
-        let oldest = store
-            .insertion_order
-            .pop_front()
-            .ok_or_else(|| snapshot_error("snapshot order missing"))?;
-        let removed = store
-            .entries
-            .remove(&oldest)
-            .ok_or_else(|| snapshot_error("snapshot entry missing"))?;
-        store.total_bytes = store
-            .total_bytes
-            .checked_sub(removed.size)
-            .ok_or_else(|| snapshot_error("snapshot size inconsistent"))?;
-    }
-    store.total_bytes += bytes.len();
-    store.insertion_order.push_back(key.clone());
-    store.entries.insert(key, SnapshotEntry { file, size: bytes.len() });
-    Ok(oid.to_string())
 }
 
 fn read_snapshot(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {

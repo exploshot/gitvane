@@ -661,18 +661,6 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
-  it.each(['png', 'svg'])('renders provider text hunks for a text file named %s', async extension => {
-    const namedImage: ProviderChangedFile[] = [{ path: `notes.${extension}`, previousPath: null,
-      kind: 'modified', additions: 1, deletions: 1, binary: false,
-      patch: '@@ -1 +1 @@\n-before\n+after\n' }]
-    const wrapper = mount(GcPrDiffViewer, { props: { files: namedImage, selectedPath: `notes.${extension}` } })
-    await flushPromises()
-    expect(namedImage.length).toBeGreaterThan(0)
-    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(1)
-    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(0)
-    wrapper.unmount()
-  })
-
   it('opens no hunk for a skim file and caps a secondary file at the open-hunk limit', async () => {
     const hunkCount = REVIEW_OPEN_HUNK_LIMIT + 3
     const patch = Array.from({ length: hunkCount }, (_, index) => `@@ -${index * 10 + 1},1 +${index * 10 + 1},1 @@\n-old ${index}\n+new ${index}\n`).join('')

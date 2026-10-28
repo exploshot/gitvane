@@ -2887,6 +2887,7 @@ fn remote_busy_failures_keep_their_pollable_codes() {
     };
     let mut jobs = ReadJobs::default();
     let owner = Arc::new(());
+    let phase = |jobs: &ReadJobs, job: &JobId| jobs.poll(job, Some(&owner)).unwrap().unwrap().phase;
     let read = job_id(EXCLUSIVE_KEY, 1);
     let (_, read_registration) =
         jobs.register(&read, &owner, Weak::new(), false, JobKind::Read).unwrap();

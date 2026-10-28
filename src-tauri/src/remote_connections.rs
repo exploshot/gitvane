@@ -1163,7 +1163,7 @@ fn transport_reply(
 }
 fn job_failure(failure: &RpcErrorResponse) -> shared_errors::Result<(String, String)> {
     let code = serde_json::to_value(rpc_failure_ipc_error(failure.clone()).code)
-        .map_err(|error| transport(error.to_string()))?;
+        .map_err(|_| transport(INVALID_JOB_FAILURE_CODE))?;
     let code = code.as_str().ok_or_else(|| transport(INVALID_JOB_FAILURE_CODE))?.to_owned();
     Ok((failure.error.message.as_str().to_owned(), code))
 }

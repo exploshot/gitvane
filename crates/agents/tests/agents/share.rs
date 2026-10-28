@@ -387,7 +387,8 @@ fn simulate_interrupted_reconcile(fixture: &Fixture, write_index: bool) -> git2:
     fs::write(staged.join("config"), BARE_GUEST_CONFIG).expect("neutral guest config");
     let guest = Repository::open_bare(&staged).expect("guest repository");
     let guest_head = guest.head().expect("guest head").target().expect("guest commit");
-    let guest_object = guest.odb().expect("guest objects").read(guest_head).expect("guest commit");
+    let guest_objects = guest.odb().expect("guest objects");
+    let guest_object = guest_objects.read(guest_head).expect("guest commit");
     let host_object = host
         .odb()
         .expect("host objects")

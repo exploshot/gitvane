@@ -169,6 +169,7 @@ defineExpose({
         >
           <GcProviderReview
             ref="providerReview"
+            :review="providerTab.review"
             :id="providerTab.id"
             :key="providerTab.id"
             :detail="record.detail"
@@ -217,6 +218,8 @@ defineExpose({
                 :analyzing="analysis.active.analyzing"
                 :selected-stack-id="selectedStackId"
                 :file-diffs="analysis.active.fileDiffs"
+                :repo-path="record.linkedRepositoryPath"
+                :review="providerTab.review"
                 :review-tab-id="providerTab.id"
                 :base-oid="record.detail.request.baseOid"
                 :head-oid="record.detail.request.headOid"
@@ -240,6 +243,8 @@ defineExpose({
                     v-if="detailPaneVisible"
                     ref="detailPane"
                     :diff="analysis.selectedDiff"
+                    :repo-path="record.linkedRepositoryPath"
+                    :review="providerTab.review"
                     :review-node-id="detailReviewNodeId"
                     :analysis="analysis.active.analysis"
                     @select-node="constellation?.selectNode($event)"

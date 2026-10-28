@@ -17,6 +17,8 @@ import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffIns
 import GcDiffHunk from '@/components/organisms/GcDiffHunk.vue'
 import GcReviewLineComment from '@/components/organisms/GcReviewLineComment.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
+import { IMAGE_DIFF_COPY, isImagePath, isPreviewableImageDiff } from '@/constants/imageDiff'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
@@ -38,9 +40,10 @@ import { useSettingsStore } from '@/stores/settings'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { useStoreStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
-import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
+  review?: WorkspaceReview | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
   linkedRepositoryPath?: string | null
   linkedMergeBaseOid?: string | null
@@ -125,31 +128,65 @@ const resolvedIndex = computed(() => {
   return scopedFiles.value.length > 0 ? 0 : -1
 })
 const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? scopedFiles.value[resolvedIndex.value] ?? null : null)
+const providerImageCandidate = computed(() => {
+  const file = selectedFile.value
+  if (file === null) return false
+  return isImagePath(file.path) || isImagePath(file.previousPath)
+})
 const effectiveDiffLayout = computed(() => {
   const kind = selectedFile.value?.kind
   return kind === 'added' || kind === 'deleted' || kind === 'removed' ? 'unified' : settings.diffLayout
 })
-const localDiff = ref<{ path: string; hunks: DiffHunk[] } | null>(null)
+type PrDiffSource = { kind: 'local'; repoPath: string; baseOid: string; headOid: string }
+  | { kind: 'review'; review: WorkspaceReview; baseOid: string | null; headOid: string }
+function beforeSource(repoPath: string | null | undefined, linkedMergeBaseOid: string | null | undefined,
+  review: WorkspaceReview | null | undefined, baseOid: string | null | undefined, headOid: string): PrDiffSource | null {
+  if (repoPath && linkedMergeBaseOid) return { kind: 'local', repoPath, baseOid: linkedMergeBaseOid, headOid }
+  if (review) return { kind: 'review', review, baseOid: baseOid ?? null, headOid }
+  return null
+}
+const localDiff = ref<{ path: string; file: DiffFile; source: PrDiffSource } | null>(null)
 const localDiffFailedPath = ref<string | null>(null)
 const localDiffLoading = ref(false)
+const unsupportedImageFile = ref<DiffFile | null>(null)
+const selectedNeedsImageView = computed(() => {
+  const file = selectedFile.value
+  if (file === null) return false
+  const recovered = localDiff.value
+  if (recovered?.path === file.path) return recovered.file !== unsupportedImageFile.value
+    && (recovered.file.binary || isPreviewableImageDiff(recovered.file))
+  if (file.patch !== null && file.binary !== true && !localDiffLoading.value) return false
+  return file.binary === true || providerImageCandidate.value
+})
 let localDiffGeneration = 0
 watch(
-  [selectedFile, () => props.linkedRepositoryPath, () => props.linkedMergeBaseOid, () => props.headOid],
-  async ([file, repoPath, mergeBaseOid, headOid]) => {
+  [selectedFile, () => props.linkedRepositoryPath, () => props.review, () => props.linkedMergeBaseOid, () => props.baseOid, () => props.headOid],
+  async ([file, repoPath, review, linkedMergeBaseOid, baseOid, headOid]) => {
     const generation = ++localDiffGeneration
     localDiff.value = null
     localDiffFailedPath.value = null
-    if (file?.patch !== null || file === null || repoPath === null || repoPath === undefined
-      || mergeBaseOid === null || mergeBaseOid === undefined || headOid === null || headOid === undefined) {
+    if (file === null || file.patch !== null && file.binary !== true && !providerImageCandidate.value
+      || headOid == null) {
       localDiffLoading.value = false
       return
     }
+    const primary = beforeSource(repoPath, linkedMergeBaseOid, review, baseOid, headOid)
+    const fallback = primary?.kind === 'local' ? beforeSource(null, null, review, baseOid, headOid) : null
+    const sources = [primary, fallback].filter((source): source is PrDiffSource => source !== null)
+    if (sources.length === 0) { localDiffLoading.value = false; return }
     localDiffLoading.value = true
     try {
-      const result = await reviews.getLinkedRepositoryDiff(repoPath, mergeBaseOid, headOid, file.path)
-      if (generation === localDiffGeneration && result.status === 'ok') {
-        localDiff.value = { path: file.path, hunks: result.data.hunks }
-      } else if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
+      for (const source of sources) {
+        const result = source.kind === 'local'
+          ? await reviews.getLinkedRepositoryDiff(source.repoPath, source.baseOid, source.headOid, file.path).catch(() => null)
+          : await reviews.getReviewImageDiff(source.review, source.baseOid, source.headOid, file.path, file.previousPath)
+        if (generation !== localDiffGeneration) return
+        if (result?.status === 'ok' && result.data !== null) {
+          localDiff.value = { path: file.path, file: result.data, source }
+          return
+        }
+      }
+      if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
     } catch {
       if (generation === localDiffGeneration) localDiffFailedPath.value = file.path
     } finally {
@@ -162,7 +199,7 @@ const hunks = computed(() => {
   const file = selectedFile.value
   const recovered = localDiff.value
   if (file === null) return []
-  if (file.patch === null && recovered?.path === file.path) return recovered.hunks
+  if (recovered?.path === file.path && (file.patch === null || providerImageCandidate.value)) return recovered.file.hunks
   return parseProviderPatch(file.patch)
 })
 const dependencyContext = computed<DependencyDiffContext>(() => ({
@@ -361,11 +398,14 @@ function downloadPatch(): void {
               {{ hunkBulkLabel }}
             </GcButton>
           </header>
-          <p
-            v-if="selectedFile.binary"
-            class="p-gc-12 text-gc-13 text-tx3"
-          >
-            {{ REVIEW_DIFF_COPY.binary }}
+          <GcImageComparison
+            v-if="selectedNeedsImageView && localDiff?.path === selectedFile.path"
+            :file="localDiff.file" :repo-path="linkedRepositoryPath ?? null" :review="review"
+            :base-oid="baseOid" :head-oid="headOid" :read-source="localDiff.source" :binary-message="REVIEW_DIFF_COPY.binary"
+            @unsupported="unsupportedImageFile = localDiff.file" />
+          <p v-else-if="selectedNeedsImageView" class="p-gc-12 text-gc-13 text-tx3">
+            {{ localDiffLoading ? IMAGE_DIFF_COPY.loading : selectedFile.binary === true && !isImagePath(selectedFile.path) && !isImagePath(selectedFile.previousPath)
+              ? REVIEW_DIFF_COPY.binary : IMAGE_DIFF_COPY.unavailable }}
           </p>
           <p
             v-else-if="selectedFile.patch === null && localDiff?.path !== selectedFile.path && !localDiffLoading"

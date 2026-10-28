@@ -111,7 +111,7 @@ const placedCards = computed<readonly PlacedCard[]>(() => {
 })
 
 const previewFileIds = computed(() => props.density === '0.1x' ? [] : [...new Set(placedCards.value.flatMap(({ card }) =>
-  card.kind === 'section' ? [card.fileId] : []))])
+  card.kind === 'section' ? [card.fileId] : card.kind === 'file' ? [card.file.id] : []))])
 const visibleEdges = computed(() => visibleReviewEdges(layout.value, viewport.visibleRect.value))
 const visibleRelationEdges = computed(() => visibleReviewRelationEdges(
   layout.value, viewport.visibleRect.value, focusedNodeId.value, activeRelationEdgeIds.value,

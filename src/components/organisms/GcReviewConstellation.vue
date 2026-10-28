@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { provide } from 'vue'
+import { provide, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCanvasControls from '@/components/molecules/GcCanvasControls.vue'
@@ -13,10 +13,13 @@ import GcReviewConstellationLegend from '@/components/molecules/GcReviewConstell
 import GcReviewConstellationFoldNode from '@/components/molecules/GcReviewConstellationFoldNode.vue'
 import GcReviewCanvasCard from '@/components/organisms/GcReviewCanvasCard.vue'
 import GcReviewCommentableDiff from '@/components/organisms/GcReviewCommentableDiff.vue'
+import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
+import { isPreviewableImageDiff } from '@/constants/imageDiff'
 import GcReviewConstellationToolbar from '@/components/molecules/GcReviewConstellationToolbar.vue'
 import { useReviewConstellationController } from '@/composables/useReviewConstellationController'
 import { reviewConstellationKey } from '@/composables/reviewConstellationContext'
 import type { ReviewConstellationProps, ReviewConstellationEvents } from '@/composables/reviewConstellationTypes'
+import type { DiffFile } from '@/types/generated/bindings'
 import { REVIEW_ANALYSIS_COPY, REVIEW_ANALYSIS_ICONS, REVIEW_CANVAS_ARIA, REVIEW_CANVAS_NODE_COPY as nodeCopy, REVIEW_CONSTELLATION_COPY as copy } from '@/constants/reviewAnalysis'
 
 const props = withDefaults(defineProps<ReviewConstellationProps>(), {
@@ -29,6 +32,8 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
   hasFailure: false,
   repositoryUnavailable: false,
   fileDiffs: () => ({}),
+  repoPath: null,
+  review: null,
   reviewTabId: null,
   baseOid: null,
   headOid: null,
@@ -44,6 +49,7 @@ const props = withDefaults(defineProps<ReviewConstellationProps>(), {
 const emit = defineEmits<ReviewConstellationEvents>()
 defineSlots<{ detail?(): unknown }>()
 const state = useReviewConstellationController(props, emit)
+const unsupportedImageFile = ref<DiffFile | null>(null)
 provide(reviewConstellationKey, state)
 const { canvasRef, announcement, steps, stepCounter, stepTotal, foldedCount, currentStepId, stacks,
   positionLabel, actionLabel, actionDisabled, emptyLine, emptyDetail, primaryAction, layout,
@@ -173,8 +179,8 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       @click.stop="toggleExpanded(placed.node.id)"
     ><GcIcon name="chevron" size="tiny" /></GcButton>
     </template>
+    <template v-else-if="placed.card.kind === 'file'">
     <GcButton unstyled
-      v-else-if="placed.card.kind === 'file'"
       type="button"
       class="review-constellation-file"
       :data-review-canvas-file="placed.card.file.id"
@@ -187,12 +193,22 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
       <span class="review-constellation-file-summary">{{ placed.card.file.explanation }}</span>
 
     </GcButton>
+    <GcImageComparison
+      v-if="placed.node.id === currentStepId && diffFor(placed.card.file.id) !== null && isPreviewableImageDiff(diffFor(placed.card.file.id)!) && unsupportedImageFile !== diffFor(placed.card.file.id)"
+      class="review-constellation-file-preview"
+      :file="diffFor(placed.card.file.id)!" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid" prefer-review
+      @unsupported="unsupportedImageFile = diffFor(placed.card.file.id)" />
+    </template>
     <template v-else-if="placed.card.kind === 'section'">
       <GcReviewCanvasCard
         :section="placed.card.section"
         :density="density"
         :step-number="steps.indexOf(placed.node.id) + 1"
         :diff="diffFor(placed.card.fileId)"
+        :repo-path="repoPath"
+        :review="review"
+        :base-oid="baseOid"
+        :head-oid="headOid"
         :diff-loading="fileDiffs[placed.card.fileId]?.loading ?? false"
         :diff-error="fileDiffs[placed.card.fileId]?.error ?? null"
         :file-id="placed.card.fileId"
@@ -213,8 +229,12 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
     class="review-canvas-node-diff"
     data-review-canvas-diff
           >
+    <GcImageComparison
+      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.binary || isPreviewableImageDiff(diffFor(placed.card.fileId)!)) && unsupportedImageFile !== diffFor(placed.card.fileId)"
+      :file="diffFor(placed.card.fileId)!" :repo-path="repoPath ?? null" :review="review" :base-oid="baseOid" :head-oid="headOid" prefer-review
+      @unsupported="unsupportedImageFile = diffFor(placed.card.fileId)" />
     <div
-      v-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
+      v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
       class="review-canvas-node-diff-content"
     >
       <GcReviewCommentableDiff
@@ -470,6 +490,18 @@ defineExpose({ chooseDensity, markCurrentRead, selectNode, nextStep, previousSte
   padding: var(--gc-size-8) var(--gc-size-12);
   text-align: left;
   cursor: pointer;
+}
+.review-constellation-node:has(> .review-constellation-file-preview) { z-index: 5; }
+.review-constellation-file-preview {
+  position: absolute;
+  top: calc(100% + var(--gc-size-8));
+  left: 0;
+  width: min(32rem, 80vw);
+  max-height: min(32rem, 70vh);
+  overflow: auto;
+  border: var(--gc-size-1) solid var(--gc-review-node-border);
+  border-radius: var(--gc-review-node-radius);
+  background: var(--gc-elev2);
 }
 .review-constellation-path {
   display: flex;

@@ -139,6 +139,8 @@ mod history_search;
 mod history_stream;
 #[path = "../hunk_identity_scaling.rs"]
 mod hunk_identity_scaling;
+#[path = "../image_blob.rs"]
+mod image_blob;
 #[path = "../incremental_history.rs"]
 mod incremental_history;
 #[path = "../index_empty_pathspec_callback.rs"]

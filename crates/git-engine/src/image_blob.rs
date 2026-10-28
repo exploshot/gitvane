@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use git2::{ObjectType, Oid, Repository};
+use git2::{ErrorCode, ObjectType, Oid, Repository, StatusOptions};
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
@@ -77,7 +77,7 @@ impl SnapshotBatch {
         repo: &Repository,
         path: &str,
         bytes: &[u8],
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<String, Error> {
         if bytes.len() > MAX_IMAGE_BLOB_BYTES {
             return Err(snapshot_error("image exceeds preview limit"));
         }
@@ -86,7 +86,7 @@ impl SnapshotBatch {
         let key = (repository_key(repo)?, oid);
         if self.store.entries.contains_key(&key) {
             self.protected.insert(key);
-            return Ok(Some(oid.to_string()));
+            return Ok(oid.to_string());
         }
         while self.store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
             || self.store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
@@ -97,7 +97,8 @@ impl SnapshotBatch {
                 .iter()
                 .position(|candidate| !self.protected.contains(candidate))
             else {
-                return Ok(self.record_locator(key.clone(), path)?.then(|| oid.to_string()));
+                self.record_locator(key.clone(), path)?;
+                return Ok(oid.to_string());
             };
             let oldest = self
                 .store
@@ -121,10 +122,10 @@ impl SnapshotBatch {
         self.store.insertion_order.push_back(key.clone());
         self.store.entries.insert(key.clone(), SnapshotEntry { file, size: bytes.len() });
         self.protected.insert(key);
-        Ok(Some(oid.to_string()))
+        Ok(oid.to_string())
     }
 
-    fn record_locator(&mut self, key: (PathBuf, Oid), path: &str) -> Result<bool, Error> {
+    fn record_locator(&mut self, key: (PathBuf, Oid), path: &str) -> Result<(), Error> {
         if let Some(existing) = self.store.locator_paths.get_mut(&key) {
             *existing = path.to_string();
         } else {
@@ -135,7 +136,7 @@ impl SnapshotBatch {
                     .iter()
                     .position(|candidate| !self.protected.contains(candidate))
                 else {
-                    return Ok(false);
+                    return Ok(());
                 };
                 let oldest = self
                     .store
@@ -151,7 +152,7 @@ impl SnapshotBatch {
             self.store.locator_paths.insert(key.clone(), path.to_string());
         }
         self.protected.insert(key);
-        Ok(true)
+        Ok(())
     }
 }
 
@@ -168,6 +169,39 @@ fn read_snapshot(repo: &Repository, oid: Oid) -> Result<SnapshotRead, Error> {
         Some(path) => Ok(SnapshotRead::Path(path.clone())),
         None => Ok(SnapshotRead::Missing),
     }
+}
+
+fn find_working_image_by_oid(repo: &Repository, oid: Oid) -> Result<Option<ImageBlobRead>, Error> {
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true);
+    let statuses =
+        repo.statuses(Some(&mut options)).map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+    for entry in statuses.iter() {
+        let path = match entry.index_to_workdir() {
+            Some(delta) => delta.new_file().path_bytes(),
+            None => Some(entry.path_bytes()),
+        };
+        let Some(path) = path.filter(|path| is_image_path(path)) else {
+            continue;
+        };
+        let identity = crate::path_identity::encode(path);
+        match crate::working_file::inspect_working_image(repo, &identity)? {
+            crate::working_file::WorkingImageInspection::Ready(inspection) => {
+                let current = Oid::hash_object(ObjectType::Blob, &inspection.bytes)
+                    .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+                if current == oid {
+                    return Ok(Some(image_blob_read(&inspection.bytes)));
+                }
+            }
+            crate::working_file::WorkingImageInspection::TooLarge { .. }
+            | crate::working_file::WorkingImageInspection::Unavailable(_) => {}
+        }
+    }
+    Ok(None)
 }
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
@@ -319,7 +353,14 @@ pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Erro
         SnapshotRead::Missing => {}
     }
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
-    let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;
+    let (size, kind) = match odb.read_header(oid) {
+        Ok(header) => header,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return find_working_image_by_oid(&repo, oid)?
+                .ok_or_else(|| git_err("image_blob_header", error));
+        }
+        Err(error) => return Err(git_err("image_blob_header", error)),
+    };
     if kind != ObjectType::Blob {
         return Err(Error::Validation {
             reason: "image preview object must be a blob".to_string(),

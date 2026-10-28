@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
@@ -12,6 +12,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const SNAPSHOT_COUNT: usize = 21;
 const RETAINED_SNAPSHOT_COUNT: usize = 17;
 const SNAPSHOT_FLOOR: usize = 2;
+const LOCATOR_OVERFLOW_COUNT: usize = 513;
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
@@ -168,6 +169,46 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     }
     assert!(previewed >= SNAPSHOT_FLOOR);
     assert_eq!(previewed, SNAPSHOT_COUNT);
+}
+
+#[test]
+fn worktree_wip_diff_previews_images_beyond_locator_budget() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let mut git_index = repo.index().expect("index");
+    for index in 0..LOCATOR_OVERFLOW_COUNT {
+        let name = format!("image-{index}.png");
+        std::fs::write(directory.path().join(&name), PNG_SIGNATURE).expect("initial image");
+        git_index.add_path(std::path::Path::new(&name)).expect("stage image");
+    }
+    git_index.write().expect("write index");
+    commit_all(&repo, "initial", None);
+    let mut changed = HashMap::new();
+    for index in 0..LOCATOR_OVERFLOW_COUNT {
+        let name = format!("image-{index}.png");
+        let mut bytes = PNG_SIGNATURE.to_vec();
+        bytes.extend_from_slice(&index.to_le_bytes());
+        std::fs::write(directory.path().join(&name), &bytes).expect("changed image");
+        changed.insert(name, bytes);
+    }
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
+    assert!(files.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(files.len(), LOCATOR_OVERFLOW_COUNT);
+    assert_eq!(changed.len(), LOCATOR_OVERFLOW_COUNT);
+    let mut oids = HashSet::new();
+    for file in files {
+        let name = file.new_path.expect("image path");
+        let bytes = changed.get(&name).expect("changed image bytes");
+        let blob = file.new_blob.expect("new blob");
+        assert_eq!(blob.bytes, bytes.len() as u64);
+        let oid = blob.oid.expect("working image object id");
+        oids.insert(oid.clone());
+        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("image preview"),
+            ImageBlobRead::Ready { bytes: actual, .. } if actual.as_slice() == bytes.as_slice()));
+    }
+    assert!(oids.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(oids.len(), LOCATOR_OVERFLOW_COUNT);
 }
 
 #[test]

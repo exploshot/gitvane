@@ -1678,6 +1678,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_history_artifact_digest_mismatch" => {
             Ok(IpcErrorCode::AgentHistoryArtifactDigestMismatch)
         }
+        "agent_history_artifact_capacity" => Ok(IpcErrorCode::AgentHistoryArtifactCapacity),
         "agent_history_storage_unavailable" => Ok(IpcErrorCode::AgentHistoryStorageUnavailable),
         "agent_run_random_unavailable" => Ok(IpcErrorCode::AgentRunRandomUnavailable),
         "agent_run_account_credential_unavailable" => {

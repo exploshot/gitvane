@@ -898,7 +898,9 @@ impl SqlStore {
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
                     let replaced = if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
                         if !replace_when_full {
-                            return Err(invalid());
+                            return Err(Error::AgentHistory {
+                                reason: AgentHistoryRejection::ArtifactCapacity,
+                            });
                         }
                         let old: Option<ArtifactRow> = agent_artifacts::table
                             .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
@@ -913,7 +915,9 @@ impl SqlStore {
                         if old.is_none()
                             && count >= AGENT_ARTIFACTS_PER_RUN_MAX + AGENT_FAILURE_ARTIFACT_RESERVE
                         {
-                            return Err(invalid());
+                            return Err(Error::AgentHistory {
+                                reason: AgentHistoryRejection::ArtifactCapacity,
+                            });
                         }
                         match old {
                             Some(old) => {

@@ -2100,6 +2100,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
             "agent_history_artifact_digest_mismatch",
             IpcErrorCode::AgentHistoryArtifactDigestMismatch,
         ),
+        ("agent_history_artifact_capacity", IpcErrorCode::AgentHistoryArtifactCapacity),
         ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
         ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
         (
@@ -2413,6 +2414,7 @@ fn agent_history_failures_keep_their_typed_desktop_codes() {
             "agent_history_artifact_digest_mismatch",
             IpcErrorCode::AgentHistoryArtifactDigestMismatch,
         ),
+        ("agent_history_artifact_capacity", IpcErrorCode::AgentHistoryArtifactCapacity),
         ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
     ];
     for (code, expected) in cases {

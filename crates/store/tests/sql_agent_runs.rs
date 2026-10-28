@@ -1134,7 +1134,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .await;
     assert!(matches!(
         overflow,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity })
     ));
 
     let (execution, execution_step) = advance(
@@ -1159,7 +1159,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .await;
     assert!(matches!(
         execution_overflow,
-        Err(Error::AgentHistory { reason: AgentHistoryRejection::InvalidRequest })
+        Err(Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity })
     ));
     assert_eq!(store.get_agent_run(run_id).await.expect("unchanged run"), running);
 

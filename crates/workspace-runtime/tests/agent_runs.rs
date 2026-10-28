@@ -610,6 +610,7 @@ enum DoorbellFailure {
     RelayExits(Arc<AtomicUsize>, Arc<Notify>),
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
     RelayClosesCleanly(Arc<Notify>, Arc<Notify>),
+    RelayClosesWithVmError(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayClosesWhileGuestRemainsAlive(Arc<Notify>),
     RelayClosesNearDeadline(
         Arc<AtomicUsize>,
@@ -764,6 +765,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     DoorbellFailure::RelayExits(_, ready)
                     | DoorbellFailure::RelayExitsAfterDelivery(_, ready)
                     | DoorbellFailure::RelayClosesCleanly(ready, _)
+                    | DoorbellFailure::RelayClosesWithVmError(_, ready, _)
                     | DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
                     | DoorbellFailure::RelayClosesNearDeadline(_, _, ready, _, _)
                     | DoorbellFailure::RelayClosesThenGuestExits(ready, _)
@@ -865,6 +867,20 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
                             exit_code: DOORBELL_RELAY_NOT_BOUND_EXIT_CODE,
                         },
+                    });
+                }
+                Some(DoorbellFailure::RelayClosesWithVmError(attempts, ready, closed)) => {
+                    attempts.fetch_add(1, Ordering::AcqRel);
+                    ready.notify_one();
+                    closed.notified().await;
+                    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                    )));
+                    return Err(Error::MicroVmFailed {
+                        stage: MicroVmStage::Stream,
+                        session_id: MicroVmSessionId::try_from(run_id.to_hex())
+                            .expect("guest session id"),
+                        cause: None,
                     });
                 }
                 Some(DoorbellFailure::RelayClosesThenGuestExits(ready, closed)) => {
@@ -4654,6 +4670,22 @@ async fn relay_end_evidence_cases_report_exited() {
 }
 
 #[tokio::test]
+async fn relay_exit_precedes_nontransient_doorbell_error() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::RelayClosesWithVmError(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
 async fn relay_attach_timeout_eof_without_traffic_reports_relay_exited() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
@@ -5190,7 +5222,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
         Some(
-            DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _),
+            DoorbellFailure::RelayExits(_, _)
+            | DoorbellFailure::RelayExitsAfterDelivery(_, _)
+            | DoorbellFailure::RelayClosesWithVmError(_, _, _),
         ) => Some(RunFailure::InboxRelayExited),
         Some(
             DoorbellFailure::RelayNeverBinds(_) | DoorbellFailure::SlowRelayNeverBinds(_, _, _),
@@ -5245,6 +5279,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), true))
     } else if let Some(DoorbellFailure::RelayClosesCleanly(_, closed)) = send_failure.as_ref() {
+        Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
+    } else if let Some(DoorbellFailure::RelayClosesWithVmError(_, _, closed)) =
+        send_failure.as_ref()
+    {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
     } else if let Some(DoorbellFailure::RelayClosesNearDeadline(_, _, _, close, closed)) =
         send_failure.as_ref()

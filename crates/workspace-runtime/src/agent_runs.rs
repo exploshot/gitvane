@@ -303,16 +303,16 @@ async fn send_inbox_doorbell_live(
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
-                        if !relay_not_bound(&error) {
-                            eprintln!("agent inbox doorbell stopped: {error}");
-                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
-                        }
                         if relay_end_evidence(mcp_host_exit) {
                             return expired_doorbell_outcome(
                                 handle,
                                 mcp_host_exit,
                                 relay_failure(mcp_host_exit),
                             ).await;
+                        }
+                        if !relay_not_bound(&error) {
+                            eprintln!("agent inbox doorbell stopped: {error}");
+                            return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
                         let deadline = *first_delivery_attempt.get_or_insert(attempt_started)
                             + INBOX_RELAY_BIND_WINDOW;
@@ -517,6 +517,7 @@ struct OutputSlot {
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
     artifact_id: AsyncMutex<Option<String>>,
+    artifact_capacity: AtomicBool,
     serial_artifact_kind: String,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
@@ -2944,6 +2945,7 @@ impl RunServices {
                         running.run.attempt.value()
                     ),
                     artifact_id: AsyncMutex::new(None),
+                    artifact_capacity: AtomicBool::new(false),
                     serial_artifact_kind: format!(
                         "{GUEST_SERIAL_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
@@ -3005,7 +3007,17 @@ impl RunServices {
                                     Ok(artifact) => {
                                         *slot.artifact_id.lock().await = Some(artifact.id);
                                     }
-                                    Err(error) => eprintln!("agent output artifact retry: {error}"),
+                                    Err(error) => {
+                                        if matches!(
+                                            error.root_cause(),
+                                            Error::AgentHistory {
+                                                reason: AgentHistoryRejection::ArtifactCapacity
+                                            }
+                                        ) {
+                                            slot.artifact_capacity.store(true, Ordering::Release);
+                                        }
+                                        eprintln!("agent output artifact unavailable: {error}");
+                                    }
                                 }
                             }
                             (output, raw_cli_output)
@@ -4521,7 +4533,7 @@ impl RunServices {
                     root.clone(),
                 );
                 let mut artifact_id = slot.artifact_id.lock().await;
-                if artifact_id.is_none() {
+                if artifact_id.is_none() && !slot.artifact_capacity.load(Ordering::Acquire) {
                     let artifact = history
                         .record_artifact(
                             run_id,
@@ -4530,18 +4542,35 @@ impl RunServices {
                             output.text().as_str().as_bytes().to_vec(),
                             now_ms()?,
                         )
-                        .await?;
-                    *artifact_id = Some(artifact.id);
+                        .await;
+                    match artifact {
+                        Ok(artifact) => *artifact_id = Some(artifact.id),
+                        Err(error)
+                            if matches!(
+                                error.root_cause(),
+                                Error::AgentHistory {
+                                    reason: AgentHistoryRejection::ArtifactCapacity
+                                }
+                            ) =>
+                        {
+                            slot.artifact_capacity.store(true, Ordering::Release);
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                let id = artifact_id.as_ref().ok_or_else(persistence)?;
-                let chunk =
-                    history.artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES).await?;
-                if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
-                    return Err(Error::AgentHistory {
-                        reason: AgentHistoryRejection::ArtifactDigestMismatch {
-                            artifact_id: id.clone(),
-                        },
-                    });
+                if let Some(id) = artifact_id.as_ref() {
+                    let chunk = history
+                        .artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES)
+                        .await?;
+                    if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
+                        return Err(Error::AgentHistory {
+                            reason: AgentHistoryRejection::ArtifactDigestMismatch {
+                                artifact_id: id.clone(),
+                            },
+                        });
+                    }
+                } else if !slot.artifact_capacity.load(Ordering::Acquire) {
+                    return Err(persistence());
                 }
             }
             if !retained {

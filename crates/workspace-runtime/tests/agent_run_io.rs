@@ -20,7 +20,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{AgentEgressDenialRecordInput, open_app_sql_store, sql_database_path};
+use store::{
+    AGENT_ARTIFACTS_PER_RUN_MAX, AgentEgressDenialRecordInput, open_app_sql_store,
+    sql_database_path,
+};
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
@@ -65,6 +68,7 @@ const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
+const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
 
 #[test]
 fn egress_denial_host_validation_rejects_request_secrets() {
@@ -619,6 +623,58 @@ async fn artifact_write_failure_preserves_output_and_unread_marker_for_retry() {
         let detail =
             fixture.store.get_agent_run_detail(run.run_id, None, None, 10).await.expect("detail");
         assert_eq!(detail.artifacts.len(), 1);
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn artifact_capacity_returns_bounded_output_without_retrying_storage() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut fixture = fixture().await;
+        let gate = Arc::new(RunGate {
+            reached: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        fixture.services =
+            fixture.services.clone().with_output_before_finish_for_test(Arc::clone(&gate));
+        let run = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        fixture.services.submit(run.clone()).await.expect("submit");
+        tokio::time::timeout(SETTLEMENT_DEADLINE, gate.reached.notified())
+            .await
+            .expect("collected output");
+        let capacity = usize::try_from(AGENT_ARTIFACTS_PER_RUN_MAX).expect("artifact capacity");
+        assert!(capacity >= RUN_DETAIL_PAGE_LIMIT as usize);
+        let mut inserted = 0;
+        for index in 0..capacity {
+            fixture
+                .store
+                .write_agent_artifact(
+                    fixture._scratch.path(),
+                    run.run_id,
+                    None,
+                    CAPACITY_FILL_ARTIFACT_KIND.to_owned(),
+                    RAW_MARKER.to_vec(),
+                    i64::try_from(index).expect("artifact timestamp"),
+                )
+                .await
+                .expect("capacity artifact");
+            inserted += 1;
+        }
+        assert_eq!(inserted, capacity);
+        gate.release.notify_one();
+        let output =
+            fixture.services.read_validated_output(run.run_id).await.expect("bounded output");
+        assert_eq!(output.text().as_str(), COMPLETE_OUTPUT);
+        let detail = fixture
+            .store
+            .get_agent_run_detail(run.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("capacity detail");
+        let artifact_population = detail.artifacts.len();
+        assert!(artifact_population > 0);
+        assert_eq!(artifact_population, RUN_DETAIL_PAGE_LIMIT as usize);
+        assert!(!fixture.store.agent_run_has_unread_output(run.run_id).await.expect("consumed"));
     })
     .await
     .expect("test operation deadline");

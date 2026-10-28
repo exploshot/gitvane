@@ -232,6 +232,7 @@ define_error_codes! {
     Error::AgentHistory { reason: AgentHistoryRejection::InvalidRetentionSettings } => "agent_history_invalid_retention_settings", InvalidInput,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactMissing { .. } } => "agent_history_artifact_missing", NotFound,
     Error::AgentHistory { reason: AgentHistoryRejection::ArtifactDigestMismatch { .. } } => "agent_history_artifact_digest_mismatch", Conflict,
+    Error::AgentHistory { reason: AgentHistoryRejection::ArtifactCapacity } => "agent_history_artifact_capacity", Busy,
     Error::AgentHistory { reason: AgentHistoryRejection::StorageUnavailable } => "agent_history_storage_unavailable", Internal,
     Error::AgentTooling { reason: AgentToolingRejection::Denied } => "agent_tooling_denied", Refused,
     Error::AgentTooling { reason: AgentToolingRejection::StaleGrant } => "agent_tooling_stale_grant", Conflict,

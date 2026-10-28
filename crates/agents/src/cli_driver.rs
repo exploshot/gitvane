@@ -502,12 +502,19 @@ impl AgentResumeRequest {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuestStdinMode {
+    ClosedAfterPayload,
+    Interactive,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct GuestCommandSpec {
     pub program: &'static str,
     pub arguments: Vec<String>,
     pub environment: Vec<(String, String)>,
     pub stdin: Vec<u8>,
+    pub stdin_mode: GuestStdinMode,
     pub input: AgentRunInput,
     pub resume_session: Option<CliSessionId>,
 }
@@ -639,6 +646,7 @@ impl ClaudeCodeDriver {
             arguments,
             environment,
             stdin: guest_stdin(&request.input)?,
+            stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })
@@ -746,6 +754,7 @@ impl CodexDriver {
             arguments,
             environment: request.environment.clone(),
             stdin: guest_stdin(&request.input)?,
+            stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })

@@ -34,7 +34,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
-    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY,
+    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
@@ -2683,13 +2683,14 @@ impl MicroVmSession {
 
     pub async fn close_stdin(&self) -> Result<()> {
         let _traffic = self.inner.traffic_lock.lock().await;
-        if !self.inner.stdin_closed.swap(true, Ordering::AcqRel) {
+        if !self.inner.stdin_closed.load(Ordering::Acquire) {
             let sequence = self.inner.next_sequence()?;
             let transport = Arc::clone(&self.inner.services.transport);
             let id = self.inner.description.session_id.clone();
             tokio::task::spawn_blocking(move || transport.close_stdin(sequence))
                 .await
                 .map_err(|_| failed(MicroVmStage::Stream, &id))??;
+            self.inner.stdin_closed.store(true, Ordering::Release);
         }
         Ok(())
     }
@@ -2800,10 +2801,14 @@ impl MicroVmSession {
             crate::MAX_WORKER_OUTPUT_UPDATES,
             environment_overlay,
         )?;
-        self.launch_guest_request(request).await
+        self.launch_guest_request(request, command.stdin_mode).await
     }
 
-    async fn launch_guest_request(&self, request: Vec<u8>) -> Result<()> {
+    async fn launch_guest_request(
+        &self,
+        request: Vec<u8>,
+        stdin_mode: GuestStdinMode,
+    ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
         let id = self.inner.description.session_id.clone();
@@ -2824,6 +2829,9 @@ impl MicroVmSession {
         .await
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))??;
+        if stdin_mode == GuestStdinMode::ClosedAfterPayload {
+            self.close_stdin().await?;
+        }
         let inner = Arc::clone(&self.inner);
         let _reader = tokio::task::spawn_blocking(move || {
             let deadline = Instant::now() + runtime + task_protocol::FRAME_DRAIN;
@@ -3716,7 +3724,7 @@ async fn stop_inner_with_failure(
         residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
     }
     let mut stdin_send_failed = false;
-    if !inner.stdin_closed.swap(true, Ordering::AcqRel) {
+    if !inner.stdin_closed.load(Ordering::Acquire) {
         let transport = Arc::clone(&inner.services.transport);
         let closed = match inner.next_sequence() {
             Ok(sequence) => tokio::time::timeout(
@@ -3730,6 +3738,9 @@ async fn stop_inner_with_failure(
             Err(error) => Err(error),
         };
         stdin_send_failed = closed.is_err();
+        if !stdin_send_failed {
+            inner.stdin_closed.store(true, Ordering::Release);
+        }
     }
     let exit_frame = inner.next_sequence().and_then(|sequence| {
         GuestFrame::new(

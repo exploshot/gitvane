@@ -1,0 +1,178 @@
+use agents::{read_selected_cli_credential, write_selected_cli_credential};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use reqwest::{Method, Request, StatusCode, Url, header::CONTENT_TYPE};
+use serde_json::{Value, json};
+use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_types::account_registry::AccountToolKind;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::Mutex;
+
+use crate::transport::HttpTransport;
+
+const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const CODEX_ACCESS_REFRESH_WINDOW_SECONDS: u64 = 5 * 60;
+const MAX_REFRESH_RESPONSE_BYTES: usize = 64 * 1024;
+const JSON_CONTENT_TYPE: &str = "application/json";
+const REFRESH_REASON: &str = "proactive_expiry";
+
+fn refresh_failed() -> Error {
+    Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
+}
+
+fn unavailable() -> Error {
+    Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+}
+
+fn now_seconds() -> Result<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| refresh_failed())
+}
+
+fn access_claims(token: &str) -> Result<(u64, Option<String>)> {
+    let mut parts = token.split('.');
+    let (Some(header), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(refresh_failed());
+    };
+    if header.is_empty() || payload.is_empty() || signature.is_empty() {
+        return Err(refresh_failed());
+    }
+    let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| refresh_failed())?;
+    let claims: Value = serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
+    let expiration = claims.get("exp").and_then(Value::as_u64).ok_or_else(refresh_failed)?;
+    let account_id = claims
+        .get("https://api.openai.com/auth")
+        .and_then(|auth| auth.get("chatgpt_account_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Ok((expiration, account_id))
+}
+
+fn codex_tokens(value: &Value) -> Result<&serde_json::Map<String, Value>> {
+    value.get("tokens").and_then(Value::as_object).ok_or_else(refresh_failed)
+}
+
+fn codex_client_id(tokens: &serde_json::Map<String, Value>) -> Result<&str> {
+    let provenance = match tokens.get("oauth_provenance") {
+        None | Some(Value::Null) => return Ok(CODEX_CLIENT_ID),
+        Some(provenance) => provenance,
+    };
+    let issuer = provenance.get("issuer").and_then(Value::as_str).ok_or_else(refresh_failed)?;
+    if issuer != "https://auth.openai.com" {
+        return Err(refresh_failed());
+    }
+    provenance
+        .get("client_id")
+        .and_then(Value::as_str)
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 256
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        })
+        .ok_or_else(refresh_failed)
+}
+
+async fn refresh_codex_token(
+    transport: &Arc<dyn HttpTransport>,
+    refresh_token: &str,
+    client_id: &str,
+) -> Result<Value> {
+    let url = Url::parse(CODEX_REFRESH_URL).map_err(|_| refresh_failed())?;
+    let mut request = Request::new(Method::POST, url);
+    request
+        .headers_mut()
+        .insert(CONTENT_TYPE, JSON_CONTENT_TYPE.parse().map_err(|_| refresh_failed())?);
+    *request.body_mut() = Some(
+        serde_json::to_vec(&json!({
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+            "refresh_reason": REFRESH_REASON,
+        }))
+        .map_err(|_| refresh_failed())?
+        .into(),
+    );
+    let response = transport.send(request).await.map_err(|_| refresh_failed())?;
+    if response.status != StatusCode::OK || response.body.len() > MAX_REFRESH_RESPONSE_BYTES {
+        return Err(refresh_failed());
+    }
+    serde_json::from_slice(&response.body).map_err(|_| refresh_failed())
+}
+
+pub async fn prepare_guest_subscription_credential(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    directory: &Path,
+    transport: &Arc<dyn HttpTransport>,
+) -> Result<Vec<u8>> {
+    if tool != AccountToolKind::Codex {
+        return read_selected_cli_credential(tool, profile_root, directory)
+            .map_err(|_| unavailable());
+    }
+    static REFRESH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _guard = REFRESH_LOCK.get_or_init(|| Mutex::new(())).lock().await;
+    let bytes =
+        read_selected_cli_credential(tool, profile_root, directory).map_err(|_| unavailable())?;
+    let mut credential: Value = serde_json::from_slice(&bytes).map_err(|_| refresh_failed())?;
+    if credential.get("auth_mode").and_then(Value::as_str) != Some("chatgpt") {
+        return Err(refresh_failed());
+    }
+    let tokens = codex_tokens(&credential)?;
+    let access = tokens.get("access_token").and_then(Value::as_str).ok_or_else(refresh_failed)?;
+    let (expiration, account_id) = access_claims(access)?;
+    let stored_account_id = tokens.get("account_id").and_then(Value::as_str);
+    if stored_account_id.is_some() && account_id.as_deref() != stored_account_id {
+        return Err(refresh_failed());
+    }
+    let now = now_seconds()?;
+    if expiration <= now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
+        let refresh = tokens
+            .get("refresh_token")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(refresh_failed)?
+            .to_owned();
+        let client_id = codex_client_id(tokens)?;
+        let response = refresh_codex_token(transport, &refresh, client_id).await?;
+        let next_access = response
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(refresh_failed)?;
+        let (next_expiration, next_account_id) = access_claims(next_access)?;
+        if next_expiration <= now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
+            || (account_id.is_some() && next_account_id != account_id)
+        {
+            return Err(refresh_failed());
+        }
+        let next_refresh = match response.get("refresh_token") {
+            None | Some(Value::Null) => refresh.as_str(),
+            Some(value) => {
+                value.as_str().filter(|value| !value.is_empty()).ok_or_else(refresh_failed)?
+            }
+        };
+        let tokens = credential
+            .get_mut("tokens")
+            .and_then(Value::as_object_mut)
+            .ok_or_else(refresh_failed)?;
+        tokens.insert("access_token".to_owned(), Value::String(next_access.to_owned()));
+        tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
+        if let Some(id_token) = response.get("id_token").and_then(Value::as_str) {
+            access_claims(id_token)?;
+            tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
+        }
+        let persisted = serde_json::to_vec(&credential).map_err(|_| refresh_failed())?;
+        write_selected_cli_credential(tool, profile_root, directory, &persisted)
+            .map_err(|_| refresh_failed())?;
+    }
+    let tokens =
+        credential.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(refresh_failed)?;
+    tokens.insert("refresh_token".to_owned(), Value::String(String::new()));
+    serde_json::to_vec(&credential).map_err(|_| refresh_failed())
+}

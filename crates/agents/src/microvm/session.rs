@@ -4635,7 +4635,9 @@ pub struct MicroVmRunner {
     limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
 }
 
-pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
+pub type SelectedCliProfileLoader = dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
+    + Send
+    + Sync;
 pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
@@ -4955,7 +4957,7 @@ impl AgentRunner for MicroVmRunner {
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
-                let profile = loader(&lease.account_id)?;
+                let profile = loader(lease.account_id.clone()).await?;
                 let expected_program = match profile.cli.as_str() {
                     CODEX_CLI => CODEX_PROGRAM,
                     CLAUDE_CLI => CLAUDE_PROGRAM,

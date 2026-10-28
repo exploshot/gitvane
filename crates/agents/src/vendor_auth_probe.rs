@@ -1,9 +1,10 @@
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 
 const ROOT_DIRECTORY: &str = "/";
@@ -14,6 +15,14 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const CREDENTIAL_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const CREATE_FLAGS: OFlags = OFlags::WRONLY
+    .union(OFlags::CREATE)
+    .union(OFlags::EXCL)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const TEMPORARY_NAME_BYTES: usize = 16;
+const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
@@ -87,6 +96,47 @@ fn read_credential(
         return Err(unavailable());
     }
     Ok(Some(bytes))
+}
+
+pub fn write_selected_cli_credential(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+    bytes: &[u8],
+) -> Result<()> {
+    if profile.parent() != Some(profile_root) || bytes.len() > CREDENTIAL_BYTE_CAP as usize {
+        return Err(unavailable());
+    }
+    let valid = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map(|value| value.is_object())
+        .map_err(|_| unavailable())?;
+    if !valid {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let mut random = [0_u8; TEMPORARY_NAME_BYTES];
+    getrandom::fill(&mut random).map_err(|_| unavailable())?;
+    let name = format!(
+        "{TEMPORARY_CREDENTIAL_PREFIX}{}",
+        random.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    let mode = Mode::RUSR.union(Mode::WUSR);
+    let mut pending = File::from(
+        openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
+    );
+    let written = pending
+        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+        .and_then(|()| pending.write_all(bytes))
+        .and_then(|()| pending.sync_all());
+    if written.is_err() {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    if renameat(&directory, name.as_str(), &directory, credential_name(tool)).is_err() {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    directory.sync_all().map_err(|_| unavailable())
 }
 
 pub fn vendor_auth_probe(

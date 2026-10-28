@@ -4126,6 +4126,9 @@ impl RunServices {
                     Error::AgentRun { reason: AgentRunError::ModelRequired } => {
                         RunTransition::Failed(RunFailure::ModelRequired)
                     }
+                    Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+                        RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
+                    }
                     Error::AgentRun { reason: AgentRunError::InvalidRequest }
                     | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
                     Error::AgentTooling { reason } => {

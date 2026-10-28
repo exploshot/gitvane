@@ -1704,7 +1704,7 @@ impl RunLifecycle {
         }
         let (next, step) = apply_run_transition(&current, &transition, now_ms)?;
         self.store
-            .write_agent_artifact_with_transition(
+            .write_agent_failure_artifact_with_transition(
                 &root,
                 run_id,
                 revision,

@@ -26,6 +26,7 @@ use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
     DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_denial,
     validate_egress_denial_host, validate_runner_output, validate_runner_output_with_limit,
+    validate_runner_output_with_stop_for_test,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -1147,6 +1148,55 @@ async fn missing_terminal_is_refused() {
         validate_runner_output(handle.run_id(), &mut stream).await,
         Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
     ));
+}
+
+#[tokio::test]
+async fn partial_output_requires_explicit_stop_before_stream_end() {
+    for (stopped, stream_error) in [(false, false), (true, false), (false, true), (true, true)] {
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(SessionEvent::Stdout {
+                sequence: FIRST_SEQUENCE,
+                bytes: EventBytes::try_from(FIRST_FAKE_OUTPUT.to_vec()).expect("partial output"),
+            })
+            .await
+            .expect("send partial output");
+        if stream_error {
+            sender
+                .send(SessionEvent::Stdout {
+                    sequence: FIRST_SEQUENCE,
+                    bytes: EventBytes::try_from(SECOND_FAKE_OUTPUT.to_vec())
+                        .expect("duplicate output"),
+                })
+                .await
+                .expect("send duplicate output");
+        }
+        drop(sender);
+        let mut stream = handle.take_output().await.expect("stream");
+        let stop_output = std::sync::atomic::AtomicBool::new(stopped);
+        let stop_notify = tokio::sync::Notify::new();
+        let result = validate_runner_output_with_stop_for_test(
+            handle.run_id(),
+            &mut stream,
+            &stop_output,
+            &stop_notify,
+        )
+        .await;
+        if stopped {
+            let output = result.expect("stopped partial output");
+            assert_eq!(output.text().as_str().as_bytes(), FIRST_FAKE_OUTPUT);
+            assert_eq!(output.terminal(), RunTerminal::Failed);
+        } else {
+            if stream_error {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(Error::AgentRun { reason: AgentRunError::OutputTerminalMissing { .. } })
+                ));
+            }
+        }
+    }
 }
 
 #[tokio::test]

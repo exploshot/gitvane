@@ -794,6 +794,7 @@ impl SqlStore {
             step_sequence,
             AgentArtifactWriteInput { kind, bytes, created_at_ms },
             None,
+            false,
         )
         .await
     }
@@ -813,8 +814,30 @@ impl SqlStore {
             Some(step.sequence),
             input,
             Some((revision, next, step)),
+            false,
         )
         .await
+    }
+
+    pub async fn write_agent_failure_artifact_with_transition(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        input: AgentArtifactWriteInput,
+    ) -> Result<()> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            Some(step.sequence),
+            input,
+            Some((revision, next, step)),
+            true,
+        )
+        .await?;
+        Ok(())
     }
 
     async fn write_agent_artifact_record(
@@ -824,6 +847,7 @@ impl SqlStore {
         step_sequence: Option<u64>,
         input: AgentArtifactWriteInput,
         transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
+        replace_when_full: bool,
     ) -> Result<AgentArtifact> {
         let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
@@ -870,19 +894,45 @@ impl SqlStore {
                         .count()
                         .get_result(connection)
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
-                        return Err(invalid());
-                    }
+                    let replaced = if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
+                        if !replace_when_full {
+                            return Err(invalid());
+                        }
+                        let old: ArtifactRow = agent_artifacts::table
+                            .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
+                            .order((
+                                agent_artifacts::created_at_ms.asc(),
+                                agent_artifacts::id.asc(),
+                            ))
+                            .first(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        if !valid_artifact_id(&old.relative_path) {
+                            return Err(unavailable());
+                        }
+                        diesel::delete(agent_artifacts::table.find(&old.id))
+                            .execute(connection)
+                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        Some(old.relative_path)
+                    } else {
+                        None
+                    };
                     diesel::insert_into(agent_artifacts::table)
                         .values(&row)
                         .execute(connection)
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    to_artifact(row)
+                    to_artifact(row).map(|artifact| (artifact, replaced))
                 })
             })
             .await;
         match result {
-            Ok(artifact) => Ok(artifact),
+            Ok((artifact, replaced)) => {
+                if let Some(path) = replaced
+                    && let Err(error) = fs::remove_file(root.join(path))
+                {
+                    eprintln!("replaced agent artifact cleanup failed: {error}");
+                }
+                Ok(artifact)
+            }
             Err(error) => {
                 fs::remove_file(&destination).map_err(|_| unavailable())?;
                 Err(error)

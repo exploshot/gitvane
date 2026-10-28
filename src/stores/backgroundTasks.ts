@@ -629,8 +629,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const gap = current.get(key)
         if (gap?.loading === true) continue
         if (gap === undefined) store.abandon(id)
-        else if (gap.error !== null) store.fail(id, gap.error, null, true, gap.code ?? undefined,
-          false, undefined, isRetryableTransient({ code: gap.code }))
+        else if (gap.error !== null) {
+          const transient = isRetryableTransient({ code: gap.code })
+          store.fail(id, gap.error, null, !transient, gap.code ?? undefined, false, undefined, transient)
+        }
         else store.settle(id)
         gapTasks.delete(key)
       }

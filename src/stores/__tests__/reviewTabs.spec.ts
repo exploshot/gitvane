@@ -200,23 +200,27 @@ describe('independent provider review tabs', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('publishes one review load failure after the busy retry bound', async () => {
+  it('keeps a busy review load queued beyond the retry bound', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const reviews = useReviewTabsStore()
       const id = open()
-      commands.getProviderReview.mockResolvedValue({ status: 'error', error: {
-        code: 'scheduler_saturated', message: 'Workers busy',
-      } })
-      const loading = reviews.load(id)
-      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+      for (let attempt = 0; attempt < busyResponses; attempt += 1) {
+        commands.getProviderReview.mockResolvedValueOnce({ status: 'error', error: {
+          code: 'scheduler_saturated', message: 'Workers busy',
+        } })
       }
-      expect(await loading).toBe(false)
-      expect(commands.getProviderReview).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-      expect(useMessagesStore().items).toHaveLength(1)
-      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+      const loading = reviews.load(id)
+      for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+        expect(commands.getProviderReview).toHaveBeenCalledTimes(attempt + 1)
+        expect(useMessagesStore().items).toHaveLength(0)
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      }
+      expect(await loading).toBe(true)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 
@@ -937,24 +941,31 @@ describe('auto-paging the files section', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('publishes one review-page failure after the busy retry bound', async () => {
+  it('keeps a busy review page queued beyond the retry bound', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const reviews = useReviewTabsStore()
       const id = open()
       await reviews.load(id)
-      commands.loadProviderReviewPage.mockResolvedValue({ status: 'error', error: {
-        code: 'scheduler_saturated', message: 'Workers busy',
-      } })
-      const paging = reviews.more(id, 'comments')
-      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+      for (let attempt = 0; attempt < busyResponses; attempt += 1) {
+        commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'error', error: {
+          code: 'scheduler_saturated', message: 'Workers busy',
+        } })
       }
-      expect(await paging).toBe(false)
-      expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-      expect(useMessagesStore().items).toHaveLength(1)
-      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+      commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'comments', page: {
+        items: [], nextCursor: null,
+      } } })
+      const paging = reviews.more(id, 'comments')
+      for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+        expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(attempt + 1)
+        expect(useMessagesStore().items).toHaveLength(0)
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      }
+      expect(await paging).toBe(true)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 
@@ -995,7 +1006,7 @@ describe('auto-paging the files section', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it('publishes one linked-file failure after the busy retry bound', async () => {
+  it('keeps linked-file recovery waiting beyond the busy retry bound', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const reviews = useReviewTabsStore()
@@ -1010,17 +1021,24 @@ describe('auto-paging the files section', () => {
       expect(initialRepositoryReads).toBe(1)
       const record = reviews.records[id]
       if (record?.detail === null || record?.detail === undefined) throw new Error('Review detail fixture missing')
-      commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: {
-        code: 'scheduler_saturated', message: 'Workers busy',
-      } })
-      const recovery = reviews.loadFilesFromLinkedRepository(id, record, record.generation)
-      for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-          * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+      for (let attempt = 0; attempt < busyResponses; attempt += 1) {
+        commands.resolveReviewTabRepository.mockResolvedValueOnce({ status: 'error', error: {
+          code: 'scheduler_saturated', message: 'Workers busy',
+        } })
       }
-      expect(await recovery).toEqual({ recovered: false, published: true })
-      expect(commands.resolveReviewTabRepository.mock.calls.length - initialRepositoryReads).toBe(TRANSIENT_READ_RETRY.attempts)
-      expect(useMessagesStore().items).toHaveLength(1)
+      commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [
+        { oldPath: 'first.ts', newPath: 'first.ts', status: 'modified' },
+        { oldPath: null, newPath: 'second.ts', status: 'added' },
+      ] })
+      const recovery = reviews.loadFilesFromLinkedRepository(id, record, record.generation)
+      for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+        expect(commands.resolveReviewTabRepository.mock.calls.length - initialRepositoryReads).toBe(attempt + 1)
+        expect(useMessagesStore().items).toHaveLength(0)
+      }
+      expect(await recovery).toEqual({ recovered: true, published: false })
+      expect(useMessagesStore().items).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 

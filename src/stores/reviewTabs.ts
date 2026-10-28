@@ -755,7 +755,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-load', subject: taskSubject(record.context), identityKey })
       record.loadTaskId = taskId
       try {
-        const result = await retryTransientRead(() => commands.getProviderReview(repository(record.context), record.context.number))
+        const result = await retryTransientRead(() => commands.getProviderReview(repository(record.context), record.context.number),
+          { wait: () => this.current(id, record, generation) })
         if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
@@ -973,7 +974,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       else record.busy = true
       try {
         const result = await retryTransientRead(() => commands.loadProviderReviewPage(
-          repository(record.context), record.context.number, detail.request.headOid, section, cursor))
+          repository(record.context), record.context.number, detail.request.headOid, section, cursor),
+        { wait: () => this.current(id, record, generation) && record.detail === detail })
         if (!this.current(id, record, generation) || record.detail !== detail) return false
         if (!this.available(record)) { failPage(REVIEW_TAB_COPY.unavailable); return false }
         if (result.status === 'error') {
@@ -1068,7 +1070,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const results = await Promise.all(cursors.map(pageCursor => retryTransientRead(() => commands.loadProviderReviewPage(
           repository(record.context), record.context.number, detail.request.headOid, 'files', pageCursor,
-        ))))
+        ), { wait: () => this.current(id, record, generation) && record.detail === detail })))
         if (!this.current(id, record, generation) || record.detail !== detail) return false
         if (!this.available(record)) { this.setSectionError(record, detail, 'files', cursor, REVIEW_TAB_COPY.unavailable); return false }
         for (const [index, result] of results.entries()) {
@@ -1181,9 +1183,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (detail?.request.baseOid === null || detail?.request.baseOid === undefined
         || detail.request.changedFiles === null) return INCOMPLETE_LINKED_FILES
       const baseOid = detail.request.baseOid
+      const current = () => this.current(id, record, generation) && record.detail === detail
       try {
-        const resolution = await retryTransientRead(() => commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        const resolution = await retryTransientRead(() => commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId),
+          { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (resolution.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'repository', resolution.error)
         }
@@ -1192,16 +1196,16 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           resolution.data.repoPath,
           baseOid,
           detail.request.headOid,
-        ))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        ), { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (mergeBase.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'merge-base', mergeBase.error)
         }
         useMessagesStore().dismissKey(linkedFilesFailureKey(record.context, detail, 'merge-base'))
         const diff = await retryTransientRead(() => commandsForOwner(this).listDiffFiles(resolution.data.repoPath, {
           kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
-        }, null))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        }, null), { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (isSuperseded(diff)) return INTERRUPTED_LINKED_FILES
         if (diff.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'diff', diff.error)
@@ -1236,7 +1240,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           subject: taskSubject(record.context), identityKey: filesTaskIdentity(record, detail) })
         return RECOVERED_LINKED_FILES
       } catch (reason: unknown) {
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        if (!current()) return INCOMPLETE_LINKED_FILES
         return publishLinkedFilesFailure(record.context, detail, 'request', reason)
       }
     },

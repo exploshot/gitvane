@@ -131,11 +131,10 @@ describe('history snapshot paging', () => {
   })
   it.each([
     ['graph', 'result'], ['graph', 'rejection'], ['refs', 'result'], ['refs', 'rejection'],
-  ] as const)('keeps a %s metadata race delivered as %s queued until history loads', async (source, delivery) => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] })
+  ] as const)('recaptures a %s metadata race delivered as %s until history loads', async (source, delivery) => {
     const { repository, pages } = setup()
     const failure = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'References changed' }
-    const raceResponses = TRANSIENT_READ_RETRY.attempts + 1
+    const raceResponses = GRAPH_PAGES.snapshotRestartLimit
     if (source === 'graph') {
       for (let index = 0; index < raceResponses; index += 1) {
         if (delivery === 'result') getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
@@ -150,20 +149,37 @@ describe('history snapshot paging', () => {
       }
     }
     const loading = pages.loadMore()
-    await flushPromises()
     expect(useMessagesStore().items).toHaveLength(0)
-    for (let attempt = 1; attempt <= raceResponses; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
-        ? TRANSIENT_READ_RETRY.waitDelayMs
-        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
-      expect(useMessagesStore().items).toHaveLength(0)
-      expect(useBackgroundTasksStore().failures).toHaveLength(0)
-    }
     expect(await loading).toBe(true)
     expect(source === 'graph' ? getCommitGraphPage : getCommitGraphRefsPage).toHaveBeenCalledTimes(raceResponses + 1)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
     expect(pages.error.value).toBeNull()
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it.each([
+    [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'result'],
+    [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'rejection'],
+    [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'result'],
+    [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'rejection'],
+  ] as const)('bounds first-page %s races delivered as %s and permits Retry', async (code, delivery) => {
+    const { repository, pages } = setup()
+    const failure = { code, message: 'References changed' }
+    if (delivery === 'result') getCommitGraphPage.mockResolvedValue({ status: 'error', error: failure })
+    else getCommitGraphPage.mockRejectedValue(failure)
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(GRAPH_PAGES.snapshotRestartLimit + 1)
+    expect(repository.commitGraph).toHaveLength(0)
+    expect(pages.busy.value).toBe(false)
+    expect(pages.error.value).toBe(GRAPH_PAGES.snapshotChanged)
+    const messages = useMessagesStore()
+    expect(messages.items).toMatchObject([{ text: GRAPH_PAGES.snapshotChanged, count: 1 }])
+    const action = messages.items[0]
+    expect(action?.action).toBeDefined()
+    getCommitGraphPage.mockReset()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+    await messages.act(action!.id)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(messages.items).toHaveLength(0)
   })
   it.each(['graph', 'refs'] as const)('keeps a busy %s page queued beyond the old retry bound', async source => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })

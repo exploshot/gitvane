@@ -161,7 +161,7 @@ export function useDiffContext(
           error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: DIFF_CONTEXT_COPY.failed } }
         replace(id, item => ({ ...item, job, submitted: false }))
         return commands.getDiffContext(path, { context, oldStart, newStart, count }, job)
-      })
+      }, { wait: current })
       if (!current() || isSuperseded(result)) return
       if (result.status === 'ok') {
         replace(id, item => ({ ...item, submitted: true }))

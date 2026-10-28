@@ -200,11 +200,10 @@ export function useGraphPages() {
     if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
 
-  const refRace = (code: string, cursorBound: boolean) => cursorBound
-    && (code === IPC_GRAPH_CURSOR_ERROR_CODE || isRepositoryChangeCode(code))
+  const refRace = (code: string, cursorBound: boolean) => isRepositoryChangeCode(code)
+    || cursorBound && code === IPC_GRAPH_CURSOR_ERROR_CODE
 
-  async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean,
-    retryRepositoryChange: boolean): Promise<Result<T, IpcError> | null> {
+  async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean): Promise<Result<T, IpcError> | null> {
     const result = await retryTransientRead(async (): Promise<Result<T, IpcError>> => {
       const job = await issueJobId(queryKey)
       if (!current()) return abandonedWait<T>()
@@ -216,7 +215,7 @@ export function useGraphPages() {
       } finally {
         if (activeJob.value === job) activeJob.value = null
       }
-    }, { wait: current, retryRepositoryChange })
+    }, { wait: current, retryRepositoryChange: false })
     return current() ? result : null
   }
 
@@ -260,7 +259,7 @@ export function useGraphPages() {
         const requestedCursor = cursor.value
         const result = await readPage(job => readCommands.getCommitGraphPage(path, { cursor: requestedCursor,
           limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length),
-          seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job), current, requestedCursor === null)
+          seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job), current)
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
@@ -293,7 +292,7 @@ export function useGraphPages() {
           while (offset !== null && current()) {
             const requestedOffset: number = offset
             const refsResult = await readPage(job => readCommands.getCommitGraphRefsPage(path,
-              { snapshotId: page.snapshotId, offset: requestedOffset }, job), current, false)
+              { snapshotId: page.snapshotId, offset: requestedOffset }, job), current)
             if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {

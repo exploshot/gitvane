@@ -201,6 +201,11 @@ const DAEMON_ARTIFACT_REMOTE = 'providers-remote'
 const DAEMON_PACKAGE = 'gitvane-daemon'
 const DAEMON_CACHE_PREFIX = 'ngg-daemon'
 const DAEMON_RELEASE_PROFILE = 'daemon-release'
+const DAEMON_DEV_PROFILE = 'dev'
+const DAEMON_DEV_OUTPUT = 'debug'
+const DAEMON_DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
+const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
+const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
@@ -1510,10 +1515,10 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
         ...(acceptance === undefined ? [] : [{ name: 'guestPins', run: async () => {
           const releaseJobs = await this.probedReleaseCargoJobs(source)
           return acceptance
-            .withEnvVariable('GITVANE_DEV_GUEST_IMAGE_PINS', '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
+            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/dev_guest_image_pins.txt')
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'guest_layers', '--', 'debug_override_embeds_and_fetches_dev_pins', '--exact', '--ignored'])
             .withEnvVariable('CARGO_BUILD_JOBS', String(releaseJobs))
-            .withEnvVariable('GITVANE_DEV_GUEST_IMAGE_PINS', '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
+            .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, '/src/crates/workspace-runtime/tests/fixtures/missing-dev-pins.txt')
             .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'workspace-runtime', '--test', 'guest_layers', '--', 'release_build_ignores_invalid_dev_override', '--exact', '--ignored'])
             .stdout()
         } }]),
@@ -1745,14 +1750,16 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<Directory> {
+  async daemonMacosBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonMacosBuildBody(source, macosSdk)
+    return this.daemonMacosBuildBody(source, macosSdk, devGuestPins)
   }
 
-  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory): Promise<Directory> {
+  private async daemonMacosBuildBody(source: Directory, macosSdk: Directory, devGuestPins?: File): Promise<Directory> {
     const cargoJobs = await this.probedReleaseCargoJobs(source)
-    const builder = dag.container().from(RUST_IMAGE)
+    const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
+    const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
+    const base = dag.container().from(RUST_IMAGE)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
@@ -1774,11 +1781,15 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec(['cargo', 'zigbuild', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
-      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
-      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
-      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, `target/${DAEMON_RELEASE_PROFILE}/${DAEMON_BINARY}`])
+    const builder = (devGuestPins === undefined ? base : base
+      .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
+      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
+      .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+      .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])
+      .withExec(['install', '-D', `target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY}`, `${DAEMON_MACOS_OUTPUT}/${DAEMON_BINARY}`])
+      .withExec(['python3', '/src/tools/ci/daemon_bundle.py', DAEMON_MACOS_OUTPUT, DAEMON_MACOS_TARGET, '/src/Cargo.toml', `target/${output}/verify_daemon_bundle`, `target/${output}/${DAEMON_BINARY}`])
     return builder.directory(DAEMON_MACOS_OUTPUT)
   }
 

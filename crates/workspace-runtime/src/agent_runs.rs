@@ -554,6 +554,7 @@ struct OutputSlot {
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
+    pending_inbox_failure_stop: AtomicBool,
     stop_output: AtomicBool,
     stop_output_notify: Notify,
 }
@@ -1239,6 +1240,7 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
+        entry.output_slot.pending_inbox_failure_stop.store(true, Ordering::Release);
         let stop = self
             .lifecycle
             .stop(
@@ -2996,6 +2998,7 @@ impl RunServices {
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
+                    pending_inbox_failure_stop: AtomicBool::new(false),
                     stop_output: AtomicBool::new(false),
                     stop_output_notify: Notify::new(),
                 });
@@ -3016,6 +3019,7 @@ impl RunServices {
                             slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
                             Some((&slot.stop_output, &slot.stop_output_notify)),
                             true,
+                            Some(&slot.pending_inbox_failure_stop),
                         )
                         .await
                     }
@@ -6217,6 +6221,7 @@ pub async fn validate_runner_output_with_limit(
         egress,
         None,
         false,
+        None,
     )
     .await
 }
@@ -6236,6 +6241,7 @@ pub async fn validate_runner_output_with_stop_for_test(
         None,
         Some((stop_output, stop_output_notify)),
         false,
+        None,
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -6249,6 +6255,7 @@ async fn validate_runner_output_until_stop(
     egress: Option<Arc<SqlStore>>,
     stop_output: Option<(&AtomicBool, &Notify)>,
     await_stop_on_interruption: bool,
+    pending_inbox_failure_stop: Option<&AtomicBool>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -6351,7 +6358,16 @@ async fn validate_runner_output_until_stop(
                     })) => RunTerminal::Completed,
                     RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
                     | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
-                    RunnerLiveness::Fenced => RunTerminal::Cancelled,
+                    RunnerLiveness::Fenced => {
+                        if pending_inbox_failure_stop
+                            .is_some_and(|pending| pending.load(Ordering::Acquire))
+                            && output_stop_observed(stop_output, await_stop_on_interruption).await
+                        {
+                            RunTerminal::Failed
+                        } else {
+                            RunTerminal::Cancelled
+                        }
+                    }
                     RunnerLiveness::Alive | RunnerLiveness::Unknown => {
                         return Err(run_error(AgentRunError::OutputTerminalMissing {
                             run_id: run_id.to_hex(),

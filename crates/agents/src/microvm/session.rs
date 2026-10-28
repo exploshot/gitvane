@@ -33,8 +33,8 @@ use store::{
 use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::cli_driver::{
-    ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, ClaudeCodeDriver, CodexDriver,
-    GUEST_EGRESS_ACCOUNT_KEY,
+    ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
+    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY,
 };
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
@@ -4103,7 +4103,7 @@ fn append_guest_launch_arguments(
     arguments: &[String],
 ) -> Result<()> {
     if command.program == CODEX_PROGRAM {
-        if !command.arguments.last().is_some_and(|argument| argument == "-") {
+        if !command.arguments.last().is_some_and(|argument| argument == CODEX_STDIN_ARGUMENT) {
             return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestProtocol));
         }
         let position = command.arguments.len() - 1;

@@ -18,6 +18,8 @@ const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const PATH_ENVIRONMENT: &str = "PATH";
 const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
 const HOME_ENVIRONMENT: &str = "HOME";
+const LOGIN_SHELL_FLAG: &str = "-l";
+const LOGIN_SHELL_COMMAND_FLAG: &str = "-c";
 const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
 const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
 const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
@@ -434,7 +436,7 @@ pub fn login_shell_directories_in(
             tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
                 let process = agents::start_bounded_host_process(
                     &shell,
-                    &["-l", "-c", LOGIN_SHELL_PATH_COMMAND],
+                    &[LOGIN_SHELL_FLAG, LOGIN_SHELL_COMMAND_FLAG, LOGIN_SHELL_PATH_COMMAND],
                     &directory,
                     environment,
                 )

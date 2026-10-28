@@ -1,4 +1,6 @@
-use agents::microvm::task_protocol::GuestTaskProtocol;
+use agents::microvm::task_protocol::{
+    GuestTaskProtocol, MAX_INPUT_BYTES, checked_guest_task_input,
+};
 use agents::{
     AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
@@ -8,7 +10,9 @@ use agents::{
     reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -68,6 +72,8 @@ const NO_RESUME_ATTEMPTS: usize = 0;
 const LIMIT_EVENT_COUNT: usize = 1;
 const FAKE_VENDOR: &str = "fake_vendor";
 const SECRET_MARKER: &str = "test-secret-must-not-escape";
+const CONFLICT_BLOB: &[u8] = b"original";
+const OVERSIZED_BLOB_BYTE: u8 = 0;
 
 #[test]
 fn cli_usage_accepts_reported_tokens_and_amount() {
@@ -797,8 +803,7 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
+fn conflict_input(content: Vec<u8>) -> Result<AgentRunInput> {
     let context_refs = vec![AgentContextRef::new("host:review-2032".to_owned())?];
     let bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
@@ -812,15 +817,62 @@ fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
                 ancestor: Some(ConflictBlob {
                     oid: "ancestor".to_owned(),
                     mode: 0o100644,
-                    content: b"original".to_vec(),
+                    content,
                 }),
                 ours: None,
                 theirs: None,
             },
         }],
     )?;
-    let input = AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, context_refs)?
-        .with_conflict_bundle(bundle);
+    Ok(AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned())?, context_refs)?
+        .with_conflict_bundle(bundle))
+}
+
+fn input_too_large(result: Result<GuestCommandSpec>) -> Option<(usize, usize)> {
+    match result {
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        }) => Some((input_bytes, limit_bytes)),
+        _ => None,
+    }
+}
+
+#[test]
+fn guest_task_input_limit_accepts_the_limit_and_refuses_one_byte_more() {
+    assert!(checked_guest_task_input(&vec![OVERSIZED_BLOB_BYTE; MAX_INPUT_BYTES]).is_ok());
+    let error = checked_guest_task_input(&vec![OVERSIZED_BLOB_BYTE; MAX_INPUT_BYTES + 1])
+        .expect_err("oversized guest task input");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes == MAX_INPUT_BYTES + 1 && limit_bytes == MAX_INPUT_BYTES
+    ));
+}
+
+#[test]
+fn oversized_conflict_bundle_is_refused_before_launch_with_limit_and_size() -> Result<()> {
+    let input = conflict_input(vec![OVERSIZED_BLOB_BYTE; MAX_INPUT_BYTES + 1])?;
+    let serialized_bytes = serde_json::to_vec(&input).expect("serialized run input").len();
+    assert!(serialized_bytes > MAX_INPUT_BYTES);
+    let claude_request =
+        AgentLaunchRequest::new(input.clone(), vec![model(CLAUDE_MODEL)?], vec![])?;
+    let codex_request = AgentLaunchRequest::new(input, vec![model(CODEX_MODEL)?], vec![])?;
+    let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&claude_request);
+    let codex = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&codex_request);
+    let claude_message = claude.as_ref().err().map(ToString::to_string).expect("claude refusal");
+    assert!(claude_message.contains(&serialized_bytes.to_string()));
+    assert!(claude_message.contains(&MAX_INPUT_BYTES.to_string()));
+    assert_eq!(input_too_large(claude), Some((serialized_bytes, MAX_INPUT_BYTES)));
+    assert_eq!(input_too_large(codex), Some((serialized_bytes, MAX_INPUT_BYTES)));
+    Ok(())
+}
+
+#[test]
+fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
+    let input = conflict_input(CONFLICT_BLOB.to_vec())?;
     let claude_request =
         AgentLaunchRequest::new(input.clone(), vec![model(CLAUDE_MODEL)?], vec![])?;
     let codex_request = AgentLaunchRequest::new(input.clone(), vec![model(CODEX_MODEL)?], vec![])?;

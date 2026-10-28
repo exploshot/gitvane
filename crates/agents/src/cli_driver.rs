@@ -1,4 +1,5 @@
 use crate::AgentRunFuture;
+use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -22,6 +23,7 @@ pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
+pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
 const GUEST_MCP_RELAY: &str = "/bin/gitvane-mcp-relay";
 const CLAUDE_SOURCE: &str = "claude_code";
 const CODEX_SOURCE: &str = "codex";
@@ -47,6 +49,13 @@ const GUEST_ENVIRONMENT_KEYS: &[&str] = &[
 
 fn rejected(reason: AgentToolingRejection) -> Error {
     Error::AgentTooling { reason }
+}
+
+fn guest_stdin(input: &AgentRunInput) -> Result<Vec<u8>> {
+    let stdin =
+        serde_json::to_vec(input).map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    checked_guest_task_input(&stdin)?;
+    Ok(stdin)
 }
 
 fn stream_rejected() -> Error {
@@ -625,8 +634,7 @@ impl ClaudeCodeDriver {
             program: CLAUDE_PROGRAM,
             arguments,
             environment,
-            stdin: serde_json::to_vec(&request.input)
-                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
+            stdin: guest_stdin(&request.input)?,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })
@@ -728,13 +736,12 @@ impl CodexDriver {
                 provider.as_str().to_owned(),
             ]);
         }
-        arguments.push("-".to_owned());
+        arguments.push(CODEX_STDIN_ARGUMENT.to_owned());
         Ok(GuestCommandSpec {
             program: CODEX_PROGRAM,
             arguments,
             environment: request.environment.clone(),
-            stdin: serde_json::to_vec(&request.input)
-                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
+            stdin: guest_stdin(&request.input)?,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })

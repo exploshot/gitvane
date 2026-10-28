@@ -37,6 +37,7 @@ GUEST_DIRECTORY = 'guest-image'
 MAX_MANIFEST_BYTES = 1024 * 1024
 HASH_CHUNK_BYTES = 64 * 1024
 PRIVATE_DIRECTORY_MODE = 0o700
+READ_ONLY_FILE_MODE = 0o444
 SINGLE_LINK = 1
 HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
                       'aarch64': 'aarch64-linux', 'arm64': 'aarch64-linux'}
@@ -289,6 +290,14 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
     return document
 
 
+def seal_read_only(staged):
+    for entry in staged.iterdir():
+        info = entry.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != SINGLE_LINK:
+            raise ValueError(f'{entry.name} must be a regular file')
+        entry.chmod(READ_ONLY_FILE_MODE)
+
+
 def install(pins_path, artifact, trust='release'):
     architecture = HOST_ARCHITECTURES.get(platform.machine())
     if architecture is None:
@@ -346,6 +355,7 @@ def install(pins_path, artifact, trust='release'):
             if not stat.S_ISDIR(parent_info.st_mode):
                 raise ValueError('layer directory must be a directory')
         destination.parent.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)
+        seal_read_only(staged)
         staged.rename(destination)
     print(destination)
 

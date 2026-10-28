@@ -155,6 +155,12 @@ fn subscription_cli_model_urls_use_selected_guest_egress_account() {
                     command.arguments.contains(&format!("openai_base_url=\"{backend}/codex\""))
                 );
                 assert!(command.arguments.contains(&format!("chatgpt_base_url=\"{backend}\"")));
+                assert!(
+                    command
+                        .arguments
+                        .windows(2)
+                        .any(|args| args[0] == "-c" && args[1] == "features.apps=false")
+                );
                 assert!(command.arguments.iter().all(|value| !value.contains("/openai/")));
             }
         }

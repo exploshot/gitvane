@@ -74,7 +74,42 @@ fn edited_working_image_keeps_immutable_object_id_without_writing_an_object() {
     let other_directory = tempfile::tempdir().expect("other directory");
     Repository::init(other_directory.path()).expect("other repository");
     let other_path = other_directory.path().to_str().expect("other repository path");
-    assert!(matches!(git_engine::read_image_blob(other_path, &hash), Err(Error::Git { .. })));
+    assert!(matches!(
+        git_engine::read_image_blob(other_path, &hash),
+        Ok(ImageBlobRead::Unavailable)
+    ));
+}
+
+#[test]
+fn missing_blob_does_not_search_untracked_or_ignored_images() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    std::fs::write(directory.path().join(".gitignore"), b"ignored.png\n").expect("ignore rule");
+    let samples = [
+        ("untracked.png", b"\x89PNG\r\n\x1a\none".as_slice()),
+        ("ignored.png", b"\x89PNG\r\n\x1a\ntwo".as_slice()),
+    ];
+    let path = directory.path().to_str().expect("repository path");
+    let mut unavailable = 0;
+    for (name, bytes) in samples {
+        std::fs::write(directory.path().join(name), bytes).expect("working image");
+        let oid = Oid::hash_object(ObjectType::Blob, bytes).expect("content hash");
+        assert!(!repo.odb().expect("object database").exists(oid));
+        assert!(matches!(
+            git_engine::read_image_blob(path, &oid.to_string()).expect("preview state"),
+            ImageBlobRead::Unavailable
+        ));
+        unavailable += 1;
+    }
+    let discovered = std::fs::read_dir(directory.path())
+        .expect("fixture directory")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".png"))
+        .count();
+    assert!(discovered >= SNAPSHOT_FLOOR);
+    assert_eq!(discovered, samples.len());
+    assert!(unavailable >= SNAPSHOT_FLOOR);
+    assert_eq!(unavailable, samples.len());
 }
 
 #[test]
@@ -173,7 +208,7 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
 }
 
 #[test]
-fn worktree_wip_diff_previews_images_beyond_locator_budget() {
+fn worktree_wip_diff_returns_typed_unavailable_beyond_locator_budget() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut git_index = repo.index().expect("index");
@@ -198,6 +233,8 @@ fn worktree_wip_diff_previews_images_beyond_locator_budget() {
     assert_eq!(files.len(), LOCATOR_OVERFLOW_COUNT);
     assert_eq!(changed.len(), LOCATOR_OVERFLOW_COUNT);
     let mut oids = HashSet::new();
+    let mut ready = 0;
+    let mut unavailable = 0;
     for file in files {
         let name = file.new_path.expect("image path");
         let bytes = changed.get(&name).expect("changed image bytes");
@@ -205,11 +242,20 @@ fn worktree_wip_diff_previews_images_beyond_locator_budget() {
         assert_eq!(blob.bytes, bytes.len() as u64);
         let oid = blob.oid.expect("working image object id");
         oids.insert(oid.clone());
-        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("image preview"),
-            ImageBlobRead::Ready { bytes: actual, .. } if actual.as_slice() == bytes.as_slice()));
+        match git_engine::read_image_blob(path, &oid).expect("image preview") {
+            ImageBlobRead::Ready { bytes: actual, .. } => {
+                assert_eq!(actual.as_slice(), bytes.as_slice());
+                ready += 1;
+            }
+            ImageBlobRead::Unavailable => unavailable += 1,
+            other => panic!("unexpected preview state: {other:?}"),
+        }
     }
     assert!(oids.len() >= SNAPSHOT_FLOOR);
     assert_eq!(oids.len(), LOCATOR_OVERFLOW_COUNT);
+    assert!(ready >= SNAPSHOT_FLOOR);
+    assert_eq!(ready + unavailable, LOCATOR_OVERFLOW_COUNT);
+    assert_eq!(unavailable, 1);
 }
 
 #[test]

@@ -335,6 +335,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(ImageBlobRead, ImageBlobRead::TooLarge { size: 9 }, ["kind", "size"]);
     check!(ImageBlobRead, ImageBlobRead::Unsupported { size: 9 }, ["kind", "size"]);
+    check!(ImageBlobRead, ImageBlobRead::Unavailable, ["kind"]);
     check!(HistorySearchMode, HistorySearchMode::Occurrences, []);
     check!(
         HistorySearchRequest,

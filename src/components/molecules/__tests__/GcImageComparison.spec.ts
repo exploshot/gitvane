@@ -189,6 +189,18 @@ describe('GcImageComparison', () => {
     expect(readImageBlob).not.toHaveBeenCalled()
   })
 
+  it('shows the typed unavailable state when a working snapshot expires', async () => {
+    readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'unavailable' } })
+    const diff = file(null, after)
+    const wrapper = render(diff, 'split')
+    await flushPromises()
+    assertPopulation(wrapper, diff)
+    expect(readImageBlob).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('Image preview unavailable')
+    expect(wrapper.findAll('img')).toHaveLength(0)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(0)
+  })
+
   it('renders SVG only inside an img element', async () => {
     readImageBlob.mockResolvedValue({ status: 'ok', data: { kind: 'ready', mimeType: 'image/svg+xml', bytes: svg, size: svg.length } })
     const diff = file(null, { ...after, bytes: svg.length }, 'image.svg')

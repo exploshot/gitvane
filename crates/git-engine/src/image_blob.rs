@@ -4,7 +4,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use git2::{ErrorCode, ObjectType, Oid, Repository, StatusOptions};
+use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
@@ -171,39 +171,6 @@ fn read_snapshot(repo: &Repository, oid: Oid) -> Result<SnapshotRead, Error> {
     }
 }
 
-fn find_working_image_by_oid(repo: &Repository, oid: Oid) -> Result<Option<ImageBlobRead>, Error> {
-    let mut options = StatusOptions::new();
-    options
-        .include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .include_ignored(true)
-        .recurse_ignored_dirs(true);
-    let statuses =
-        repo.statuses(Some(&mut options)).map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
-    for entry in statuses.iter() {
-        let path = match entry.index_to_workdir() {
-            Some(delta) => delta.new_file().path_bytes(),
-            None => Some(entry.path_bytes()),
-        };
-        let Some(path) = path.filter(|path| is_image_path(path)) else {
-            continue;
-        };
-        let identity = crate::path_identity::encode(path);
-        match crate::working_file::inspect_working_image(repo, &identity)? {
-            crate::working_file::WorkingImageInspection::Ready(inspection) => {
-                let current = Oid::hash_object(ObjectType::Blob, &inspection.bytes)
-                    .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
-                if current == oid {
-                    return Ok(Some(image_blob_read(&inspection.bytes)));
-                }
-            }
-            crate::working_file::WorkingImageInspection::TooLarge { .. }
-            | crate::working_file::WorkingImageInspection::Unavailable(_) => {}
-        }
-    }
-    Ok(None)
-}
-
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
     let extension = path
         .iter()
@@ -356,8 +323,7 @@ pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Erro
     let (size, kind) = match odb.read_header(oid) {
         Ok(header) => header,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            return find_working_image_by_oid(&repo, oid)?
-                .ok_or_else(|| git_err("image_blob_header", error));
+            return Ok(ImageBlobRead::Unavailable);
         }
         Err(error) => return Err(git_err("image_blob_header", error)),
     };

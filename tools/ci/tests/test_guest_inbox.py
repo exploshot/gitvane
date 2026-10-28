@@ -94,6 +94,22 @@ class GuestInboxTests(unittest.TestCase):
                         relay.index('copy_bytes(STDIN_FILENO, channel)'))
         self.assertNotIn('VMADDR_CID_HOST', relay)
 
+    def test_every_guest_mcp_bridge_failure_writes_a_serial_line(self):
+        service = (ROOT / 'nix/guest-task-service.c').read_text()
+        start = service.index('static int bridge_mcp(')
+        end = service.index('\n}\n', start)
+        bridge = service[start:end]
+        exits = [index for index in range(len(bridge))
+                 if bridge.startswith('return -1;', index)]
+        self.assertGreater(len(exits), 0)
+        for exit_index in exits:
+            block = bridge[bridge.rindex('{', 0, exit_index):exit_index]
+            self.assertIn('report_step(', block, bridge[:exit_index].splitlines()[-1])
+        rejected = bridge.index('!authenticated_mcp_relay(relay, task)')
+        self.assertIn('report_step("mcp relay authentication failed")',
+                      bridge[rejected:bridge.index('relay = -1;', rejected)])
+        self.assertIn('if (result != 0) { report_step("mcp frame refused"); }', service)
+
 
 if __name__ == '__main__':
     unittest.main()

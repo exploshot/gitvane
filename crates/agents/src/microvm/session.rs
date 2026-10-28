@@ -1554,13 +1554,23 @@ pub struct McpHostChannel {
     peer_nonce: [u8; HOST_NONCE_BYTES],
     reader: Arc<Mutex<Box<dyn VmStream>>>,
     writer: Arc<Mutex<Box<dyn VmStream>>>,
+    stopping: Arc<AtomicBool>,
 }
 
 impl McpHostChannel {
     #[cfg(feature = "test-support")]
     pub fn for_test(run_id: AgentRunId, relay_bytes: Vec<u8>) -> Result<Self> {
-        let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
         let stream = Box::new(io::Cursor::new(relay_bytes)) as Box<dyn VmStream>;
+        Self::for_test_stream(run_id, stream, Arc::new(AtomicBool::new(false)))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn for_test_stream(
+        run_id: AgentRunId,
+        stream: Box<dyn VmStream>,
+        stopping: Arc<AtomicBool>,
+    ) -> Result<Self> {
+        let peer_session_id = MicroVmSessionId::try_from(run_id.to_hex())?;
         let writer = stream
             .try_clone_stream()
             .map_err(|_| failed(MicroVmStage::Stream, &peer_session_id))?;
@@ -1570,6 +1580,7 @@ impl McpHostChannel {
             peer_nonce: [0; HOST_NONCE_BYTES],
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
+            stopping,
         })
     }
 
@@ -1607,21 +1618,40 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let stream = Arc::clone(&self.reader);
-        let id = self.peer_session_id.clone();
-        let bytes = tokio::task::spawn_blocking(move || {
-            let mut bytes = vec![0_u8; max_bytes];
-            let count = stream
-                .lock()
-                .map_err(|_| failed(MicroVmStage::Stream, &id))?
-                .read(&mut bytes)
-                .map_err(|_| failed(MicroVmStage::Stream, &id))?;
-            bytes.truncate(count);
-            Ok::<_, Error>(bytes)
-        })
-        .await
-        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
-        Ok(bytes)
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(failed(MicroVmStage::Stream, &self.peer_session_id));
+            }
+            let stream = Arc::clone(&self.reader);
+            let id = self.peer_session_id.clone();
+            let bytes = tokio::task::spawn_blocking(move || {
+                let mut bytes = vec![0_u8; max_bytes];
+                let mut stream = stream.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                match stream.read(&mut bytes) {
+                    Ok(count) => {
+                        bytes.truncate(count);
+                        Ok(Some(bytes))
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::Interrupted
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(_) => Err(failed(MicroVmStage::Stream, &id)),
+                }
+            })
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
+            if let Some(bytes) = bytes {
+                return Ok(bytes);
+            }
+            tokio::task::yield_now().await;
+        }
     }
 }
 
@@ -1647,7 +1677,7 @@ struct SessionInner {
     sequence: AtomicU64,
     output_bytes: AtomicU64,
     stdin_closed: AtomicBool,
-    stopping: AtomicBool,
+    stopping: Arc<AtomicBool>,
     terminal_event: AtomicBool,
     event_lock: Mutex<()>,
     egress_send_lock: Mutex<()>,
@@ -2321,7 +2351,7 @@ impl MicroVmSession {
             }),
             output_bytes: AtomicU64::new(0),
             stdin_closed: AtomicBool::new(false),
-            stopping: AtomicBool::new(false),
+            stopping: Arc::new(AtomicBool::new(false)),
             terminal_event: AtomicBool::new(false),
             event_lock: Mutex::new(()),
             egress_send_lock: Mutex::new(()),
@@ -2710,6 +2740,7 @@ impl MicroVmSession {
             peer_nonce: self.inner.nonce,
             reader: Arc::new(Mutex::new(stream)),
             writer: Arc::new(Mutex::new(writer)),
+            stopping: Arc::clone(&self.inner.stopping),
         })
     }
 

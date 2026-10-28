@@ -29,10 +29,10 @@ use agents::microvm::protocol::{
 };
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
-    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
-    MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
-    SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
-    SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, McpHostChannel,
+    MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
+    SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
+    SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
     clear_idle_read_timeout, connect_session_stream, forward_worker_events,
     guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
     validate_preview_snapshot_mount, validate_worker_mount,
@@ -77,6 +77,113 @@ use shared_types::repository_configuration::{
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
+
+const MCP_READ_TIMEOUTS: usize = 3;
+const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
+const MCP_CANCELLED_READ_DELAY: Duration = Duration::from_millis(5);
+const MCP_CANCELLED_READ_DEADLINE: Duration = Duration::from_millis(25);
+const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
+
+struct TimeoutThenHelloStream {
+    timeouts: Arc<AtomicUsize>,
+    hello: Cursor<Vec<u8>>,
+    timeout_limit: usize,
+    timeout_delay: Duration,
+    released: Arc<AtomicBool>,
+}
+
+impl Drop for TimeoutThenHelloStream {
+    fn drop(&mut self) {
+        self.released.store(true, Ordering::Release);
+    }
+}
+
+impl Read for TimeoutThenHelloStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.timeouts.fetch_add(1, Ordering::AcqRel) < self.timeout_limit {
+            std::thread::sleep(self.timeout_delay);
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        self.hello.read(bytes)
+    }
+}
+
+impl Write for TimeoutThenHelloStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for TimeoutThenHelloStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
+
+#[tokio::test]
+async fn mcp_host_channel_keeps_reading_after_three_timeouts() {
+    let timeouts = Arc::new(AtomicUsize::new(0));
+    let stream = TimeoutThenHelloStream {
+        timeouts: Arc::clone(&timeouts),
+        hello: Cursor::new(MCP_TEST_HELLO.to_vec()),
+        timeout_limit: MCP_READ_TIMEOUTS,
+        timeout_delay: Duration::ZERO,
+        released: Arc::new(AtomicBool::new(false)),
+    };
+    let channel = McpHostChannel::for_test_stream(
+        AgentRunId::from_bytes(RUN_BYTES),
+        Box::new(stream),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("test MCP channel");
+    let bytes = tokio::time::timeout(Duration::from_secs(1), channel.read(MCP_TEST_HELLO.len()))
+        .await
+        .expect("MCP read deadline")
+        .expect("MCP hello");
+    assert_eq!(bytes.as_slice(), MCP_TEST_HELLO);
+    assert_eq!(timeouts.load(Ordering::Acquire), MCP_READ_TIMEOUTS + 1);
+}
+
+#[tokio::test]
+async fn mcp_host_channel_dropped_read_releases_stream_before_stop() {
+    let released = Arc::new(AtomicBool::new(false));
+    let stopping = Arc::new(AtomicBool::new(false));
+    let stalled = TimeoutThenHelloStream {
+        timeouts: Arc::new(AtomicUsize::new(0)),
+        hello: Cursor::new(MCP_TEST_HELLO.to_vec()),
+        timeout_limit: usize::MAX,
+        timeout_delay: MCP_CANCELLED_READ_DELAY,
+        released: Arc::clone(&released),
+    };
+    let channel = McpHostChannel::for_test_stream(
+        AgentRunId::from_bytes(RUN_BYTES),
+        Box::new(stalled),
+        Arc::clone(&stopping),
+    )
+    .expect("stalled MCP channel");
+    assert!(
+        tokio::time::timeout(MCP_CANCELLED_READ_DEADLINE, channel.read(MCP_TEST_HELLO.len()))
+            .await
+            .is_err()
+    );
+    drop(channel);
+    let released_before_stop = tokio::time::timeout(MCP_CANCELLED_RELEASE_DEADLINE, async {
+        while !released.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    stopping.store(true, Ordering::Release);
+    released_before_stop.expect("cancelled MCP read releases stream");
+}
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 

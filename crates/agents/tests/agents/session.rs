@@ -5790,7 +5790,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
             sent[0].windows(CONTAINED_TASK.len()).any(|part| part == CONTAINED_TASK.as_bytes())
         );
         let request_prefix =
-            sent[0].strip_suffix(&expected_stdin).expect("complete run input at end");
+            sent[0].strip_suffix(expected_stdin.as_slice()).expect("complete run input at end");
         assert!(
             !request_prefix
                 .windows(b"\"instructions\"".len())

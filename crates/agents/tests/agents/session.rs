@@ -4313,7 +4313,13 @@ async fn changed_worktree_identity_refuses_mcp() {
         result,
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. })
     ));
-    session.stop(STOP_GRACE).await.expect("stop");
+    let stopped = session.stop(STOP_GRACE).await.expect_err("displaced worktree residue");
+    let Error::MicroVmTeardown { residue, .. } = stopped else {
+        panic!("expected teardown residue");
+    };
+    assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
+    assert!(path.with_extension("moved").join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+    assert!(!path.join(git_engine::MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
 
 #[tokio::test]

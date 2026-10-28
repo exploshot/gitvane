@@ -12,6 +12,8 @@ use git2::{
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentRunId;
 
+use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
+
 const SNAPSHOT_DIRECTORY: &str = "snapshot.git";
 const GUEST_DIRECTORY: &str = "guest.git";
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
@@ -27,6 +29,8 @@ const HOOKS_DIRECTORY: &str = "hooks";
 const AGENT_REF_PREFIX: &str = "refs/gitvane/agents/";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
 const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
+const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
+const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;
 const MAX_GUEST_ENTRIES: usize = 1_000_000;
 const MAX_ALTERNATE_BYTES: u64 = 4_096;
@@ -68,7 +72,7 @@ impl ObjectSnapshot {
 
 pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
     let guest_path = PathBuf::from(MICROVM_WORKTREE_PATH).join(MICROVM_WORKTREE_GIT_DIRECTORY);
-    let source = Repository::open(worktree)
+    let source = open_admitted_linked_worktree(worktree, STAGE_WORKTREE_OPERATION)
         .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
     let head = source
         .head()
@@ -124,8 +128,9 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
 }
 
 pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
-    let host = Repository::open(worktree)
-        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    let (host, _guard) =
+        open_admitted_linked_worktree_for_write(worktree, RECONCILE_WORKTREE_OPERATION)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
     let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
     inspect_guest_tree(&directory)?;
     reject_guest_repository_redirects(&directory)?;

@@ -211,13 +211,16 @@ impl SessionGateway for ProviderSessionGateway {
         let unavailable =
             || Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable };
         let hosts = if credentials_enabled { agent_hosts } else { setup_hosts };
-        if let Some(store) = self.profile_store.as_ref()
-            && workspace_runtime::operational_settings::app_settings(store.as_ref())?
-                .sandboxing
-                .network_policy
-                == AgentNetworkPolicy::Off
-            && !hosts.is_empty()
-        {
+        let network_off = match self.profile_store.as_ref() {
+            Some(store) => {
+                workspace_runtime::operational_settings::app_settings(store.as_ref())?
+                    .sandboxing
+                    .network_policy
+                    == AgentNetworkPolicy::Off
+            }
+            None => false,
+        };
+        if network_off && !hosts.is_empty() {
             return Err(unavailable());
         }
         let allowed = hosts
@@ -246,7 +249,7 @@ impl SessionGateway for ProviderSessionGateway {
         if record.revoked {
             return Err(unavailable());
         }
-        let model_host = if credentials_enabled { record.model_host } else { None };
+        let model_host = if credentials_enabled && !network_off { record.model_host } else { None };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
         if let Some(host) = model_host {
             policy_hosts.push(
@@ -289,6 +292,20 @@ impl SessionGateway for ProviderSessionGateway {
                     decisions: vec![GatewayEgressDecision {
                         host: event_host(&request.url)?,
                         verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
+                    }],
+                    response: Err(denied()),
+                });
+            }
+            if let Some(store) = self.profile_store.as_ref()
+                && workspace_runtime::operational_settings::app_settings(store.as_ref())?
+                    .sandboxing
+                    .network_policy
+                    == AgentNetworkPolicy::Off
+            {
+                return Ok(GatewayEgressOutcome {
+                    decisions: vec![GatewayEgressDecision {
+                        host: event_host(&request.url)?,
+                        verdict: GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed),
                     }],
                     response: Err(denied()),
                 });

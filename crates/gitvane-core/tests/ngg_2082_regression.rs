@@ -13,6 +13,7 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::EgressDenyReason;
+use shared_types::{AgentNetworkPolicy, AppSettings};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
@@ -219,7 +220,7 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
                 method: GatewayEgressMethod::Get,
                 account_id: ACCOUNT_ID.to_owned(),
                 body: Vec::new(),
-                headers: model_headers,
+                headers: model_headers.clone(),
             },
         )
         .await
@@ -230,11 +231,11 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
     assert_eq!(model.response.expect("model response").status, UPSTREAM_OK);
     let agent_host = gateway
         .request(
-            session,
+            session.clone(),
             NONCE,
             EGRESS_REVISION,
             GatewayEgressRequest {
-                capability,
+                capability: capability.clone(),
                 url: UNAPPROVED_URL.to_owned(),
                 method: GatewayEgressMethod::Get,
                 account_id: ACCOUNT_ID.to_owned(),
@@ -248,7 +249,8 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
         matches!(agent_host.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)))
     );
     let calls = transport.0.lock().expect("transport calls");
-    assert_eq!(calls.len(), 3);
+    let admitted_call_count = calls.len();
+    assert_eq!(admitted_call_count, 3);
     assert!(calls.iter().all(|request| request.url.starts_with(CHATGPT_CODEX_UPSTREAM)));
     assert_eq!(calls[1].body.as_slice(), ZSTD_BODY);
     assert!(
@@ -256,4 +258,56 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
             .headers
             .contains(&(CONTENT_ENCODING_HEADER.to_owned(), ZSTD_CONTENT_ENCODING.to_owned()))
     );
+    drop(calls);
+
+    let mut settings = AppSettings::default();
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Off;
+    store::put_app_settings(&store, &settings).expect("network off");
+    let model_request = || GatewayEgressRequest {
+        capability: capability.clone(),
+        url: format!("{upstream}{MODELS_PATH}"),
+        method: GatewayEgressMethod::Get,
+        account_id: ACCOUNT_ID.to_owned(),
+        body: Vec::new(),
+        headers: model_headers.clone(),
+    };
+    let before_switch = gateway
+        .request(session.clone(), NONCE, EGRESS_REVISION, model_request())
+        .await
+        .expect("off decision before switch");
+    assert!(
+        matches!(before_switch.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)))
+    );
+    assert!(before_switch.response.is_err());
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], true).expect("off agent policy");
+    let after_switch = gateway
+        .request(session.clone(), NONCE, EGRESS_REVISION, model_request())
+        .await
+        .expect("off decision after switch");
+    assert!(
+        matches!(after_switch.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)))
+    );
+    assert!(after_switch.response.is_err());
+    assert_eq!(transport.0.lock().expect("transport calls").len(), admitted_call_count);
+
+    settings.sandboxing.network_policy = AgentNetworkPolicy::Allowlist;
+    store::put_app_settings(&store, &settings).expect("network allowlist");
+    let before_restore = gateway
+        .request(session.clone(), NONCE, EGRESS_REVISION, model_request())
+        .await
+        .expect("policy decision before restore");
+    assert!(
+        matches!(before_restore.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)))
+    );
+    assert!(before_restore.response.is_err());
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], true).expect("restored agent policy");
+    let restored = gateway
+        .request(session, NONCE, EGRESS_REVISION, model_request())
+        .await
+        .expect("restored model decision");
+    assert!(
+        matches!(restored.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed))
+    );
+    assert_eq!(restored.response.expect("restored model response").status, UPSTREAM_OK);
+    assert_eq!(transport.0.lock().expect("transport calls").len(), admitted_call_count + 1);
 }

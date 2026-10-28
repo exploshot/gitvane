@@ -40,6 +40,7 @@ export function isTransientBusy(reason: unknown): boolean {
 
 export interface TransientRetryOptions {
   retryRepositoryChange?: boolean
+  retrySchedulerSaturated?: boolean
   wait?: () => boolean
 }
 
@@ -51,6 +52,7 @@ export function transientRetryDelayMs(attempt: number): number {
 function retriesTransient(reason: unknown, attempt: number, options: TransientRetryOptions): boolean {
   return !isCredentialPending(reason) && isRetryableTransient(reason)
     && !(options.retryRepositoryChange === false && isRepositoryChangeCode(ipcErrorCode(reason)))
+    && !(options.retrySchedulerSaturated === false && isSchedulerSaturatedCode(reason))
     && (options.wait !== undefined || attempt < TRANSIENT_READ_RETRY.attempts)
 }
 

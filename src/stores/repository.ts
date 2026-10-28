@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { abandonedWait, errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRetryableTransient, TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
@@ -2801,10 +2801,12 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state[loadStateKey] = 'loading'
       const read = async (): Promise<void> => {
         try {
-          const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target, path])
-          if (current() === null) return
-          const result = await fetchDiffFile(repoPath, target, path, job,
-            history ? tab.handles.fileReadOwners.commit : tab.handles.fileReadOwners.working)
+          const result = await retryTransientRead(async () => {
+            const job = await ephemeralJobId(DIFF_JOB_PREFIX, [repoPath, target, path])
+            if (current() === null) return abandonedWait<DiffFile>()
+            return fetchDiffFile(repoPath, target, path, job,
+              history ? tab.handles.fileReadOwners.commit : tab.handles.fileReadOwners.working)
+          }, { retrySchedulerSaturated: false })
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state[loadStateKey] = 'idle'; return }

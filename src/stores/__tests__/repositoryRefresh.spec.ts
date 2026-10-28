@@ -1121,6 +1121,8 @@ describe('repository refresh reconciliation', () => {
         * (1 + TRANSIENT_READ_RETRY.multiplier))
       await read
       expect(commands.getDiffFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+      const initialJobs = commands.getDiffFile.mock.calls.map(call => call[3] as JobId)
+      expect(new Set(initialJobs.map(job => job.sequence)).size).toBe(initialJobs.length)
       expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('idle')
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
       expect(useMessagesStore().items).toHaveLength(0)

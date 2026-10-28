@@ -1618,34 +1618,40 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
-        let stream = Arc::clone(&self.reader);
-        let stopping = Arc::clone(&self.stopping);
-        let id = self.peer_session_id.clone();
-        let bytes = tokio::task::spawn_blocking(move || {
-            let mut bytes = vec![0_u8; max_bytes];
-            let mut stream = stream.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
-            let count = loop {
-                if stopping.load(Ordering::Acquire) {
-                    return Err(failed(MicroVmStage::Stream, &id));
-                }
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(failed(MicroVmStage::Stream, &self.peer_session_id));
+            }
+            let stream = Arc::clone(&self.reader);
+            let id = self.peer_session_id.clone();
+            let bytes = tokio::task::spawn_blocking(move || {
+                let mut bytes = vec![0_u8; max_bytes];
+                let mut stream = stream.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 match stream.read(&mut bytes) {
-                    Ok(count) => break count,
+                    Ok(count) => {
+                        bytes.truncate(count);
+                        Ok(Some(bytes))
+                    }
                     Err(error)
                         if matches!(
                             error.kind(),
                             io::ErrorKind::Interrupted
                                 | io::ErrorKind::TimedOut
                                 | io::ErrorKind::WouldBlock
-                        ) => {}
-                    Err(_) => return Err(failed(MicroVmStage::Stream, &id)),
+                        ) =>
+                    {
+                        Ok(None)
+                    }
+                    Err(_) => Err(failed(MicroVmStage::Stream, &id)),
                 }
-            };
-            bytes.truncate(count);
-            Ok::<_, Error>(bytes)
-        })
-        .await
-        .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
-        Ok(bytes)
+            })
+            .await
+            .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
+            if let Some(bytes) = bytes {
+                return Ok(bytes);
+            }
+            tokio::task::yield_now().await;
+        }
     }
 }
 

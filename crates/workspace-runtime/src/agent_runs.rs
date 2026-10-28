@@ -98,7 +98,14 @@ const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
-const CLI_STDERR_REDACTED_LINE: &str = "[redacted]\n";
+const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
+const CLI_SESSION_FIELD_SEPARATORS: [char; 2] = [':', '='];
+const CLI_SESSION_KEY_PADDING: [char; 4] = [' ', '\t', '"', '\\'];
+const CLI_SESSION_VALUE_PADDING: [char; 2] = [' ', '\t'];
+const CLI_SESSION_ESCAPE: char = '\\';
+const CLI_SESSION_ESCAPED_QUOTE: &str = "\\\"";
+const CLI_SESSION_QUOTES: [&str; 2] = [CLI_SESSION_ESCAPED_QUOTE, "\""];
+const CLI_SESSION_VALUE_TERMINATORS: [char; 7] = [',', ';', '}', ']', ')', '"', '\\'];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -581,6 +588,62 @@ fn guest_serial_artifact(
     }))
 }
 
+fn cli_session_value_start(text: &str) -> Option<usize> {
+    let separated = text.trim_start_matches(CLI_SESSION_KEY_PADDING);
+    let value = separated.strip_prefix(CLI_SESSION_FIELD_SEPARATORS)?;
+    Some(text.len() - value.trim_start_matches(CLI_SESSION_VALUE_PADDING).len())
+}
+
+fn quoted_cli_session_value_len(value: &str, quote: &str) -> usize {
+    let mut escaped = false;
+    let mut length = 0;
+    for (index, character) in value.char_indices() {
+        if !escaped && value[index..].starts_with(quote) {
+            break;
+        }
+        escaped = !escaped && character == CLI_SESSION_ESCAPE;
+        length = index + character.len_utf8();
+    }
+    length
+}
+
+fn bare_cli_session_value_len(value: &str) -> usize {
+    let after = value.trim_start_matches(|character: char| {
+        !character.is_whitespace() && !CLI_SESSION_VALUE_TERMINATORS.contains(&character)
+    });
+    value.len() - after.len()
+}
+
+fn redact_cli_stderr_text(text: &str) -> String {
+    let mut redacted = String::with_capacity(text.len());
+    let mut remaining = text;
+    while let Some((offset, field)) = CLI_SESSION_FIELDS
+        .iter()
+        .filter_map(|field| remaining.find(field).map(|offset| (offset, *field)))
+        .min_by_key(|(offset, _)| *offset)
+    {
+        let key_end = offset + field.len();
+        redacted.push_str(&remaining[..key_end]);
+        remaining = &remaining[key_end..];
+        let Some(value_start) = cli_session_value_start(remaining) else {
+            continue;
+        };
+        redacted.push_str(&remaining[..value_start]);
+        remaining = &remaining[value_start..];
+        match CLI_SESSION_QUOTES.iter().find(|quote| remaining.starts_with(**quote)) {
+            Some(quote) => {
+                redacted.push_str(quote);
+                let value = &remaining[quote.len()..];
+                remaining = &value[quoted_cli_session_value_len(value, quote)..];
+            }
+            None => remaining = &remaining[bare_cli_session_value_len(remaining)..],
+        }
+        redacted.push_str(CLI_STDERR_REDACTED_VALUE);
+    }
+    redacted.push_str(remaining);
+    redacted
+}
+
 async fn failure_artifacts(
     slot: &OutputSlot,
     handle: &RunHandle,
@@ -594,11 +657,9 @@ async fn failure_artifacts(
     if !stderr.is_empty() {
         let mut text = String::new();
         for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
-            if CLI_SESSION_FIELDS.iter().any(|field| line.contains(field)) {
-                text.push_str(CLI_STDERR_REDACTED_LINE);
-            } else {
-                text.push_str(line);
-            }
+            let body = line.trim_end_matches('\n');
+            text.push_str(&redact_cli_stderr_text(body));
+            text.push_str(&line[body.len()..]);
         }
         artifacts.push(AgentArtifactWriteInput {
             kind: slot.stderr_artifact_kind.clone(),

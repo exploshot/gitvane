@@ -114,6 +114,21 @@ const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
+const CLI_STDERR_SESSION_SECRET: &str = "secret";
+const CLI_STDERR_SESSION_LINES: &str = concat!(
+    "failed session_id=secret while opening stream\n",
+    r#"{"thread_id":"secret","message":"bridge refused","detail":{"session_id":"secret","note":"retry thread_id=secret after pause"}}"#,
+    "\n",
+    r#"wrapped {\"session_id\":\"secret\",\"code\":7} thread_id: "secret" done"#,
+    "\n",
+);
+const CLI_STDERR_REDACTED_LINES: &str = concat!(
+    "failed session_id=[redacted] while opening stream\n",
+    r#"{"thread_id":"[redacted]","message":"bridge refused","detail":{"session_id":"[redacted]","note":"retry thread_id=[redacted] after pause"}}"#,
+    "\n",
+    r#"wrapped {\"session_id\":\"[redacted]\",\"code\":7} thread_id: "[redacted]" done"#,
+    "\n",
+);
 const LATE_GUEST_EXIT_DELAY: Duration = Duration::from_secs(2);
 const ACTIVATED_SERVER_ID: &str = "activated-server";
 const ACTIVATION_DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -3483,6 +3498,8 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
 
 #[tokio::test]
 async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
+    let stderr_input = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_SESSION_LINES}");
+    let stderr_expected = format!("{GUEST_STDERR_OUTPUT}{CLI_STDERR_REDACTED_LINES}");
     let fixture = microvm_fixture().await;
     let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
     let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
@@ -3509,7 +3526,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     sender
         .send(SessionEvent::Stderr {
             sequence: EGRESS_DENIAL_SEQUENCE,
-            bytes: GUEST_STDERR_OUTPUT.as_bytes().to_vec().try_into().expect("stderr bytes"),
+            bytes: stderr_input.as_bytes().to_vec().try_into().expect("stderr bytes"),
         })
         .await
         .expect("stderr event");
@@ -3544,10 +3561,12 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(stderr.len(), 1);
     assert_eq!(serial.len(), 1);
     let stderr_chunk = history
-        .artifact_chunk(stderr[0].id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+        .artifact_chunk(stderr[0].id.clone(), 0, stderr_expected.len() as u32 + 1)
         .await
         .expect("CLI stderr artifact");
-    assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+    let stderr_text = String::from_utf8(stderr_chunk.bytes).expect("CLI stderr text");
+    assert_eq!(stderr_text, stderr_expected);
+    assert!(!stderr_text.contains(CLI_STDERR_SESSION_SECRET));
     let serial_chunk = history
         .artifact_chunk(serial[0].id.clone(), 0, GUEST_SERIAL_TEST_TAIL.len() as u32)
         .await

@@ -2585,7 +2585,9 @@ static int bridge_mcp(int host, int listener, pid_t task,
     const uint8_t *hello, size_t length)
 {
     uint64_t started_ms;
-    if (monotonic_ms(&started_ms) != 0) { return -1; }
+    if (monotonic_ms(&started_ms) != 0) {
+        report_step("mcp bridge clock failed"); return -1;
+    }
     uint64_t deadline_ms = started_ms + MCP_ATTACH_TIMEOUT_MS;
     int relay = -1;
     while (relay < 0) {
@@ -2619,6 +2621,7 @@ static int bridge_mcp(int host, int listener, pid_t task,
     }
     close(listener);
     if (send_mcp_hello(relay, hello, length) != 0) {
+        report_step("mcp hello send failed");
         close(relay); return -1;
     }
     int open_host = 1;
@@ -2630,18 +2633,26 @@ static int bridge_mcp(int host, int listener, pid_t task,
         };
         int ready = poll(streams, 2, -1);
         if (ready < 0 && errno == EINTR) { continue; }
-        if (ready < 0) { close(relay); return -1; }
+        if (ready < 0) {
+            report_step("mcp bridge poll failed");
+            close(relay); return -1;
+        }
         for (size_t index = 0; index < 2; index++) {
             if (streams[index].fd < 0) { continue; }
             if (streams[index].revents & (POLLERR | POLLNVAL)) {
+                report_step("mcp bridge stream failed");
                 close(relay); return -1;
             }
             if (streams[index].revents & (POLLIN | POLLHUP)) {
                 int destination = index == 0 ? relay : host;
                 int result = copy_mcp_bytes(streams[index].fd, destination);
-                if (result < 0) { close(relay); return -1; }
+                if (result < 0) {
+                    report_step("mcp bridge copy failed");
+                    close(relay); return -1;
+                }
                 if (result == 0) {
                     if (shutdown(destination, SHUT_WR) != 0) {
+                        report_step("mcp bridge shutdown failed");
                         close(relay); return -1;
                     }
                     if (index == 0) { open_host = 0; }

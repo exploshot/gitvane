@@ -36,6 +36,9 @@ const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
 pub const GUEST_EGRESS_ACCOUNT_KEY: &str = "GITVANE_EGRESS_ACCOUNT_ID";
 const GUEST_EGRESS_BASE_URL: &str = "http://127.0.0.1:43175";
+const GUEST_CHATGPT_ROUTE: &str = "chatgpt";
+const CHATGPT_BACKEND_PATH: &str = "backend-api";
+const CHATGPT_CODEX_PATH: &str = "codex";
 pub const ANTHROPIC_BASE_URL_KEY: &str = "ANTHROPIC_BASE_URL";
 pub const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 pub const CODEX_HOME_KEY: &str = "CODEX_HOME";
@@ -728,16 +731,17 @@ impl CodexDriver {
             "workspace-write".to_owned(),
         ];
         if let Some(account) = egress_account {
-            let id = account.as_str();
+            let backend = format!(
+                "{GUEST_EGRESS_BASE_URL}/{GUEST_CHATGPT_ROUTE}/{}/{CHATGPT_BACKEND_PATH}",
+                account.as_str()
+            );
             arguments.splice(
                 0..0,
                 [
                     "-c".to_owned(),
-                    format!("openai_base_url=\"{GUEST_EGRESS_BASE_URL}/openai/{id}/v1\""),
+                    format!("openai_base_url=\"{backend}/{CHATGPT_CODEX_PATH}\""),
                     "-c".to_owned(),
-                    format!(
-                        "chatgpt_base_url=\"{GUEST_EGRESS_BASE_URL}/chatgpt/{id}/backend-api/\""
-                    ),
+                    format!("chatgpt_base_url=\"{backend}/\""),
                 ],
             );
         }

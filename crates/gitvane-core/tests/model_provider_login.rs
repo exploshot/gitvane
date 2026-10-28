@@ -1,6 +1,8 @@
 use gitvane_core::model_providers::{
-    allowed_login_url, automatic_login_url, login_environment, printed_login_url,
+    allowed_login_url, automatic_login_url, cli_search_paths, cli_search_paths_without_shell,
+    login_environment, login_path_from_discovery, printed_login_url,
 };
+use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use shared_types::account_registry::AccountToolKind;
 use std::path::Path;
 
@@ -80,6 +82,9 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
     let profile = Path::new("/tmp/model-provider-profiles/account-1");
     let browser_script = profile.join("browser/open-browser");
     let browser_url_file = profile.join("browser/browser-url");
+    let discovered_paths = cli_search_paths().expect("CLI search paths");
+    let mut expected_path = vec![Path::new("/bin").to_path_buf()];
+    expected_path.extend(discovered_paths);
     for (tool, config_key) in
         [(AccountToolKind::ClaudeCode, "CLAUDE_CONFIG_DIR"), (AccountToolKind::Codex, "CODEX_HOME")]
     {
@@ -106,10 +111,7 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
         );
         for (key, value) in environment {
             if key == "PATH" {
-                assert_eq!(
-                    std::env::split_paths(&value).next(),
-                    Some(Path::new("/bin").to_path_buf())
-                );
+                assert_eq!(std::env::split_paths(&value).collect::<Vec<_>>(), expected_path);
             } else if key == "BROWSER" {
                 assert_eq!(value.as_os_str(), browser_script.as_os_str());
             } else if key == "GITVANE_BROWSER_URL_FILE" {
@@ -119,4 +121,25 @@ fn login_environment_contains_only_path_profile_and_browser_handoff_values() {
             }
         }
     }
+}
+
+#[test]
+fn resolved_login_program_survives_shell_discovery_failure() {
+    let mut expected_path = vec![Path::new("/bin").to_path_buf()];
+    expected_path.extend(cli_search_paths_without_shell());
+    for failure in [GuestImageProbeFailure::TimedOut, GuestImageProbeFailure::InvalidInput] {
+        let path = login_path_from_discovery(
+            Path::new("/bin/sh"),
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::LaunchPathDiscoveryFailed(failure),
+            }),
+        )
+        .expect("resolved login program");
+        assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), expected_path);
+    }
+    assert!(matches!(
+        login_path_from_discovery(Path::new("/bin/sh"), Err(Error::ModelProviderLoginFailed)),
+        Err(Error::ModelProviderLoginFailed)
+    ));
 }

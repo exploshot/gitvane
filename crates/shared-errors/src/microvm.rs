@@ -156,6 +156,12 @@ pub enum MicroVmRefusal {
     InvalidSessionId,
     InvalidGuestDigest,
     GuestLayerUnavailable,
+    MissingGuestImage,
+    RunnerUnavailable,
+    MissingLaunchProfile,
+    MissingModel,
+    LaunchPathDiscoveryFailed(GuestImageProbeFailure),
+    LaunchExecutableUnreadable(GuestImageProbeFailure),
     UserLayerBaseIncompatible,
     GuestLayerInUse,
     GuestBaseViewInUse,
@@ -172,6 +178,7 @@ pub enum MicroVmRefusal {
     UnsupportedGuestCommand,
     InvalidGuestLaunchEnvironment,
     InvalidGuestProtocol,
+    GuestTaskInputTooLarge { input_bytes: usize, limit_bytes: usize },
     InboxDoorbellDeliveryFailed { exit_code: i32 },
     GuestStreamClosed,
     GuestTaskLaunchFailed,
@@ -237,6 +244,16 @@ impl fmt::Display for MicroVmRefusal {
             Self::InvalidSessionId => formatter.write_str("invalid session ID"),
             Self::InvalidGuestDigest => formatter.write_str("invalid guest digest"),
             Self::GuestLayerUnavailable => formatter.write_str("guest layer unavailable"),
+            Self::MissingGuestImage => formatter.write_str("guest image unavailable"),
+            Self::RunnerUnavailable => formatter.write_str("microVM runner unavailable"),
+            Self::MissingLaunchProfile => formatter.write_str("agent launch profile unavailable"),
+            Self::MissingModel => formatter.write_str("agent model unavailable"),
+            Self::LaunchPathDiscoveryFailed(failure) => {
+                write!(formatter, "agent launch path discovery failed: {failure}")
+            }
+            Self::LaunchExecutableUnreadable(failure) => {
+                write!(formatter, "agent launch executable unreadable: {failure}")
+            }
             Self::UserLayerBaseIncompatible => {
                 formatter.write_str("user layer is incompatible with the current base image")
             }
@@ -261,6 +278,10 @@ impl fmt::Display for MicroVmRefusal {
                 formatter.write_str("invalid guest launch environment")
             }
             Self::InvalidGuestProtocol => formatter.write_str("invalid guest protocol"),
+            Self::GuestTaskInputTooLarge { input_bytes, limit_bytes } => write!(
+                formatter,
+                "guest task input {input_bytes} bytes exceeds limit {limit_bytes} bytes"
+            ),
             Self::InboxDoorbellDeliveryFailed { exit_code } => {
                 write!(formatter, "inbox doorbell delivery failed with exit code {exit_code}")
             }

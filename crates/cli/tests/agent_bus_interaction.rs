@@ -132,6 +132,20 @@ impl MicroVmBackendHandle for DoorbellGuest {
         })
     }
 
+    fn open_host_mcp_channel(
+        &self,
+        run_id: AgentRunId,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<agents::microvm::session::McpHostChannel> {
+        let accepted = run_id == self.run_id && fence == self.fence;
+        Box::pin(async move {
+            if !accepted {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
+            }
+            agents::microvm::session::McpHostChannel::for_test(run_id, Vec::new())
+        })
+    }
+
     fn send_inbox_doorbell(
         &self,
         run_id: AgentRunId,
@@ -217,10 +231,9 @@ impl RunMcpHost for InProcessMcpHost {
         _channel: agents::microvm::session::McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
+        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
-        Box::pin(async {
-            Err(Error::AgentTooling { reason: AgentToolingRejection::ServerLaunchRejected })
-        })
+        Box::pin(async { std::future::pending::<shared_errors::Result<()>>().await })
     }
 }
 

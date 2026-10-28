@@ -17,6 +17,7 @@ use shared_types::agent_tooling::{
 };
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 
@@ -360,6 +361,51 @@ async fn relay_rejects_replayed_nonce() {
     assert!(
         authenticator.authenticate_relay(&mut replay, run(), fence(), &vm(), NONCE).await.is_err()
     );
+}
+
+#[tokio::test]
+async fn relay_eof_before_hello_signals_exit() {
+    let authenticator = RelayAuthenticator::new();
+    let exited = Arc::new(AtomicBool::new(false));
+    let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), Vec::new()))
+        .with_exit_signal(Some(Arc::clone(&exited)));
+    assert!(!reader.closed());
+    assert!(
+        authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+    assert!(reader.closed());
+    assert!(exited.load(Ordering::Acquire));
+
+    exited.store(false, Ordering::Release);
+    let mut reader = RelayReader::new(FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()))
+        .with_exit_signal(Some(Arc::clone(&exited)));
+    assert!(!reader.closed());
+    assert!(
+        authenticator.authenticate_relay(&mut reader, run(), fence(), &vm(), NONCE).await.is_err()
+    );
+    assert!(reader.closed());
+    assert!(exited.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn server_reports_relay_exit_on_empty_hello_eof() {
+    let exited = Arc::new(AtomicBool::new(false));
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_with_relay_exit(
+        FakeChannel::new(run(), vm(), Vec::new()),
+        grant(vec![GitVaneTool::RepositoryStatus]),
+        Arc::clone(&exited),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    assert!(exited.load(Ordering::Acquire));
 }
 
 #[tokio::test]
@@ -1174,6 +1220,52 @@ async fn incomplete_inbound_line_is_audited_before_protocol_rejection() {
     assert_eq!(records[0].tool(), "inbound_line_rejected");
     assert_eq!(records[0].argument_sha256(), format!("{:x}", Sha256::digest(INCOMPLETE)));
     assert_eq!(observed.replies().await.len(), 1);
+}
+
+#[tokio::test]
+async fn rejected_relay_hello_does_not_report_relay_exit() {
+    let exited = Arc::new(AtomicBool::new(false));
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_with_relay_exit(
+        FakeChannel::new(
+            run(),
+            vm(),
+            wire(&[hello(AgentRunId::from_bytes(OTHER_RUN_BYTES), FENCE, VM_ID, NONCE)]),
+        ),
+        grant(vec![GitVaneTool::RepositoryStatus]),
+        Arc::clone(&exited),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    assert!(!exited.load(Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn channel_eof_after_partial_relay_hello_reports_relay_exit() {
+    let exited = Arc::new(AtomicBool::new(false));
+    let result = server(
+        FakeAuthority::new(ToolDecision::Allowed),
+        FakeExecutor::default(),
+        FakeAudit::default(),
+    )
+    .serve_with_relay_exit(
+        FakeChannel::new(run(), vm(), br#"{"runId":"#.to_vec()),
+        grant(vec![GitVaneTool::RepositoryStatus]),
+        Arc::clone(&exited),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
+    assert!(exited.load(Ordering::Acquire));
 }
 
 #[tokio::test]

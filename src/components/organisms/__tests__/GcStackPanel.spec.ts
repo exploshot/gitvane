@@ -3280,22 +3280,26 @@ describe('GcStackPanel', () => {
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(reasons.length)
   })
 
-  it('offers undo for exactly the undoable operation states and withholds it for every other one', async () => {
-    const declaredKinds = Object.keys(STACK_OPERATION_STATE_LABELS).filter(isOperationStateKind)
-    expect(declaredKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
+  const operationKinds = Object.keys(STACK_OPERATION_STATE_LABELS).filter(isOperationStateKind)
+
+  it('covers every declared undo operation state', () => {
+    expect([...operationKinds].sort()).toEqual([
+      'aborted', 'completed', 'failed', 'paused', 'planned', 'running',
+    ])
     expect(STACK_UNDOABLE_OPERATION_STATES.length).toBeGreaterThan(0)
-    const offered: StackOperationStateKind[] = []
+    expect(operationKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
+  })
 
-    for (const kind of declaredKinds) {
-      mockCommands.applyStackRestack.mockClear()
-      const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
-      expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
-      if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)
-      expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
-      wrapper.unmount()
-    }
+  it.each(operationKinds)('offers undo only when the applied operation is %s', async (kind) => {
+    const operation = stackOperationFixture({ state: operationState(kind) })
+    const { wrapper, store } = await appliedRestack(operation)
 
-    expect([...offered].sort()).toEqual([...STACK_UNDOABLE_OPERATION_STATES].sort())
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).operation).toEqual(operation)
+    expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo]').exists())
+      .toBe(STACK_UNDOABLE_OPERATION_STATES.includes(kind))
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 
@@ -3448,24 +3452,22 @@ describe('GcStackPanel', () => {
     const reasons = reparentRefusalReasons()
     expect(reasons.length).toBeGreaterThanOrEqual(EXPECTED_REPARENT_REFUSAL_COUNT)
     const rendered = new Set<string>()
+    const stack = deletedParentStack()
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    const { wrapper, messages } = panel(deletedParentTips(stack))
+    await flushPromises()
 
     for (const reason of reasons) {
-      const stack = deletedParentStack()
-      const tips = deletedParentTips(stack)
-      mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-      mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
       mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
-
-      const { wrapper } = panel(tips)
-      await flushPromises()
-      useMessagesStore().clear()
-      const messageCount = useMessagesStore().items.length
+      messages.clear()
+      const messageCount = messages.items.length
       await wrapper.get('[data-stack-reparent-upstream-merge]').trigger('click')
       await flushPromises()
 
-      expect(useMessagesStore().items).toHaveLength(messageCount + 1)
+      expect(messages.items).toHaveLength(messageCount + 1)
       expect(wrapper.find('[data-stack-reparent-upstream-merge-error]').exists()).toBe(false)
-      const entry = useMessagesStore().items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
+      const entry = messages.items.find(item => item.detail === STACK_REFUSAL_COPY[reason])
       expect(entry?.severity).toBe('error')
       const message = `${entry?.text ?? ''} ${entry?.detail ?? ''}`
       expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
@@ -3476,7 +3478,6 @@ describe('GcStackPanel', () => {
       expect(wrapper.text()).not.toContain(entry?.text)
       expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
       rendered.add(message)
-      wrapper.unmount()
     }
 
     expect(rendered.size).toBe(reasons.length)

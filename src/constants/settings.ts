@@ -226,7 +226,13 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   userNamespaceDenied: 'User namespaces are denied on this host.',
   insufficientIsolation: 'The host does not meet the microVM isolation requirements.',
   socketPathTooLong: 'The microVM runtime path is too long for Unix sockets.',
-  guestLayerUnavailable: 'The packaged guest image is unavailable.',
+  guestLayerUnavailable: 'A required guest layer is unavailable.',
+  missingGuestImage: 'The packaged guest image is unavailable.',
+  runnerUnavailable: 'The microVM runner or packaged resources are unavailable.',
+  missingSidecar: 'The packaged Linux microVM sidecar is unavailable.',
+  missingLaunchProfile: 'The selected agent CLI launch profile is unavailable.',
+  missingModel: 'Select an agent model for the chosen CLI.',
+  invalidGuestProtocol: 'The guest launch profile does not match the selected agent CLI.',
   guestImageUnreadable: 'The packaged guest image cannot be read.',
   scratchCacheLimit: 'The microVM scratch cache limit is exceeded.',
 }
@@ -242,6 +248,8 @@ export const SANDBOX_GUEST_IMAGE_PROBE_FAILURES = {
   other: 'Reading the packaged guest image failed.',
 }
 
+const SANDBOX_LAUNCH_EXECUTABLE_UNREADABLE = 'The selected agent CLI cannot be read.'
+const SANDBOX_LAUNCH_PATH_DISCOVERY_FAILED = 'The selected agent CLI path could not be discovered.'
 const SANDBOX_SCRATCH_CACHE_LIMIT_REASON = 'The guest image cache cannot fit the requested scratch space.'
 const SANDBOX_UNKNOWN_FALLBACK_REASON = 'MicroVM isolation is unavailable on this host.'
 
@@ -249,6 +257,8 @@ export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReaso
   if (reason === null) return null
   if (typeof reason === 'string') return SANDBOX_FALLBACK_REASONS[reason] ?? SANDBOX_UNKNOWN_FALLBACK_REASON
   if ('guestImageUnreadable' in reason) return SANDBOX_GUEST_IMAGE_PROBE_FAILURES[reason.guestImageUnreadable]
+  if ('launchPathDiscoveryFailed' in reason) return SANDBOX_LAUNCH_PATH_DISCOVERY_FAILED
+  if ('launchExecutableUnreadable' in reason) return SANDBOX_LAUNCH_EXECUTABLE_UNREADABLE
   if ('scratchCacheLimit' in reason) return SANDBOX_SCRATCH_CACHE_LIMIT_REASON
   return SANDBOX_UNKNOWN_FALLBACK_REASON
 }

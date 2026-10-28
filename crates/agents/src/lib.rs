@@ -22,7 +22,9 @@ pub use worker::{
 mod host_process;
 pub mod os_sandbox;
 mod process;
-pub use host_process::{HostProcess, start_bounded_host_process};
+pub use host_process::{
+    HostProcess, start_bounded_host_process, start_bounded_host_process_stdout,
+};
 #[cfg(feature = "test-support")]
 pub use process::process_identity_json_for_test;
 #[cfg(feature = "test-support")]
@@ -56,7 +58,7 @@ pub use cli_driver::{
     MAX_CLI_STREAM_RECORDS, MAX_GUEST_ENVIRONMENT_ENTRIES, MAX_GUEST_ENVIRONMENT_VALUE_BYTES,
     PoolSwitchOutcome, completed_session_from_cli_output, limit_signal_from_cli_output,
     limited_session_from_cli_output, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    terminal_limit_signal_from_cli_output, validate_guest_run_input,
 };
 mod account_pool;
 pub mod guest_mcp;
@@ -76,9 +78,9 @@ pub use model_lanes::{
 };
 pub use run_lifecycle::{
     AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunFuture, AgentRunner, DirectProcessRunner,
-    GuestMcpAdmission, MAX_LIMIT_ATTEMPTS, MicroVmBackendHandle, PreparedEnvironmentKey,
-    RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport, RepositoryLeaseScope,
-    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence,
-    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopProof, RunnerStopReport,
-    RunnerStopVerdict, apply_run_transition,
+    GuestLaunchProfile, GuestMcpAdmission, MAX_LIMIT_ATTEMPTS, MicroVmBackendHandle,
+    PreparedEnvironmentKey, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation, ReconcileReport,
+    RepositoryLeaseScope, RunContext, RunHandle, RunLifecycle, RunTransition, RunnerControlFrame,
+    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopProof,
+    RunnerStopReport, RunnerStopVerdict, apply_run_transition,
 };

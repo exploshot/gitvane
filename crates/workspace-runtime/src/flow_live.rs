@@ -415,12 +415,13 @@ impl LiveFlowRunner {
         if provider != DEFAULT_PROVIDER {
             input = input.with_provider_model(ModelField::new(provider.to_owned())?);
         }
+        input = self.runs.pin_run_cli(kind, input)?;
         AgentRunRequest::new(
             AgentRunId::generate()?,
             execution.package.repository_path.clone(),
             kind,
             task_ref,
-            self.runs.effective_isolation()?,
+            self.runs.effective_isolation_for(kind, Some(&input))?,
             input,
         )
     }

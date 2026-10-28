@@ -1622,6 +1622,7 @@ describe('GcWorkspaceSidebar subtrees', () => {
 
 describe('GcWorkspaceSidebar worktree actions', () => {
   type SidebarWrapper = ReturnType<typeof mountSidebar>['wrapper']
+  const managerStubs = { GcContextMenu: { template: '<div><slot /></div>' } }
 
   async function openWorktreeMenu(wrapper: SidebarWrapper, path: string): Promise<DOMWrapper<HTMLButtonElement>[]> {
     const rows = wrapper.findAll(ui('explorer-worktree'))
@@ -2005,8 +2006,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
 
   it('publishes one failed branch removal with the sidebar and manager mounted', async () => {
     const { pinia, wrapper } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
-    await flushPromises()
+    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: managerStubs } })
     const error = { code: 'worktree' as const, message: 'Branch removal failed' }
     commands.removeWorktreeWithBranch.mockResolvedValueOnce({ status: 'error', error })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
@@ -2015,6 +2015,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
 
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
     const published = useMessagesStore(pinia).items.filter(item => item.text === error.message)
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
@@ -2023,25 +2024,32 @@ describe('GcWorkspaceSidebar worktree actions', () => {
   })
 
   it('reports a surviving branch as its own outcome rather than a plain failure', async () => {
-    const { pinia, wrapper } = await mountLoaded()
-    mount(GcWorktreeManager, { global: { plugins: [pinia] } })
+    const { pinia, wrapper, store } = await mountLoaded()
+    mount(GcWorktreeManager, { global: { plugins: [pinia], stubs: managerStubs } })
     await flushPromises()
     commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'error', error: branchSurvivesRefusal })
-    seedWorktrees([worktrees[0]])
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, menuLabels.removeWorktreeAndBranch).trigger('click')
     await flushPromises()
+    seedWorktrees([worktrees[0]])
     await confirmation(wrapper, '[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    const partial = useMessagesStore().items.find(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
-    expect(useMessagesStore(pinia).items.filter(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))).toHaveLength(1)
-    expect(partial?.count).toBe(1)
-    expect(partial?.detail).toBe(branchSurvivesRefusal.message)
+    expect(commands.removeWorktreeWithBranch).toHaveBeenCalledTimes(1)
+    const messages = useMessagesStore(pinia)
+    const partials = messages.items.filter(item => item.text === WORKTREE_COPY.branchSurvives(LINKED_PATH, LINKED_BRANCH))
+    expect(partials).toHaveLength(1)
+    const partial = partials[0]
+    if (partial === undefined) throw new Error('Missing partial worktree outcome')
+    expect(partial.count).toBe(1)
+    expect(partial.detail).toBe(branchSurvivesRefusal.message)
     expect(wrapper.find(ui('explorer-worktree-action.error')).exists()).toBe(false)
+    await vi.waitFor(() => expect(store.worktreeRows.map(row => row.worktree.path)).toEqual([REPO_PATH]))
+    expect(store.worktreeLoadState).toBe('ready')
+    await nextTick()
     const rows = wrapper.findAll(ui('explorer-worktree'))
     expect(rows.length).toBeGreaterThan(0)
     expect(rows).toHaveLength(worktrees.length - 1)
-    if (partial !== undefined) useMessagesStore().dismiss(partial.id)
+    messages.dismiss(partial.id)
     expect(wrapper.find(ui('explorer-worktree-action.partial')).exists()).toBe(false)
   })
 })

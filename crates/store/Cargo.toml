@@ -26,7 +26,7 @@ url = { workspace = true }
 diesel = { workspace = true }
 diesel_migrations = { workspace = true }
 rusqlite = { workspace = true }
-getrandom = { workspace = true }
+getrandom = { workspace = true, features = ["std"] }
 libc = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "net"] }

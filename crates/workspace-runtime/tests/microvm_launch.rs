@@ -7,7 +7,10 @@ use agents::{
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentRunError, Error, MicroVmSessionId};
+use shared_errors::{
+    AgentRunError, Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId,
+};
+use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -22,14 +25,16 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
-use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use workspace_runtime::agent_run_launch::{
+    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in,
+};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -46,7 +51,8 @@ const UNKNOWN_PROFILE: &str = "unknown";
 const WORKERS: usize = 1;
 const TASK_REF: &str = "fixture-task";
 const EXPECTED_STARTS: usize = 2;
-const EXPECTED_STOPS: usize = 3;
+const STOPS_AFTER_PAUSE: usize = 1;
+const EXPECTED_STOPS: usize = 2;
 const SERVICE_AWAIT_TIMEOUT: Duration = Duration::from_secs(10);
 const OUTPUT_EVENT_SEQUENCE: u64 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
@@ -96,6 +102,7 @@ struct FakeVmRunner {
     starts: AtomicUsize,
     stops: Arc<AtomicUsize>,
     vm_exited: Arc<AtomicBool>,
+    guest_launches: Mutex<Vec<agents::GuestLaunchProfile>>,
 }
 
 struct FakeVmHandle {
@@ -166,6 +173,10 @@ impl AgentRunner for FakeVmRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
+        self.guest_launches
+            .lock()
+            .expect("guest launches")
+            .push(context.guest_launch.clone().expect("guest launch profile"));
         let stops = Arc::clone(&self.stops);
         let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
@@ -208,6 +219,179 @@ fn trusted_profile() -> RunLaunchConfig {
         )
         .expect("trusted profile");
     config
+}
+
+#[test]
+fn local_task_profile_derives_from_typed_cli_without_environment() {
+    let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+    let population = cases.len();
+    assert!(population > 0);
+    for (cli, expected_guest) in cases {
+        let mut config = RunLaunchConfig::default();
+        config
+            .ensure_local_task_profile_with_executable(cli, Some(PathBuf::from(HOST_PROGRAM)))
+            .expect("derived profile");
+        assert!(config.resolve(LOCAL_TASK_PROFILE).is_ok());
+        assert_eq!(
+            config.resolve_local_task(cli).expect("host profile").profile.executable(),
+            Path::new(HOST_PROGRAM)
+        );
+        assert_eq!(
+            config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile").program,
+            expected_guest
+        );
+    }
+    let mut unavailable = RunLaunchConfig::default();
+    assert!(matches!(
+        unavailable.ensure_local_task_profile_with_executable(AgentCli::Codex, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+    ));
+    assert!(matches!(
+        unavailable.ensure_local_task_profile_with_executable(
+            AgentCli::Codex,
+            Some(PathBuf::from("relative/codex")),
+        ),
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    let mut overridden = trusted_profile();
+    assert!(overridden.resolve_local_task(AgentCli::Codex).is_ok());
+    overridden
+        .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
+        .expect("developer guest override");
+    overridden
+        .ensure_local_task_profile_with_executable(AgentCli::Codex, None)
+        .expect("override retained");
+    assert_eq!(
+        overridden.resolve_guest(LOCAL_TASK_PROFILE).expect("guest override").program,
+        "claude"
+    );
+    assert!(matches!(
+        overridden.resolve_guest_local_task(AgentCli::Codex),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        overridden.resolve_guest_local_task(AgentCli::ClaudeCode).expect("selected guest").program,
+        "claude"
+    );
+}
+
+#[test]
+fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failure() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let binaries = scratch.path().join("bin");
+    fs::create_dir(&binaries).expect("binaries");
+    let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+    let population = cases.len();
+    assert!(population > 0);
+    for (_, program) in cases {
+        let executable = binaries.join(program);
+        fs::write(&executable, b"#!/bin/sh\nexit 0\n").expect("executable");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o555)).expect("permissions");
+    }
+    let config = RunLaunchConfig::default().with_search_paths(vec![binaries]);
+    for (cli, program) in cases {
+        assert_eq!(
+            config
+                .resolve_local_task(cli)
+                .expect("host profile")
+                .profile
+                .executable()
+                .to_path_buf(),
+            scratch.path().join("bin").join(program).canonicalize().expect("canonical CLI")
+        );
+        assert_eq!(config.resolve_guest_local_task(cli).expect("guest profile").program, program);
+    }
+    let invalid_path = scratch.path().join("not-a-directory");
+    fs::write(&invalid_path, b"file").expect("invalid PATH component");
+    let mut invalid = RunLaunchConfig::default();
+    assert!(matches!(
+        invalid.ensure_local_task_profile_in_paths(AgentCli::Codex, vec![invalid_path.clone()]),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchExecutableUnreadable(
+                GuestImageProbeFailure::NotADirectory
+            ),
+            ..
+        })
+    ));
+    let recovered = RunLaunchConfig::default()
+        .with_search_paths(vec![invalid_path, scratch.path().join("bin")]);
+    assert_eq!(
+        recovered
+            .resolve_local_task(AgentCli::Codex)
+            .expect("later executable")
+            .profile
+            .executable()
+            .to_path_buf(),
+        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
+    );
+    let intermediate = scratch.path().join("intermediate");
+    fs::create_dir(&intermediate).expect("intermediate directory");
+    let non_normal =
+        RunLaunchConfig::default().with_search_paths(vec![intermediate.join("..").join("bin")]);
+    assert_eq!(
+        non_normal
+            .resolve_local_task(AgentCli::Codex)
+            .expect("normalized executable")
+            .profile
+            .executable(),
+        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
+    );
+}
+
+#[test]
+fn login_shell_discovery_propagates_spawn_and_timeout_failures() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let shell = scratch.path().join("shell");
+    assert_eq!(
+        login_shell_directories_in(shell.clone(), scratch.path().to_path_buf(), Vec::new()),
+        Err(GuestImageProbeFailure::InvalidInput)
+    );
+    fs::write(&shell, b"#!/bin/sh\n/bin/sleep 3\n").expect("shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o555)).expect("shell permissions");
+    assert_eq!(
+        login_shell_directories_in(shell.clone(), scratch.path().join("missing"), Vec::new()),
+        Err(GuestImageProbeFailure::Other)
+    );
+    assert_eq!(
+        login_shell_directories_in(shell, scratch.path().to_path_buf(), Vec::new()),
+        Err(GuestImageProbeFailure::TimedOut)
+    );
+}
+
+#[test]
+fn login_shell_discovery_ignores_startup_output() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let shell = scratch.path().join("shell");
+    let first = scratch.path().join("first");
+    let second = scratch.path().join("second");
+    fs::create_dir(&first).expect("first CLI directory");
+    let codex = first.join("codex");
+    fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("installed CLI");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o555))
+        .expect("installed CLI permissions");
+    fs::write(
+        &shell,
+        b"#!/bin/sh\nprintf 'startup stdout'\nprintf 'startup stderr' >&2\nshift\nshift\neval \"$1\"\n",
+    )
+    .expect("shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o555)).expect("shell permissions");
+    let path = std::env::join_paths([&first, &second]).expect("fixture PATH");
+    let discovered = login_shell_directories_in(
+        shell,
+        scratch.path().to_path_buf(),
+        vec![(OsString::from("PATH"), path)],
+    )
+    .expect("shell PATH");
+    assert_eq!(discovered.len(), 2);
+    assert_eq!(discovered, [first, second]);
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .ensure_local_task_profile_in_paths(AgentCli::Codex, discovered)
+        .expect("installed CLI discovered");
+    assert_eq!(
+        launch.resolve_local_task(AgentCli::Codex).expect("local task CLI").profile.executable(),
+        codex.canonicalize().expect("canonical CLI")
+    );
 }
 
 #[test]
@@ -399,6 +583,14 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("start VM");
     assert_eq!(started.state, RunState::Running);
     assert_eq!(started.actual_isolation, Some(IsolationClass::MicroVm));
+    assert_eq!(
+        runner.guest_launches.lock().expect("guest launches").as_slice(),
+        &[agents::GuestLaunchProfile {
+            program: GUEST_PROGRAM.to_owned(),
+            arguments: vec![GUEST_ARGUMENT.to_owned()],
+            environment_names: vec![GUEST_ENVIRONMENT.to_owned()],
+        }]
+    );
     assert!(matches!(
         services.get_session_description(started.run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } })
@@ -487,6 +679,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
         .expect("pause VM timeout")
         .expect("pause VM");
     assert_eq!(paused.state, RunState::Paused);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), STOPS_AFTER_PAUSE);
     timeout(SERVICE_AWAIT_TIMEOUT, services.read_validated_output(paused.run_id))
         .await
         .expect("paused output timeout")
@@ -502,6 +695,7 @@ async fn fake_micro_vm_starts_resumes_and_cancels() {
             .expect("cancel VM timeout")
             .expect("cancel VM");
     assert_eq!(cancelled.state, RunState::Cancelled);
+    assert_eq!(runner.stops.load(Ordering::SeqCst), EXPECTED_STOPS);
     assert!(layer.scratch_path().is_file());
     assert!(matches!(
         services.get_session_description(cancelled.run_id).await,

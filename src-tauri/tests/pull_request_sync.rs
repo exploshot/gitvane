@@ -235,7 +235,7 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let agent_history_source = include_str!("../../crates/shared-errors/src/agent_history.rs");
     let agent_history_reason_count =
         enum_variants(agent_history_source, "AgentHistoryRejection").len();
-    assert_eq!(agent_history_reason_count, 5);
+    assert_eq!(agent_history_reason_count, 6);
     let flow_reason_count =
         enum_variants(include_str!("../../crates/shared-errors/src/flow.rs"), "FlowRejection")
             .len();

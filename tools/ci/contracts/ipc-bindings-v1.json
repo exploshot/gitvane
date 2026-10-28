@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "9d88279af377a2f3f4330613aaffabb9aa910148",
-  "commandCount": 423,
+  "baselineCommit": "169ada4e11be2afb28bc21be12d48b5f0f7f7e54",
+  "commandCount": 419,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -170,8 +170,6 @@
     "get_review_node_expansions",
     "rank_pull_request_inbox",
     "get_review_file_diff",
-    "get_review_image_diff",
-    "read_review_image_blob",
     "set_review_mark",
     "clear_review_mark",
     "list_review_marks",
@@ -291,8 +289,6 @@
     "list_diff_files",
     "resolve_merge_base",
     "get_diff_file",
-    "read_image_blob",
-    "read_working_image",
     "get_file_history",
     "get_file_blame",
     "get_diff_file_stats",
@@ -427,6 +423,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 297395,
-  "sha256": "c4086358f9eef0f7ea7a306d6e8376c8f1954907b265571dba5ea132a8cc075d"
+  "byteLength": 296089,
+  "sha256": "59be03548702aade9e8f2f64bbbb5cd278b17cb2b89c1897e35f1fe5be134b25"
 }

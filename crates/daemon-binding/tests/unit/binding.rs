@@ -539,6 +539,68 @@ async fn preview_mapping_preserves_storage_initialization_failure_on_repeated_re
     assert_eq!(second_error.to_string(), first_error.to_string());
 }
 
+fn busy_then_ready_opener(
+    busy_opens: usize,
+    store: Arc<SqlStore>,
+) -> (Arc<AtomicUsize>, impl Fn() -> Result<Arc<SqlStore>> + Send + Sync + 'static) {
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let opener = move || {
+        if counted.fetch_add(1, Ordering::SeqCst) < busy_opens {
+            Err(Error::StoreBusy { operation: "open_preview_store", table: "state".to_owned() })
+        } else {
+            Ok(Arc::clone(&store))
+        }
+    };
+    (opens, opener)
+}
+
+async fn preview_mapping(
+    binding: &DaemonReadBinding,
+    session: &ServerWelcome,
+    grant: RemoteGrantId,
+    number: u64,
+) -> Result<RepositoryResult> {
+    let mut mapping = request(session, grant, number);
+    mapping.params = RepositoryOperation::PreviewMapping;
+    binding.execute(mapping, Cancellation::default()).await
+}
+
+#[tokio::test]
+async fn preview_mapping_retries_a_busy_first_open_and_caches_the_store() {
+    let (root, _, _, binding) = fixture();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let (opens, opener) = busy_then_ready_opener(1, store);
+    let binding = binding.with_preview_mapping_opener(opener);
+    let session = welcome("session-preview-busy-open-01");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let first = preview_mapping(&binding, &session, grant.clone(), 1).await;
+    assert!(matches!(first, Ok(RepositoryResult::PreviewMapping(_))), "{first:?}");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    let second = preview_mapping(&binding, &session, grant, 2).await;
+    assert!(matches!(second, Ok(RepositoryResult::PreviewMapping(_))), "{second:?}");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn preview_mapping_does_not_cache_an_exhausted_busy_open() {
+    let (root, _, _, binding) = fixture();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let busy_opens = usize::try_from(store::STORE_BUSY_RETRIES).unwrap() + 1;
+    let (opens, opener) = busy_then_ready_opener(busy_opens, store);
+    let binding = binding.with_preview_mapping_opener(opener);
+    let session = welcome("session-preview-busy-open-02");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let first = preview_mapping(&binding, &session, grant.clone(), 1).await;
+    assert!(matches!(first, Err(Error::StoreBusy { .. })), "{first:?}");
+    assert_eq!(opens.load(Ordering::SeqCst), busy_opens);
+    let second = preview_mapping(&binding, &session, grant, 2).await;
+    assert!(matches!(second, Ok(RepositoryResult::PreviewMapping(_))), "{second:?}");
+    assert_eq!(opens.load(Ordering::SeqCst), busy_opens + 1);
+}
+
 #[tokio::test]
 async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
     let (root, scope, scheduler, binding) = fixture();

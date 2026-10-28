@@ -12,7 +12,7 @@ use shared_types::preview::{
 };
 use shared_types::repository_configuration::{MAX_CONFIGURATION_LAYERS, ResolutionContext};
 
-use crate::sql::error::write_transaction;
+use crate::sql::error::{map_backend_error as sql_error, write_transaction};
 use crate::sql::schema::{
     preview_mapping, preview_sessions, preview_settings, preview_vm_ownership, pull_request,
 };
@@ -276,10 +276,6 @@ fn corrupt(table: &str) -> Error {
         table: table.to_owned(),
         detail: INVALID_RECORD.to_owned(),
     }
-}
-
-fn sql_error(operation: &'static str, table: &str, error: diesel::result::Error) -> Error {
-    Error::Store { operation, table: table.to_owned(), detail: error.to_string() }
 }
 
 fn valid_identity(identity: &PreviewIdentity) -> Result<()> {

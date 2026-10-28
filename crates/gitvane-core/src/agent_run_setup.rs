@@ -41,12 +41,12 @@ pub fn run_packaged_linux_probe(
 ) -> Result<workspace_runtime::agent_run_microvm::LinuxProbeReport> {
     let resource = packaged_gui_resource_directory(executable)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
+        reason: MicroVmRefusal::RunnerUnavailable,
     })?;
     let data = workspace_runtime::app_data::app_data_dir()?;
     let bundle = locate_installed_bundle(&resource, &data)?.ok_or(Error::MicroVmRefused {
         stage: MicroVmStage::Artifact,
-        reason: MicroVmRefusal::GuestLayerUnavailable,
+        reason: MicroVmRefusal::MissingGuestImage,
     })?;
     bundle.probe_linux_guest()
 }
@@ -186,6 +186,17 @@ fn resource_directory_available(directory: &Path) -> Result<bool> {
 pub struct RunServiceIntegrations {
     pub mcp_host: Arc<dyn RunMcpHost>,
     pub bus: Option<BusService>,
+    pub isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
+}
+
+pub trait RunServiceIsolationProbe: Send + Sync {
+    fn virtualization_available(&self) -> Result<()>;
+    fn locate_bundle(
+        &self,
+        resource_dir: &Path,
+        app_data_dir: &Path,
+    ) -> Result<Option<MicroVmBundle>>;
+    fn launch_search_paths(&self) -> Option<Vec<PathBuf>>;
 }
 
 pub fn selected_cli_profile_for_account(
@@ -214,6 +225,32 @@ pub fn selected_cli_profile_for_account(
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
 }
 
+fn runner_for_bundle(
+    bundle: MicroVmBundle,
+    store: Arc<SqlStore>,
+    gateway: Arc<ProviderSessionGateway>,
+    scheduler: GitScheduler,
+    profile_loader: Arc<SelectedCliProfileLoader>,
+) -> Result<Arc<MicroVmRunner>> {
+    let base_limits = bundle.limits();
+    let settings_store = Arc::clone(&store);
+    let limits_loader = Arc::new(move || {
+        let settings =
+            workspace_runtime::operational_settings::app_settings(settings_store.as_ref())?;
+        workspace_runtime::agent_run_microvm::limits_for_app_settings(
+            base_limits,
+            &settings.sandboxing,
+        )
+    });
+    let runner = bundle.runner(
+        store,
+        gateway,
+        scheduler,
+        Arc::new(providers::guest_layers::GuestLayerFetcher::new()?),
+    )?;
+    Ok(Arc::new(runner.with_selected_cli_profile(profile_loader).with_limits_loader(limits_loader)))
+}
+
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
@@ -223,10 +260,13 @@ pub fn initialize_run_services(
     leases: Arc<LeaseService>,
     integrations: RunServiceIntegrations,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
-    let RunServiceIntegrations { mcp_host, bus } = integrations;
+    let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
     let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
-    let launch = RunLaunchConfig::from_host_environment();
+    let launch = match isolation_probe.as_ref().and_then(|probe| probe.launch_search_paths()) {
+        Some(paths) => RunLaunchConfig::from_host_environment().with_search_paths(paths),
+        None => RunLaunchConfig::from_host_environment(),
+    };
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             scope,
@@ -266,62 +306,65 @@ pub fn initialize_run_services(
             .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
         selected_cli_profile_for_account(&registry, &selected_profile_data_dir, account_id)
     });
+    let resource_dir = resource_dir.map_err(|error| match error {
+        error @ Error::MicroVmRefused { .. } => error,
+        other => {
+            eprintln!("{ISOLATION_UNAVAILABLE}: {other}");
+            Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::RunnerUnavailable,
+            }
+        }
+    });
     let isolated = resource_dir
         .and_then(|directory| {
-            directory
-                .map(|directory| locate_installed_bundle(&directory, app_data_dir))
-                .transpose()
-                .map(Option::flatten)
+            let directory = directory.ok_or(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::RunnerUnavailable,
+            })?;
+            match isolation_probe.as_ref() {
+                Some(probe) => probe.locate_bundle(&directory, app_data_dir),
+                None => locate_installed_bundle(&directory, app_data_dir),
+            }
         })
         .and_then(|bundle| {
             bundle
                 .map(|bundle| {
-                    let base_limits = bundle.limits();
-                    let settings_store = Arc::clone(&store);
-                    let limits_loader = Arc::new(move || {
-                        let settings = workspace_runtime::operational_settings::app_settings(
-                            settings_store.as_ref(),
-                        )?;
-                        workspace_runtime::agent_run_microvm::limits_for_app_settings(
-                            base_limits,
-                            &settings.sandboxing,
-                        )
-                    });
-                    bundle
-                        .runner(
-                            store,
-                            gateway,
-                            scheduler.clone(),
-                            Arc::new(providers::guest_layers::GuestLayerFetcher::new()?),
-                        )
-                        .map(|runner| {
-                            Arc::new(
-                                runner
-                                    .with_selected_cli_profile(Arc::clone(&profile_loader))
-                                    .with_limits_loader(limits_loader),
-                            )
-                        })
+                    runner_for_bundle(
+                        bundle,
+                        Arc::clone(&store),
+                        Arc::clone(&gateway),
+                        scheduler.clone(),
+                        Arc::clone(&profile_loader),
+                    )
                 })
                 .transpose()
         });
     let mut local_check_vm = None;
-    match (agents::microvm::session::native_virtualization_available(), isolated) {
+    let virtualization = match isolation_probe.as_ref() {
+        Some(probe) => probe.virtualization_available(),
+        None => agents::microvm::session::native_virtualization_available(),
+    };
+    let refusal = match (virtualization, isolated) {
         (Ok(()), Ok(Some(runner))) => {
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
+            None
         }
-        (Err(Error::MicroVmRefused { .. }), _) => {}
-        (Ok(()), Ok(None)) => {}
+        (Err(Error::MicroVmRefused { reason, .. }), _) => Some(reason),
+        (Ok(()), Ok(None)) => Some(MicroVmRefusal::MissingGuestImage),
+        (Ok(()), Err(Error::MicroVmRefused { reason, .. })) => Some(reason),
         (Ok(()), Err(error)) | (Err(error), _) => {
             eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
+            Some(MicroVmRefusal::RunnerUnavailable)
         }
-    }
-    if services.effective_isolation().is_err()
+    };
+    services.set_micro_vm_refusal(refusal);
+    if local_check_vm.is_none()
         && agents::os_sandbox::available()
         && services.select_runner(IsolationClass::DirectProcess).is_err()
     {
         services = services.with_os_sandbox_runner()?;
-        local_check_vm = None;
     }
     Ok((Arc::new(services), local_check_vm))
 }

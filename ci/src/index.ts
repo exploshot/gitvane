@@ -141,6 +141,7 @@ const VITEST_FAILURE_SUMMARY = 'tools/ci/vitest_failure_summary.mjs'
 const VITEST_FAILURE_REPORT = '/tmp/vitest-results.json'
 const VITEST_OUTPUT_LOG = '/tmp/vitest-output.log'
 const VITEST_OUTPUT_TAIL_LINES = 80
+const VITEST_GATE_WORKERS = 2
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
 const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**', 'crates/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
@@ -993,8 +994,9 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       : filter.length === 0 ? [] : ['--', filter]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOnlyTarget) {
+      const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
       container = container
-        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'workspace', JSON.stringify(ROOT_ONLY_TESTS)])
+        .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)])
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
     }
     return this.rustTestContainer(container)
@@ -1613,7 +1615,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
       .withFile(`/src/${VITEST_FAILURE_SUMMARY}`, source.file(VITEST_FAILURE_SUMMARY))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
-      .withExec(['sh', '-c', `pnpm test --reporter=default --reporter=json --outputFile=${VITEST_FAILURE_REPORT} >${VITEST_OUTPUT_LOG} 2>&1; vitest_status=$?; node ${VITEST_FAILURE_SUMMARY} ${VITEST_FAILURE_REPORT}; summary_status=$?; if [ "$summary_status" -ne 0 ]; then tail -n ${VITEST_OUTPUT_TAIL_LINES} ${VITEST_OUTPUT_LOG}; exit "$summary_status"; fi; exit "$vitest_status"`])
+      .withExec(['sh', '-c', `pnpm test --maxWorkers=${VITEST_GATE_WORKERS} --minWorkers=${VITEST_GATE_WORKERS} --reporter=default --reporter=json --outputFile=${VITEST_FAILURE_REPORT} >${VITEST_OUTPUT_LOG} 2>&1; vitest_status=$?; node ${VITEST_FAILURE_SUMMARY} ${VITEST_FAILURE_REPORT}; summary_status=$?; if [ "$summary_status" -ne 0 ]; then tail -n ${VITEST_OUTPUT_TAIL_LINES} ${VITEST_OUTPUT_LOG}; exit "$summary_status"; fi; exit "$vitest_status"`])
       .stdout()
   }
 

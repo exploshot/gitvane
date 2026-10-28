@@ -32,7 +32,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 use store::{MAX_TOOL_CALLS_PER_RUN, SqlStore, append_tool_call};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, ReadHalf};
@@ -448,16 +448,34 @@ impl<A: ToolAuthority + 'static, E: ToolExecutor + 'static, U: ToolAudit + 'stat
         self.serve_channel(channel, grant).await
     }
 
+    pub async fn serve_with_relay_exit<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+        relay_exited: Arc<AtomicBool>,
+    ) -> Result<()> {
+        self.serve_channel_inner(channel, grant, Some(relay_exited)).await
+    }
+
     pub async fn serve_channel<C: RelayChannel + 'static>(
         &self,
         channel: C,
         grant: RunToolGrant,
     ) -> Result<()> {
+        self.serve_channel_inner(channel, grant, None).await
+    }
+
+    async fn serve_channel_inner<C: RelayChannel + 'static>(
+        &self,
+        channel: C,
+        grant: RunToolGrant,
+        relay_exited: Option<Arc<AtomicBool>>,
+    ) -> Result<()> {
         let fence = RepositoryLeaseFence::new(grant.fence())
             .map_err(|_| rejected(AgentToolingRejection::StaleGrant))?;
         let vm_id = channel.peer_session_id().clone();
         let nonce = channel.peer_nonce();
-        let mut reader = RelayReader::new(channel);
+        let mut reader = RelayReader::new(channel).with_exit_signal(relay_exited);
         let handler = Arc::new(RunHandler {
             authority: Arc::clone(&self.authority),
             executor: Arc::clone(&self.executor),

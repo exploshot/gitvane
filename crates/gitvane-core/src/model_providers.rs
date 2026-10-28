@@ -1,7 +1,7 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, Result,
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -13,7 +13,6 @@ use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Read;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,6 +21,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
+pub use workspace_runtime::agent_run_launch::{
+    cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+};
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
@@ -30,14 +32,8 @@ const MODEL_PROVIDER_SNAPSHOT_TASK_FAILED: &str = "model provider snapshot task 
 const MODEL_PROVIDER_SNAPSHOT_REVISION_ATTEMPTS: usize = 8;
 const CLAUDE_PROGRAM: &str = "claude";
 const CODEX_PROGRAM: &str = "codex";
-const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
-const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
-const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
 const EXECUTABLE_PERMISSION_MASK: u32 = 0o111;
 const LOGIN_BROWSER_SCRIPT_PERMISSIONS: u32 = 0o700;
-const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
-const HOME_CLI_DIRECTORIES: [&str; 5] =
-    [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_HOME: &str = "CODEX_HOME";
 const LOGIN_OUTPUT_LIMIT: usize = 65_536;
@@ -174,8 +170,8 @@ fn snapshot_from_registry(
                 accounts: Vec::new(),
                 available_capacity: 0,
                 cooling_capacity: 0,
-                claude_available: tool_available(AccountToolKind::ClaudeCode),
-                codex_available: tool_available(AccountToolKind::Codex),
+                claude_available: tool_available(AccountToolKind::ClaudeCode)?,
+                codex_available: tool_available(AccountToolKind::Codex)?,
             },
             probes: Vec::new(),
         });
@@ -214,8 +210,8 @@ fn snapshot_from_registry(
             accounts,
             available_capacity,
             cooling_capacity,
-            claude_available: tool_available(AccountToolKind::ClaudeCode),
-            codex_available: tool_available(AccountToolKind::Codex),
+            claude_available: tool_available(AccountToolKind::ClaudeCode)?,
+            codex_available: tool_available(AccountToolKind::Codex)?,
         },
         probes,
     })
@@ -478,7 +474,6 @@ struct LoginJob {
 }
 
 static LOGIN_JOBS: OnceLock<Mutex<HashMap<String, LoginJob>>> = OnceLock::new();
-static LOGIN_SHELL_PATH: OnceLock<Vec<PathBuf>> = OnceLock::new();
 
 fn login_jobs() -> &'static Mutex<HashMap<String, LoginJob>> {
     LOGIN_JOBS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -499,11 +494,31 @@ fn login_program(tool: AccountToolKind) -> (&'static str, &'static [&'static str
     }
 }
 
-pub fn tool_available(tool: AccountToolKind) -> bool {
-    tool_executable(tool).is_some()
+pub fn tool_available(tool: AccountToolKind) -> Result<bool> {
+    tool_available_from_resolution(tool_executable(tool))
 }
 
-fn tool_executable(tool: AccountToolKind) -> Option<PathBuf> {
+pub fn tool_available_from_resolution(resolution: Result<Option<PathBuf>>) -> Result<bool> {
+    resolution.map(|executable| executable.is_some())
+}
+
+pub fn tool_availability_for_settings(tool: AccountToolKind) -> Result<Option<bool>> {
+    tool_availability_for_settings_from_resolution(tool_executable(tool))
+}
+
+pub fn tool_availability_for_settings_from_resolution(
+    resolution: Result<Option<PathBuf>>,
+) -> Result<Option<bool>> {
+    match resolution {
+        Ok(executable) => Ok(Some(executable.is_some())),
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
+        }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn tool_executable(tool: AccountToolKind) -> Result<Option<PathBuf>> {
     let (program, _, _) = login_program(tool);
     resolve_cli(program)
 }
@@ -513,77 +528,6 @@ fn executable_file(path: &Path) -> bool {
         && std::fs::metadata(path).is_ok_and(|metadata| {
             metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK != 0
         })
-}
-
-fn path_directories(path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
-    path.map(std::env::split_paths)
-        .into_iter()
-        .flatten()
-        .filter(|directory| directory.is_absolute())
-        .collect()
-}
-
-fn login_shell_directories() -> Vec<PathBuf> {
-    let Some(shell) = std::env::var_os("SHELL").map(PathBuf::from) else {
-        return Vec::new();
-    };
-    if !executable_file(&shell) {
-        return Vec::new();
-    }
-    let Some(directory) = std::env::current_dir().ok() else { return Vec::new() };
-    let environment = std::env::vars_os().collect();
-    let Some(output) = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-        runtime.block_on(async move {
-            tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
-                let process = agents::start_bounded_host_process(
-                    &shell,
-                    &["-l", "-c", LOGIN_SHELL_PATH_COMMAND],
-                    &directory,
-                    environment,
-                )
-                .ok()?;
-                let mut child = process.child;
-                let mut output = process.output;
-                let mut captured = Vec::new();
-                let mut status = None;
-                let mut output_open = true;
-                while status.is_none() || output_open {
-                    tokio::select! {
-                        exit = child.wait(), if status.is_none() => status = Some(exit.ok()?),
-                        chunk = output.recv(), if output_open => match chunk {
-                            Some(Ok(bytes)) if bytes.len() <= LOGIN_SHELL_PATH_MAX_BYTES - captured.len() => captured.extend(bytes),
-                            Some(Ok(_)) | Some(Err(_)) => return None,
-                            None => output_open = false,
-                        },
-                    }
-                }
-                status.filter(|exit| exit.success())?;
-                Some(captured)
-            })
-            .await
-            .ok()
-            .flatten()
-        })
-    })
-    .join()
-    .ok()
-    .flatten() else { return Vec::new() };
-    path_directories(Some(std::ffi::OsStr::from_bytes(&output)))
-}
-
-fn cli_directories(
-    process_path: Option<&std::ffi::OsStr>,
-    shell: &[PathBuf],
-    home: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut directories = path_directories(process_path);
-    directories.extend_from_slice(shell);
-    directories.extend(WELL_KNOWN_CLI_DIRECTORIES.map(PathBuf::from));
-    if let Some(home) = home.filter(|path| path.is_absolute()) {
-        directories.extend(HOME_CLI_DIRECTORIES.map(|directory| home.join(directory)));
-    }
-    directories
 }
 
 pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf> {
@@ -596,18 +540,28 @@ pub fn resolve_cli_in(program: &str, directories: &[PathBuf]) -> Option<PathBuf>
         .find(|candidate| executable_file(candidate))
 }
 
-fn resolve_cli(program: &str) -> Option<PathBuf> {
-    let process = path_directories(std::env::var_os("PATH").as_deref());
-    if let Some(found) = resolve_cli_in(program, &process) {
-        return Some(found);
+fn resolve_cli(program: &str) -> Result<Option<PathBuf>> {
+    if let Some(executable) = resolve_cli_in(program, &cli_search_paths_without_shell()) {
+        return Ok(Some(executable));
     }
-    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
-    if let Some(found) = resolve_cli_in(program, shell) {
-        return Some(found);
+    Ok(resolve_cli_in(program, &cli_search_paths()?))
+}
+
+pub fn login_path_from_discovery(
+    program: &Path,
+    discovery: Result<Vec<PathBuf>>,
+) -> Result<OsString> {
+    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
+    let mut directories = vec![directory.to_path_buf()];
+    match discovery {
+        Ok(paths) => directories.extend(paths),
+        Err(Error::MicroVmRefused {
+            reason: shared_errors::MicroVmRefusal::LaunchPathDiscoveryFailed(_),
+            ..
+        }) => directories.extend(cli_search_paths_without_shell()),
+        Err(error) => return Err(error),
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let fixed = cli_directories(None, &[], home.as_deref());
-    resolve_cli_in(program, &fixed)
+    std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)
 }
 
 pub fn login_environment(
@@ -621,17 +575,7 @@ pub fn login_environment(
     if !executable_file(program) {
         return Err(Error::ModelProviderLoginUnavailable);
     }
-    let directory = program.parent().ok_or(Error::ModelProviderLoginUnavailable)?;
-    let shell = LOGIN_SHELL_PATH.get_or_init(login_shell_directories);
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut directories = vec![directory.to_path_buf()];
-    directories.extend(cli_directories(
-        std::env::var_os("PATH").as_deref(),
-        shell,
-        home.as_deref(),
-    ));
-    let path =
-        std::env::join_paths(directories).map_err(|_| Error::ModelProviderLoginUnavailable)?;
+    let path = login_path_from_discovery(program, cli_search_paths())?;
     let profile = profile.as_os_str().to_os_string();
     Ok(vec![
         (OsString::from("PATH"), path),
@@ -815,7 +759,7 @@ pub async fn begin_login(
     tool: AccountToolKind,
     existing_id: Option<String>,
 ) -> Result<ModelProviderLoginStatus> {
-    if !tool_available(tool) {
+    if !tool_available(tool)? {
         return Ok(ModelProviderLoginStatus {
             account_id: existing_id,
             phase: ModelProviderLoginPhase::Unavailable,
@@ -987,7 +931,7 @@ async fn run_login(
     mut cancel: watch::Receiver<bool>,
 ) -> Result<LoginExit> {
     let (_, args, _) = login_program(tool);
-    let program = tool_executable(tool).ok_or(Error::ModelProviderLoginUnavailable)?;
+    let program = tool_executable(tool)?.ok_or(Error::ModelProviderLoginUnavailable)?;
     let browser = LoginBrowserHandoff::new(profile)?;
     let process = agents::start_bounded_host_process(
         &program,

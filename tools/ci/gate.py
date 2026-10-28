@@ -27,6 +27,8 @@ from urllib.parse import urlparse
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 120
+PROC = Path('/proc')
+DEAD_PROCESS_STATES = (b'Z', b'X')
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
@@ -562,6 +564,24 @@ def group_alive(pgid):
         return False
     except PermissionError:
         return True
+    if sys.platform == 'linux':
+        try:
+            with os.scandir(PROC) as entries:
+                for entry in entries:
+                    if not entry.name.isdecimal():
+                        continue
+                    try:
+                        _, separator, fields = (PROC / entry.name / 'stat').read_bytes().rpartition(b') ')
+                    except FileNotFoundError:
+                        continue
+                    if not separator:
+                        return True
+                    state, _, process_group, *_ = fields.split()
+                    if int(process_group) == pgid and state not in DEAD_PROCESS_STATES:
+                        return True
+        except (OSError, ValueError):
+            return True
+        return False
     return True
 
 

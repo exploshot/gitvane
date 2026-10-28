@@ -248,17 +248,19 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
     assert!(
         matches!(agent_host.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)))
     );
-    let calls = transport.0.lock().expect("transport calls");
-    let admitted_call_count = calls.len();
-    assert_eq!(admitted_call_count, 3);
-    assert!(calls.iter().all(|request| request.url.starts_with(CHATGPT_CODEX_UPSTREAM)));
-    assert_eq!(calls[1].body.as_slice(), ZSTD_BODY);
-    assert!(
-        calls[1]
-            .headers
-            .contains(&(CONTENT_ENCODING_HEADER.to_owned(), ZSTD_CONTENT_ENCODING.to_owned()))
-    );
-    drop(calls);
+    let admitted_call_count = {
+        let calls = transport.0.lock().expect("transport calls");
+        let admitted_call_count = calls.len();
+        assert_eq!(admitted_call_count, 3);
+        assert!(calls.iter().all(|request| request.url.starts_with(CHATGPT_CODEX_UPSTREAM)));
+        assert_eq!(calls[1].body.as_slice(), ZSTD_BODY);
+        assert!(
+            calls[1]
+                .headers
+                .contains(&(CONTENT_ENCODING_HEADER.to_owned(), ZSTD_CONTENT_ENCODING.to_owned()))
+        );
+        admitted_call_count
+    };
 
     let mut settings = AppSettings::default();
     settings.sandboxing.network_policy = AgentNetworkPolicy::Off;

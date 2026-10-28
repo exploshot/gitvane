@@ -41,6 +41,10 @@ use shared_types::agent_tooling::{
     AgentRole, CliSessionId, GitVaneTool, LimitKind, LimitSignal, McpServerActivation, ModelField,
     PositiveTimestamp, ResetTime, RunToolGrant, ToolApproval, ToolApprovalScope,
 };
+use shared_types::conflict_agent::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
+    ConflictBlob,
+};
 use shared_types::flow::{FlowExecutionState, FlowNodeState, FlowPackage};
 use shared_types::microvm::{
     EgressDenyReason, EgressHost, GuestArchitecture, GuestExit, MicroVmState, SessionDescription,
@@ -53,6 +57,7 @@ use shared_types::repository_configuration::{
 };
 use shared_types::repository_insights::AgentRunUsage;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
+use shared_types::stack::{StackId, StackOperationId};
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::ffi::OsStringExt;
@@ -7011,6 +7016,62 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .services
         .with_model_account_policy(Arc::clone(&subscription_pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(subscription_dispatcher);
+    std::fs::create_dir(&profile_directory).expect("subscription profile directory");
+    let oversized_bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("stack-2032".to_owned()),
+            operation_id: StackOperationId::new("operation-2032".to_owned()),
+            branch_name: "feature/conflict".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: "src/lib.rs".to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: "ancestor".to_owned(),
+                    mode: 0o100644,
+                    content: vec![b'x'; agents::microvm::task_protocol::MAX_INPUT_BYTES + 1],
+                }),
+                ours: None,
+                theirs: None,
+            },
+        }],
+    )
+    .expect("oversized conflict bundle");
+    let mut oversized = request(&fixture.path);
+    oversized.kind = RunKind::Conflict;
+    oversized.required_isolation = IsolationClass::MicroVm;
+    oversized.input = oversized
+        .input
+        .with_conflict_bundle(oversized_bundle)
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
+        .with_selected_cli(AgentCli::Codex);
+    let oversized_id = oversized.run_id;
+    let mut queued_oversized = oversized.clone();
+    queued_oversized.run_id = AgentRunId::generate().expect("queued run ID");
+    let serialized_size = serde_json::to_vec(&oversized.input).expect("serialized input").len();
+    assert!(serialized_size > agents::microvm::task_protocol::MAX_INPUT_BYTES);
+    assert!(matches!(
+        fixture.services.submit(oversized).await,
+        Err(Error::MicroVmRefused {
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+            ..
+        }) if input_bytes == serialized_size && limit_bytes == agents::microvm::task_protocol::MAX_INPUT_BYTES
+    ));
+    let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::InvalidRequest));
+    assert_account_available(&subscription_pool);
+    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
+    assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
+    let queued = fixture
+        .services
+        .admit_queued_for_test(queued_oversized)
+        .await
+        .expect("queued oversized run");
+    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
+    assert_account_available(&subscription_pool);
+    std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
         .expect("reject symlinked profile directory");
     let mut rejected_path = request(&fixture.path);

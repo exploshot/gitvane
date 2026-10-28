@@ -884,6 +884,9 @@ pub struct GuestMcpAdmission {
 
 pub trait AgentRunner: Send + Sync {
     fn isolation(&self) -> IsolationClass;
+    fn supports_isolation(&self, isolation: IsolationClass) -> bool {
+        self.isolation() == isolation
+    }
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle>;
     fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness>;
     fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport>;
@@ -1879,7 +1882,7 @@ impl RunLifecycle {
             return Err(run_error(AgentRunError::InvalidRequest));
         }
         self.check_permit(&current, permit.as_ref())?;
-        if current.run.required_isolation != self.runner.isolation() {
+        if !self.runner.supports_isolation(current.run.required_isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", current.run.required_isolation),
             }));
@@ -1931,8 +1934,18 @@ impl RunLifecycle {
             result => result?,
         }
         let handle = Box::pin(self.start_with_fence(&current, permit, context)).await?;
+        let actual_isolation = handle.isolation();
+        if actual_isolation != current.run.required_isolation {
+            let report = self.runner.stop(&handle).await?;
+            if !report.confirmed() {
+                return Err(stop_unconfirmed(run_id));
+            }
+            return Err(run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{:?}", current.run.required_isolation),
+            }));
+        }
         match self
-            .transition(run_id, revision, RunTransition::Started(self.runner.isolation()), now_ms)
+            .transition(run_id, revision, RunTransition::Started(actual_isolation), now_ms)
             .await
         {
             Ok(record) => Ok((record, handle)),
@@ -3139,7 +3152,7 @@ impl RunLifecycle {
     fn check_handle(&self, record: &AgentRunRecord, handle: &RunHandle) -> Result<()> {
         if record.run.run_id != handle.run_id
             || record.run.attempt != handle.attempt
-            || handle.isolation() != self.runner.isolation()
+            || !self.runner.supports_isolation(handle.isolation())
         {
             return Err(run_error(AgentRunError::InvalidRequest));
         }

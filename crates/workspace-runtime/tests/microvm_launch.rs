@@ -35,7 +35,7 @@ use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{
     LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in,
 };
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices, SwitchingAgentRunner};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -359,6 +359,42 @@ fn login_shell_discovery_propagates_spawn_and_timeout_failures() {
 }
 
 #[test]
+fn login_shell_discovery_ignores_startup_output() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let shell = scratch.path().join("shell");
+    let first = scratch.path().join("first");
+    let second = scratch.path().join("second");
+    fs::create_dir(&first).expect("first CLI directory");
+    let codex = first.join("codex");
+    fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("installed CLI");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o555))
+        .expect("installed CLI permissions");
+    fs::write(
+        &shell,
+        b"#!/bin/sh\nprintf 'startup stdout'\nprintf 'startup stderr' >&2\nshift\nshift\neval \"$1\"\n",
+    )
+    .expect("shell");
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o555)).expect("shell permissions");
+    let path = std::env::join_paths([&first, &second]).expect("fixture PATH");
+    let discovered = login_shell_directories_in(
+        shell,
+        scratch.path().to_path_buf(),
+        vec![(OsString::from("PATH"), path)],
+    )
+    .expect("shell PATH");
+    assert_eq!(discovered.len(), 2);
+    assert_eq!(discovered, [first, second]);
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .ensure_local_task_profile_in_paths(AgentCli::Codex, discovered)
+        .expect("installed CLI discovered");
+    assert_eq!(
+        launch.resolve_local_task(AgentCli::Codex).expect("local task CLI").profile.executable(),
+        codex.canonicalize().expect("canonical CLI")
+    );
+}
+
+#[test]
 fn guest_profile_has_identifiers_without_host_path_or_secret() {
     let mut config = trusted_profile();
     config
@@ -476,6 +512,58 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         services.submit(request).await,
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
+}
+
+#[test]
+fn guest_image_install_changes_status_without_restarting_services() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
+    let leases = Arc::new(
+        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
+    );
+    let mut launch = trusted_profile();
+    launch
+        .insert_guest(
+            LOCAL_TASK_PROFILE.to_owned(),
+            GUEST_PROGRAM.to_owned(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("guest profile");
+    let switching = Arc::new(SwitchingAgentRunner::new(None));
+    let installed = Arc::new(AtomicBool::new(false));
+    let probe_runner = Arc::clone(&switching);
+    let probe_installed = Arc::clone(&installed);
+    let probe = Arc::new(move || {
+        if !probe_installed.load(Ordering::SeqCst) {
+            return Ok(Some(MicroVmRefusal::MissingGuestImage));
+        }
+        probe_runner.attach_micro_vm(Arc::new(FakeVmRunner::default()));
+        Ok(None)
+    });
+    let services = RunServices::new_isolated(
+        Arc::new(RepositoryScope::default()),
+        store,
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("run services")
+    .with_switching_micro_vm_runner(switching, probe);
+    assert_eq!(
+        services.isolation_status_for(RunKind::Reviewer, None).expect("missing image status"),
+        (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
+    installed.store(true, Ordering::SeqCst);
+    assert_eq!(
+        services.isolation_status_for(RunKind::Reviewer, None).expect("installed image status"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+    assert_eq!(
+        services.select_runner(IsolationClass::MicroVm).expect("attached runner").isolation(),
+        IsolationClass::MicroVm
+    );
 }
 
 #[tokio::test]

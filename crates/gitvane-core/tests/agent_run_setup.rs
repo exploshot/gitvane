@@ -448,6 +448,26 @@ struct TestIsolationProbe {
     search_paths: Vec<PathBuf>,
 }
 
+struct AvailableIsolationProbe;
+
+impl RunServiceIsolationProbe for AvailableIsolationProbe {
+    fn virtualization_available(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn locate_bundle(
+        &self,
+        resource_dir: &std::path::Path,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Option<MicroVmBundle>> {
+        locate_installed_bundle(resource_dir, app_data_dir)
+    }
+
+    fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
+        Some(Vec::new())
+    }
+}
+
 impl RunServiceIsolationProbe for TestIsolationProbe {
     fn virtualization_available(&self) -> Result<()> {
         agents::microvm::session::native_virtualization_available()
@@ -464,6 +484,45 @@ impl RunServiceIsolationProbe for TestIsolationProbe {
     fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
         Some(self.search_paths.clone())
     }
+}
+
+#[test]
+fn desktop_setup_rechecks_image_installed_after_initialization() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir(&resources).expect("resource directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let leases = Arc::new(
+        LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .expect("leases"),
+    );
+    let (services, runner) = initialize_run_services(
+        store,
+        directory.path(),
+        Ok(Some(resources)),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        leases,
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: None,
+            isolation_probe: Some(Arc::new(AvailableIsolationProbe)),
+        },
+    )
+    .expect("run services");
+    assert!(runner.is_none());
+    assert_eq!(
+        services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("missing image"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
+    std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
+    std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
+        .expect("guest manifest");
+    let refusal = services
+        .micro_vm_refusal_for(RunKind::Reviewer, None)
+        .expect("installed image status")
+        .expect("invalid guest image refusal");
+    assert_ne!(refusal, MicroVmRefusal::MissingGuestImage);
 }
 
 impl RunMcpHost for TestMcpHost {

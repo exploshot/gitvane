@@ -20,6 +20,25 @@ pub fn start_bounded_host_process(
     directory: &Path,
     environment: Vec<(OsString, OsString)>,
 ) -> Result<HostProcess> {
+    start_bounded_host_process_with_output(program, arguments, directory, environment, true)
+}
+
+pub fn start_bounded_host_process_stdout(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+) -> Result<HostProcess> {
+    start_bounded_host_process_with_output(program, arguments, directory, environment, false)
+}
+
+fn start_bounded_host_process_with_output(
+    program: &Path,
+    arguments: &[&str],
+    directory: &Path,
+    environment: Vec<(OsString, OsString)>,
+    include_stderr: bool,
+) -> Result<HostProcess> {
     let mut command = Command::new(program);
     command.args(arguments).current_dir(directory).env_clear().envs(environment);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -27,9 +46,18 @@ pub fn start_bounded_host_process(
     let stdout = child.stdout.take().ok_or(Error::ModelProviderLoginFailed)?;
     let stderr = child.stderr.take().ok_or(Error::ModelProviderLoginFailed)?;
     let (sender, output) = mpsc::channel(HOST_PROCESS_OUTPUT_UPDATES);
-    for mut reader in
-        [Box::new(stdout) as Box<dyn tokio::io::AsyncRead + Unpin + Send>, Box::new(stderr)]
-    {
+    let readers: Vec<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if include_stderr {
+        vec![Box::new(stdout), Box::new(stderr)]
+    } else {
+        tokio::spawn(async move {
+            let mut stderr = stderr;
+            if let Err(error) = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await {
+                eprintln!("host process stderr drain failed: {error}");
+            }
+        });
+        vec![Box::new(stdout)]
+    };
+    for mut reader in readers {
         let sender = sender.clone();
         tokio::spawn(async move {
             let mut buffer = [0_u8; HOST_PROCESS_READ_BYTES];

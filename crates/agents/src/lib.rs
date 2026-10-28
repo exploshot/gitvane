@@ -22,7 +22,9 @@ pub use worker::{
 mod host_process;
 pub mod os_sandbox;
 mod process;
-pub use host_process::{HostProcess, start_bounded_host_process};
+pub use host_process::{
+    HostProcess, start_bounded_host_process, start_bounded_host_process_stdout,
+};
 #[cfg(feature = "test-support")]
 pub use process::process_identity_json_for_test;
 #[cfg(feature = "test-support")]

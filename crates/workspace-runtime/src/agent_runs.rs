@@ -71,7 +71,7 @@ use std::pin::Pin;
 #[cfg(feature = "test-support")]
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use store::{
     AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord,
     SqlStore, list_server_activations, matching_tool_approvals,
@@ -606,6 +606,113 @@ struct RunWorktreeAuthority {
 
 struct UnavailableRunner;
 
+pub struct SwitchingAgentRunner {
+    micro_vm: OnceLock<Arc<dyn AgentRunner>>,
+    fallback: Option<Arc<dyn AgentRunner>>,
+}
+
+impl SwitchingAgentRunner {
+    pub fn new(fallback: Option<Arc<dyn AgentRunner>>) -> Self {
+        Self { micro_vm: OnceLock::new(), fallback }
+    }
+
+    pub fn attach_micro_vm(&self, runner: Arc<dyn AgentRunner>) {
+        self.micro_vm.get_or_init(|| runner);
+    }
+
+    pub fn micro_vm_attached(&self) -> bool {
+        self.micro_vm.get().is_some()
+    }
+
+    fn runner_for(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
+        match isolation {
+            IsolationClass::MicroVm => {
+                self.micro_vm.get().cloned().ok_or_else(isolation_unavailable)
+            }
+            IsolationClass::OsSandbox => {
+                self.fallback.as_ref().cloned().ok_or_else(isolation_unavailable)
+            }
+            IsolationClass::DirectProcess => Err(isolation_unavailable()),
+        }
+    }
+}
+
+impl AgentRunner for SwitchingAgentRunner {
+    fn isolation(&self) -> IsolationClass {
+        if self.micro_vm.get().is_some() {
+            IsolationClass::MicroVm
+        } else if self.fallback.is_some() {
+            IsolationClass::OsSandbox
+        } else {
+            IsolationClass::DirectProcess
+        }
+    }
+
+    fn supports_isolation(&self, isolation: IsolationClass) -> bool {
+        match isolation {
+            IsolationClass::MicroVm => self.micro_vm.get().is_some(),
+            IsolationClass::OsSandbox => self.fallback.is_some(),
+            IsolationClass::DirectProcess => false,
+        }
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        match self.runner_for(context.required_isolation) {
+            Ok(runner) => runner.start(context),
+            Err(error) => Box::pin(async move { Err(error) }),
+        }
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        match self.runner_for(handle.isolation()) {
+            Ok(runner) => runner.inspect(handle),
+            Err(error) => Box::pin(async move { Err(error) }),
+        }
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        match self.runner_for(handle.isolation()) {
+            Ok(runner) => runner.stop(handle),
+            Err(error) => Box::pin(async move { Err(error) }),
+        }
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<RunnerStopProof>> {
+        let micro_vm = self.micro_vm.get().cloned();
+        let fallback = self.fallback.clone();
+        Box::pin(async move {
+            if let Some(runner) = micro_vm
+                && let Some(proof) = runner.recover_lost(run_id, attempt, fence).await?
+            {
+                return Ok(Some(proof));
+            }
+            match fallback {
+                Some(runner) => runner.recover_lost(run_id, attempt, fence).await,
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn complete_recovery(&self, proof: RunnerStopProof) -> AgentRunFuture<()> {
+        let micro_vm = self.micro_vm.get().cloned();
+        let fallback = self.fallback.clone();
+        Box::pin(async move {
+            if let Some(runner) = micro_vm {
+                runner.complete_recovery(proof).await?;
+            }
+            if let Some(runner) = fallback {
+                runner.complete_recovery(proof).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
 impl AgentRunner for UnavailableRunner {
     fn isolation(&self) -> IsolationClass {
         IsolationClass::MicroVm
@@ -697,6 +804,7 @@ pub struct RunServices {
     runner_configured: bool,
     micro_vm_refusal: Option<MicroVmRefusal>,
     micro_vm_runner_attached: bool,
+    micro_vm_probe: Option<Arc<dyn Fn() -> Result<Option<MicroVmRefusal>> + Send + Sync>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -766,6 +874,11 @@ impl RunServices {
     }
 
     pub fn conflict_model_family(&self) -> Result<Option<String>> {
+        if let Some(probe) = &self.micro_vm_probe
+            && probe()?.is_some()
+        {
+            return Ok(None);
+        }
         let account_pool_available = self.current_account_pool()?.is_some();
         if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
@@ -895,6 +1008,7 @@ impl RunServices {
             runner_configured: cfg!(feature = "test-support"),
             micro_vm_refusal: None,
             micro_vm_runner_attached: false,
+            micro_vm_probe: None,
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -1641,6 +1755,21 @@ impl RunServices {
         self
     }
 
+    pub fn with_switching_micro_vm_runner(
+        mut self,
+        runner: Arc<SwitchingAgentRunner>,
+        probe: Arc<dyn Fn() -> Result<Option<MicroVmRefusal>> + Send + Sync>,
+    ) -> Self {
+        let runner: Arc<dyn AgentRunner> = runner;
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
+        self.micro_vm_runner_attached = true;
+        self.micro_vm_probe = Some(probe);
+        self.micro_vm_refusal = None;
+        self
+    }
+
     pub fn with_os_sandbox_runner(mut self) -> Result<Self> {
         let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
             Arc::clone(&self.leases),
@@ -2110,7 +2239,13 @@ impl RunServices {
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
-        if !self.runner_configured || self.runner.isolation() != isolation {
+        if isolation == IsolationClass::MicroVm
+            && let Some(probe) = &self.micro_vm_probe
+            && let Some(reason) = probe()?
+        {
+            return Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason });
+        }
+        if !self.runner_configured || !self.runner.supports_isolation(isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{isolation:?}"),
             }));
@@ -2134,6 +2269,11 @@ impl RunServices {
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<Option<MicroVmRefusal>> {
+        if let Some(probe) = &self.micro_vm_probe
+            && let Some(reason) = probe()?
+        {
+            return Ok(Some(reason));
+        }
         if let Some(reason) = self.micro_vm_refusal {
             return Ok(Some(reason));
         }
@@ -2521,7 +2661,7 @@ impl RunServices {
             return Err(isolation_unavailable());
         }
         let required = if self.runner_configured
-            && self.runner.isolation() == IsolationClass::OsSandbox
+            && self.runner.supports_isolation(IsolationClass::OsSandbox)
             && request.required_isolation == IsolationClass::OsSandbox
         {
             let admission = self.scope.admit(Path::new(&request.repository_path))?;
@@ -2535,12 +2675,12 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
             && self.runner_configured
-            && self.runner.isolation() == IsolationClass::DirectProcess
+            && self.runner.supports_isolation(IsolationClass::DirectProcess)
         {
             IsolationClass::DirectProcess
         } else if request.required_isolation == IsolationClass::MicroVm
             && self.runner_configured
-            && self.runner.isolation() == IsolationClass::MicroVm
+            && self.runner.supports_isolation(IsolationClass::MicroVm)
         {
             IsolationClass::MicroVm
         } else {
@@ -2621,6 +2761,15 @@ impl RunServices {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
+            Err(
+                error @ Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                    ..
+                },
+            ) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
             Err(error) => return Err(error),
         };
         let (occupied, repository_conflicts) =
@@ -2668,6 +2817,15 @@ impl RunServices {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
+            Err(
+                error @ Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                    ..
+                },
+            ) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
             Err(error) => return Err(error),
         };
         let Some((account_lease, mut lane_launch)) = account else {
@@ -2704,8 +2862,14 @@ impl RunServices {
                     AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
                 };
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
-                    |_| {
-                        run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                    |error| match error {
+                        error @ Error::MicroVmRefused {
+                            reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                            ..
+                        } => error,
+                        _ => run_error(AgentRunError::SessionUnavailable {
+                            run_id: run.run_id.to_hex(),
+                        }),
                     },
                 )
             }
@@ -2715,6 +2879,15 @@ impl RunServices {
                 Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
                     self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
                     return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                    return Err(error);
                 }
                 Err(error) => return Err(error),
             }
@@ -5729,6 +5902,17 @@ impl RunServices {
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::OutputUnread { .. } }) => {
                     self.fail_queued(run_id, RunFailure::OutputUnread).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
                     if submitted_run == Some(run_id) {
                         return Err(error);
                     }

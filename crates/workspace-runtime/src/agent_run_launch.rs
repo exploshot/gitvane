@@ -20,7 +20,7 @@ const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
 const HOME_ENVIRONMENT: &str = "HOME";
 const LOGIN_SHELL_FLAG: &str = "-l";
 const LOGIN_SHELL_COMMAND_FLAG: &str = "-c";
-const LOGIN_SHELL_PATH_COMMAND: &str = "printf %s \"$PATH\"";
+const LOGIN_SHELL_PATH_COMMAND: &str = "printf '\\0%s\\0' \"$PATH\"";
 const LOGIN_SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(2);
 const LOGIN_SHELL_PATH_MAX_BYTES: usize = 16_384;
 const WELL_KNOWN_CLI_DIRECTORIES: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
@@ -434,7 +434,7 @@ pub fn login_shell_directories_in(
             .map_err(|error| error.kind())?;
         runtime.block_on(async move {
             tokio::time::timeout(LOGIN_SHELL_PATH_TIMEOUT, async move {
-                let process = agents::start_bounded_host_process(
+                let process = agents::start_bounded_host_process_stdout(
                     &shell,
                     &[LOGIN_SHELL_FLAG, LOGIN_SHELL_COMMAND_FLAG, LOGIN_SHELL_PATH_COMMAND],
                     &directory,
@@ -468,7 +468,10 @@ pub fn login_shell_directories_in(
     })
     .join()
     .map_err(|_| std::io::ErrorKind::Other)??;
-    Ok(path_directories(Some(std::ffi::OsStr::from_bytes(&output))))
+    let end = output.iter().rposition(|byte| *byte == 0).ok_or(std::io::ErrorKind::InvalidData)?;
+    let start =
+        output[..end].iter().rposition(|byte| *byte == 0).ok_or(std::io::ErrorKind::InvalidData)?;
+    Ok(path_directories(Some(std::ffi::OsStr::from_bytes(&output[start + 1..end]))))
 }
 
 pub fn cli_search_paths_in(

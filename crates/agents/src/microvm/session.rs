@@ -4047,7 +4047,7 @@ impl StartupGuard {
             residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
         }
         if backend_stopped {
-            if !matches!(share.as_mut(), Some(share) if share.discard_unstarted().is_ok()) {
+            if !matches!(share.as_mut().map(WorktreeShare::discard_unstarted), Some(Ok(()))) {
                 residue.push(residue_item(ResidueKind::Overlay, id));
             }
             match scratch.discard() {

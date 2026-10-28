@@ -235,10 +235,28 @@ describe('background tasks store', () => {
 
   it.each([INDEX_BUSY_ERROR_CODE, TRANSIENT_ERROR_CODE.schedulerSaturated])('keeps transient %s out of Messages', code => {
     const tasks = useBackgroundTasksStore()
-    const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
-    expect(tasks.fail(id, 'workers busy', null, true, code)).not.toBeNull()
+    const id = tasks.begin({ kind: 'indexing', phase: 'running', repoPath: REPO })
+    tasks.report(id, 1, 2)
+    expect(tasks.fail(id, 'workers busy', null, true, code)).toBeNull()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    expect(tasks.tasks[0]?.progress).toBeNull()
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    tasks.settle(id)
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(1)
+  })
+
+  it('retries a queued busy task without recording a failure', async () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'indexing', phase: 'running', repoPath: REPO })
+    const rerun = vi.fn(() => { tasks.settle(id) })
+    tasks.fail(id, 'workers busy', retryAlways(rerun), true, INDEX_BUSY_ERROR_CODE)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(rerun).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 

@@ -362,6 +362,7 @@ export interface RefreshOptions {
   lane?: ReadLane
   holdsCommandLock?: boolean
   onStatusApplied?: () => void
+  onTransient?: () => void
 }
 
 function stagingBlocked(state: RepositoryTabState, holdsCommandLock: boolean): boolean {
@@ -1017,8 +1018,20 @@ export const useRepositoryStore = defineStore('repository', {
     },
     async completeCommand(scope: TabId | null, path: string, revision: number, onStatusApplied: () => void,
       isCurrent: () => boolean, publishNotice: boolean): Promise<RepositoryCommandCompletion> {
-      const refreshed = await this.refreshRepository(scope, false, { lane: READ_LANE.interactive,
-        holdsCommandLock: true, onStatusApplied })
+      let attempt = 0
+      let refreshed = false
+      for (;;) {
+        let transient = false
+        refreshed = await this.refreshRepository(scope, false, { lane: READ_LANE.interactive,
+          holdsCommandLock: true, onStatusApplied, onTransient: () => { transient = true } })
+        if (!isCurrent()) return REPOSITORY_COMMAND_COMPLETION.abandoned
+        if (refreshed || !transient) break
+        const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
+          REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt,
+            TRANSIENT_READ_RETRY.attempts))
+        attempt += 1
+        await new Promise(resolve => setTimeout(resolve, delay))
+      }
       if (!isCurrent()) return REPOSITORY_COMMAND_COMPLETION.abandoned
       if (!refreshed && this.refreshRevision === revision) {
         useMessagesStore().add({ key: REPOSITORY_COMMAND_MESSAGE_IDENTITY.refreshFailed(path),
@@ -1634,7 +1647,7 @@ export const useRepositoryStore = defineStore('repository', {
       const pending = entries.get(entryKey)
       if (pending?.repoPath === repoPath && pending.loadGeneration === loadGeneration
         && pending.refreshGeneration === tab.handles.refreshGeneration
-        && (!pending.skipGraph || skipGraph)) return pending.result
+        && (!pending.skipGraph || skipGraph) && !holdsCommandLock) return pending.result
       const generation = ++tab.handles.refreshGeneration
       let statusGeneration = tab.handles.statusGeneration
       let worktreeGeneration = tab.handles.worktreeGeneration
@@ -1737,6 +1750,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (captured.status === 'superseded') { settled.state.refreshState = 'idle'; tasks.abandon(task); return false }
           if (captured.status === 'error') {
             if (isRepositoryChangeCode(captured.error.code)) settled.handles.graphStale = true
+            if (isRefreshTransient(captured.error)) options.onTransient?.()
             failRepositoryRefresh(settled.state, captured.error)
             return false
           }
@@ -1795,6 +1809,7 @@ export const useRepositoryStore = defineStore('repository', {
           if (failed === null) return false
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           if (isRepositoryChangeCode(error.code)) failed.handles.graphStale = true
+          if (isRefreshTransient(error)) options.onTransient?.()
           failRepositoryRefresh(failed.state, error)
           return false
         } finally {
@@ -3149,12 +3164,6 @@ export const useRepositoryStore = defineStore('repository', {
             ?? loaded?.state.branchLoadError ?? null
           if (loaded === null || loaded.state.repoPath !== repoPath || failure === null
             || !isRetryableTransient(failure)) return
-          if (isRepositoryChangeCode(failure.code)
-            && attempt + 1 >= REPOSITORY_REFRESH.identityRetryAttempts) {
-            loaded.state.error = failure
-            loaded.state.loadState = 'error'
-            return
-          }
           const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
             REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts))
           await new Promise(resolve => setTimeout(resolve, delay))
@@ -3484,12 +3493,10 @@ export const useRepositoryStore = defineStore('repository', {
             identity = isRepositoryChangeCode(result.error.code)
             if (!identity && !isTransientBusy(result.error)
               || current() === null) return result
-            if (identity && attempt >= REPOSITORY_REFRESH.identityRetryAttempts) return result
           } catch (reason: unknown) {
             identity = isRepositoryChangeCode(ipcErrorCode(reason))
             if (!identity && !isTransientBusy(reason)
               || current() === null) throw reason
-            if (identity && attempt >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
           }
           await new Promise(resolve => setTimeout(resolve,
             identity ? REPOSITORY_REFRESH.watchRetryInitialMs

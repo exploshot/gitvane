@@ -52,21 +52,6 @@ function remoteClosed(): DashboardRepositorySnapshot {
     message: null, detail: null }
 }
 
-async function retryRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError> | null> {
-  for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-    try {
-      const result = await read()
-      if (isSuperseded(result)) return null
-      if (result.status !== 'error' || !isTransientBusy(result.error)
-        || attempt + 1 === TRANSIENT_READ_RETRY.attempts) return result
-    } catch (reason: unknown) {
-      if (!isTransientBusy(reason) || attempt + 1 === TRANSIENT_READ_RETRY.attempts) throw reason
-    }
-    await new Promise(resolve => setTimeout(resolve, TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** attempt))
-  }
-  return null
-}
-
 async function retryDashboardRepositoryRead<T>(read: () => Promise<Result<T, IpcError>>,
   current: () => boolean): Promise<Result<T, IpcError> | null> {
   for (let attempt = 1; ; attempt += 1) {
@@ -497,15 +482,17 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }
   }
 
-  function publishDashboardFailure(path: string, message: string, detail: string | null): void {
+  function publishDashboardFailure(path: string, message: string, detail: string | null, code?: string): void {
     const previous = snapshots.value[path]
     snapshots.value[path] = previous?.status === undefined || previous.status === null
       ? unavailable(message, detail)
       : { ...previous, phase: 'stale', message: WORKSPACE_COPY.stale, detail }
     if (messages.items.some(item => (item.failure?.repository === path || item.key.includes(path))
-      && (item.text === message || detail !== null && item.text === detail))) return
+      && (item.text === message || detail !== null && item.text === detail)
+      && item.failure?.code === code)) return
     messages.add({ key: `repository-status:${path}`, severity: 'error',
       source: WORKSPACE_COPY.identityChangedSource, text: message, detail: detail ?? path,
+      failure: code === undefined ? undefined : { kind: 'repository-status', code, repository: path },
       action: { label: BACKGROUND_TASK_COPY.retry, identity: `repository-status:${path}`,
         disabled: () => disposed || !active.value
         || !recent.repositories.some(entry => entry.path === path), run: () => refresh() } })
@@ -520,7 +507,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   async function vanishedAfterProbe(path: string, current: () => boolean): Promise<boolean> {
     if (!current()) return true
     try {
-      const probe = await retryRead(() => commands.probeRepositoryPath(path))
+      const probe = await retryDashboardRepositoryRead(() => commands.probeRepositoryPath(path), current)
       if (!current()) return true
       if (probe?.status !== 'ok' || probe.data !== false) return false
       markRecentPathMissing(path)
@@ -615,6 +602,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
   }
 
   async function refreshBatch(generation: number): Promise<void> {
+    const current = () => !disposed && active.value && epoch === generation
     const paths = [...new Set(recent.repositories.map((entry) => entry.path))]
       .filter((path) => !isRemoteRepository(path))
     if (paths.length === 0) return
@@ -623,31 +611,41 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     }
     let grants: Set<string> | null = null
     let grantError: string | null = null
+    let grantCode: string | undefined
     let unreadableGrants = false
     try {
-      const result = await retryRead(() => commands.listRepositoryGrants())
-      if (result === null) grantError = WORKSPACE_COPY.invalidGrantResponse
-      else if (result.status === 'error') grantError = result.error.message
-      else {
+      const result = await retryDashboardRepositoryRead(() => commands.listRepositoryGrants(), current)
+      if (result === null) return
+      if (result.status === 'error') {
+        grantError = result.error.message
+        grantCode = result.error.code
+      } else {
         grants = activeGrantPaths(result.data)
         if (grants === null) grantError = WORKSPACE_COPY.invalidGrantResponse
         else unreadableGrants = result.data.unreadableCount > 0
       }
     } catch (reason: unknown) {
       grantError = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
+      grantCode = ipcErrorCode(reason)
     }
     if (disposed || !active.value || epoch !== generation) return
     const queue: string[] = []
     for (const path of paths) {
       let exists: boolean | null = null
       let probeError: string | null = null
+      let probeCode: string | undefined
       try {
-        const probe = await retryRead(() => commands.probeRepositoryPath(path))
+        const probe = await retryDashboardRepositoryRead(() => commands.probeRepositoryPath(path),
+          () => current() && recent.repositories.some((entry) => entry.path === path))
         if (probe === null) continue
         if (probe.status === 'ok') exists = probe.data
-        else probeError = probe.error.message
+        else {
+          probeError = probe.error.message
+          probeCode = probe.error.code
+        }
       } catch (reason: unknown) {
         probeError = errorMessage(reason, WORKSPACE_COPY.accessUnavailable)
+        probeCode = ipcErrorCode(reason)
       }
       if (disposed || !active.value || epoch !== generation
         || !recent.repositories.some((entry) => entry.path === path)) continue
@@ -656,7 +654,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
         continue
       }
       if (exists === null) {
-        publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable, probeError)
+        publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable, probeError, probeCode)
         continue
       }
       const saved = recent.repositories.find((entry) => entry.path === path)
@@ -666,7 +664,8 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
       }
       if (grants?.has(path)) queue.push(path)
       else if (openState(path) !== null) delete snapshots.value[path]
-      else if (grants === null || unreadableGrants) publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable, grantError)
+      else if (grants === null || unreadableGrants) publishDashboardFailure(path, WORKSPACE_COPY.accessUnavailable,
+        grantError, grantCode)
       else snapshots.value[path] = unavailable(WORKSPACE_COPY.openToCheck)
     }
     async function worker(): Promise<void> {

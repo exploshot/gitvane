@@ -67,6 +67,40 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
+  it.each(['grant', 'probe'] as const)('waits beyond the short retry window for a busy %s read', async stage => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const path = '/busy/repository'
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated', message: 'Workers busy' } }
+    const grants = { status: 'ok' as const, data: { grants: [], unreadableCount: 0 } }
+    const probe = vi.spyOn(commands, 'probeRepositoryPath')
+    let attempts = 0
+    const busyAttempts = TRANSIENT_READ_RETRY.attempts + 1
+    if (stage === 'grant') {
+      vi.mocked(commands.listRepositoryGrants).mockImplementation(async () => {
+        attempts += 1
+        return attempts <= busyAttempts ? busy : grants
+      })
+      probe.mockResolvedValue({ status: 'ok', data: true })
+    } else {
+      vi.mocked(commands.listRepositoryGrants).mockResolvedValue(grants)
+      probe.mockImplementation(async () => {
+        attempts += 1
+        return attempts <= busyAttempts ? busy : { status: 'ok', data: true }
+      })
+    }
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryMaxMs)
+    await flushPromises()
+
+    expect(attempts).toBe(busyAttempts + 1)
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.openToCheck)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it.each([
     ['status', 'repository_identity_changed'], ['status', 'repository_metadata_changed'],
     ['branches', 'repository_identity_changed'], ['branches', 'repository_metadata_changed'],

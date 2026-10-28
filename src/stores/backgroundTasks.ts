@@ -922,6 +922,30 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
+    if (isTransientBusy({ code })) {
+      task.phase = 'queued'
+      task.queuedAt = Date.now()
+      task.queuedWaitMs = null
+      task.progress = null
+      if (retry !== null && !jobTimers.has(id) && !busyRetryTimers.has(task.id)) {
+        const schedule = (): void => {
+          busyRetryTimers.set(task.id, setTimeout(() => {
+            busyRetryTimers.delete(task.id)
+            if (find(id)?.id !== task.id) return
+            try {
+              if (!retry.available()) { schedule(); return }
+              retry.run()
+              if (find(id)?.id === task.id && task.job === null) abandon(id)
+            } catch (reason: unknown) {
+              fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), retry,
+                publishMessage, ipcErrorCode(reason), toast, linkedMessageKey, exhaustedTransient)
+            }
+          }, BACKGROUND_TASK_JOB_POLL_MS))
+        }
+        schedule()
+      }
+      return null
+    }
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
     const failureId = publishFailure(task, message, retry, publishMessage, code, toast, linkedMessageKey,

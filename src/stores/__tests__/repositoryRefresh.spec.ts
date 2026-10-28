@@ -327,6 +327,30 @@ describe('repository refresh reconciliation', () => {
       expect(useMessagesStore().items).toHaveLength(0)
     })
 
+  it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
+    'keeps a command refresh queued through an exhausted %s race', async code => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const store = ready()
+      const failure: IpcError = { code, message: 'Repository changed.' }
+      let attempts = 0
+      commands.getRepositoryStatus.mockImplementation(async () => {
+        attempts += 1
+        return attempts <= REPOSITORY_REFRESH.identityRetryAttempts
+          ? { status: 'error', error: failure } : { status: 'ok', data: clean }
+      })
+      const applied = vi.fn()
+      const completion = store.completeCommand(null, repoPath, store.refreshRevision, applied, () => true, false)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+        * (REPOSITORY_REFRESH.identityRetryAttempts + 1))
+
+      expect(await completion).toBe(REPOSITORY_COMMAND_COMPLETION.completed)
+      expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts + 1)
+      expect(applied).toHaveBeenCalledOnce()
+      expect(store.refreshState).toBe('ready')
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    })
+
   it('waits through exhausted graph busy reads without publishing a failure', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = ready()

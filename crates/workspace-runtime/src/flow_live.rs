@@ -299,7 +299,8 @@ impl LiveFlowRunner {
                     Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
+                            | AgentRunError::AlreadyAdmitted { .. }
+                            | AgentRunError::LeaseOccupied { .. },
                     }) => {}
                     Err(error) => eprintln!("flow author cancellation failed: {error}"),
                 },
@@ -349,7 +350,8 @@ impl LiveFlowRunner {
                     | Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
+                            | AgentRunError::AlreadyAdmitted { .. }
+                            | AgentRunError::LeaseOccupied { .. },
                     }) => {}
                     Err(error) => return Err(error),
                 }

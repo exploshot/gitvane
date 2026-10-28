@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -36,6 +37,7 @@ GUEST_DIRECTORY = 'guest-image'
 MAX_MANIFEST_BYTES = 1024 * 1024
 HASH_CHUNK_BYTES = 64 * 1024
 PRIVATE_DIRECTORY_MODE = 0o700
+READ_ONLY_FILE_MODE = 0o444
 SINGLE_LINK = 1
 HOST_ARCHITECTURES = {'x86_64': 'x86_64-linux', 'AMD64': 'x86_64-linux',
                       'aarch64': 'aarch64-linux', 'arm64': 'aarch64-linux'}
@@ -245,7 +247,9 @@ def dev_fetch_blob(origin, repository, blob_digest, size, name, path):
 def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
     digest = reference.rsplit('@sha256:', 1)[1]
     manifest_url = f'{origin}/v2/{repository}/manifests/sha256:{digest}'
-    with open_registry(manifest_url) as response:
+    manifest_request = urllib.request.Request(
+        manifest_url, headers={'Accept': guest_image_media.OCI_MANIFEST_TYPE})
+    with open_registry(manifest_request) as response:
         encoded = response.read(MAX_MANIFEST_BYTES + 1)
     if len(encoded) > MAX_MANIFEST_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
         raise ValueError(f'{artifact} OCI manifest digest mismatch')
@@ -284,6 +288,14 @@ def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
         seen.add(name)
         dev_fetch_blob(origin, repository, blob_digest, size, name, staged / name)
     return document
+
+
+def seal_read_only(staged):
+    for entry in staged.iterdir():
+        info = entry.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != SINGLE_LINK:
+            raise ValueError(f'{entry.name} must be a regular file')
+        entry.chmod(READ_ONLY_FILE_MODE)
 
 
 def install(pins_path, artifact, trust='release'):
@@ -343,6 +355,7 @@ def install(pins_path, artifact, trust='release'):
             if not stat.S_ISDIR(parent_info.st_mode):
                 raise ValueError('layer directory must be a directory')
         destination.parent.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIRECTORY_MODE)
+        seal_read_only(staged)
         staged.rename(destination)
     print(destination)
 

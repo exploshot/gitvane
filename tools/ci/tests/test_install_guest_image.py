@@ -23,6 +23,8 @@ KERNEL = b'kernel'
 DIGEST = 'a' * installer.SHA256_HEX_LENGTH
 REVISION = 'a' * 40
 REFERENCE = f'{installer.OCI_REPOSITORY}@sha256:{DIGEST}'
+GUEST_DISK_READ_ONLY_MODE = 0o444
+PERMISSION_BITS = 0o777
 
 
 def digest(contents):
@@ -210,6 +212,54 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         self.assertGreater(len(legacy.splitlines()), 0)
         parsed = installer.read_pins(legacy, self.architecture)
         self.assertNotIn(installer.BUILDER_ARTIFACT, parsed)
+
+    def test_dev_fetch_requests_the_oci_manifest_type(self):
+        requests = []
+
+        def refuse(request):
+            requests.append(request)
+            raise ValueError('registry refused')
+
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory)
+            with mock.patch.object(installer, 'open_registry', side_effect=refuse):
+                with self.assertRaisesRegex(ValueError, 'registry refused'):
+                    installer.dev_fetch('https://registry.test', 'gitvane-agent-guest',
+                                        f'registry.test/gitvane-agent-guest@sha256:{DIGEST}',
+                                        'base', staged, staged / 'oci.json')
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].full_url,
+                         f'https://registry.test/v2/gitvane-agent-guest/manifests/sha256:{DIGEST}')
+        self.assertEqual(requests[0].get_header('Accept'),
+                         installer.guest_image_media.OCI_MANIFEST_TYPE)
+
+    def test_dev_install_leaves_every_guest_file_read_only(self):
+        encoded = json.dumps(self.oci_manifests['base']).encode()
+        reference = f'{installer.OCI_REPOSITORY}@sha256:{digest(encoded)}'
+        manifest_bytes = (self.base / 'manifest.json').stat().st_size
+        pins = {'base': (reference, self.manifest_digests['base'], manifest_bytes)}
+        pins_path = self.directory / 'pins.txt'
+        pins_path.write_text('')
+        data = self.directory / 'data'
+
+        def fetch(origin, repository, fetched, artifact, staged, oci_path):
+            for name in installer.BASE_TYPES:
+                shutil.copyfile(self.base / name, staged / name)
+            oci_path.write_bytes(encoded)
+            return self.oci_manifests['base']
+
+        with mock.patch.object(installer.platform, 'machine', return_value='x86_64'), \
+                mock.patch.object(installer, 'read_pins', return_value=pins), \
+                mock.patch.object(installer, 'data_directory', return_value=data), \
+                mock.patch.object(installer, 'dev_registry',
+                                  return_value=('https://registry.test', 'registry.test/guest')), \
+                mock.patch.object(installer, 'dev_fetch', side_effect=fetch):
+            installer.install(pins_path, 'base', 'dev')
+        installed = sorted((data / installer.GUEST_DIRECTORY).iterdir())
+        self.assertEqual(len(installed), len(installer.BASE_TYPES))
+        self.assertGreater(len(installed), 0)
+        self.assertEqual({path.stat().st_mode & PERMISSION_BITS for path in installed},
+                         {GUEST_DISK_READ_ONLY_MODE})
 
     def test_default_pins_path_is_script_relative(self):
         with mock.patch.object(installer, 'install') as install:

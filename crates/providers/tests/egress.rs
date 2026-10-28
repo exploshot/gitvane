@@ -43,6 +43,7 @@ const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
 const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const CHATGPT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CHATGPT_FEDRAMP_HEADER: &str = "x-openai-fedramp";
 const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
@@ -426,38 +427,53 @@ fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
 }
 
 #[tokio::test]
-async fn codex_account_and_routing_headers_reach_gov_workspace_transport() {
+async fn codex_fedramp_headers_reach_discovery_and_gov_workspace_transport() {
     let policy = EgressPolicy::new(vec![
         AllowedHost::new(CHATGPT_GOV_HOST, vec![EgressMethod::Post]).expect("gov host"),
+        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Get]).expect("discovery host"),
     ]);
-    assert_eq!(policy.hosts().len(), 1);
+    assert_eq!(policy.hosts().len(), 2);
     let service = EgressService::new(policy);
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None), reply(200, None)]);
     let headers = vec![
         (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
         (CHATGPT_ROUTING_HEADER.to_owned(), "us_cr".to_owned()),
+        (CHATGPT_FEDRAMP_HEADER.to_owned(), "true".to_owned()),
     ];
-    let exchange = service
-        .execute(
-            session('a'),
-            EgressRequest {
-                url: format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"),
-                method: EgressMethod::Post,
-                account_id: MODEL_ACCOUNT_ID.to_owned(),
-                headers: headers.clone(),
-            },
-            b"{}",
-            &resolver,
-            &transport,
-            &NoCredentials,
-        )
-        .await
-        .expect("gov decision");
-    assert_eq!(exchange.response.expect("response").status, 200);
+    let requests = [
+        (
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check"),
+            EgressMethod::Get,
+        ),
+        (format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"), EgressMethod::Post),
+    ];
+    assert_eq!(requests.len(), 2);
+    for (url, method) in requests {
+        let body = if method == EgressMethod::Get { &b""[..] } else { &b"{}"[..] };
+        let exchange = service
+            .execute(
+                session('a'),
+                EgressRequest {
+                    url,
+                    method,
+                    account_id: MODEL_ACCOUNT_ID.to_owned(),
+                    headers: headers.clone(),
+                },
+                body,
+                &resolver,
+                &transport,
+                &NoCredentials,
+            )
+            .await
+            .expect("workspace decision");
+        assert_eq!(exchange.response.expect("response").status, 200);
+    }
     let calls = transport.calls.lock().expect("calls");
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].headers, headers);
+    assert_eq!(calls.len(), 2);
+    for call in calls.iter() {
+        assert_eq!(call.headers, headers);
+    }
 }
 
 #[tokio::test]

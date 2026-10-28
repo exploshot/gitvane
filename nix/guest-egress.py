@@ -41,11 +41,12 @@ ROUTING_OVERRIDES = frozenset((ROUTING_NO_CONSTRAINT, ROUTING_US, ROUTING_US_CR)
 ROUTING_HEADER_OVERRIDES = frozenset((ROUTING_US, ROUTING_US_CR))
 CHATGPT_ACCOUNT_HEADER = "chatgpt-account-id"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
+FEDRAMP_HEADER = "x-openai-fedramp"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
-    CHATGPT_ACCOUNT_HEADER, "content-encoding", ACCOUNT_ROUTING_HEADER,
+    CHATGPT_ACCOUNT_HEADER, "content-encoding", ACCOUNT_ROUTING_HEADER, FEDRAMP_HEADER,
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -161,10 +162,12 @@ def proxied_workspace_routing_response(body, selected_account_id):
         return body, None
     account = selected[0]
     origin = account.get("workspace_backend_origin")
-    if origin is None or origin == ROUTING_NO_CONSTRAINT:
+    if origin is None:
         return body, None
     if account.get("account_routing_override") not in ROUTING_OVERRIDES:
         raise ValueError("invalid workspace routing override")
+    if origin == ROUTING_NO_CONSTRAINT:
+        return body, MODEL_ORIGINS["chatgpt"]
     host = workspace_backend_host(origin)
     account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
     return json.dumps(response, separators=(",", ":")).encode(), host
@@ -453,9 +456,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             host = MODEL_ORIGINS[parts[1]]
             if parts[1] == "chatgpt":
                 chatgpt_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
-                if parts[3] == CHATGPT_ROUTING_PATH:
-                    WORKSPACE_ROUTES.set(parts[2], chatgpt_account_id, None)
-                else:
+                if parts[3] != CHATGPT_ROUTING_PATH:
                     host = WORKSPACE_ROUTES.get(parts[2], chatgpt_account_id)
             upstream = f"https://{host}/{parts[3]}"
             if target.query:
@@ -515,7 +516,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 if not selected_account_id:
                     raise ValueError("missing workspace routing account")
                 content, host = proxied_workspace_routing_response(bytes(payload), selected_account_id)
-                WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
+                if host is not None:
+                    WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
                 remaining = len(content)
             self.send_response(status)
             if streaming:

@@ -53,11 +53,13 @@ const ACCEPT_HEADER: &str = "accept";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const ACCOUNT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
+const FEDRAMP_HEADER: &str = "x-openai-fedramp";
+const FEDRAMP_TRUE: &str = "true";
 const ACCOUNT_ROUTING_US: &str = "us";
 const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
 const CONTENT_ENCODING_HEADER: &str = "content-encoding";
 const ZSTD_CONTENT_ENCODING: &str = "zstd";
-const MAX_GUEST_HEADERS: usize = 8;
+const MAX_GUEST_HEADERS: usize = 9;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const JSON_CONTENT_TYPE: &str = "application/json";
@@ -756,8 +758,10 @@ impl EgressService {
                         | ACCEPT_HEADER
                         | CHATGPT_ACCOUNT_HEADER
                         | ACCOUNT_ROUTING_HEADER
+                        | FEDRAMP_HEADER
                         | CONTENT_ENCODING_HEADER
                 ) || (name == CHATGPT_ACCOUNT_HEADER && !chatgpt_host)
+                    || (name == FEDRAMP_HEADER && (!chatgpt_host || value != FEDRAMP_TRUE))
                     || (name == ACCOUNT_ROUTING_HEADER
                         && (!chatgpt_host
                             || !matches!(

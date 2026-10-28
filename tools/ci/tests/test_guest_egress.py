@@ -877,7 +877,8 @@ class GuestEgressTests(unittest.TestCase):
                 def send(client, method, route, chatgpt_account=SELECTED_CHATGPT_ACCOUNT,
                          extra=None):
                     headers = {'Authorization': 'Bearer subscription-token',
-                               'ChatGPT-Account-ID': chatgpt_account}
+                               'ChatGPT-Account-ID': chatgpt_account,
+                               'X-OpenAI-Fedramp': 'true'}
                     headers.update(extra or {})
                     client.request(method, route, b'{}' if method == 'POST' else None, headers)
                     response = client.getresponse()
@@ -944,6 +945,113 @@ class GuestEgressTests(unittest.TestCase):
                 ])
                 self.assertIn(['x-openai-account-routing-override', module.ROUTING_US],
                               forwarded[1]['headers'])
+                self.assertGreater(len(forwarded), 0)
+                for entry in forwarded:
+                    self.assertIn([module.FEDRAMP_HEADER, 'true'], entry['headers'])
+
+    def test_codex_workspace_route_survives_failed_and_pending_discovery(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        check = f'/chatgpt/{account}/backend-api/wham/accounts/check'
+        model = f'/chatgpt/{account}/backend-api/codex/responses'
+        selected = SELECTED_CHATGPT_ACCOUNT
+        replacement = json.dumps({'accounts': [{
+            'id': selected, 'workspace_backend_origin': 'https://chatgpt.com',
+            'account_routing_override': module.ROUTING_US,
+        }]}).encode()
+        missing_selected = json.dumps({'accounts': [{'id': UNRELATED_CHATGPT_ACCOUNT}]}).encode()
+        forwarded = []
+        pending = threading.Event()
+        release = threading.Event()
+        discovery_result = []
+
+        def send(client, method, route):
+            client.request(method, route, b'{}' if method == 'POST' else None,
+                           {'ChatGPT-Account-ID': selected})
+            response = client.getresponse()
+            return response.status, response.read()
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(7)
+                listener.settimeout(2)
+
+                def answer_one(status, body):
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection,
+                                             struct.pack('>HI', status, len(body)) + body)
+
+                def answer():
+                    answer_one(module.HTTP_SERVICE_UNAVAILABLE, b'failed')
+                    answer_one(HTTP_OK, b'ok')
+                    answer_one(HTTP_OK, missing_selected)
+                    answer_one(HTTP_OK, b'ok')
+                    with listener.accept()[0] as discovery:
+                        forwarded.append(json.loads(module.read_message(discovery)))
+                        pending.set()
+                        answer_one(HTTP_OK, b'ok')
+                        if release.wait(2):
+                            module.write_message(discovery,
+                                                 struct.pack('>HI', HTTP_OK, len(replacement)) +
+                                                 replacement)
+                    answer_one(HTTP_OK, b'ok')
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    routes = module.WorkspaceRoutes()
+                    routes.set(account, selected, 'gov.chatgpt.com')
+                    with mock.patch.object(module, 'SOCKET_PATH', path), \
+                            mock.patch.object(module, 'WORKSPACE_ROUTES', routes):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=2)
+                        self.assertEqual(send(client, 'GET', check),
+                                         (module.HTTP_SERVICE_UNAVAILABLE, b'failed'))
+                        self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
+                        self.assertEqual(send(client, 'GET', check), (HTTP_OK, missing_selected))
+                        self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
+
+                        def discover():
+                            discovery_client = http.client.HTTPConnection(
+                                module.HTTP_HOST, server.server_port, timeout=2)
+                            try:
+                                discovery_result.append(send(discovery_client, 'GET', check))
+                            finally:
+                                discovery_client.close()
+
+                        discovery = threading.Thread(target=discover)
+                        discovery.start()
+                        self.assertTrue(pending.wait(2))
+                        self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
+                        release.set()
+                        discovery.join(2)
+                        self.assertFalse(discovery.is_alive())
+                        self.assertEqual(len(discovery_result), 1)
+                        self.assertEqual(discovery_result[0][0], HTTP_OK)
+                        self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
+                        client.close()
+                finally:
+                    release.set()
+                    server.shutdown()
+                    worker.join(2)
+                    host.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 7)
+                self.assertEqual([entry['url'] for entry in forwarded], [
+                    'https://chatgpt.com/backend-api/wham/accounts/check',
+                    'https://gov.chatgpt.com/backend-api/codex/responses',
+                    'https://chatgpt.com/backend-api/wham/accounts/check',
+                    'https://gov.chatgpt.com/backend-api/codex/responses',
+                    'https://chatgpt.com/backend-api/wham/accounts/check',
+                    'https://gov.chatgpt.com/backend-api/codex/responses',
+                    'https://chatgpt.com/backend-api/codex/responses',
+                ])
 
     def test_codex_workspace_routing_without_selected_account_header_fails_closed(self):
         account = '22222222-2222-2222-2222-222222222222'
@@ -987,31 +1095,33 @@ class GuestEgressTests(unittest.TestCase):
 
     def test_codex_workspace_routing_passes_through_responses_without_selected_route(self):
         bodies = {
-            'unrelated account without origin, selected unconstrained': {'accounts': [
+            'unrelated account without origin, selected unconstrained': ({'accounts': [
                 {'id': UNRELATED_CHATGPT_ACCOUNT},
                 {'id': SELECTED_CHATGPT_ACCOUNT,
-                 'workspace_backend_origin': module.ROUTING_NO_CONSTRAINT,
-                 'account_routing_override': module.ROUTING_US_CR}]},
-            'selected without origin': {'accounts': [
+                  'workspace_backend_origin': module.ROUTING_NO_CONSTRAINT,
+                  'account_routing_override': module.ROUTING_US_CR}]},
+                  module.MODEL_ORIGINS['chatgpt']),
+            'selected without origin': ({'accounts': [
                 {'id': SELECTED_CHATGPT_ACCOUNT, 'account_routing_override': module.ROUTING_US}]},
-            'selected absent': {'accounts': [
+                None),
+            'selected absent': ({'accounts': [
                 {'id': UNRELATED_CHATGPT_ACCOUNT, 'workspace_backend_origin': GOV_ORIGIN,
-                 'account_routing_override': module.ROUTING_US}]},
-            'selected duplicated': {'accounts': [
+                  'account_routing_override': module.ROUTING_US}]}, None),
+            'selected duplicated': ({'accounts': [
                 {'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': GOV_ORIGIN,
-                 'account_routing_override': module.ROUTING_US},
+                  'account_routing_override': module.ROUTING_US},
                 {'id': SELECTED_CHATGPT_ACCOUNT, 'workspace_backend_origin': GOV_ORIGIN,
-                 'account_routing_override': module.ROUTING_US}]},
-            'account map': {'accounts': {SELECTED_CHATGPT_ACCOUNT: {'account': {}}},
-                            'account_ordering': [SELECTED_CHATGPT_ACCOUNT]},
-            'accounts absent': {},
+                  'account_routing_override': module.ROUTING_US}]}, None),
+            'account map': ({'accounts': {SELECTED_CHATGPT_ACCOUNT: {'account': {}}},
+                             'account_ordering': [SELECTED_CHATGPT_ACCOUNT]}, None),
+            'accounts absent': ({}, None),
         }
         self.assertEqual(len(bodies), 6)
-        for name, response in bodies.items():
+        for name, (response, expected_host) in bodies.items():
             with self.subTest(name=name):
                 body = json.dumps(response).encode()
                 self.assertEqual(module.proxied_workspace_routing_response(
-                    body, SELECTED_CHATGPT_ACCOUNT), (body, None))
+                    body, SELECTED_CHATGPT_ACCOUNT), (body, expected_host))
 
     def test_codex_workspace_routing_rewrites_only_allowlisted_selected_origin(self):
         origins = {

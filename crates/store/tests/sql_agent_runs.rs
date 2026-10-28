@@ -1336,11 +1336,19 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .await
         .expect("failure advances at artifact capacity");
     assert_eq!(reopened.get_agent_run(run_id).await.expect("terminal failure"), failed);
-    let terminal_detail = reopened
+    let mut terminal_detail = reopened
         .get_agent_run_detail(run_id, None, None, AGENT_RUN_PAGE_LIMIT)
         .await
         .expect("terminal detail at artifact capacity");
     assert_eq!(terminal_detail.artifacts.len(), regular.len());
+    let cursor = terminal_detail.next_artifact_id.take().expect("failure artifact cursor");
+    let overflow = reopened
+        .get_agent_run_detail(run_id, None, Some(cursor), AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failure artifact overflow page");
+    assert!(overflow.next_artifact_id.is_none());
+    terminal_detail.artifacts.extend(overflow.artifacts);
+    assert_eq!(terminal_detail.artifacts.len(), regular.len() + 1);
     let serial_artifacts: Vec<_> = terminal_detail
         .artifacts
         .iter()
@@ -1348,6 +1356,19 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .collect();
     assert!(!terminal_detail.artifacts.is_empty());
     assert_eq!(serial_artifacts.len(), 1);
+    for artifact in &regular {
+        assert!(terminal_detail.artifacts.iter().any(|entry| entry.id == artifact.id));
+        let stored = reopened
+            .read_agent_artifact_chunk(
+                directory.path(),
+                artifact.id.clone(),
+                0,
+                HISTORY_ARTIFACT_BYTES.len() as u32,
+            )
+            .await
+            .expect("regular artifact remains readable");
+        assert_eq!(stored.bytes, HISTORY_ARTIFACT_BYTES);
+    }
     let oldest_output_id = &regular.first().expect("oldest output artifact").id;
     assert!(terminal_detail.artifacts.iter().any(|artifact| &artifact.id == oldest_output_id));
     let output = reopened

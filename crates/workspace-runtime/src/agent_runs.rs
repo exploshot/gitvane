@@ -280,7 +280,7 @@ async fn send_inbox_doorbell_live(
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                     return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                 }
-                return terminal_doorbell_outcome(handle, mcp_host_exit).await;
+                return settled_terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
             _ = &mut notified => {}
             _ = async {
@@ -377,6 +377,37 @@ async fn terminal_doorbell_outcome(
         }
     }
     Ok(DoorbellOutcome::RunEnded)
+}
+
+async fn settled_terminal_doorbell_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<DoorbellOutcome> {
+    let notified = signal.notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if !matches!(
+        handle.inspect_micro_vm().await?,
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+            code: SUCCESS_GUEST_EXIT_CODE
+        }))
+    ) && !relay_end_evidence(signal)
+        && !signal.setup_failed.load(Ordering::Acquire)
+    {
+        let _ = tokio::time::timeout(MCP_RELAY_EXIT_GRACE, &mut notified).await;
+    }
+    terminal_doorbell_outcome(handle, signal).await
+}
+
+async fn terminal_inbox_failure(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<Option<RunFailure>> {
+    match settled_terminal_doorbell_outcome(handle, signal).await? {
+        DoorbellOutcome::Failed(failure) => Ok(Some(failure)),
+        DoorbellOutcome::RunEnded => Ok(None),
+        DoorbellOutcome::Delivered => Err(persistence()),
+    }
 }
 
 fn relay_closed(signal: &McpHostExitSignal) -> bool {
@@ -1208,8 +1239,6 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        entry.output_slot.stop_output.store(true, Ordering::Release);
-        entry.output_slot.stop_output_notify.notify_waiters();
         let stop = self
             .lifecycle
             .stop(
@@ -1224,6 +1253,8 @@ impl RunServices {
                 run_id: intent.run.run_id.to_hex(),
             }));
         }
+        entry.output_slot.stop_output.store(true, Ordering::Release);
+        entry.output_slot.stop_output_notify.notify_waiters();
         tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
             loop {
                 let notified = entry.output_slot.notify.notified();
@@ -2805,7 +2836,10 @@ impl RunServices {
                                             })?;
                                             return Ok(None);
                                         }
-                                        result = inbox_handle.terminal_waiter() => return result.map(|()| None),
+                                        result = inbox_handle.terminal_waiter() => {
+                                            result?;
+                                            return terminal_inbox_failure(&inbox_handle, &inbox_mcp_host_exit).await;
+                                        }
                                         _ = &mut notified => {
                                             match mcp_host_resolution(&inbox_handle, &inbox_mcp_host_exit).await? {
                                                 Some(DoorbellOutcome::Failed(failure)) => {
@@ -2892,43 +2926,51 @@ impl RunServices {
                                     }
                                 },
                             };
-                            tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective, Arc::clone(&mcp_host_exit.relay_closed)) => {
-                                    if !relay_closed(&mcp_host_exit) {
-                                        mcp_host_exit.mark(false);
-                                    } else {
-                                        let grace = if result.is_ok() {
-                                            MCP_RELAY_CLEAN_EXIT_GRACE
-                                        } else {
-                                            MCP_RELAY_EXIT_GRACE
-                                        };
-                                        if let Ok(Err(error)) =
-                                            tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await
-                                        {
-                                            eprintln!("agent MCP host terminal wait failed: {error}");
-                                        }
-                                        match mcp_handle.inspect_micro_vm().await {
-                                            Ok(liveness @ (RunnerLiveness::Alive | RunnerLiveness::Exited(_)))
-                                                if !matches!(
-                                                    liveness,
-                                                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                                                        GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                                                    ))
-                                                ) => mcp_host_exit.mark(true),
-                                            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                                                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
-                                            ))) => {},
-                                            Ok(_) => mcp_host_exit.mark(false),
-                                            Err(error) => {
-                                                eprintln!("agent MCP host liveness failed: {error}");
-                                                mcp_host_exit.mark(false);
-                                            }
-                                        }
+                            let result = host
+                                .serve(
+                                    channel,
+                                    mcp_grant,
+                                    effective,
+                                    Arc::clone(&mcp_host_exit.relay_closed),
+                                )
+                                .await;
+                            if !relay_closed(&mcp_host_exit) {
+                                mcp_host_exit.mark(false);
+                            } else {
+                                let grace = if result.is_ok() {
+                                    MCP_RELAY_CLEAN_EXIT_GRACE
+                                } else {
+                                    MCP_RELAY_EXIT_GRACE
+                                };
+                                if let Ok(Err(error)) =
+                                    tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await
+                                {
+                                    eprintln!("agent MCP host terminal wait failed: {error}");
+                                }
+                                match mcp_handle.inspect_micro_vm().await {
+                                    Ok(
+                                        liveness @ (RunnerLiveness::Alive
+                                        | RunnerLiveness::Exited(_)),
+                                    ) if !matches!(
+                                        liveness,
+                                        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                                        ))
+                                    ) =>
+                                    {
+                                        mcp_host_exit.mark(true)
                                     }
-                                    result
-                                },
-                                result = mcp_handle.terminal_waiter() => result,
+                                    Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                        GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+                                    ))) => {}
+                                    Ok(_) => mcp_host_exit.mark(false),
+                                    Err(error) => {
+                                        eprintln!("agent MCP host liveness failed: {error}");
+                                        mcp_host_exit.mark(false);
+                                    }
+                                }
                             }
+                            result
                         }
                         .await;
                         if let Err(error) = result {

@@ -47,7 +47,6 @@ const STAGING_SUFFIX: &str = ".stage";
 const ORPHAN_CURSOR_FILE: &str = ".agent-artifact-orphan-scan-cursor";
 const ARTIFACT_ID_BYTES: usize = 16;
 const ARTIFACT_KIND_MAX_BYTES: usize = 128;
-const RUN_OUTPUT_ARTIFACT_PATTERN: &str = "run-output-%";
 const HISTORY_OPERATION: &str = "agent_history";
 const HISTORY_TABLE: &str = "agent_artifacts";
 const EGRESS_LEDGER_TABLE: &str = "agent_egress_denials";
@@ -849,7 +848,7 @@ impl SqlStore {
         step_sequence: Option<u64>,
         input: AgentArtifactWriteInput,
         transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
-        replace_when_full: bool,
+        failure_artifact: bool,
     ) -> Result<AgentArtifact> {
         let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
@@ -896,61 +895,23 @@ impl SqlStore {
                         .count()
                         .get_result(connection)
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    let replaced = if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
-                        if !replace_when_full {
-                            return Err(Error::AgentHistory {
-                                reason: AgentHistoryRejection::ArtifactCapacity,
-                            });
-                        }
-                        let old: Option<ArtifactRow> = agent_artifacts::table
-                            .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
-                            .filter(agent_artifacts::kind.not_like(RUN_OUTPUT_ARTIFACT_PATTERN))
-                            .order((
-                                agent_artifacts::created_at_ms.asc(),
-                                agent_artifacts::id.asc(),
-                            ))
-                            .first(connection)
-                            .optional()
-                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                        if old.is_none()
-                            && count >= AGENT_ARTIFACTS_PER_RUN_MAX + AGENT_FAILURE_ARTIFACT_RESERVE
-                        {
-                            return Err(Error::AgentHistory {
-                                reason: AgentHistoryRejection::ArtifactCapacity,
-                            });
-                        }
-                        match old {
-                            Some(old) => {
-                                if !valid_artifact_id(&old.relative_path) {
-                                    return Err(unavailable());
-                                }
-                                diesel::delete(agent_artifacts::table.find(&old.id))
-                                    .execute(connection)
-                                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                                Some(old.relative_path)
-                            }
-                            None => None,
-                        }
-                    } else {
-                        None
-                    };
+                    let limit = AGENT_ARTIFACTS_PER_RUN_MAX
+                        + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
+                    if count >= limit {
+                        return Err(Error::AgentHistory {
+                            reason: AgentHistoryRejection::ArtifactCapacity,
+                        });
+                    }
                     diesel::insert_into(agent_artifacts::table)
                         .values(&row)
                         .execute(connection)
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    to_artifact(row).map(|artifact| (artifact, replaced))
+                    to_artifact(row)
                 })
             })
             .await;
         match result {
-            Ok((artifact, replaced)) => {
-                if let Some(path) = replaced
-                    && let Err(error) = fs::remove_file(root.join(path))
-                {
-                    eprintln!("replaced agent artifact cleanup failed: {error}");
-                }
-                Ok(artifact)
-            }
+            Ok(artifact) => Ok(artifact),
             Err(error) => {
                 fs::remove_file(&destination).map_err(|_| unavailable())?;
                 Err(error)

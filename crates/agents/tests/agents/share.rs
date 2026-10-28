@@ -33,6 +33,7 @@ const GIT_HEAD: &str = "HEAD";
 const GIT_HEAD_LOCK: &str = "HEAD.lock";
 const GIT_INDEX_LOCK: &str = "index.lock";
 const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
+const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
 const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
@@ -252,6 +253,7 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
     assert_eq!(host.head().expect("host head").target(), Some(committed));
     assert_eq!(host.index().expect("host index").len(), 3);
+    assert!(!host.path().join(STAGE_INDEX_BASELINE).exists());
     assert_eq!(
         fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
             .expect("host pointer retained"),
@@ -313,6 +315,8 @@ fn discarding_an_unstarted_share_restores_a_clean_worktree() {
     assert!(staged.is_dir());
     share.discard_unstarted().expect("discard unstarted guest gitdir");
     assert!(!staged.exists());
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    assert!(!host.path().join(STAGE_INDEX_BASELINE).exists());
     assert!(!fixture.identity.canonical_path.join(MOUNT_NONCE_FILE).exists());
     let inspection = git_engine::inspect_agent_worktree(
         fixture.checkout.to_str().expect("checkout path"),
@@ -354,6 +358,38 @@ fn stage_refuses_a_reused_guest_after_host_index_changes() {
         MicroVmStage::Artifact,
     );
     assert!(staged.exists());
+}
+
+#[test]
+fn reconcile_refuses_a_host_index_changed_during_guest_run() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
+    fs::write(fixture.identity.canonical_path.join("host-staged"), b"host change\n")
+        .expect("host change");
+    let mut index = host.index().expect("host index");
+    index.add_path(Path::new("host-staged")).expect("stage host change");
+    index.write().expect("write host index");
+    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("changed host index");
+    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Reconcile,
+            reason: MicroVmRefusal::HarvestRefused
+        })
+    ));
+    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
+    assert_eq!(
+        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
+        before_index
+    );
+    assert!(staged.exists());
+    assert!(host.path().join(STAGE_INDEX_BASELINE).exists());
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
 }
 
 #[test]

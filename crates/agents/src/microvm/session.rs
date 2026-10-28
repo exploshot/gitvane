@@ -2683,13 +2683,14 @@ impl MicroVmSession {
 
     pub async fn close_stdin(&self) -> Result<()> {
         let _traffic = self.inner.traffic_lock.lock().await;
-        if !self.inner.stdin_closed.swap(true, Ordering::AcqRel) {
+        if !self.inner.stdin_closed.load(Ordering::Acquire) {
             let sequence = self.inner.next_sequence()?;
             let transport = Arc::clone(&self.inner.services.transport);
             let id = self.inner.description.session_id.clone();
             tokio::task::spawn_blocking(move || transport.close_stdin(sequence))
                 .await
                 .map_err(|_| failed(MicroVmStage::Stream, &id))??;
+            self.inner.stdin_closed.store(true, Ordering::Release);
         }
         Ok(())
     }
@@ -3720,7 +3721,7 @@ async fn stop_inner_with_failure(
         residue.push(residue_step(ResidueKind::Socket, id, GATEWAY_RESIDUE));
     }
     let mut stdin_send_failed = false;
-    if !inner.stdin_closed.swap(true, Ordering::AcqRel) {
+    if !inner.stdin_closed.load(Ordering::Acquire) {
         let transport = Arc::clone(&inner.services.transport);
         let closed = match inner.next_sequence() {
             Ok(sequence) => tokio::time::timeout(
@@ -3734,6 +3735,9 @@ async fn stop_inner_with_failure(
             Err(error) => Err(error),
         };
         stdin_send_failed = closed.is_err();
+        if !stdin_send_failed {
+            inner.stdin_closed.store(true, Ordering::Release);
+        }
     }
     let exit_frame = inner.next_sequence().and_then(|sequence| {
         GuestFrame::new(

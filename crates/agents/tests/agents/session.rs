@@ -42,12 +42,13 @@ use agents::microvm::session::{
 use agents::ContainedVmLaunch;
 use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
-    AccountLease, AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunner, ContainedFuture,
-    ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile,
-    GuestMcpAdmission, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService,
-    LeaseStatus, RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
+    AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
+    ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
+    GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
+    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -3600,7 +3601,9 @@ fn assert_stdin_closed_after_cli_launch(log: &Log, stdin_closes: &Mutex<Vec<usiz
     assert_eq!(*stdin_closes.lock().expect("stdin closes"), vec![sent]);
     let log = log.lock().expect("log");
     let closed = log.iter().position(|entry| *entry == "close_stdin").expect("stdin closed");
-    assert!(!log[..closed].contains(&"revoke"));
+    let before_close = &log[..closed];
+    assert!(!before_close.is_empty());
+    assert!(!before_close.contains(&"revoke"));
 }
 
 fn session_id() -> MicroVmSessionId {
@@ -4013,6 +4016,45 @@ async fn failed_guest_stream_closes_transport_without_socket_residue() {
     assert!(log.contains(&"close_stdin"));
     assert!(log.contains(&"transport_close"));
     assert!(log.contains(&"backend_stop"));
+}
+
+#[tokio::test]
+async fn failed_stdin_close_is_retried_during_stop() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    fixture.stream_failed.store(true, Ordering::Release);
+    assert!(matches!(
+        session.close_stdin().await,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+    ));
+    fixture.stream_failed.store(false, Ordering::Release);
+    let report = session.stop(STOP_GRACE).await.expect("stop");
+    assert!(report.residue.is_empty());
+    assert_eq!(fixture.stdin_closes.lock().expect("stdin closes").as_slice(), &[0, 0]);
+}
+
+#[tokio::test]
+async fn failed_stdin_close_is_accounted_when_stop_fails() {
+    let fixture = Fixture::new(None);
+    let (session, _events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let id = session.description().session_id.clone();
+    fixture.stream_failed.store(true, Ordering::Release);
+    assert!(matches!(
+        session.close_stdin().await,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Stream, .. })
+    ));
+    fixture.stop_fails.store(true, Ordering::Release);
+    let error = session.stop(STOP_GRACE).await.expect_err("failed teardown");
+    let Error::MicroVmTeardown { residue, .. } = error else {
+        panic!("expected teardown residue");
+    };
+    assert!(!residue.is_empty());
+    assert!(residue.iter().any(|item| {
+        item.kind == ResidueKind::Socket && item.identifier == format!("{id}:stdin")
+    }));
+    assert_eq!(fixture.stdin_closes.lock().expect("stdin closes").as_slice(), &[0, 0]);
 }
 
 #[test]
@@ -5015,20 +5057,23 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     .expect("task input");
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
-    let guest_command = GuestCommandSpec {
-        program: "/bin/codex",
-        arguments: vec!["exec".to_owned(), "-".to_owned()],
-        environment: vec![
+    let request = AgentLaunchRequest::new(
+        input.clone(),
+        vec![contained_model()],
+        vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
             ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), selected_account.as_str().to_owned()),
         ],
-        stdin: CONTAINED_TASK.as_bytes().to_vec(),
-        stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input: input.clone(),
-        resume_session: Some(session_id),
-    };
+    )
+    .expect("launch request");
+    let guest_command = CodexDriver::new(contained_model(), None)
+        .resume_session(&session_id, &AgentResumeRequest::new(request))
+        .await
+        .expect("resume command");
+    assert_eq!(guest_command.stdin_mode, GuestStdinMode::ClosedAfterPayload);
     let mut expected_command = guest_command.clone();
-    expected_command.arguments.insert(1, CODEX_GUEST_OVERRIDE.to_owned());
+    let override_position = expected_command.arguments.len() - 1;
+    expected_command.arguments.insert(override_position, CODEX_GUEST_OVERRIDE.to_owned());
     expected_command.environment.retain(|(name, _)| name != "GITVANE_EGRESS_ACCOUNT_ID");
     expected_command
         .environment

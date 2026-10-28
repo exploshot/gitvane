@@ -17,6 +17,8 @@ export const TRANSIENT_BUSY_CODES: ReadonlySet<string> = new Set([
   'microvm_guest_layer_in_use',
   'microvm_guest_base_view_in_use',
   'agent_run_capacity',
+  'agent_run_host_busy',
+  'agent_history_artifact_capacity',
   'agent_run_lease_occupied',
   'agent_bus_queue_full',
   'agent_bus_subscription_capacity',
@@ -34,6 +36,7 @@ export const TRANSIENT_BUSY_CODES: ReadonlySet<string> = new Set([
   'provider_account_in_use',
   TRANSIENT_ERROR_CODE.schedulerSaturated,
   'review_precompute_capacity_busy',
+  'store_busy',
   'remote_request_capacity_busy',
   'remote_worktree_occupied_by_agent',
 ])

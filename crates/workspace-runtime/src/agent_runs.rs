@@ -7,7 +7,7 @@ use crate::agent_bus::BusService;
 use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
-use crate::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
+use crate::agent_run_launch::RunLaunchConfig;
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
@@ -21,7 +21,7 @@ use agents::{
     AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
     CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
     PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream,
+    RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -73,8 +73,8 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    AGENT_RUN_PAGE_LIMIT, AgentEgressDenialRecordInput, AgentRunRecord, SqlStore,
-    list_server_activations, matching_tool_approvals,
+    AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord,
+    SqlStore, list_server_activations, matching_tool_approvals,
 };
 
 use tokio::sync::{Mutex as AsyncMutex, Notify};
@@ -94,6 +94,7 @@ const INBOX_START_SEQUENCE: i64 = 0;
 const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
+const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
@@ -105,9 +106,13 @@ const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::fr
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_MAX_RETRY_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(400);
-const INBOX_DOORBELL_MAX_ATTEMPTS: usize = 5;
+const INBOX_RELAY_BIND_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+const INBOX_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const INBOX_SUBSCRIPTION_CLEANUP_ATTEMPTS: usize = 3;
 const INBOX_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+const MCP_RELAY_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+const MCP_RELAY_CLEAN_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+const INBOX_OUTPUT_SETTLEMENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const INBOX_LEASE_FAST_RETRIES: usize = 3;
 const INBOX_WAKE_PROMPT: &str = "Call mcp__gitvane__inbox_list to read pending inbox messages, then handle them according to your existing task instructions.";
 #[cfg(feature = "test-support")]
@@ -127,62 +132,308 @@ enum DoorbellOutcome {
     Failed(RunFailure),
 }
 
+struct McpHostExitSignal {
+    ended: AtomicBool,
+    relay_exited: AtomicBool,
+    relay_closed: Arc<AtomicBool>,
+    setup_failed: AtomicBool,
+    notify: Notify,
+}
+
+impl McpHostExitSignal {
+    fn mark(&self, relay_exited: bool) {
+        self.relay_exited.store(relay_exited, Ordering::Release);
+        self.ended.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    fn mark_setup_failed(&self) {
+        self.setup_failed.store(true, Ordering::Release);
+        self.mark(false);
+    }
+}
+
 enum InboxWorkerOutcome {
     Finished,
     Failed(RunFailure),
     TerminalError(Error),
 }
 
+async fn mcp_host_resolution(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<Option<DoorbellOutcome>> {
+    if !mcp_host_ends_retry(signal) {
+        return Ok(None);
+    }
+    if signal.setup_failed.load(Ordering::Acquire) {
+        tokio::select! {
+            biased;
+            result = handle.terminal_waiter() => result?,
+            _ = tokio::time::sleep(MCP_RELAY_EXIT_GRACE) => {}
+        }
+    }
+    if matches!(
+        handle.inspect_micro_vm().await?,
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+            code: SUCCESS_GUEST_EXIT_CODE
+        }))
+    ) {
+        return Ok(Some(DoorbellOutcome::RunEnded));
+    }
+    Ok(Some(DoorbellOutcome::Failed(relay_failure(signal))))
+}
+
+async fn expired_doorbell_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+    failure: RunFailure,
+) -> Result<DoorbellOutcome> {
+    if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
+        return Ok(outcome);
+    }
+    if !relay_closed(signal) {
+        if let Ok(result) =
+            tokio::time::timeout(MCP_RELAY_EXIT_GRACE, handle.terminal_waiter()).await
+        {
+            result?;
+            return terminal_doorbell_outcome(handle, signal).await;
+        }
+        if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
+            return Ok(outcome);
+        }
+        if !relay_closed(signal) {
+            return Ok(DoorbellOutcome::Failed(failure));
+        }
+    }
+    let settle = async {
+        loop {
+            let notified = signal.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
+                return Ok(outcome);
+            }
+            tokio::select! {
+                biased;
+                result = handle.terminal_waiter() => {
+                    result?;
+                    return terminal_doorbell_outcome(handle, signal).await;
+                }
+                _ = &mut notified => {}
+            }
+        }
+    };
+    match tokio::time::timeout(MCP_RELAY_CLEAN_EXIT_GRACE + MCP_RELAY_EXIT_GRACE, settle).await {
+        Ok(outcome) => outcome,
+        Err(_) => {
+            if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
+                return Ok(outcome);
+            }
+            if matches!(
+                handle.inspect_micro_vm().await?,
+                RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                    code: SUCCESS_GUEST_EXIT_CODE
+                }))
+            ) {
+                return Ok(DoorbellOutcome::RunEnded);
+            }
+            Ok(DoorbellOutcome::Failed(relay_failure(signal)))
+        }
+    }
+}
+
 async fn send_inbox_doorbell_live(
     handle: &RunHandle,
+    mcp_host_exit: &McpHostExitSignal,
     fence: RepositoryLeaseFence,
     revision: u64,
 ) -> Result<DoorbellOutcome> {
-    let mut attempts = 0;
+    let mut first_delivery_attempt = None;
+    let mut next_attempt = tokio::time::Instant::now();
+    let mut retry_interval = INBOX_DOORBELL_RETRY_INTERVAL;
     loop {
+        let notified = mcp_host_exit.notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if relay_end_evidence(mcp_host_exit) {
+            return expired_doorbell_outcome(handle, mcp_host_exit, relay_failure(mcp_host_exit))
+                .await;
+        }
+        let deadline = first_delivery_attempt.map(|at| at + INBOX_RELAY_BIND_WINDOW);
+        if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+            return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+        }
+        if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
+            if matches!(outcome, DoorbellOutcome::RunEnded)
+                && deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+            {
+                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+            }
+            return Ok(outcome);
+        }
+        let attempt_at = next_attempt;
         tokio::select! {
             biased;
-            result = handle.send_inbox_doorbell(fence, revision) => {
-                attempts += 1;
+            result = handle.terminal_waiter() => {
+                result?;
+                if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
+                    return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+                }
+                return settled_terminal_doorbell_outcome(handle, mcp_host_exit).await;
+            }
+            _ = &mut notified => {}
+            _ = async {
+                if let Some(deadline) = deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if deadline.is_some() => {
+                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+            }
+            result = async {
+                tokio::time::sleep_until(attempt_at).await;
+                if relay_closed(mcp_host_exit) {
+                    std::future::pending().await
+                } else {
+                    let started_at = tokio::time::Instant::now();
+                    (started_at, handle.send_inbox_doorbell(fence, revision).await)
+                }
+            } => {
+                let (attempt_started, result) = result;
                 match result {
                     Ok(()) => return Ok(DoorbellOutcome::Delivered),
                     Err(error) => {
-                        if !transient_inbox_doorbell_error(&error)
-                            || attempts >= INBOX_DOORBELL_MAX_ATTEMPTS
-                        {
+                        if relay_end_evidence(mcp_host_exit) {
+                            return expired_doorbell_outcome(
+                                handle,
+                                mcp_host_exit,
+                                relay_failure(mcp_host_exit),
+                            ).await;
+                        }
+                        if !relay_not_bound(&error) {
                             eprintln!("agent inbox doorbell stopped: {error}");
                             return Ok(DoorbellOutcome::Failed(inbox_run_failure(&error)));
                         }
+                        let deadline = *first_delivery_attempt.get_or_insert(attempt_started)
+                            + INBOX_RELAY_BIND_WINDOW;
+                        if tokio::time::Instant::now() >= deadline {
+                            return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+                        }
+                        if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
+                            if matches!(outcome, DoorbellOutcome::RunEnded)
+                                && tokio::time::Instant::now() >= deadline
+                            {
+                                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
+                            }
+                            return Ok(outcome);
+                        }
                         eprintln!("agent inbox doorbell retry: {error}");
+                        next_attempt = tokio::time::Instant::now() + retry_interval;
+                        retry_interval = retry_interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
                     }
                 }
             }
-            result = handle.terminal_waiter() => {
-                result?;
-                return Ok(DoorbellOutcome::RunEnded);
-            }
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(inbox_doorbell_retry_interval(attempts)) => {},
-            result = handle.terminal_waiter() => {
-                result?;
-                return Ok(DoorbellOutcome::RunEnded);
-            }
         }
     }
 }
 
-fn inbox_doorbell_retry_interval(attempt: usize) -> std::time::Duration {
-    let mut interval = INBOX_DOORBELL_RETRY_INTERVAL;
-    for _ in 1..attempt {
-        interval = interval.saturating_mul(2).min(INBOX_DOORBELL_MAX_RETRY_INTERVAL);
+async fn relay_bind_deadline_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<DoorbellOutcome> {
+    let outcome =
+        expired_doorbell_outcome(handle, signal, RunFailure::InboxRelayUnavailable).await?;
+    Ok(match outcome {
+        DoorbellOutcome::Failed(RunFailure::InboxRelayExited) => {
+            DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
+        }
+        _ => DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable),
+    })
+}
+
+async fn terminal_doorbell_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<DoorbellOutcome> {
+    if signal.setup_failed.load(Ordering::Acquire) || relay_end_evidence(signal) {
+        let liveness = handle.inspect_micro_vm().await?;
+        if matches!(
+            liveness,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                code: SUCCESS_GUEST_EXIT_CODE
+            }))
+        ) {
+            return Ok(DoorbellOutcome::RunEnded);
+        }
+        if signal.setup_failed.load(Ordering::Acquire) {
+            return Ok(DoorbellOutcome::Failed(relay_failure(signal)));
+        }
+        if matches!(
+            liveness,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code }))
+                if code != SUCCESS_GUEST_EXIT_CODE
+        ) {
+            return Ok(DoorbellOutcome::Failed(relay_failure(signal)));
+        }
     }
-    interval
+    Ok(DoorbellOutcome::RunEnded)
+}
+
+async fn settled_terminal_doorbell_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<DoorbellOutcome> {
+    let notified = signal.notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if !matches!(
+        handle.inspect_micro_vm().await?,
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+            code: SUCCESS_GUEST_EXIT_CODE
+        }))
+    ) && !relay_end_evidence(signal)
+        && !signal.setup_failed.load(Ordering::Acquire)
+    {
+        let _ = tokio::time::timeout(MCP_RELAY_EXIT_GRACE, &mut notified).await;
+    }
+    terminal_doorbell_outcome(handle, signal).await
+}
+
+async fn terminal_inbox_failure(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<Option<RunFailure>> {
+    match settled_terminal_doorbell_outcome(handle, signal).await? {
+        DoorbellOutcome::Failed(failure) => Ok(Some(failure)),
+        DoorbellOutcome::RunEnded => Ok(None),
+        DoorbellOutcome::Delivered => Err(persistence()),
+    }
+}
+
+fn relay_closed(signal: &McpHostExitSignal) -> bool {
+    signal.relay_closed.load(Ordering::Acquire)
+}
+
+fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
+    signal.relay_exited.load(Ordering::Acquire) || relay_closed(signal)
+}
+
+fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
+    signal.ended.load(Ordering::Acquire)
+        && (relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire))
+}
+
+fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
+    if relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire) {
+        RunFailure::InboxRelayExited
+    } else {
+        RunFailure::InboxRelayUnavailable
+    }
 }
 
 #[cfg(feature = "test-support")]
-pub fn inbox_doorbell_retry_interval_for_test(attempt: usize) -> std::time::Duration {
-    inbox_doorbell_retry_interval(attempt)
+pub fn inbox_relay_bind_window_for_test() -> std::time::Duration {
+    INBOX_RELAY_BIND_WINDOW
 }
 
 fn finish_inbox_subscription(
@@ -212,15 +463,15 @@ fn inbox_run_failure(error: &Error) -> RunFailure {
     }
 }
 
-fn transient_inbox_doorbell_error(error: &Error) -> bool {
+fn relay_not_bound(error: &Error) -> bool {
     matches!(
         error.root_cause(),
         Error::MicroVmRefused {
-            reason: MicroVmRefusal::GuestTaskBusy
-                | MicroVmRefusal::GuestTaskTimedOut
-                | MicroVmRefusal::GuestStreamClosed,
+            reason: MicroVmRefusal::InboxDoorbellDeliveryFailed {
+                exit_code: INBOX_RELAY_NOT_BOUND_EXIT_CODE,
+            },
             ..
-        } | Error::MicroVmFailed { .. }
+        }
     )
 }
 
@@ -238,6 +489,7 @@ pub trait RunMcpHost: Send + Sync {
         channel: McpHostChannel,
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
+        relay_exited: Arc<AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -279,6 +531,7 @@ pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<Iso
 
 struct LiveRun {
     handle: Arc<RunHandle>,
+    output_slot: Arc<OutputSlot>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
     kind: RunKind,
@@ -295,10 +548,39 @@ struct OutputSlot {
     artifact_root: Option<PathBuf>,
     artifact_kind: String,
     artifact_id: AsyncMutex<Option<String>>,
+    artifact_capacity: AtomicBool,
+    serial_artifact_kind: String,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
     finished: AtomicBool,
+    pending_inbox_failure_stop: AtomicBool,
+    stop_output: AtomicBool,
+    stop_output_notify: Notify,
+}
+
+fn guest_serial_artifact(
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+) -> Result<Option<(PathBuf, AgentArtifactWriteInput)>> {
+    let Some(root) = &slot.artifact_root else {
+        return Ok(None);
+    };
+    let Some(bytes) = handle.console_tail()? else {
+        return Ok(None);
+    };
+    if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
+        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+    }
+    Ok(Some((
+        root.clone(),
+        AgentArtifactWriteInput {
+            kind: slot.serial_artifact_kind.clone(),
+            bytes,
+            created_at_ms: now_ms()?,
+        },
+    )))
 }
 
 #[cfg(feature = "test-support")]
@@ -413,6 +695,8 @@ pub struct RunServices {
     lifecycle: Arc<RunLifecycle>,
     runner: Arc<dyn AgentRunner>,
     runner_configured: bool,
+    micro_vm_refusal: Option<MicroVmRefusal>,
+    micro_vm_runner_attached: bool,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
@@ -478,22 +762,30 @@ enum ReconcileScope {
 
 impl RunServices {
     pub fn conflict_available(&self) -> Result<bool> {
+        Ok(self.conflict_model_family()?.is_some())
+    }
+
+    pub fn conflict_model_family(&self) -> Result<Option<String>> {
         let account_pool_available = self.current_account_pool()?.is_some();
-        Ok(self.reconciled.load(Ordering::Acquire)
+        if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
             && self.runner_configured
             && self.runner.isolation() == IsolationClass::MicroVm
             && account_pool_available
-            && self.account_lanes_configured()
-            && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
-            && self.launch.resolve_guest(LOCAL_TASK_PROFILE).is_ok())
-    }
-
-    pub fn conflict_model_family(&self) -> Result<Option<String>> {
-        if !self.conflict_available()? {
+            && self.account_lanes_configured())
+        {
             return Ok(None);
         }
-        Ok(Some(self.launch.resolve_guest(LOCAL_TASK_PROFILE)?.program))
+        let cli = self.cli_for_run(RunKind::Conflict, None)?;
+        match self
+            .validate_guest_launch(IsolationClass::MicroVm, cli)
+            .and_then(|()| self.validate_micro_vm_model(cli, None))
+        {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        Ok(Some(self.launch.resolve_guest_local_task(cli)?.program))
     }
 
     pub fn new_isolated(
@@ -534,6 +826,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = false;
+        self.micro_vm_runner_attached = false;
     }
 
     pub fn new(
@@ -600,6 +893,8 @@ impl RunServices {
             lifecycle,
             runner,
             runner_configured: cfg!(feature = "test-support"),
+            micro_vm_refusal: None,
+            micro_vm_runner_attached: false,
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -663,6 +958,7 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self.micro_vm_runner_attached = false;
         if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
@@ -784,6 +1080,15 @@ impl RunServices {
         current: &AgentRunRecord,
         transition: RunTransition,
     ) -> Result<AgentRun> {
+        self.terminal_transition_with_artifact(current, transition, None).await
+    }
+
+    async fn terminal_transition_with_artifact(
+        &self,
+        current: &AgentRunRecord,
+        transition: RunTransition,
+        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+    ) -> Result<AgentRun> {
         #[cfg(feature = "test-support")]
         if self
             .terminal_transition_failures
@@ -792,10 +1097,58 @@ impl RunServices {
         {
             return Err(persistence());
         }
-        let run = transition_record_async(self.store.as_ref(), current, transition).await?;
+        let run = match artifact {
+            Some((root, input)) => {
+                let now = now_ms()?.max(current.run.updated_at_ms);
+                let (next, step) = apply_run_transition(current, &transition, now)?;
+                self.store
+                    .write_agent_failure_artifact_with_transition(
+                        &root,
+                        current.run.run_id,
+                        current.run.revision,
+                        next.clone(),
+                        step,
+                        input,
+                    )
+                    .await?;
+                next.run
+            }
+            None => transition_record_async(self.store.as_ref(), current, transition).await?,
+        };
         #[cfg(feature = "test-support")]
         self.state_notify.notify_waiters();
         Ok(run)
+    }
+
+    async fn terminal_failure_transition(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+        failure: RunFailure,
+    ) -> Result<AgentRun> {
+        let artifact =
+            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?;
+        self.terminal_transition_with_artifact(current, RunTransition::Failed(failure), artifact)
+            .await
+    }
+
+    async fn retry_terminal_failure_transition(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+        failure: RunFailure,
+    ) -> Result<AgentRun> {
+        for attempt in 0..TERMINAL_TRANSITION_RETRIES {
+            match self.terminal_failure_transition(current, entry, failure).await {
+                Ok(run) => return Ok(run),
+                Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
+                Err(error) => {
+                    eprintln!("agent run terminal transition retry: {error}");
+                    tokio::time::sleep(TERMINAL_TRANSITION_BACKOFF).await;
+                }
+            }
+        }
+        Err(persistence())
     }
 
     async fn retry_terminal_transition(
@@ -816,6 +1169,31 @@ impl RunServices {
         Err(persistence())
     }
 
+    async fn stop_terminal_guest(
+        &self,
+        current: &AgentRunRecord,
+        entry: &LiveRun,
+    ) -> Result<Option<RunnerStopReport>> {
+        if entry.handle.isolation() != IsolationClass::MicroVm {
+            return Ok(None);
+        }
+        let stop = self
+            .lifecycle
+            .stop(
+                current.run.run_id,
+                current.run.revision,
+                entry.permit.as_ref(),
+                entry.handle.as_ref(),
+            )
+            .await?;
+        if !stop.confirmed() {
+            return Err(run_error(AgentRunError::StopUnconfirmed {
+                run_id: current.run.run_id.to_hex(),
+            }));
+        }
+        Ok(Some(stop))
+    }
+
     async fn settle_terminal(
         &self,
         current: &AgentRunRecord,
@@ -830,13 +1208,25 @@ impl RunServices {
         {
             return Err(persistence());
         }
+        let stop = self.stop_terminal_guest(current, entry).await?;
+        let artifact = if matches!(
+            stop.as_ref().map(RunnerStopReport::verdict),
+            Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                code: SUCCESS_GUEST_EXIT_CODE
+            })))
+        ) {
+            None
+        } else {
+            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?
+        };
         self.lifecycle
-            .settle(
+            .settle_with_failure_artifact(
                 current.run.run_id,
                 current.run.revision,
                 entry.permit.as_ref(),
                 entry.handle.as_ref(),
                 now,
+                artifact,
             )
             .await
     }
@@ -864,6 +1254,7 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
+        entry.output_slot.pending_inbox_failure_stop.store(true, Ordering::Release);
         let stop = self
             .lifecycle
             .stop(
@@ -878,7 +1269,24 @@ impl RunServices {
                 run_id: intent.run.run_id.to_hex(),
             }));
         }
-        self.retry_terminal_transition(&intent, RunTransition::Failed(failure)).await?;
+        entry.output_slot.stop_output.store(true, Ordering::Release);
+        entry.output_slot.stop_output_notify.notify_waiters();
+        tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
+            loop {
+                let notified = entry.output_slot.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if entry.output_slot.finished.load(Ordering::Acquire) {
+                    break;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .map_err(|_| {
+            run_error(AgentRunError::OutputTerminalMissing { run_id: intent.run.run_id.to_hex() })
+        })?;
+        self.retry_terminal_failure_transition(&intent, entry, failure).await?;
         self.store.get_agent_run(intent.run.run_id).await
     }
 
@@ -958,7 +1366,10 @@ impl RunServices {
                 continue;
             }
             if let Some(
-                failure @ (RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected),
+                failure @ (RunFailure::InboxDeliveryFailed
+                | RunFailure::InboxRelayUnavailable
+                | RunFailure::InboxRelayExited
+                | RunFailure::InboxProtocolRejected),
             ) = current.run.failure
                 && current.run.state == RunState::RecoveryBlocked
             {
@@ -1010,7 +1421,10 @@ impl RunServices {
             }
             if matches!(
                 failure,
-                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                RunFailure::InboxDeliveryFailed
+                    | RunFailure::InboxRelayUnavailable
+                    | RunFailure::InboxRelayExited
+                    | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
@@ -1218,20 +1632,12 @@ impl RunServices {
         mut self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
     ) -> Self {
+        self.micro_vm_runner_attached = true;
         let runner: Arc<dyn AgentRunner> = runner;
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_environment_plan_for_test(
-        mut self,
-        plan: AgentEnvironmentPlan,
-        data_dir: PathBuf,
-    ) -> Self {
-        self.environment_plan_override = Some((plan, data_dir));
+        self.micro_vm_refusal = None;
         self
     }
 
@@ -1243,7 +1649,18 @@ impl RunServices {
         self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
         self.runner = runner;
         self.runner_configured = true;
+        self.micro_vm_runner_attached = false;
         Ok(self)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_environment_plan_for_test(
+        mut self,
+        plan: AgentEnvironmentPlan,
+        data_dir: PathBuf,
+    ) -> Self {
+        self.environment_plan_override = Some((plan, data_dir));
+        self
     }
 
     pub fn with_mcp_host(mut self, host: Arc<dyn RunMcpHost>) -> Self {
@@ -1693,7 +2110,7 @@ impl RunServices {
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
-        if !self.runner_configured || self.runner.isolation() != isolation {
+        if !self.runner_configured || !self.runner.supports_isolation(isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{isolation:?}"),
             }));
@@ -1708,36 +2125,158 @@ impl RunServices {
         Ok(Arc::clone(&self.runner))
     }
 
+    pub fn set_micro_vm_refusal(&mut self, reason: Option<MicroVmRefusal>) {
+        self.micro_vm_refusal = reason;
+    }
+
+    pub fn micro_vm_refusal_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<Option<MicroVmRefusal>> {
+        if let Some(reason) = self.micro_vm_refusal {
+            return Ok(Some(reason));
+        }
+        if self.select_runner(IsolationClass::MicroVm).is_err() {
+            return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+        }
+        let cli = self.cli_for_run(kind, input)?;
+        match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
+            Ok(()) => Ok(None),
+            Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn isolation_status_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<(Option<IsolationClass>, Option<MicroVmRefusal>)> {
+        let fallback_reason = self.micro_vm_refusal_for(kind, input)?;
+        if fallback_reason.is_none() {
+            return Ok((Some(IsolationClass::MicroVm), None));
+        }
+        let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => match self.launch.resolve_explicit_local_task() {
+                Ok(_) => Some(IsolationClass::OsSandbox),
+                Err(Error::MicroVmRefused { .. }) => None,
+                Err(error) => return Err(error),
+            },
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
+            Err(error) => return Err(error),
+        };
+        Ok((effective_backend, fallback_reason))
+    }
+
     pub fn effective_isolation(&self) -> Result<IsolationClass> {
-        if self.select_runner(IsolationClass::MicroVm).is_ok()
-            && self.validate_guest_launch(IsolationClass::MicroVm).is_ok()
-        {
+        self.effective_isolation_for(RunKind::Reviewer, None)
+    }
+
+    pub fn effective_isolation_for(
+        &self,
+        kind: RunKind,
+        input: Option<&AgentRunInput>,
+    ) -> Result<IsolationClass> {
+        let cli = self.cli_for_run(kind, input)?;
+        if self.select_runner(IsolationClass::MicroVm).is_ok() {
+            self.validate_guest_launch(IsolationClass::MicroVm, cli)?;
+            self.validate_micro_vm_model(cli, input)?;
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
+        self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
     pub fn local_reviewer_available(&self) -> Result<bool> {
         let account_pool_available =
             !self.require_account_pool || self.current_account_pool()?.is_some();
-        Ok(self.effective_isolation().is_ok()
-            && self.launch.resolve(LOCAL_TASK_PROFILE).is_ok()
-            && self.mcp_host.is_some()
-            && account_pool_available)
+        let isolation = match self.effective_isolation() {
+            Ok(isolation) => isolation,
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Ok(false);
+            }
+            Err(Error::MicroVmRefused { .. }) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let cli = self.cli_for_run(RunKind::Reviewer, None)?;
+        match self.resolve_run_launch(isolation, cli) {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }) => {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(self.mcp_host.is_some() && account_pool_available)
     }
 
-    fn validate_guest_launch(&self, isolation: IsolationClass) -> Result<()> {
+    fn cli_for_run(&self, kind: RunKind, input: Option<&AgentRunInput>) -> Result<AgentCli> {
+        if let Some(cli) = input.and_then(AgentRunInput::selected_cli) {
+            return Ok(cli);
+        }
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        crate::operational_settings::cli_for_role(&settings, kind)
+    }
+
+    pub fn pin_run_cli(&self, kind: RunKind, input: AgentRunInput) -> Result<AgentRunInput> {
+        let cli = self.cli_for_run(kind, None)?;
+        Ok(input.with_selected_cli(cli))
+    }
+
+    fn validate_guest_launch(&self, isolation: IsolationClass, cli: AgentCli) -> Result<()> {
         if isolation == IsolationClass::MicroVm {
-            self.launch
-                .resolve_guest(LOCAL_TASK_PROFILE)
-                .map_err(|_| launch_unavailable(isolation))?;
+            self.launch.resolve_local_task(cli)?;
+            self.launch.resolve_guest_local_task(cli)?;
         }
         Ok(())
     }
 
+    fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
+        if !self.micro_vm_runner_attached || input.and_then(AgentRunInput::provider_model).is_some()
+        {
+            return Ok(());
+        }
+        let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+        if crate::operational_settings::model_for_cli(&settings, cli).is_none() {
+            return Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingModel,
+            });
+        }
+        Ok(())
+    }
+
+    fn resolve_run_launch(
+        &self,
+        isolation: IsolationClass,
+        cli: AgentCli,
+    ) -> Result<agents::WorkerProcessLaunch> {
+        match isolation {
+            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
+            IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
+            IsolationClass::DirectProcess => {
+                self.launch.resolve_explicit_local_task().map_err(|error| match error {
+                    Error::MicroVmRefused {
+                        reason: MicroVmRefusal::MissingLaunchProfile, ..
+                    } => isolation_unavailable(),
+                    error => error,
+                })
+            }
+        }
+    }
+
     pub async fn submit(&self, request: AgentRunRequest) -> Result<AgentRun> {
-        let mut request = self.authorize_request(request)?;
+        self.submit_with_author_isolation(request, false).await
+    }
+
+    async fn submit_with_author_isolation(
+        &self,
+        request: AgentRunRequest,
+        automatic_author_isolation: bool,
+    ) -> Result<AgentRun> {
+        let mut request =
+            if automatic_author_isolation { request } else { self.authorize_request(request)? };
         let stored_input = match self.store.get_agent_run(request.run_id).await {
             Ok(record) => {
                 Some(record.input.ok_or_else(|| run_error(AgentRunError::InvalidRequest))?)
@@ -1753,18 +2292,31 @@ impl RunServices {
             }
             if let Some(cli) = input.selected_cli() {
                 request.input = request.input.with_selected_cli(cli);
+            } else if automatic_author_isolation {
+                let cli = self.cli_for_run(request.kind, None)?;
+                request.input = request.input.with_selected_cli(cli);
             }
         } else {
+            if let Some(selected) = request.input.selected_cli() {
+                let configured = self.cli_for_run(request.kind, None)?;
+                if selected != configured {
+                    return Err(run_error(AgentRunError::InvalidRequest));
+                }
+            }
             let account_lanes_active = self.account_lanes_active()?;
-            if account_lanes_active || request.required_isolation == IsolationClass::MicroVm {
+            if account_lanes_active
+                || request.required_isolation == IsolationClass::MicroVm
+                || automatic_author_isolation
+            {
                 let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
                 let cli = match request.kind {
                     RunKind::Author
                     | RunKind::Reviewer
                     | RunKind::Conflict
-                    | RunKind::LocalTask => {
-                        crate::operational_settings::cli_for_role(&settings, request.kind)?
-                    }
+                    | RunKind::LocalTask => match request.input.selected_cli() {
+                        Some(selected) => selected,
+                        None => crate::operational_settings::cli_for_role(&settings, request.kind)?,
+                    },
                     RunKind::UserLayerBuild => {
                         return Err(run_error(AgentRunError::InvalidRequest));
                     }
@@ -1777,11 +2329,25 @@ impl RunServices {
                 request.input = request.input.with_selected_cli(cli);
             }
         }
+        if automatic_author_isolation && request.kind == RunKind::Author {
+            request.required_isolation =
+                self.effective_isolation_for(request.kind, Some(&request.input))?;
+            request = self.authorize_request(request)?;
+        }
+        if request.required_isolation == IsolationClass::MicroVm
+            && self.micro_vm_runner_attached
+            && request.input.provider_model().is_none()
+        {
+            let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
+            let cli = self.cli_for_run(request.kind, Some(&request.input))?;
+            let model = crate::operational_settings::model_for_cli(&settings, cli)
+                .ok_or_else(|| run_error(AgentRunError::ModelRequired))?;
+            request.input = request.input.with_provider_model(model);
+        }
         self.select_runner(request.required_isolation)?;
-        self.validate_guest_launch(request.required_isolation)?;
-        self.launch
-            .resolve(LOCAL_TASK_PROFILE)
-            .map_err(|_| launch_unavailable(request.required_isolation))?;
+        let cli = self.cli_for_run(request.kind, Some(&request.input))?;
+        self.validate_guest_launch(request.required_isolation, cli)?;
+        self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool
             && request.required_isolation == IsolationClass::MicroVm
             && self.current_account_pool()?.is_none()
@@ -1814,6 +2380,13 @@ impl RunServices {
             });
         }
         Box::pin(self.submit(request)).await
+    }
+
+    pub async fn submit_external_author(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        if request.kind != RunKind::Author {
+            return Err(run_error(AgentRunError::InvalidRequest));
+        }
+        Box::pin(self.submit_with_author_isolation(request, true)).await
     }
 
     #[cfg(feature = "test-support")]
@@ -1948,7 +2521,7 @@ impl RunServices {
             return Err(isolation_unavailable());
         }
         let required = if self.runner_configured
-            && self.runner.isolation() == IsolationClass::OsSandbox
+            && self.runner.supports_isolation(IsolationClass::OsSandbox)
             && request.required_isolation == IsolationClass::OsSandbox
         {
             let admission = self.scope.admit(Path::new(&request.repository_path))?;
@@ -1962,12 +2535,12 @@ impl RunServices {
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
             && self.runner_configured
-            && self.runner.isolation() == IsolationClass::DirectProcess
+            && self.runner.supports_isolation(IsolationClass::DirectProcess)
         {
             IsolationClass::DirectProcess
         } else if request.required_isolation == IsolationClass::MicroVm
             && self.runner_configured
-            && self.runner.isolation() == IsolationClass::MicroVm
+            && self.runner.supports_isolation(IsolationClass::MicroVm)
         {
             IsolationClass::MicroVm
         } else {
@@ -2016,6 +2589,28 @@ impl RunServices {
             self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
         }
+        if record.run.required_isolation == IsolationClass::MicroVm {
+            let input = record.input.as_ref().ok_or_else(|| {
+                run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+            })?;
+            match validate_guest_run_input(input) {
+                Ok(()) => {}
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                    return Err(error);
+                }
+                Err(error @ Error::AgentTooling { reason }) => {
+                    self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {
             Ok(awaiting_approval) => awaiting_approval,
@@ -2046,6 +2641,15 @@ impl RunServices {
             }
             Err(error @ Error::AgentRun { reason: AgentRunError::PoolNoAccounts }) => {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
+                return Err(error);
+            }
+            Err(
+                error @ Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                    ..
+                },
+            ) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
                 return Err(error);
             }
             Err(error) => return Err(error),
@@ -2095,6 +2699,15 @@ impl RunServices {
                 self.fail_queued(run.run_id, RunFailure::Admission).await?;
                 return Err(error);
             }
+            Err(
+                error @ Error::MicroVmRefused {
+                    reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                    ..
+                },
+            ) => {
+                self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                return Err(error);
+            }
             Err(error) => return Err(error),
         };
         let Some((account_lease, mut lane_launch)) = account else {
@@ -2131,8 +2744,14 @@ impl RunServices {
                     AccountToolKind::Codex => Box::new(CodexDriver::new(model, None)),
                 };
                 driver.resume_session(&session, &AgentResumeRequest::new(request)).await.map_err(
-                    |_| {
-                        run_error(AgentRunError::SessionUnavailable { run_id: run.run_id.to_hex() })
+                    |error| match error {
+                        error @ Error::MicroVmRefused {
+                            reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                            ..
+                        } => error,
+                        _ => run_error(AgentRunError::SessionUnavailable {
+                            run_id: run.run_id.to_hex(),
+                        }),
                     },
                 )
             }
@@ -2142,6 +2761,15 @@ impl RunServices {
                 Err(Error::AgentRun { reason: AgentRunError::SessionUnavailable { .. } }) => {
                     self.fail_queued(run.run_id, RunFailure::SessionUnavailable).await?;
                     return Ok(self.store.get_agent_run(run.run_id).await?.run);
+                }
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                    return Err(error);
                 }
                 Err(error) => return Err(error),
             }
@@ -2351,6 +2979,13 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
+                let mcp_host_exit = Arc::new(McpHostExitSignal {
+                    ended: AtomicBool::new(false),
+                    relay_exited: AtomicBool::new(false),
+                    relay_closed: Arc::new(AtomicBool::new(false)),
+                    setup_failed: AtomicBool::new(false),
+                    notify: Notify::new(),
+                });
                 let cli_session_context = subscription_cli.then(|| {
                     let lease = account_lease.as_ref().ok_or_else(persistence)?;
                     let tool = lease.leased_account()?.tool;
@@ -2365,6 +3000,7 @@ impl RunServices {
                 let inbox_task = if let (Some(bus), Some((mcp_grant, _))) = (&self.bus, &host_mcp) {
                     let bus = bus.clone();
                     let inbox_handle = Arc::clone(&handle);
+                    let inbox_mcp_host_exit = Arc::clone(&mcp_host_exit);
                     let fence_value = mcp_grant.fence();
                     #[cfg(feature = "test-support")]
                     let before_inbox_observe = self.before_inbox_observe.clone();
@@ -2392,13 +3028,24 @@ impl RunServices {
                                 poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                                 let initial_revision = *changes.borrow_and_update();
                                 if initial_revision > 0 {
-                                    match send_inbox_doorbell_live(&inbox_handle, fence, initial_revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, initial_revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
                                     }
                                 }
                                 loop {
+                                    let notified = inbox_mcp_host_exit.notify.notified();
+                                    tokio::pin!(notified);
+                                    notified.as_mut().enable();
+                                    match mcp_host_resolution(&inbox_handle, &inbox_mcp_host_exit).await? {
+                                        Some(DoorbellOutcome::Failed(failure)) => {
+                                            return Ok(Some(failure));
+                                        }
+                                        Some(DoorbellOutcome::RunEnded) => return Ok(None),
+                                        Some(DoorbellOutcome::Delivered) => return Err(persistence()),
+                                        None => {}
+                                    }
                                     let revision = tokio::select! {
                                         changed = changes.changed() => {
                                             changed.map_err(|_| Error::AgentTooling {
@@ -2419,9 +3066,24 @@ impl RunServices {
                                             })?;
                                             return Ok(None);
                                         }
-                                        result = inbox_handle.terminal_waiter() => return result.map(|()| None),
+                                        result = inbox_handle.terminal_waiter() => {
+                                            result?;
+                                            return terminal_inbox_failure(&inbox_handle, &inbox_mcp_host_exit).await;
+                                        }
+                                        _ = &mut notified => {
+                                            match mcp_host_resolution(&inbox_handle, &inbox_mcp_host_exit).await? {
+                                                Some(DoorbellOutcome::Failed(failure)) => {
+                                                    return Ok(Some(failure));
+                                                }
+                                                Some(DoorbellOutcome::RunEnded) => return Ok(None),
+                                                Some(DoorbellOutcome::Delivered) => {
+                                                    return Err(persistence());
+                                                }
+                                                None => continue,
+                                            }
+                                        }
                                     };
-                                    match send_inbox_doorbell_live(&inbox_handle, fence, revision).await? {
+                                    match send_inbox_doorbell_live(&inbox_handle, &inbox_mcp_host_exit, fence, revision).await? {
                                         DoorbellOutcome::Delivered => {}
                                         DoorbellOutcome::RunEnded => return Ok(None),
                                         DoorbellOutcome::Failed(failure) => return Ok(Some(failure)),
@@ -2471,22 +3133,74 @@ impl RunServices {
                 if let (Some((mcp_grant, effective)), Some(host)) = (host_mcp, &self.mcp_host) {
                     let host = Arc::clone(host);
                     let mcp_handle = Arc::clone(&handle);
+                    let mcp_host_exit = Arc::clone(&mcp_host_exit);
                     tokio::spawn(async move {
                         let result = async {
-                            let fence =
-                                RepositoryLeaseFence::new(mcp_grant.fence()).map_err(|_| {
-                                    Error::AgentTooling {
+                            let fence = match RepositoryLeaseFence::new(mcp_grant.fence()) {
+                                Ok(fence) => fence,
+                                Err(_) => {
+                                    mcp_host_exit.mark_setup_failed();
+                                    return Err(Error::AgentTooling {
                                         reason: AgentToolingRejection::StaleGrant,
-                                    }
-                                })?;
-                            let channel = tokio::select! {
-                                result = mcp_handle.open_host_mcp_channel(fence) => result?,
-                                result = mcp_handle.terminal_waiter() => return result,
+                                    });
+                                }
                             };
-                            tokio::select! {
-                                result = host.serve(channel, mcp_grant, effective) => result,
-                                result = mcp_handle.terminal_waiter() => result,
+                            let channel = tokio::select! {
+                                biased;
+                                result = mcp_handle.terminal_waiter() => return result,
+                                result = mcp_handle.open_host_mcp_channel(fence) => match result {
+                                    Ok(channel) => channel,
+                                    Err(error) => {
+                                        mcp_host_exit.mark_setup_failed();
+                                        return Err(error);
+                                    }
+                                },
+                            };
+                            let result = host
+                                .serve(
+                                    channel,
+                                    mcp_grant,
+                                    effective,
+                                    Arc::clone(&mcp_host_exit.relay_closed),
+                                )
+                                .await;
+                            if !relay_closed(&mcp_host_exit) {
+                                mcp_host_exit.mark(false);
+                            } else {
+                                let grace = if result.is_ok() {
+                                    MCP_RELAY_CLEAN_EXIT_GRACE
+                                } else {
+                                    MCP_RELAY_EXIT_GRACE
+                                };
+                                if let Ok(Err(error)) =
+                                    tokio::time::timeout(grace, mcp_handle.terminal_waiter()).await
+                                {
+                                    eprintln!("agent MCP host terminal wait failed: {error}");
+                                }
+                                match mcp_handle.inspect_micro_vm().await {
+                                    Ok(
+                                        liveness @ (RunnerLiveness::Alive
+                                        | RunnerLiveness::Exited(_)),
+                                    ) if !matches!(
+                                        liveness,
+                                        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                                        ))
+                                    ) =>
+                                    {
+                                        mcp_host_exit.mark(true)
+                                    }
+                                    Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                                        GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE },
+                                    ))) => {}
+                                    Ok(_) => mcp_host_exit.mark(false),
+                                    Err(error) => {
+                                        eprintln!("agent MCP host liveness failed: {error}");
+                                        mcp_host_exit.mark(false);
+                                    }
+                                }
                             }
+                            result
                         }
                         .await;
                         if let Err(error) = result {
@@ -2503,10 +3217,18 @@ impl RunServices {
                         running.run.attempt.value()
                     ),
                     artifact_id: AsyncMutex::new(None),
+                    artifact_capacity: AtomicBool::new(false),
+                    serial_artifact_kind: format!(
+                        "{GUEST_SERIAL_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
                     finished: AtomicBool::new(false),
+                    pending_inbox_failure_stop: AtomicBool::new(false),
+                    stop_output: AtomicBool::new(false),
+                    stop_output_notify: Notify::new(),
                 });
                 self.outputs.lock().await.insert(run_id, Arc::clone(&slot));
                 let output_handle = Arc::clone(&handle);
@@ -2517,12 +3239,17 @@ impl RunServices {
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
-                        validate_runner_output_with_limit(
+                        validate_runner_output_until_stop(
                             run_id,
                             &mut stream,
                             observe_cli_limits,
                             strict_cli_records,
                             slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
+                            OutputStopSignals {
+                                stop: Some((&slot.stop_output, &slot.stop_output_notify)),
+                                await_on_interruption: true,
+                                pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
+                            },
                         )
                         .await
                     }
@@ -2556,7 +3283,17 @@ impl RunServices {
                                     Ok(artifact) => {
                                         *slot.artifact_id.lock().await = Some(artifact.id);
                                     }
-                                    Err(error) => eprintln!("agent output artifact retry: {error}"),
+                                    Err(error) => {
+                                        if matches!(
+                                            error.root_cause(),
+                                            Error::AgentHistory {
+                                                reason: AgentHistoryRejection::ArtifactCapacity
+                                            }
+                                        ) {
+                                            slot.artifact_capacity.store(true, Ordering::Release);
+                                        }
+                                        eprintln!("agent output artifact unavailable: {error}");
+                                    }
                                 }
                             }
                             (output, raw_cli_output)
@@ -2564,10 +3301,11 @@ impl RunServices {
                         Err(error) => (Err(error), None),
                     };
                     let reported_usage = match (&output, cli_session_context.as_ref()) {
-                        (Ok(_), Some(Ok((tool, _)))) => raw_cli_output
-                            .as_deref()
-                            .ok_or_else(persistence)
-                            .and_then(|bytes| agents::reported_usage_from_cli_output(*tool, bytes)),
+                        (Ok(output), Some(Ok((tool, _)))) => match raw_cli_output.as_deref() {
+                            Some(bytes) => agents::reported_usage_from_cli_output(*tool, bytes),
+                            None if output.terminal() == RunTerminal::Failed => Ok(None),
+                            None => Err(persistence()),
+                        },
                         _ => Ok(None),
                     };
                     let output = match reported_usage {
@@ -2611,6 +3349,7 @@ impl RunServices {
                     run_id,
                     LiveRun {
                         handle: Arc::clone(&handle),
+                        output_slot: Arc::clone(&terminal_slot),
                         permit,
                         repository_id: running.run.repository_id.clone(),
                         kind: running.run.kind,
@@ -2882,9 +3621,24 @@ impl RunServices {
                         };
                         let waiting = matches!(transition, RunTransition::WaitForAccount { .. });
                         let terminal_limit = matches!(transition, RunTransition::Failed(_));
-                        if let Err(error) =
-                            services.retry_terminal_transition(&current, transition).await
-                        {
+                        let transition_result = match transition {
+                            RunTransition::Failed(failure) => {
+                                match services.stop_terminal_guest(&current, entry).await {
+                                    Ok(_) => {
+                                        services
+                                            .retry_terminal_failure_transition(
+                                                &current, entry, failure,
+                                            )
+                                            .await
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            }
+                            transition => {
+                                services.retry_terminal_transition(&current, transition).await
+                            }
+                        };
+                        if let Err(error) = transition_result {
                             eprintln!("agent run limit transition failed: {error}");
                             let mut retired = false;
                             for attempt in 0..TERMINAL_TRANSITION_RETRIES {
@@ -3041,11 +3795,10 @@ impl RunServices {
                                             ) =>
                                     {
                                         match services
-                                            .terminal_transition(
+                                            .terminal_failure_transition(
                                                 &current,
-                                                RunTransition::Failed(
-                                                    RunFailure::EgressSocketStalled,
-                                                ),
+                                                entry,
+                                                RunFailure::EgressSocketStalled,
                                             )
                                             .await
                                         {
@@ -3083,9 +3836,10 @@ impl RunServices {
                                             ) =>
                                     {
                                         match services
-                                            .terminal_transition(
+                                            .terminal_failure_transition(
                                                 &current,
-                                                RunTransition::Failed(RunFailure::RunnerFailed),
+                                                entry,
+                                                RunFailure::RunnerFailed,
                                             )
                                             .await
                                         {
@@ -3112,11 +3866,14 @@ impl RunServices {
                                     } => RunFailure::EgressSocketStalled,
                                     _ => RunFailure::SessionUnavailable,
                                 };
-                                match services
-                                    .terminal_transition(&current, RunTransition::Failed(failure))
-                                    .await
-                                {
-                                    Ok(_) => store.get_agent_run(run_id).await,
+                                match services.stop_terminal_guest(&current, entry).await {
+                                    Ok(_) => match services
+                                        .terminal_failure_transition(&current, entry, failure)
+                                        .await
+                                    {
+                                        Ok(_) => store.get_agent_run(run_id).await,
+                                        Err(error) => Err(error),
+                                    },
                                     Err(error) => Err(error),
                                 }
                             }
@@ -3559,6 +4316,12 @@ impl RunServices {
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
+        let guest_launch = if prepared.run.required_isolation == IsolationClass::MicroVm {
+            let cli = self.cli_for_run(prepared.run.kind, prepared.input.as_ref())?;
+            Some(self.launch.resolve_guest_local_task(cli)?)
+        } else {
+            None
+        };
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -3576,6 +4339,7 @@ impl RunServices {
             })?,
             timing: self.launch.timing(),
             launch,
+            guest_launch,
             lane_launch,
             guest_mcp,
             environment,
@@ -3970,10 +4734,10 @@ impl RunServices {
     }
 
     pub async fn read_validated_output(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
-        let record = self.store.get_agent_run(run_id).await?;
-        self.admit_record(&record)?;
         let slot = {
             let _dispatch = self.dispatch_lock.lock().await;
+            let record = self.store.get_agent_run(run_id).await?;
+            self.admit_record(&record)?;
             let retained = self
                 .retained_outputs
                 .lock()
@@ -3981,11 +4745,12 @@ impl RunServices {
                 .get(&run_id)
                 .and_then(|slots| slots.front().cloned());
             match retained {
-                Some(slot) => slot,
-                None => self.outputs.lock().await.get(&run_id).cloned().ok_or_else(|| {
-                    run_error(AgentRunError::ArtifactReferenceRequired { run_id: run_id.to_hex() })
-                })?,
+                Some(slot) => Some(slot),
+                None => self.outputs.lock().await.get(&run_id).cloned(),
             }
+        };
+        let Some(slot) = slot else {
+            return self.read_failed_output_or_reference(run_id).await;
         };
         #[cfg(feature = "test-support")]
         if let Some(gate) = &self.read_after_selection {
@@ -3998,23 +4763,29 @@ impl RunServices {
             notified.as_mut().enable();
             let value = slot.value.lock().await;
             if value.is_none() {
-                if slot.consumed.load(Ordering::Acquire) {
-                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                        run_id: run_id.to_hex(),
-                    }));
-                }
+                let finished = slot.finished.load(Ordering::Acquire);
                 drop(value);
+                let _dispatch = self.dispatch_lock.lock().await;
+                let failed = self.store.get_agent_run(run_id).await?.run.state == RunState::Failed;
+                drop(_dispatch);
+                if finished && failed {
+                    return self.read_failed_output_or_reference(run_id).await;
+                }
+                if slot.consumed.load(Ordering::Acquire) {
+                    return self.read_failed_output_or_reference(run_id).await;
+                }
                 notified.await;
                 continue;
             }
             drop(value);
             let _dispatch = self.dispatch_lock.lock().await;
+            let current_state = self.store.get_agent_run(run_id).await?.run.state;
             let mut value = slot.value.lock().await;
             if value.is_none() {
                 if slot.consumed.load(Ordering::Acquire) {
-                    return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                        run_id: run_id.to_hex(),
-                    }));
+                    drop(value);
+                    drop(_dispatch);
+                    return self.read_failed_output_or_reference(run_id).await;
                 }
                 continue;
             }
@@ -4033,9 +4804,9 @@ impl RunServices {
                     .get(&run_id)
                     .is_some_and(|current| Arc::ptr_eq(current, &slot))
             {
-                return Err(run_error(AgentRunError::ArtifactReferenceRequired {
-                    run_id: run_id.to_hex(),
-                }));
+                drop(value);
+                drop(_dispatch);
+                return self.read_failed_output_or_reference(run_id).await;
             }
             if let Some(Ok(output)) = value.as_ref()
                 && let Some(root) = &slot.artifact_root
@@ -4045,7 +4816,7 @@ impl RunServices {
                     root.clone(),
                 );
                 let mut artifact_id = slot.artifact_id.lock().await;
-                if artifact_id.is_none() {
+                if artifact_id.is_none() && !slot.artifact_capacity.load(Ordering::Acquire) {
                     let artifact = history
                         .record_artifact(
                             run_id,
@@ -4054,22 +4825,42 @@ impl RunServices {
                             output.text().as_str().as_bytes().to_vec(),
                             now_ms()?,
                         )
-                        .await?;
-                    *artifact_id = Some(artifact.id);
+                        .await;
+                    match artifact {
+                        Ok(artifact) => *artifact_id = Some(artifact.id),
+                        Err(error)
+                            if matches!(
+                                error.root_cause(),
+                                Error::AgentHistory {
+                                    reason: AgentHistoryRejection::ArtifactCapacity
+                                }
+                            ) =>
+                        {
+                            slot.artifact_capacity.store(true, Ordering::Release);
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
-                let id = artifact_id.as_ref().ok_or_else(persistence)?;
-                let chunk =
-                    history.artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES).await?;
-                if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
-                    return Err(run_error(AgentRunError::OutputInvalid {
-                        run_id: run_id.to_hex(),
-                    }));
+                if let Some(id) = artifact_id.as_ref() {
+                    let chunk = history
+                        .artifact_chunk(id.clone(), 0, RUN_OUTPUT_ARTIFACT_READ_BYTES)
+                        .await?;
+                    if !chunk.eof || chunk.bytes.as_slice() != output.text().as_str().as_bytes() {
+                        return Err(Error::AgentHistory {
+                            reason: AgentHistoryRejection::ArtifactDigestMismatch {
+                                artifact_id: id.clone(),
+                            },
+                        });
+                    }
+                } else if !slot.artifact_capacity.load(Ordering::Acquire) {
+                    return Err(persistence());
                 }
             }
             if !retained {
                 self.store.consume_agent_run_unread_output(run_id).await?;
             }
             let result = value.take().ok_or_else(persistence)?;
+            drop(value);
             slot.consumed.store(true, Ordering::Release);
             if retained {
                 let mut outputs = self.retained_outputs.lock().await;
@@ -4088,8 +4879,33 @@ impl RunServices {
                 }
             }
             self.queue_notify.notify_one();
+            drop(_dispatch);
+            if current_state == RunState::Failed && result.is_err() {
+                return self.read_failed_output_or_reference(run_id).await;
+            }
             return result;
         }
+    }
+
+    async fn read_failed_output_or_reference(&self, run_id: AgentRunId) -> Result<AgentRunOutput> {
+        let _dispatch = self.dispatch_lock.lock().await;
+        if self.store.get_agent_run(run_id).await?.run.state != RunState::Failed {
+            return Err(run_error(AgentRunError::ArtifactReferenceRequired {
+                run_id: run_id.to_hex(),
+            }));
+        }
+        drop(_dispatch);
+        let no_output = || run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() });
+        let Some(root) = self.history_root.clone() else {
+            return Err(no_output());
+        };
+        let history = AgentHistoryService::new(Arc::clone(&self.store), root);
+        let Some(text) = history.run_output_text(run_id).await? else {
+            return Err(no_output());
+        };
+        let text = BoundedText::new(text)
+            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        AgentRunOutput::new(text, Vec::new(), RunTerminal::Failed)
     }
 
     pub async fn get_session_description(&self, run_id: AgentRunId) -> Result<SessionDescription> {
@@ -4305,10 +5121,9 @@ impl RunServices {
         if !matches!(record.run.state, RunState::Paused | RunState::Idle) {
             return Err(invalid_transition(record.run.state, RunState::Queued));
         }
-        self.launch
-            .resolve(LOCAL_TASK_PROFILE)
-            .map_err(|_| launch_unavailable(record.run.required_isolation))?;
-        self.validate_guest_launch(record.run.required_isolation)?;
+        let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
+        self.resolve_run_launch(record.run.required_isolation, cli)?;
+        self.validate_guest_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;
@@ -4570,7 +5385,10 @@ impl RunServices {
                         && matches!(
                             record.run.failure,
                             Some(
-                                RunFailure::InboxDeliveryFailed | RunFailure::InboxProtocolRejected
+                                RunFailure::InboxDeliveryFailed
+                                    | RunFailure::InboxRelayUnavailable
+                                    | RunFailure::InboxRelayExited
+                                    | RunFailure::InboxProtocolRejected
                             )
                         ))
                 {
@@ -4618,6 +5436,8 @@ impl RunServices {
                                 RunTransition::Cancelled
                             } else if let Some(
                                 failure @ (RunFailure::InboxDeliveryFailed
+                                | RunFailure::InboxRelayUnavailable
+                                | RunFailure::InboxRelayExited
                                 | RunFailure::InboxProtocolRejected),
                             ) = record.run.failure
                             {
@@ -4636,6 +5456,8 @@ impl RunServices {
                                 record.run.failure,
                                 Some(
                                     RunFailure::InboxDeliveryFailed
+                                        | RunFailure::InboxRelayUnavailable
+                                        | RunFailure::InboxRelayExited
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>
@@ -4887,16 +5709,27 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;
             }
-            let launch = match self.launch.resolve(LOCAL_TASK_PROFILE) {
+            let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
+            let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
-                Err(_) => {
+                Err(
+                    Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. }
+                    | Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } },
+                ) => {
                     self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                     continue;
                 }
+                Err(error) => return Err(error),
             };
-            if self.validate_guest_launch(record.run.required_isolation).is_err() {
-                self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
-                continue;
+            match self.validate_guest_launch(record.run.required_isolation, cli) {
+                Ok(()) => {}
+                Err(Error::MicroVmRefused {
+                    reason: MicroVmRefusal::MissingLaunchProfile, ..
+                }) => {
+                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
             let run_id = record.run.run_id;
             match Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions))
@@ -4951,6 +5784,17 @@ impl RunServices {
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::OutputUnread { .. } }) => {
                     self.fail_queued(run_id, RunFailure::OutputUnread).await?;
+                    if submitted_run == Some(run_id) {
+                        return Err(error);
+                    }
+                }
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run_id, RunFailure::InvalidRequest).await?;
                     if submitted_run == Some(run_id) {
                         return Err(error);
                     }
@@ -5627,18 +6471,113 @@ pub async fn validate_runner_output_with_limit(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
+    validate_runner_output_until_stop(
+        run_id,
+        stream,
+        observe_cli_limits,
+        strict_cli_records,
+        egress,
+        OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+    )
+    .await
+}
+
+#[cfg(feature = "test-support")]
+pub async fn validate_runner_output_with_stop_for_test(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+    stop_output: &AtomicBool,
+    stop_output_notify: &Notify,
+) -> Result<AgentRunOutput> {
+    validate_runner_output_until_stop(
+        run_id,
+        stream,
+        false,
+        false,
+        None,
+        OutputStopSignals {
+            stop: Some((stop_output, stop_output_notify)),
+            await_on_interruption: false,
+            pending_inbox_failure: None,
+        },
+    )
+    .await
+    .and_then(|(output, _, _, _)| output)
+}
+
+struct OutputStopSignals<'a> {
+    stop: Option<(&'a AtomicBool, &'a Notify)>,
+    await_on_interruption: bool,
+    pending_inbox_failure: Option<&'a AtomicBool>,
+}
+
+async fn validate_runner_output_until_stop(
+    run_id: AgentRunId,
+    stream: &mut RunnerOutputStream,
+    observe_cli_limits: bool,
+    strict_cli_records: bool,
+    egress: Option<Arc<SqlStore>>,
+    stop_signals: OutputStopSignals<'_>,
+) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
+    let OutputStopSignals {
+        stop: stop_output,
+        await_on_interruption: await_stop_on_interruption,
+        pending_inbox_failure: pending_inbox_failure_stop,
+    } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut invalid = false;
+    let mut interrupted = false;
     let terminal = loop {
-        let frame = match stream.recv().await {
-            Ok(Some(frame)) => frame,
-            Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }) => {
+        let next = if let Some((stop_flag, stop_notify)) = stop_output {
+            let stopped = stop_notify.notified();
+            tokio::pin!(stopped);
+            stopped.as_mut().enable();
+            tokio::select! {
+                biased;
+                result = stream.recv() => Some(result),
+                _ = async {
+                    if !stop_flag.load(Ordering::Acquire) {
+                        stopped.await;
+                    }
+                } => None,
+            }
+        } else {
+            Some(stream.recv().await)
+        };
+        let frame = match next {
+            None if invalid => {
+                return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+            }
+            None if stdout.is_empty() && stderr.is_empty() => {
+                return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
+            }
+            None => {
+                interrupted = true;
+                break RunTerminal::Failed;
+            }
+            Some(Ok(Some(frame))) => frame,
+            Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
+                if (!stdout.is_empty() || !stderr.is_empty())
+                    && output_stop_observed(stop_output, await_stop_on_interruption).await
+                {
+                    interrupted = true;
+                    break RunTerminal::Failed;
+                }
                 return Err(run_error(AgentRunError::OutputTerminalMissing {
                     run_id: run_id.to_hex(),
                 }));
             }
-            Err(error) => return Err(error),
+            Some(Err(error)) => {
+                if (!stdout.is_empty() || !stderr.is_empty())
+                    && output_stop_observed(stop_output, await_stop_on_interruption).await
+                {
+                    eprintln!("agent output stream interrupted after bounded text: {error}");
+                    interrupted = true;
+                    break RunTerminal::Failed;
+                }
+                return Err(error);
+            }
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
@@ -5676,7 +6615,33 @@ pub async fn validate_runner_output_with_limit(
                 invalid = true;
             }
             RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
-            RunnerOutputFrame::Terminal(status) => break status,
+            RunnerOutputFrame::Terminal(status) => {
+                break match status {
+                    RunnerLiveness::Exited(RunnerExitEvidence::Process(
+                        WorkerOutcome::Exited { code: SUCCESS_PROCESS_EXIT_CODE },
+                    ))
+                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+                        code: SUCCESS_GUEST_EXIT_CODE,
+                    })) => RunTerminal::Completed,
+                    RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
+                    | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
+                    RunnerLiveness::Fenced => {
+                        if pending_inbox_failure_stop
+                            .is_some_and(|pending| pending.load(Ordering::Acquire))
+                            && output_stop_observed(stop_output, await_stop_on_interruption).await
+                        {
+                            RunTerminal::Failed
+                        } else {
+                            RunTerminal::Cancelled
+                        }
+                    }
+                    RunnerLiveness::Alive | RunnerLiveness::Unknown => {
+                        return Err(run_error(AgentRunError::OutputTerminalMissing {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                };
+            }
         }
     };
     if invalid {
@@ -5687,27 +6652,12 @@ pub async fn validate_runner_output_with_limit(
             None,
         ));
     }
-    let terminal = match terminal {
-        RunnerLiveness::Exited(RunnerExitEvidence::Process(WorkerOutcome::Exited {
-            code: SUCCESS_PROCESS_EXIT_CODE,
-        }))
-        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-            code: SUCCESS_GUEST_EXIT_CODE,
-        })) => RunTerminal::Completed,
-        RunnerLiveness::Exited(RunnerExitEvidence::Process(_))
-        | RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(_)) => RunTerminal::Failed,
-        RunnerLiveness::Fenced => RunTerminal::Cancelled,
-        RunnerLiveness::Alive | RunnerLiveness::Unknown => {
-            return Err(run_error(AgentRunError::OutputTerminalMissing {
-                run_id: run_id.to_hex(),
-            }));
-        }
-    };
+    let terminal = if interrupted { RunTerminal::Failed } else { terminal };
     let stdout = String::from_utf8(stdout)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
     let stderr = String::from_utf8(stderr)
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
-    let (observed, terminal_signal) = if observe_cli_limits {
+    let (observed, terminal_signal) = if observe_cli_limits && !interrupted {
         let observed = agents::limit_signal_from_cli_output(stdout.as_bytes())?;
         let terminal = match stdout.lines().rev().find(|line| {
             let record = line.trim();
@@ -5722,7 +6672,7 @@ pub async fn validate_runner_output_with_limit(
     } else {
         (None, None)
     };
-    let raw_cli_output = strict_cli_records.then(|| stdout.as_bytes().to_vec());
+    let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
         redact_cli_session_ids(run_id, &stdout)? + &redact_cli_session_ids(run_id, &stderr)?
     } else {
@@ -5732,6 +6682,29 @@ pub async fn validate_runner_output_with_limit(
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
     Ok((output, observed, terminal_signal, raw_cli_output))
+}
+
+async fn output_stop_observed(
+    stop_output: Option<(&AtomicBool, &Notify)>,
+    await_stop_on_interruption: bool,
+) -> bool {
+    let Some((stop_flag, stop_notify)) = stop_output else {
+        return false;
+    };
+    if stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    if !await_stop_on_interruption {
+        return false;
+    }
+    let notified = stop_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, notified).await.is_ok()
+        && stop_flag.load(Ordering::Acquire)
 }
 
 #[derive(Clone, Copy)]
@@ -5767,7 +6740,11 @@ async fn retire_limit_error(
     failure: RunFailure,
 ) -> Result<()> {
     let run_id = current.run.run_id;
-    services.terminal_transition(current, RunTransition::Failed(failure)).await?;
+    let live = entries
+        .get(&run_id)
+        .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;
+    services.stop_terminal_guest(current, live).await?;
+    services.terminal_failure_transition(current, live, failure).await?;
     let mut entry = entries
         .remove(&run_id)
         .ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?;
@@ -5976,10 +6953,6 @@ fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
     })
-}
-
-fn launch_unavailable(isolation: IsolationClass) -> Error {
-    run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
 }
 
 fn invalid_transition(from: RunState, to: RunState) -> Error {

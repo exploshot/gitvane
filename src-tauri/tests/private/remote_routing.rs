@@ -2010,6 +2010,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("microvm_refused", IpcErrorCode::MicroVmRefused),
         ("microvm_guest_layer_unavailable", IpcErrorCode::MicroVmGuestLayerUnavailable),
+        ("microvm_guest_image_missing", IpcErrorCode::MicroVmGuestImageMissing),
         ("microvm_user_layer_base_incompatible", IpcErrorCode::MicroVmUserLayerBaseIncompatible),
         ("microvm_guest_layer_in_use", IpcErrorCode::MicroVmGuestLayerInUse),
         ("microvm_guest_base_view_in_use", IpcErrorCode::MicroVmGuestBaseViewInUse),
@@ -2084,6 +2085,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("agent_run_input_unavailable", IpcErrorCode::AgentRunInputUnavailable),
         ("agent_run_artifact_reference_required", IpcErrorCode::AgentRunArtifactReferenceRequired),
         ("agent_run_output_terminal_missing", IpcErrorCode::AgentRunOutputTerminalMissing),
+        ("agent_run_no_output", IpcErrorCode::AgentRunNoOutput),
         ("agent_run_output_invalid", IpcErrorCode::AgentRunOutputInvalid),
         ("agent_run_output_unread", IpcErrorCode::AgentRunOutputUnread),
         ("agent_run_output_retention_capacity", IpcErrorCode::AgentRunOutputRetentionCapacity),
@@ -2099,6 +2101,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
             "agent_history_artifact_digest_mismatch",
             IpcErrorCode::AgentHistoryArtifactDigestMismatch,
         ),
+        ("agent_history_artifact_capacity", IpcErrorCode::AgentHistoryArtifactCapacity),
         ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
         ("agent_run_random_unavailable", IpcErrorCode::AgentRunRandomUnavailable),
         (
@@ -2412,6 +2415,7 @@ fn agent_history_failures_keep_their_typed_desktop_codes() {
             "agent_history_artifact_digest_mismatch",
             IpcErrorCode::AgentHistoryArtifactDigestMismatch,
         ),
+        ("agent_history_artifact_capacity", IpcErrorCode::AgentHistoryArtifactCapacity),
         ("agent_history_storage_unavailable", IpcErrorCode::AgentHistoryStorageUnavailable),
     ];
     for (code, expected) in cases {

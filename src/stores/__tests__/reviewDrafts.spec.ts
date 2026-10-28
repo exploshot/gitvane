@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
@@ -107,6 +107,13 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.resolveReviewPullRequestId.mockResolvedValue({ status: 'ok', data: 'pull-request-42' })
   setActivePinia(createPinia())
+})
+
+afterEach(() => {
+  const store = useReviewDraftsStore()
+  for (const timer of Object.values(store.timers)) {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 })
 
 describe('review draft repository authorization', () => {

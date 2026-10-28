@@ -40,7 +40,7 @@ const PREFIX_BYTES: usize = 4;
 const MAX_REQUEST_BYTES: usize = 512 * 1024;
 const MAX_REPLY_BYTES: usize = 16 * 1024 + 1;
 const MAX_VALUE_BYTES: usize = 4096;
-const MAX_INPUT_BYTES: usize = 256 * 1024;
+pub const MAX_INPUT_BYTES: usize = 256 * 1024;
 const EXIT_BYTES: usize = 6;
 const STDOUT_KIND: u8 = 1;
 const STDERR_KIND: u8 = 2;
@@ -391,6 +391,19 @@ pub fn encode_agent_request(
     )
 }
 
+pub fn checked_guest_task_input(input: &[u8]) -> Result<()> {
+    if input.len() > MAX_INPUT_BYTES {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge {
+                input_bytes: input.len(),
+                limit_bytes: MAX_INPUT_BYTES,
+            },
+        });
+    }
+    Ok(())
+}
+
 pub fn validate_process_cap(max_processes: u16) -> Result<()> {
     if !(1..=MAX_PROCESS_CAP).contains(&max_processes) {
         return Err(invalid(MicroVmStage::Preflight));
@@ -421,9 +434,7 @@ fn encode_fields(
     if runtime_millis == 0 {
         return Err(invalid(MicroVmStage::Preflight));
     }
-    if input.len() > MAX_INPUT_BYTES {
-        return Err(invalid(MicroVmStage::Preflight));
-    }
+    checked_guest_task_input(input)?;
     let mut body =
         Vec::with_capacity(if resume.is_some() { CLI_HEADER_BYTES } else { HEADER_BYTES });
     body.extend_from_slice(if resume.is_some() { CLI_REQUEST_MAGIC } else { REQUEST_MAGIC });

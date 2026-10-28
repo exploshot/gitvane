@@ -38,6 +38,7 @@ use crate::sql::worker::SqlStore;
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
 pub const AGENT_ARTIFACT_CHUNK_MAX_BYTES: u32 = 64 * 1024;
 pub const AGENT_ARTIFACTS_PER_RUN_MAX: i64 = 100;
+const AGENT_FAILURE_ARTIFACT_RESERVE: i64 = 1;
 pub const AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX: i64 = 32;
 pub const AGENT_RETENTION_BATCH_MAX: u32 = 100;
 pub const AGENT_ARTIFACT_ORPHAN_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -794,6 +795,7 @@ impl SqlStore {
             step_sequence,
             AgentArtifactWriteInput { kind, bytes, created_at_ms },
             None,
+            false,
         )
         .await
     }
@@ -813,8 +815,30 @@ impl SqlStore {
             Some(step.sequence),
             input,
             Some((revision, next, step)),
+            false,
         )
         .await
+    }
+
+    pub async fn write_agent_failure_artifact_with_transition(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        revision: u64,
+        next: AgentRunRecord,
+        step: AgentRunStep,
+        input: AgentArtifactWriteInput,
+    ) -> Result<()> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            Some(step.sequence),
+            input,
+            Some((revision, next, step)),
+            true,
+        )
+        .await?;
+        Ok(())
     }
 
     async fn write_agent_artifact_record(
@@ -824,6 +848,7 @@ impl SqlStore {
         step_sequence: Option<u64>,
         input: AgentArtifactWriteInput,
         transition: Option<(u64, AgentRunRecord, AgentRunStep)>,
+        failure_artifact: bool,
     ) -> Result<AgentArtifact> {
         let AgentArtifactWriteInput { kind, bytes, created_at_ms } = input;
         if bytes.len() > AGENT_ARTIFACT_MAX_BYTES
@@ -870,8 +895,12 @@ impl SqlStore {
                         .count()
                         .get_result(connection)
                         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-                    if count >= AGENT_ARTIFACTS_PER_RUN_MAX {
-                        return Err(invalid());
+                    let limit = AGENT_ARTIFACTS_PER_RUN_MAX
+                        + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
+                    if count >= limit {
+                        return Err(Error::AgentHistory {
+                            reason: AgentHistoryRejection::ArtifactCapacity,
+                        });
                     }
                     diesel::insert_into(agent_artifacts::table)
                         .values(&row)

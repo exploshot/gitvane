@@ -67,6 +67,7 @@ impl RunMcpHost for TestMcpHost {
         _channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
+        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }
@@ -267,7 +268,11 @@ async fn zero_account_startup(runner: Arc<dyn AgentRunner>) -> ZeroAccountStartu
             LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
                 .expect("leases"),
         ),
-        RunServiceIntegrations { mcp_host: Arc::new(TestMcpHost), bus: None },
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: None,
+            isolation_probe: None,
+        },
     )
     .expect("desktop run services");
     let Ok(services) = Arc::try_unwrap(services) else {
@@ -366,7 +371,9 @@ async fn desktop_zero_account_startup_accepts_micro_vm_runs_after_the_first_acco
             panic!("subscription launch");
         };
         assert_eq!(command.program, GUEST_EXECUTABLE);
-        assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
+        let guest_input: AgentRunInput =
+            serde_json::from_slice(&command.stdin).expect("complete guest input");
+        assert_eq!(guest_input.instructions().as_str(), RUN_INSTRUCTIONS);
         assert!(!command.environment.is_empty());
         assert!(command.environment.iter().any(|(_, value)| {
             value.as_str() == profile_directory.to_str().expect("profile directory UTF-8")

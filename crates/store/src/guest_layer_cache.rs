@@ -655,7 +655,13 @@ impl GuestLayerCache {
     }
 
     pub fn install_base_view(&self, install: BaseViewInstall<'_>) -> Result<()> {
-        let _base_view = self.base_view_write_lock()?;
+        let base_view = self.base_view_write_lock()?;
+        let result = self.install_base_view_locked(install);
+        flock(&base_view, FlockOperation::Unlock).map_err(|_| unavailable())?;
+        result
+    }
+
+    fn install_base_view_locked(&self, install: BaseViewInstall<'_>) -> Result<()> {
         let BaseViewInstall {
             data_dir,
             staged,

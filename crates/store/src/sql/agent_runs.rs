@@ -12,7 +12,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 
 use crate::sql::bus::sync_session_principal;
-use crate::sql::error::write_transaction;
+use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
     agent_runs, bus_deliveries, bus_principals,
@@ -35,6 +35,8 @@ const PROCESS_IDENTITY_OPERATION: &str = "agent_run_process_identity";
 const PROCESS_EXIT_UNOBSERVED: i32 = 0;
 const PROCESS_EXIT_OBSERVED: i32 = 1;
 const INSERT_OPERATION: &str = "agent_run_insert";
+const RUN_RECORD_OPERATION: &str = "agent_run_record";
+const RECONCILE_OPERATION: &str = "agent_run_reconcile";
 const TRANSITION_OPERATION: &str = "agent_run_transition";
 const OUTPUT_RESERVE_OPERATION: &str = "agent_run_output_reserve";
 const OUTPUT_PENDING: &str = "pending";
@@ -174,8 +176,17 @@ fn persistence() -> Error {
 fn typed_store_error(error: Error) -> Error {
     match error {
         typed @ Error::AgentRun { .. } => typed,
+        typed @ Error::StoreBusy { .. } => typed,
         _ => persistence(),
     }
+}
+
+fn run_backend_error(error: DieselError) -> Error {
+    typed_store_error(map_backend_error(RUN_RECORD_OPERATION, AGENT_RUNS_TABLE, error))
+}
+
+fn process_identity_backend_error(error: DieselError) -> Error {
+    typed_store_error(map_backend_error(PROCESS_IDENTITY_OPERATION, AGENT_RUNS_TABLE, error))
 }
 
 fn encode<T: Serialize>(value: &T) -> Result<String> {
@@ -525,7 +536,7 @@ impl AgentRunRepository {
                 .find(&key)
                 .first::<DbAgentRunProcessIdentity>(connection)
                 .optional()
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             if prior
                 .as_ref()
                 .is_some_and(|row| row.attempt == attempt_number && row.fence == fence_number)
@@ -534,7 +545,7 @@ impl AgentRunRepository {
             }
             diesel::delete(agent_run_process_identity::table.find(&key))
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             diesel::insert_into(agent_run_process_identity::table)
                 .values(DbAgentRunProcessIdentity {
                     run_id: key,
@@ -544,7 +555,7 @@ impl AgentRunRepository {
                     observed_exit: PROCESS_EXIT_UNOBSERVED,
                 })
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             Ok(())
         })
     }
@@ -562,7 +573,7 @@ impl AgentRunRepository {
                 .find(&key)
                 .first::<DbAgentRunProcessIdentity>(connection)
                 .optional()
-                .map_err(|_| persistence())?;
+                .map_err(process_identity_backend_error)?;
             match row {
                 Some(row)
                     if row.attempt == positive_i64(attempt.value())?
@@ -571,7 +582,7 @@ impl AgentRunRepository {
                     diesel::update(agent_run_process_identity::table.find(&key))
                         .set(agent_run_process_identity::observed_exit.eq(PROCESS_EXIT_OBSERVED))
                         .execute(connection)
-                        .map_err(|_| persistence())?;
+                        .map_err(process_identity_backend_error)?;
                 }
                 Some(_) => return Err(invalid_request()),
                 None => {
@@ -584,7 +595,7 @@ impl AgentRunRepository {
                             observed_exit: PROCESS_EXIT_OBSERVED,
                         })
                         .execute(connection)
-                        .map_err(|_| persistence())?;
+                        .map_err(process_identity_backend_error)?;
                 }
             }
             Ok(())
@@ -601,7 +612,7 @@ impl AgentRunRepository {
             .find(run_id.to_hex())
             .first::<DbAgentRunProcessIdentity>(connection)
             .optional()
-            .map_err(|_| persistence())?;
+            .map_err(process_identity_backend_error)?;
         let attempt_number = positive_i64(attempt.value())?;
         let fence_number = positive_i64(fence)?;
         Ok(row.filter(|row| row.attempt == attempt_number && row.fence == fence_number).map(
@@ -642,7 +653,7 @@ impl AgentRunRepository {
             .order(agent_run_process_identity::run_id.asc())
             .limit(page_limit(limit)? - i64::from(PAGE_PROBE))
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         rows.into_iter()
             .map(|(run_id, attempt, fence)| {
                 Ok((
@@ -667,7 +678,7 @@ impl AgentRunRepository {
                 .filter(agent_run_process_identity::fence.eq(positive_i64(fence)?)),
         )
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(process_identity_backend_error)?;
         Ok(())
     }
 
@@ -676,7 +687,7 @@ impl AgentRunRepository {
             .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
             .count()
             .get_result(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         usize::try_from(count).map_err(|_| persistence())
     }
 
@@ -690,7 +701,7 @@ impl AgentRunRepository {
             .select(agent_run_unread_output::run_id)
             .first(connection)
             .optional()
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         Ok(found.is_some())
     }
 
@@ -698,7 +709,7 @@ impl AgentRunRepository {
         let count: i64 = agent_run_unread_output::table
             .count()
             .get_result(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         usize::try_from(count).map_err(|_| persistence())
     }
 
@@ -709,7 +720,7 @@ impl AgentRunRepository {
                 agent_run_unread_output::state.eq(OUTPUT_PENDING),
             ))
             .execute(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         Ok(())
     }
 
@@ -724,7 +735,7 @@ impl AgentRunRepository {
                 .select(agent_run_unread_output::run_id)
                 .first::<String>(connection)
                 .optional()
-                .map_err(|_| persistence())?
+                .map_err(run_backend_error)?
                 .is_some()
             {
                 return Err(run_error(AgentRunError::OutputUnread { run_id: run_id.to_hex() }));
@@ -746,7 +757,7 @@ impl AgentRunRepository {
                 .filter(agent_run_unread_output::state.eq(OUTPUT_PENDING)),
         )
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(run_backend_error)?;
         Ok(())
     }
 
@@ -761,7 +772,7 @@ impl AgentRunRepository {
         )
         .set(agent_run_unread_output::state.eq(OUTPUT_UNREAD))
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(run_backend_error)?;
         Ok(())
     }
 
@@ -775,7 +786,7 @@ impl AgentRunRepository {
                 .filter(agent_run_unread_output::state.eq(OUTPUT_UNREAD)),
         )
         .execute(connection)
-        .map_err(|_| persistence())?;
+        .map_err(run_backend_error)?;
         if changed != 1 {
             return Err(persistence());
         }
@@ -816,11 +827,11 @@ impl AgentRunRepository {
             diesel::insert_into(agent_runs::table)
                 .values(&row)
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(run_backend_error)?;
             diesel::insert_into(agent_run_steps::table)
                 .values(admission)
                 .execute(connection)
-                .map_err(|_| persistence())?;
+                .map_err(run_backend_error)?;
             Ok(())
         })
     }
@@ -830,7 +841,7 @@ impl AgentRunRepository {
             .find(run_id.to_hex())
             .first(connection)
             .optional()
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         row.ok_or_else(|| run_error(AgentRunError::NotFound { run_id: run_id.to_hex() }))?
             .into_record()
     }
@@ -1057,7 +1068,7 @@ impl AgentRunRepository {
                     .filter(agent_runs::owner_instance_id.is_not_null())
                     .count()
                     .get_result(connection)
-                    .map_err(|_| persistence())?;
+                    .map_err(run_backend_error)?;
                 let mut repository_occupants = agent_runs::table
                     .filter(agent_runs::state.eq_any(&occupied))
                     .filter(agent_runs::owner_instance_id.is_not_null())
@@ -1079,7 +1090,7 @@ impl AgentRunRepository {
                 let repository_conflicts: i64 = repository_occupants
                     .count()
                     .get_result(connection)
-                    .map_err(|_| persistence())?;
+                    .map_err(run_backend_error)?;
                 if active >= i64::try_from(admission_limit).map_err(|_| invalid_request())?
                     || repository_conflicts > 0
                 {
@@ -1091,7 +1102,7 @@ impl AgentRunRepository {
                     .select(agent_run_unread_output::state)
                     .first::<String>(connection)
                     .optional()
-                    .map_err(|_| persistence())?;
+                    .map_err(run_backend_error)?;
                 match existing.as_deref() {
                     Some(OUTPUT_PENDING) => {}
                     Some(_) => {
@@ -1112,7 +1123,7 @@ impl AgentRunRepository {
             {
                 diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
                     .execute(connection)
-                    .map_err(|_| persistence())?;
+                    .map_err(run_backend_error)?;
             }
             if requeue_output {
                 if !matches!(current.run.state, RunState::Paused | RunState::Idle)
@@ -1126,12 +1137,12 @@ impl AgentRunRepository {
                     .select(agent_run_unread_output::state)
                     .first::<String>(connection)
                     .optional()
-                    .map_err(|_| persistence())?;
+                    .map_err(run_backend_error)?;
                 match existing.as_deref() {
                     Some(OUTPUT_UNREAD) if retain_unread && current.run.state == RunState::Idle => {
                         diesel::delete(agent_run_unread_output::table.find(run_id.to_hex()))
                             .execute(connection)
-                            .map_err(|_| persistence())?;
+                            .map_err(run_backend_error)?;
                     }
                     Some(_) => {
                         return Err(run_error(AgentRunError::OutputUnread {
@@ -1145,7 +1156,7 @@ impl AgentRunRepository {
                 .filter(agent_run_steps::run_id.eq(run_id.to_hex()))
                 .select(max(agent_run_steps::sequence))
                 .first(connection)
-                .map_err(|_| persistence())?;
+                .map_err(run_backend_error)?;
             let last = last.ok_or_else(persistence)?;
             let sequence = positive_u64(last)?.checked_add(1).ok_or_else(persistence)?;
             if step.sequence != sequence {
@@ -1159,18 +1170,26 @@ impl AgentRunRepository {
             )
             .set(&row)
             .execute(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
             if changed != 1 {
                 return Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }));
             }
             diesel::insert_into(agent_run_steps::table)
                 .values(NewAgentRunStep::from_step(step)?)
                 .execute(connection)
-                .map_err(|error| match error {
-                    DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _) => {
-                        run_error(AgentRunError::StepConflict { run_id: run_id.to_hex() })
+                .map_err(|error| {
+                    let unique = matches!(
+                        &error,
+                        DieselError::DatabaseError(DatabaseErrorKind::UniqueViolation, _)
+                    );
+                    let mapped = run_backend_error(error);
+                    match &mapped {
+                        Error::StoreBusy { .. } => mapped,
+                        _ if unique => {
+                            run_error(AgentRunError::StepConflict { run_id: run_id.to_hex() })
+                        }
+                        _ => mapped,
                     }
-                    _ => persistence(),
                 })?;
             if next.run.state == RunState::Running {
                 Self::promote_pending_output(connection, run_id)?;
@@ -1213,7 +1232,7 @@ impl AgentRunRepository {
             .order((agent_runs::created_at_ms.desc(), agent_runs::run_id.desc()))
             .limit(query_limit)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         page(rows, limit)
     }
 
@@ -1239,7 +1258,7 @@ impl AgentRunRepository {
             .order((agent_runs::created_at_ms.desc(), agent_runs::run_id.desc()))
             .limit(query_limit)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         page_records(rows, limit)
     }
 
@@ -1256,7 +1275,7 @@ impl AgentRunRepository {
             .order(min(agent_run_steps::event_sequence).asc())
             .select(agent_runs::all_columns)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, AGENT_RUNS_TABLE, error))?;
         rows.into_iter().map(DbAgentRun::into_record).collect()
     }
 
@@ -1277,7 +1296,7 @@ impl AgentRunRepository {
             .order(agent_run_steps::sequence.asc())
             .limit(query_limit)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         rows.into_iter().map(DbAgentRunStep::into_step).collect()
     }
 
@@ -1302,7 +1321,7 @@ impl AgentRunRepository {
             .order(agent_run_steps::event_sequence.asc())
             .limit(query_limit)
             .load(connection)
-            .map_err(|_| persistence())?;
+            .map_err(run_backend_error)?;
         rows.into_iter()
             .map(|(run_id, state, revision, sequence)| {
                 Ok(AgentRunEvent {
@@ -1439,7 +1458,7 @@ impl SqlStore {
                 .select(bus_deliveries::id)
                 .first::<String>(connection)
                 .optional()
-                .map_err(|_| persistence())
+                .map_err(run_backend_error)
         })
         .await
         .map_err(typed_store_error)
@@ -1464,7 +1483,7 @@ impl SqlStore {
                 .set(agent_run_inbox_wakes::wake_revision.eq(revision))
                 .execute(connection)
                 .map(|_| ())
-                .map_err(|_| persistence())
+                .map_err(run_backend_error)
         })
         .await
         .map_err(typed_store_error)
@@ -1478,7 +1497,7 @@ impl SqlStore {
                 .filter(agent_run_steps::run_state.eq(IDLE_RUN_STATE))
                 .select(max(agent_run_steps::revision))
                 .first(connection)
-                .map_err(|_| persistence())?;
+                .map_err(run_backend_error)?;
             let Some(idle_revision) = idle_revision else { return Ok(false) };
             let resumed_revision =
                 idle_revision.checked_add(NEXT_INBOX_REVISION).ok_or_else(persistence)?;
@@ -1489,7 +1508,7 @@ impl SqlStore {
                     .filter(agent_run_steps::run_state.eq(QUEUED_RUN_STATE)),
             ))
             .get_result(connection)
-            .map_err(|_| persistence())
+            .map_err(run_backend_error)
         })
         .await
         .map_err(typed_store_error)

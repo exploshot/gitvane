@@ -38,6 +38,8 @@ const RUN_SEED: u8 = 61;
 const OBSERVED_AT_MS: i64 = 10_000;
 const RESET_AT_MS: i64 = 20_000;
 const SAMPLE_LIMIT: u32 = 2;
+const EXPIRED_SAMPLE_FULL_BATCHES: u32 = 3;
+const EXPIRED_SAMPLE_REMAINDER: u32 = 7;
 const MODEL: &str = "claude-sonnet";
 const VERSION: &str = "2.1";
 const SECRET: &str = "keychain:private-profile-secret";
@@ -1204,7 +1206,50 @@ fn large_downward_sample_limit_keeps_pool_transition_pruning_bounded() {
         diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
             .get_result(&mut connection)
             .expect("samples after transition");
-    assert_eq!(after.count, before.count + 1 - i64::from(AGENT_RETENTION_BATCH_MAX));
+    assert!(before.count > i64::from(settings.capacity_sample_limit + AGENT_RETENTION_BATCH_MAX));
+    assert_eq!(after.count, i64::from(settings.capacity_sample_limit));
+}
+
+#[test]
+fn pool_transition_trims_expired_samples_in_bounded_batches_without_budget_error() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let seeded_total = SAMPLE_LIMIT
+        + EXPIRED_SAMPLE_FULL_BATCHES * AGENT_RETENTION_BATCH_MAX
+        + EXPIRED_SAMPLE_REMAINDER;
+    let mut connection = open_in(directory.path());
+    diesel::sql_query(
+        "WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM samples WHERE id < ?) INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) SELECT id, 1, 0 FROM samples",
+    )
+    .bind::<BigInt, _>(i64::from(seeded_total))
+    .execute(&mut connection)
+    .expect("expired sample history");
+    let seeded: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("seeded count");
+    assert_eq!(seeded.count, i64::from(seeded_total));
+    assert!(seeded.count > i64::from(SAMPLE_LIMIT + AGENT_RETENTION_BATCH_MAX));
+    drop(connection);
+
+    let run = AgentRunId::from_bytes([RUN_SEED; 16]);
+    let initial = state(None, &[], run);
+    assert!(store.compare_model_account_pool_state(None, initial.clone()).expect("initial pool"));
+    assert!(
+        store
+            .compare_model_account_pool_state_observed(
+                Some(initial),
+                state(None, &[0], run),
+                Some(context(OBSERVED_AT_MS, None, None)),
+            )
+            .expect("transition trims without a budget error")
+    );
+    let mut connection = open_in(directory.path());
+    let after: CountRow =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
+            .get_result(&mut connection)
+            .expect("samples after transition");
+    assert_eq!(after.count, i64::from(SAMPLE_LIMIT));
 }
 
 #[test]

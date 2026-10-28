@@ -24,6 +24,21 @@ beforeEach(() => {
 })
 
 describe('agent runtime settings', () => {
+  it('keeps backend status visible when the other CLI probe is unknown', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: null, effectiveBackend: 'microVm',
+      fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const agents = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(settings.agentStatus?.effectiveBackend).toBe('microVm')
+    expect(agents.findAll('button[title="Not installed on host"]')).toHaveLength(0)
+    expect(agents.findAll('button:disabled').length).toBeGreaterThan(0)
+  })
+
   it('shows CLI installation and persists a concurrency change', async () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)
@@ -107,6 +122,17 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 
+  it('shows a missing guest image as the fallback reason', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: 'missingGuestImage', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The packaged guest image is unavailable.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
+
   it('shows a typed scratch cache refusal without a Debug value', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
@@ -117,5 +143,53 @@ describe('agent runtime settings', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('The guest image cache cannot fit the requested scratch space.')
     expect(wrapper.text()).not.toContain('[object Object]')
+  })
+
+  it('shows an unreadable CLI fallback without claiming the OS sandbox is active', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { launchExecutableUnreadable: 'notADirectory' },
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The selected agent CLI cannot be read.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
+
+  it('shows a CLI path discovery failure', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: false, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: { launchPathDiscoveryFailed: 'timedOut' },
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The selected agent CLI path could not be discovered.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
+  })
+
+  it('shows the missing Linux sidecar reason', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox',
+      fallbackReason: 'missingSidecar',
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The packaged Linux microVM sidecar is unavailable · OS sandbox active')
+    expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
+  })
+
+  it('shows a guest profile CLI mismatch', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
+      fallbackReason: 'invalidGuestProtocol',
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 })

@@ -3,8 +3,10 @@ use crate::error::IpcError;
 use crate::ipc::dispatch;
 use crate::ipc::dispatch::{GitOperationKind, run_repository_workdir_operation};
 use agents::microvm::session::MicroVmRunner;
-use gitvane_core::model_providers::{ModelProviderLoginStatus, ModelProviderSnapshot};
-use shared_errors::{AgentRunError, MicroVmRefusal};
+use gitvane_core::model_providers::{
+    ModelProviderLoginStatus, ModelProviderSnapshot, tool_availability_for_settings,
+};
+use shared_errors::AgentRunError;
 use shared_errors::{Error, Result};
 use shared_types::AgentSettingsStatus;
 use shared_types::account_registry::{AccountId, AccountProfile, AccountToolKind};
@@ -13,12 +15,11 @@ use shared_types::agent_history::{
 };
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunPage, AgentRunReplay, AgentRunRequest,
-    AgentWorktreeOwnershipSnapshot, IsolationClass,
+    AgentWorktreeOwnershipSnapshot, RunKind,
 };
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -37,10 +38,6 @@ const AGENT_RUN_CHANNEL_UNAVAILABLE: &str = "agent run channel is unavailable";
 const AGENT_RUN_EVENT_UNAVAILABLE: &str = "agent run event is unavailable";
 const AUTHOR_REPOSITORY_PATH_INVALID: &str = "author repository path is not UTF-8";
 pub const AGENT_HISTORY_RETENTION_TASK_LABEL: &str = "agent history retention";
-const CODEX_PROGRAM: &str = "codex";
-const CLAUDE_PROGRAM: &str = "claude";
-const PATH_ENVIRONMENT: &str = "PATH";
-const EXECUTABLE_BITS: u32 = 0o111;
 
 #[derive(Clone, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -196,38 +193,18 @@ pub fn prune_agent_environments() -> std::result::Result<usize, IpcError> {
     cache.prune().map_err(IpcError::from)
 }
 
-fn cli_installed(program: &str) -> bool {
-    std::env::var_os(PATH_ENVIRONMENT).is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|directory| {
-            std::fs::metadata(directory.join(program)).is_ok_and(|metadata| {
-                metadata.is_file() && metadata.permissions().mode() & EXECUTABLE_BITS != 0
-            })
-        })
-    })
-}
-
 #[tauri::command]
 #[specta::specta]
 pub async fn get_agent_settings_status(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentSettingsStatus, IpcError> {
-    let effective_backend = match services.effective_isolation() {
-        Ok(backend) => Some(backend),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
-        Err(error) => return Err(IpcError::from(error)),
-    };
-    let fallback_reason = if effective_backend != Some(IsolationClass::MicroVm) {
-        Some(match agents::microvm::session::native_virtualization_available() {
-            Err(Error::MicroVmRefused { reason, .. }) => reason,
-            Err(error) => return Err(IpcError::from(error)),
-            Ok(()) => MicroVmRefusal::GuestLayerUnavailable,
-        })
-    } else {
-        None
-    };
+    let (effective_backend, fallback_reason) =
+        services.isolation_status_for(RunKind::Author, None).map_err(IpcError::from)?;
     Ok(AgentSettingsStatus {
-        codex_installed: cli_installed(CODEX_PROGRAM),
-        claude_code_installed: cli_installed(CLAUDE_PROGRAM),
+        codex_installed: tool_availability_for_settings(AccountToolKind::Codex)
+            .map_err(IpcError::from)?,
+        claude_code_installed: tool_availability_for_settings(AccountToolKind::ClaudeCode)
+            .map_err(IpcError::from)?,
         effective_backend,
         fallback_reason,
         mcp_endpoint_enabled: false,
@@ -255,7 +232,7 @@ pub struct AgentRunLifecycleEvent {
 pub fn initialize(
     store: Arc<store::SqlStore>,
     app_data_dir: &std::path::Path,
-    resource_dir: Option<&std::path::Path>,
+    resource_dir: Result<Option<PathBuf>>,
     mcp_host: Arc<dyn RunMcpHost>,
     bus: BusService,
 ) -> Result<(Arc<RunServices>, Option<Arc<MicroVmRunner>>)> {
@@ -265,22 +242,26 @@ pub fn initialize(
     gitvane_core::agent_run_setup::initialize_run_services(
         store,
         app_data_dir,
-        Ok(resource_dir.map(std::path::Path::to_path_buf)),
+        resource_dir,
         scope,
         scheduler,
         leases,
-        gitvane_core::agent_run_setup::RunServiceIntegrations { mcp_host, bus: Some(bus) },
+        gitvane_core::agent_run_setup::RunServiceIntegrations {
+            mcp_host,
+            bus: Some(bus),
+            isolation_probe: None,
+        },
     )
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn start_agent_run(
-    mut request: AgentRunRequest,
+    request: AgentRunRequest,
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRun, IpcError> {
     if request.kind == shared_types::agent_runtime::RunKind::Author {
-        request.required_isolation = services.effective_isolation().map_err(IpcError::from)?;
+        return services.submit_external_author(request).await.map_err(IpcError::from);
     }
     gitvane_core::agent_run_setup::submit_agent_run(services.inner(), request)
         .await

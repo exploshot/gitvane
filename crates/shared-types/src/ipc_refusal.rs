@@ -251,6 +251,7 @@ pub enum IpcAgentRunRefusal {
     InputUnavailable,
     ArtifactReferenceRequired,
     OutputTerminalMissing,
+    NoOutput,
     OutputInvalid,
     OutputUnread,
     OutputRetentionCapacity,
@@ -297,6 +298,7 @@ impl IpcAgentRunRefusal {
             Self::InputUnavailable => "agent_run_input_unavailable",
             Self::ArtifactReferenceRequired => "agent_run_artifact_reference_required",
             Self::OutputTerminalMissing => "agent_run_output_terminal_missing",
+            Self::NoOutput => "agent_run_no_output",
             Self::OutputInvalid => "agent_run_output_invalid",
             Self::OutputUnread => "agent_run_output_unread",
             Self::OutputRetentionCapacity => "agent_run_output_retention_capacity",
@@ -373,6 +375,7 @@ impl From<&shared_errors::AgentRunError> for IpcAgentRunRefusal {
             shared_errors::AgentRunError::OutputTerminalMissing { .. } => {
                 Self::OutputTerminalMissing
             }
+            shared_errors::AgentRunError::NoOutput { .. } => Self::NoOutput,
             shared_errors::AgentRunError::OutputInvalid { .. } => Self::OutputInvalid,
             shared_errors::AgentRunError::OutputUnread { .. } => Self::OutputUnread,
             shared_errors::AgentRunError::OutputRetentionCapacity => Self::OutputRetentionCapacity,

@@ -8,6 +8,8 @@ pub enum AgentHistoryRejection {
     ArtifactMissing { artifact_id: String },
     #[error("artifact {artifact_id} digest does not match")]
     ArtifactDigestMismatch { artifact_id: String },
+    #[error("agent artifact capacity is full")]
+    ArtifactCapacity,
     #[error("agent history storage is unavailable")]
     StorageUnavailable,
 }

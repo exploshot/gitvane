@@ -66,6 +66,8 @@ pub enum AgentRunError {
     ArtifactReferenceRequired { run_id: String },
     #[error("agent run {run_id} output has no verified terminal")]
     OutputTerminalMissing { run_id: String },
+    #[error("agent run {run_id} has no validated output")]
+    NoOutput { run_id: String },
     #[error("agent run {run_id} output is invalid or truncated")]
     OutputInvalid { run_id: String },
     #[error("agent run {run_id} has unread output")]

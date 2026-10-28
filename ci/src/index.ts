@@ -205,6 +205,7 @@ const DAEMON_DEV_PROFILE = 'dev'
 const DAEMON_DEV_OUTPUT = 'debug'
 const DAEMON_DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
+const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
@@ -1782,7 +1783,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     const builder = (devGuestPins === undefined ? base : base
       .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
-      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH))
+      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
+      .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
       .withExec(['cargo', 'zigbuild', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--target', DAEMON_MACOS_TARGET])
       .withExec(['sh', '-ec', `file target/${DAEMON_MACOS_TARGET}/${output}/${DAEMON_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['cargo', 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bin', DAEMON_BINARY, '--bin', 'verify_daemon_bundle'])

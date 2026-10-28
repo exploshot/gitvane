@@ -24,7 +24,6 @@ use git2::{Repository, Signature};
 use shared_errors::{
     AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
 };
-use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
 };
@@ -43,7 +42,6 @@ use shared_types::agent_tooling::{
 };
 use shared_types::conflict_agent::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
-    ConflictBlob,
 };
 use shared_types::flow::{FlowExecutionState, FlowNodeState, FlowPackage};
 use shared_types::microvm::{
@@ -58,6 +56,7 @@ use shared_types::repository_configuration::{
 use shared_types::repository_insights::AgentRunUsage;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
 use shared_types::stack::{StackId, StackOperationId};
+use shared_types::{AgentCli, ConflictBlob};
 use std::ffi::OsString;
 use std::future::Future;
 use std::os::unix::ffi::OsStringExt;

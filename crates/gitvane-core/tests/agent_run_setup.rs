@@ -487,7 +487,7 @@ impl RunServiceIsolationProbe for TestIsolationProbe {
 }
 
 #[test]
-fn desktop_setup_rechecks_image_installed_after_initialization() {
+fn desktop_setup_requires_restart_after_image_installation() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
     std::fs::create_dir(&resources).expect("resource directory");
@@ -497,9 +497,9 @@ fn desktop_setup_rechecks_image_installed_after_initialization() {
             .expect("leases"),
     );
     let (services, runner) = initialize_run_services(
-        store,
+        Arc::clone(&store),
         directory.path(),
-        Ok(Some(resources)),
+        Ok(Some(resources.clone())),
         Arc::new(RepositoryScope::default()),
         GitScheduler::new(Default::default()).expect("scheduler"),
         leases,
@@ -518,9 +518,31 @@ fn desktop_setup_rechecks_image_installed_after_initialization() {
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
-    let refusal = services
+    assert_eq!(
+        services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("status before restart"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
+    let (restarted, runner) = initialize_run_services(
+        store,
+        directory.path(),
+        Ok(Some(resources)),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        Arc::new(
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        ),
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: None,
+            isolation_probe: Some(Arc::new(AvailableIsolationProbe)),
+        },
+    )
+    .expect("restarted run services");
+    assert!(runner.is_none());
+    let refusal = restarted
         .micro_vm_refusal_for(RunKind::Reviewer, None)
-        .expect("installed image status")
+        .expect("status after restart")
         .expect("invalid guest image refusal");
     assert_ne!(refusal, MicroVmRefusal::MissingGuestImage);
 }

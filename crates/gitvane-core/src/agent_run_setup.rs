@@ -1,7 +1,7 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::model_providers::model_provider_profile_root;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
-use agents::{AgentRunner, ContainedWorkerBackend, LeaseService, read_selected_cli_credential};
+use agents::{ContainedWorkerBackend, LeaseService, read_selected_cli_credential};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
@@ -14,7 +14,7 @@ use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{RunMcpHost, RunServices, SwitchingAgentRunner};
+use workspace_runtime::agent_runs::{RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -263,7 +263,6 @@ pub fn initialize_run_services(
     let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
     let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
-    let fallback_leases = Arc::clone(&leases);
     let launch = match isolation_probe.as_ref().and_then(|probe| probe.launch_search_paths()) {
         Some(paths) => RunLaunchConfig::from_host_environment().with_search_paths(paths),
         None => RunLaunchConfig::from_host_environment(),
@@ -317,7 +316,6 @@ pub fn initialize_run_services(
             }
         }
     });
-    let refresh_resource_dir = resource_dir.as_ref().ok().and_then(|directory| directory.clone());
     let isolated = resource_dir
         .and_then(|directory| {
             let directory = directory.ok_or(Error::MicroVmRefused {
@@ -354,65 +352,7 @@ pub fn initialize_run_services(
             None
         }
         (Err(Error::MicroVmRefused { reason, .. }), _) => Some(reason),
-        (Ok(()), Ok(None)) => {
-            let directory = refresh_resource_dir.ok_or(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::RunnerUnavailable,
-            })?;
-            let fallback = if agents::os_sandbox::available() {
-                Some(Arc::new(agents::DirectProcessRunner::os_sandbox(
-                    Arc::clone(&fallback_leases),
-                    Arc::clone(&store),
-                )?) as Arc<dyn AgentRunner>)
-            } else {
-                None
-            };
-            let switching = Arc::new(SwitchingAgentRunner::new(fallback));
-            let refresh_runner = Arc::clone(&switching);
-            let refresh_store = Arc::clone(&store);
-            let refresh_gateway = Arc::clone(&gateway);
-            let refresh_scheduler = scheduler.clone();
-            let refresh_profile_loader = Arc::clone(&profile_loader);
-            let refresh_probe = isolation_probe.clone();
-            let refresh_app_data_dir = app_data_dir.to_path_buf();
-            let probe = Arc::new(move || {
-                if refresh_runner.micro_vm_attached() {
-                    return Ok(None);
-                }
-                let bundle = match refresh_probe.as_ref() {
-                    Some(probe) => probe.locate_bundle(&directory, &refresh_app_data_dir),
-                    None => locate_installed_bundle(&directory, &refresh_app_data_dir),
-                };
-                let bundle = match bundle {
-                    Ok(Some(bundle)) => bundle,
-                    Ok(None) => return Ok(Some(MicroVmRefusal::MissingGuestImage)),
-                    Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
-                    Err(error) => {
-                        eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
-                        return Ok(Some(MicroVmRefusal::RunnerUnavailable));
-                    }
-                };
-                let runner = runner_for_bundle(
-                    bundle,
-                    Arc::clone(&refresh_store),
-                    Arc::clone(&refresh_gateway),
-                    refresh_scheduler.clone(),
-                    Arc::clone(&refresh_profile_loader),
-                );
-                let runner = match runner {
-                    Ok(runner) => runner,
-                    Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
-                    Err(error) => {
-                        eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
-                        return Ok(Some(MicroVmRefusal::RunnerUnavailable));
-                    }
-                };
-                refresh_runner.attach_micro_vm(runner);
-                Ok(None)
-            });
-            services = services.with_switching_micro_vm_runner(switching, probe);
-            None
-        }
+        (Ok(()), Ok(None)) => Some(MicroVmRefusal::MissingGuestImage),
         (Ok(()), Err(Error::MicroVmRefused { reason, .. })) => Some(reason),
         (Ok(()), Err(error)) | (Err(error), _) => {
             eprintln!("{ISOLATION_UNAVAILABLE}: {error}");

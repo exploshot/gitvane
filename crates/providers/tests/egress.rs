@@ -41,7 +41,10 @@ const MODEL_HOST: &str = "api.anthropic.com";
 const DISABLED_MODEL_HOST: &str = "api.openai.com";
 const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
 const CODEX_AUTH_HOST: &str = "auth.openai.com";
+const CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
+const CHATGPT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CHATGPT_FEDRAMP_HEADER: &str = "x-openai-fedramp";
 const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
 const NIX_CACHE_HOST: &str = "cache.nixos.org";
@@ -322,6 +325,180 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
     assert_eq!(resolver.answers.lock().expect("answers").len(), 1);
 }
 
+#[test]
+fn selected_codex_subscription_admits_only_workspace_bootstrap_gets() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, _) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert!(policy.hosts().iter().any(|host| host.host() == CHATGPT_MODEL_HOST));
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let check = format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check");
+    let bundle = format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle");
+    let request = |url: String, method| EgressRequest {
+        url,
+        method,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    assert!(
+        proxy.authorize(&id, &nonce, &request(check.clone(), EgressMethod::Get), &resolver).is_ok()
+    );
+    assert!(
+        proxy
+            .authorize(&id, &nonce, &request(bundle.clone(), EgressMethod::Get), &resolver)
+            .is_ok()
+    );
+    let mut denied = 0;
+    for rejected in [
+        request(check.clone(), EgressMethod::Post),
+        request(format!("{check}?expand=true"), EgressMethod::Get),
+        request(bundle.clone(), EgressMethod::Post),
+        request(format!("{bundle}?expand=true"), EgressMethod::Get),
+        request(format!("{bundle}?"), EgressMethod::Get),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/../wham/config/bundle"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/other"),
+            EgressMethod::Get,
+        ),
+        request(format!("{bundle}/other"), EgressMethod::Get),
+    ] {
+        assert_denied(proxy.authorize(&id, &nonce, &rejected, &resolver));
+        denied += 1;
+    }
+    assert!(denied > 0);
+}
+
+#[test]
+fn selected_codex_subscription_routes_only_to_allowlisted_workspace_hosts() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert_eq!(credentials.model_hosts(), vec![CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST]);
+    for host in [CHATGPT_MODEL_HOST, CHATGPT_GOV_HOST] {
+        assert!(policy.hosts().iter().any(|entry| entry.host() == host));
+    }
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let request = |url: String, method| EgressRequest {
+        url,
+        method,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    let allowed = [
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+    ];
+    let mut allowed_count = 0;
+    for request in &allowed {
+        assert!(proxy.authorize(&id, &nonce, request, &resolver).is_ok(), "{}", request.url);
+        allowed_count += 1;
+    }
+    assert!(allowed_count > 0);
+    let refused = [
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/check"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/accounts/other"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/wham/config/bundle"),
+            EgressMethod::Get,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/../wham/accounts/check"),
+            EgressMethod::Post,
+        ),
+        request(format!("https://{CHATGPT_GOV_HOST}/api/auth/session"), EgressMethod::Get),
+        request(
+            "https://other.chatgpt.com/backend-api/codex/responses".to_owned(),
+            EgressMethod::Post,
+        ),
+        request(
+            format!("https://{CHATGPT_GOV_HOST}:8443/backend-api/codex/responses"),
+            EgressMethod::Post,
+        ),
+    ];
+    let mut refused_count = 0;
+    for request in &refused {
+        assert_denied(proxy.authorize(&id, &nonce, request, &resolver));
+        refused_count += 1;
+    }
+    assert!(refused_count > 0);
+}
+
+#[tokio::test]
+async fn codex_fedramp_headers_reach_bundle_discovery_and_gov_workspace_transport() {
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(CHATGPT_GOV_HOST, vec![EgressMethod::Post]).expect("gov host"),
+        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Get]).expect("discovery host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let service = EgressService::new(policy);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport =
+        FakeHttpTransport::new(vec![reply(200, None), reply(200, None), reply(200, None)]);
+    let headers = vec![
+        (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
+        (CHATGPT_ROUTING_HEADER.to_owned(), "us_cr".to_owned()),
+        (CHATGPT_FEDRAMP_HEADER.to_owned(), "true".to_owned()),
+    ];
+    let requests = [
+        (format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/config/bundle"), EgressMethod::Get),
+        (
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check"),
+            EgressMethod::Get,
+        ),
+        (format!("https://{CHATGPT_GOV_HOST}/backend-api/codex/responses"), EgressMethod::Post),
+    ];
+    for (url, method) in requests {
+        let body = if method == EgressMethod::Get { &b""[..] } else { &b"{}"[..] };
+        let exchange = service
+            .execute(
+                session('a'),
+                EgressRequest {
+                    url,
+                    method,
+                    account_id: MODEL_ACCOUNT_ID.to_owned(),
+                    headers: headers.clone(),
+                },
+                body,
+                &resolver,
+                &transport,
+                &NoCredentials,
+            )
+            .await
+            .expect("workspace decision");
+        assert_eq!(exchange.response.expect("response").status, 200);
+    }
+    let calls = transport.calls.lock().expect("calls");
+    assert_eq!(calls.len(), 3);
+    for call in calls.iter() {
+        assert_eq!(call.headers, headers);
+    }
+}
+
 #[tokio::test]
 async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
     let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
@@ -504,7 +681,10 @@ async fn codex_account_header_reaches_only_chatgpt_transport() {
     let service = EgressService::new(policy);
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
     let transport = FakeHttpTransport::new(vec![reply(200, None)]);
-    let headers = vec![(CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned())];
+    let headers = vec![
+        (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
+        ("x-openai-account-routing-override".to_owned(), "us".to_owned()),
+    ];
     let allowed = service
         .execute(
             session('a'),

@@ -4978,6 +4978,7 @@ fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
                 "http://127.0.0.1:43175/codex-auth/00000000-0000-0000-0000-000000000075/oauth/token"
                     .to_owned(),
             ),
+            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
         ]
     );
 }
@@ -5116,12 +5117,12 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         arguments: vec![
             "-c".to_owned(),
             format!(
-                "openai_base_url=\"http://127.0.0.1:43175/chatgpt/{}/backend-api/codex\"",
+                "openai_base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api/codex\"",
                 selected_account.as_str()
             ),
             "-c".to_owned(),
             format!(
-                "chatgpt_base_url=\"http://127.0.0.1:43175/chatgpt/{}/backend-api/\"",
+                "chatgpt_base_url=\"https://127.0.0.1:43176/chatgpt/{}/backend-api\"",
                 selected_account.as_str()
             ),
             "-c".to_owned(),
@@ -5143,6 +5144,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
         stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"

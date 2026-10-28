@@ -124,8 +124,10 @@ const CLAUDE_CLI_LAYER: &str = "claude-code";
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
 const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
 const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";
+const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
+const CODEX_GUEST_CA_CERTIFICATE: &str = "/run/gitvane/egress-ca.pem";
 const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
 const MAX_CLI_ID_BYTES: usize = 64;
 const PROFILE_SEQUENCE: u64 = OUTPUT_SEQUENCE_START + OUTPUT_SEQUENCE_STEP;
@@ -4159,6 +4161,11 @@ pub fn guest_subscription_command(
             CODEX_REFRESH_TOKEN_URL_KEY.to_owned(),
             format!("{CODEX_REFRESH_GUEST_ROUTE}/{}/oauth/token", account.as_str()),
         ));
+    }
+    if cli == CODEX_CLI {
+        guest
+            .environment
+            .push((CODEX_CA_CERTIFICATE_KEY.to_owned(), CODEX_GUEST_CA_CERTIFICATE.to_owned()));
     }
     Ok(guest)
 }

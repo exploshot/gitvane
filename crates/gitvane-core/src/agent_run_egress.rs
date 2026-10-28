@@ -25,7 +25,7 @@ struct SessionCapability {
     revoked: bool,
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
-    model_host: Option<&'static str>,
+    model_hosts: Vec<&'static str>,
 }
 
 struct SessionEgress {
@@ -130,7 +130,7 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
-        let (egress, model_host) = match &self.profile_store {
+        let (egress, model_hosts) = match &self.profile_store {
             Some(store) => {
                 let network =
                     workspace_runtime::operational_settings::app_settings(store.as_ref())?
@@ -150,10 +150,10 @@ impl SessionGateway for ProviderSessionGateway {
                     AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
                     AgentNetworkPolicy::Allowlist => policy,
                 };
-                let model_host = if network == AgentNetworkPolicy::Allowlist {
-                    credentials.model_host()
+                let model_hosts = if network == AgentNetworkPolicy::Allowlist {
+                    credentials.model_hosts()
                 } else {
-                    None
+                    Vec::new()
                 };
                 (
                     Arc::new(SessionEgress {
@@ -161,10 +161,10 @@ impl SessionGateway for ProviderSessionGateway {
                         credentials: Arc::new(credentials),
                         unapproved_hosts: Vec::new(),
                     }),
-                    model_host,
+                    model_hosts,
                 )
             }
-            None => (Arc::clone(&self.default_egress), None),
+            None => (Arc::clone(&self.default_egress), Vec::new()),
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         if sessions.contains_key(session) {
@@ -183,7 +183,7 @@ impl SessionGateway for ProviderSessionGateway {
                 revoked: false,
                 egress,
                 credentials,
-                model_host,
+                model_hosts,
             },
         );
         Ok(bytes)
@@ -249,9 +249,13 @@ impl SessionGateway for ProviderSessionGateway {
         if record.revoked {
             return Err(unavailable());
         }
-        let model_host = if credentials_enabled && !network_off { record.model_host } else { None };
+        let model_hosts = if credentials_enabled && !network_off {
+            record.model_hosts.clone()
+        } else {
+            Vec::new()
+        };
         let mut policy_hosts = if approved { allowed } else { Vec::new() };
-        if let Some(host) = model_host {
+        for host in model_hosts.iter().copied() {
             policy_hosts.push(
                 AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
                     .map_err(|_| unavailable())?,
@@ -270,7 +274,7 @@ impl SessionGateway for ProviderSessionGateway {
                 hosts
                     .iter()
                     .filter(|host| {
-                        !model_host.is_some_and(|model| host_pattern_matches(host, model))
+                        !model_hosts.iter().any(|model| host_pattern_matches(host, model))
                     })
                     .cloned()
                     .collect()

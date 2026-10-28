@@ -120,9 +120,9 @@ describe('background tasks store', () => {
   })
 
   it.each([
-    ['busy', TRANSIENT_ERROR_CODE.schedulerSaturated, false],
-    ['real', 'ipc', true],
-  ] as const)('keeps a %s stopped gap task in Background with the correct Message state', (_kind, code, published) => {
+    ['busy', TRANSIENT_ERROR_CODE.schedulerSaturated],
+    ['real', 'ipc'],
+  ] as const)('keeps a %s stopped gap failure in Background and publishes one typed Message', (_kind, code) => {
     const tasks = useBackgroundTasksStore()
     const gaps = ref([{ key: 'file:0', loading: true, error: null as string | null,
       code: null as string | null, job: null, submitted: false, replay: vi.fn() }])
@@ -132,8 +132,8 @@ describe('background tasks store', () => {
       code, job: null, submitted: false, replay: vi.fn() }]
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(published ? 1 : 0)
-    if (published) expect(useMessagesStore().items[0]).toMatchObject({ text: 'Context unavailable', count: 1,
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ text: 'Context unavailable', count: 1,
       failure: { code } })
     stop()
   })

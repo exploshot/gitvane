@@ -12,7 +12,7 @@ import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmati
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
-import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { TRANSIENT_READ_RETRY, WORKTREE_LEASE_RETRY } from '@/constants/repositoryRefresh'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -964,10 +964,15 @@ describe('GcWorktreeManager', () => {
     resolveFirstRefusal({ status: 'error', error: occupiedRefusal })
     await flushPromises()
     expect(messages.items).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-      * (1 + TRANSIENT_READ_RETRY.multiplier))
+    for (let attempt = 1; attempt < WORKTREE_LEASE_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+        ? TRANSIENT_READ_RETRY.waitDelayMs
+        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      expect(commands.setWorktreeLock).toHaveBeenCalledTimes(attempt + 1)
+      if (attempt + 1 < WORKTREE_LEASE_RETRY.attempts) expect(messages.items).toHaveLength(0)
+    }
     await flushPromises()
-    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(WORKTREE_LEASE_RETRY.attempts)
     expect(tasks.failures).toHaveLength(1)
     expect(messages.items).toHaveLength(1)
     const message = messages.items.find(item => item.text === occupiedRefusal.message)

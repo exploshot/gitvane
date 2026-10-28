@@ -12,6 +12,7 @@ export const REPOSITORY_REFRESH = {
 } as const
 
 export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2, waitDelayMs: 250 } as const
+export const WORKTREE_LEASE_RETRY = { attempts: 8 } as const
 export const READ_LANE = {
   interactive: 'interactive',
   background: 'background',

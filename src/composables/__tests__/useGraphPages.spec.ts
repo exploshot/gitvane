@@ -680,6 +680,9 @@ describe('history snapshot paging', () => {
     expect(await pages.loadMore()).toBe(true)
     const loading = pages.loadMore()
     await flushPromises()
+    for (let move = 1; move <= GRAPH_PAGES.snapshotRestartBackoffAfter; move += 1) {
+      await vi.advanceTimersToNextTimerAsync()
+    }
     expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartBackoffAfter + 2)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartBackoffAfter + 10).sha])
     expect(pages.error.value).toBeNull()

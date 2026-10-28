@@ -47,7 +47,7 @@ import type { TabId } from '@/stores/workspace'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { ephemeralJobId } from '@/utils/jobId'
-import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeCode, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
+import { READ_LANE, REFRESH_COPY, REPOSITORY_LOSS_ERROR_CODES, REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, REPOSITORY_SETTINGS_TASK_IDENTITY, REPOSITORY_UNAVAILABLE_ERROR_CODES, TRANSIENT_READ_RETRY, WORKTREE_LEASE_RETRY, WORKTREE_MISSING_ERROR_CODES, isRepositoryChangeCode, isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import type { ReadLane } from '@/constants/repositoryRefresh'
 import { PULL_REFUSAL_COPY, PULL_STATUS_COPY, REPOSITORY_COMMAND_COMPLETION, REPOSITORY_COMMAND_COPY, REPOSITORY_COMMAND_LOCK, REPOSITORY_COMMAND_MESSAGE_IDENTITY, REPOSITORY_FETCH_REFSPEC } from '@/constants/repositoryCommands'
 import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands'
@@ -132,9 +132,10 @@ async function retryWorktreeLease<T>(operation: () => Promise<Result<T, IpcError
       error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: WORKTREE_COPY.failed } }
     try {
       const result = await operation()
-      if (result.status !== 'error' || !isWorktreeLeaseBusy(result.error)) return result
+      if (result.status !== 'error' || !isWorktreeLeaseBusy(result.error)
+        || attempt >= WORKTREE_LEASE_RETRY.attempts) return result
     } catch (reason: unknown) {
-      if (!isWorktreeLeaseBusy(reason)) throw reason
+      if (!isWorktreeLeaseBusy(reason) || attempt >= WORKTREE_LEASE_RETRY.attempts) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve,
       attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs

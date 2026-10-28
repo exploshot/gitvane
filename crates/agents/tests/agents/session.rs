@@ -5108,6 +5108,8 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
+            "features.apps=false".to_owned(),
+            "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),

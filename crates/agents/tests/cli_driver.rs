@@ -788,6 +788,8 @@ fn launch_flags_and_guest_input_are_fixed() -> Result<()> {
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "-c".to_owned(),
+            "features.apps=false".to_owned(),
+            "-c".to_owned(),
             "mcp_servers.gitvane.command=\"/bin/gitvane-mcp-relay\"".to_owned(),
             "-c".to_owned(),
             "mcp_servers.gitvane.args=[]".to_owned(),

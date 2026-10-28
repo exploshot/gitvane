@@ -1277,7 +1277,8 @@ fn attach_selected_context(
                         size = actual;
                         Some(oid)
                     }
-                    crate::working_file::WorkingImageHash::TooLarge { size: actual } => {
+                    crate::working_file::WorkingImageHash::TooLarge { size: actual }
+                    | crate::working_file::WorkingImageHash::Unavailable { size: actual } => {
                         size = actual;
                         None
                     }

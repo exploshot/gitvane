@@ -222,8 +222,18 @@ fn image_blob_accepts_svg_with_xml_preamble() {
     let comment = b"<!-- preview -->\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
     let doctype =
         b"<?xml version=\"1.0\"?><!-- preview --><!DOCTYPE svg [<!ENTITY label \"x>y\">]><svg/>";
+    let prefixed = b"<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"/>";
+    let single_quoted =
+        b"<?xml version=\"1.0\"?><icon:svg id='sample' xmlns:icon = 'http://www.w3.org/2000/svg'/>";
     assert_svg_preview(&repo, path, comment);
     assert_svg_preview(&repo, path, doctype);
+    assert_svg_preview(&repo, path, prefixed);
+    assert_svg_preview(&repo, path, single_quoted);
+    let wrong_namespace = repo.blob(b"<s:svg xmlns:s=\"http://example.com/svg\"/>").expect("blob");
+    assert!(matches!(
+        git_engine::read_image_blob(path, &wrong_namespace.to_string()).expect("preview"),
+        ImageBlobRead::Unsupported { .. }
+    ));
 }
 
 fn assert_svg_preview(repo: &Repository, path: &str, sample: &[u8]) {

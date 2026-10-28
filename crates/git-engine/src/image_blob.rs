@@ -16,6 +16,7 @@ const MAX_IMAGE_SNAPSHOT_BYTES: usize = 80 * 1024 * 1024;
 const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
 const MAX_IMAGE_SNAPSHOT_LOCATORS: usize = 256;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
+const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 struct SnapshotEntry {
     file: File,
@@ -76,7 +77,7 @@ impl SnapshotBatch {
         repo: &Repository,
         path: &str,
         bytes: &[u8],
-    ) -> Result<String, Error> {
+    ) -> Result<Option<String>, Error> {
         if bytes.len() > MAX_IMAGE_BLOB_BYTES {
             return Err(snapshot_error("image exceeds preview limit"));
         }
@@ -85,7 +86,7 @@ impl SnapshotBatch {
         let key = (repository_key(repo)?, oid);
         if self.store.entries.contains_key(&key) {
             self.protected.insert(key);
-            return Ok(oid.to_string());
+            return Ok(Some(oid.to_string()));
         }
         while self.store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
             || self.store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
@@ -96,8 +97,7 @@ impl SnapshotBatch {
                 .iter()
                 .position(|candidate| !self.protected.contains(candidate))
             else {
-                self.record_locator(key.clone(), path)?;
-                return Ok(oid.to_string());
+                return Ok(self.record_locator(key.clone(), path)?.then(|| oid.to_string()));
             };
             let oldest = self
                 .store
@@ -121,10 +121,10 @@ impl SnapshotBatch {
         self.store.insertion_order.push_back(key.clone());
         self.store.entries.insert(key.clone(), SnapshotEntry { file, size: bytes.len() });
         self.protected.insert(key);
-        Ok(oid.to_string())
+        Ok(Some(oid.to_string()))
     }
 
-    fn record_locator(&mut self, key: (PathBuf, Oid), path: &str) -> Result<(), Error> {
+    fn record_locator(&mut self, key: (PathBuf, Oid), path: &str) -> Result<bool, Error> {
         if let Some(existing) = self.store.locator_paths.get_mut(&key) {
             *existing = path.to_string();
         } else {
@@ -135,7 +135,7 @@ impl SnapshotBatch {
                     .iter()
                     .position(|candidate| !self.protected.contains(candidate))
                 else {
-                    break;
+                    return Ok(false);
                 };
                 let oldest = self
                     .store
@@ -151,7 +151,7 @@ impl SnapshotBatch {
             self.store.locator_paths.insert(key.clone(), path.to_string());
         }
         self.protected.insert(key);
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -224,9 +224,57 @@ fn is_svg(text: &str) -> bool {
             break;
         }
     }
-    remaining.strip_prefix("<svg").is_some_and(|rest| {
-        rest.starts_with(char::is_whitespace) || rest.starts_with('>') || rest.starts_with('/')
-    })
+    let Some(root) = remaining.strip_prefix('<') else {
+        return false;
+    };
+    let Some(name_end) = root
+        .find(|character: char| character.is_whitespace() || character == '>' || character == '/')
+    else {
+        return false;
+    };
+    let name = &root[..name_end];
+    if name == "svg" {
+        return true;
+    }
+    let Some((prefix, "svg")) = name.split_once(':') else {
+        return false;
+    };
+    if prefix.is_empty() || prefix.contains(':') {
+        return false;
+    }
+    svg_namespace_declared(&root[name_end..], prefix)
+}
+
+fn svg_namespace_declared(mut attributes: &str, prefix: &str) -> bool {
+    loop {
+        attributes = attributes.trim_start();
+        if attributes.starts_with('>') || attributes.starts_with("/>") {
+            return false;
+        }
+        let Some(name_end) = attributes.find(|character: char| {
+            character.is_whitespace() || character == '=' || character == '>' || character == '/'
+        }) else {
+            return false;
+        };
+        let name = &attributes[..name_end];
+        let Some(value) = attributes[name_end..].trim_start().strip_prefix('=') else {
+            return false;
+        };
+        let value = value.trim_start();
+        let Some(quote) = value.chars().next().filter(|quote| *quote == '"' || *quote == '\'')
+        else {
+            return false;
+        };
+        let after_quote = &value[quote.len_utf8()..];
+        let Some(value_end) = after_quote.find(quote) else {
+            return false;
+        };
+        if name.strip_prefix("xmlns:") == Some(prefix) && &after_quote[..value_end] == SVG_NAMESPACE
+        {
+            return true;
+        }
+        attributes = &after_quote[value_end + quote.len_utf8()..];
+    }
 }
 
 fn after_doctype(text: &str) -> Option<&str> {
@@ -298,3 +346,7 @@ pub(crate) fn image_blob_read(bytes: &[u8]) -> ImageBlobRead {
         size: size as u64,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/image_blob.rs"]
+mod image_blob_tests;

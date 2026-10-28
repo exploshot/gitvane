@@ -31,6 +31,7 @@ pub(crate) enum WorkingImageInspection {
 pub(crate) enum WorkingImageHash {
     Ready { oid: String, size: u64 },
     TooLarge { size: u64 },
+    Unavailable { size: u64 },
 }
 
 pub fn inspect_working_file(repo_path: &str, path: &str) -> Result<WorkingFileInspection, Error> {
@@ -56,7 +57,10 @@ pub(crate) fn snapshot_working_image(
         WorkingImageInspection::Ready(inspection) => {
             let size = inspection.bytes.len() as u64;
             let oid = batch.snapshot_working_image(repo, path, &inspection.bytes)?;
-            Ok(WorkingImageHash::Ready { oid, size })
+            match oid {
+                Some(oid) => Ok(WorkingImageHash::Ready { oid, size }),
+                None => Ok(WorkingImageHash::Unavailable { size }),
+            }
         }
         WorkingImageInspection::TooLarge { size } => Ok(WorkingImageHash::TooLarge { size }),
         WorkingImageInspection::Unavailable(reason) => {

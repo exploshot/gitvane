@@ -21,7 +21,7 @@ use agents::{
     AgentEnvironmentRun, AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, ClaudeCodeDriver,
     CodexDriver, GuestMcpAdmission, LaneDispatcher, LaneLaunch, PoolAdmission, PoolPackage,
     PublicationPermit, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    RunnerOutputStream,
+    RunnerOutputStream, validate_guest_run_input,
 };
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
@@ -2728,6 +2728,28 @@ impl RunServices {
         if self.worktree_changed(&record) {
             self.fail_queued(run.run_id, RunFailure::WorktreeChanged).await?;
             return Ok(self.store.get_agent_run(run.run_id).await?.run);
+        }
+        if record.run.required_isolation == IsolationClass::MicroVm {
+            let input = record.input.as_ref().ok_or_else(|| {
+                run_error(AgentRunError::InputUnavailable { run_id: run.run_id.to_hex() })
+            })?;
+            match validate_guest_run_input(input) {
+                Ok(()) => {}
+                Err(
+                    error @ Error::MicroVmRefused {
+                        reason: MicroVmRefusal::GuestTaskInputTooLarge { .. },
+                        ..
+                    },
+                ) => {
+                    self.fail_queued(run.run_id, RunFailure::InvalidRequest).await?;
+                    return Err(error);
+                }
+                Err(error @ Error::AgentTooling { reason }) => {
+                    self.fail_queued(run.run_id, tooling_run_failure(reason)).await?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
         let run = record.run.clone();
         let awaiting_approval = match self.awaiting_tool_approval(&run).await {

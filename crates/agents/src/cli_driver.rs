@@ -58,6 +58,10 @@ fn guest_stdin(input: &AgentRunInput) -> Result<Vec<u8>> {
     Ok(stdin)
 }
 
+pub fn validate_guest_run_input(input: &AgentRunInput) -> Result<()> {
+    guest_stdin(input).map(|_| ())
+}
+
 fn stream_rejected() -> Error {
     rejected(AgentToolingRejection::StreamRejected)
 }

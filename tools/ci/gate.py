@@ -562,7 +562,40 @@ def group_alive(pgid):
         return False
     except PermissionError:
         return True
+    if sys.platform == 'linux':
+        return linux_group_alive(pgid, Path('/proc'))
     return True
+
+
+def linux_group_alive(pgid, proc_root):
+    try:
+        processes = tuple(proc_root.iterdir())
+    except OSError:
+        return True
+    found = False
+    for process in processes:
+        if not process.name.isdecimal():
+            continue
+        try:
+            stat = (process / 'stat').read_text()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+        _, separator, fields = stat.rpartition(') ')
+        if not separator:
+            return True
+        try:
+            state, _, group, *_ = fields.split()
+            member_group = int(group)
+        except ValueError:
+            return True
+        if member_group != pgid:
+            continue
+        found = True
+        if state not in ('Z', 'X', 'x'):
+            return True
+    return not found
 
 
 def record_group(lock, token, pgid):

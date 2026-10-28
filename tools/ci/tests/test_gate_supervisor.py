@@ -30,6 +30,28 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def test_linux_group_alive_excludes_zombies_but_retains_running_members(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            zombie = root / '123'
+            zombie.mkdir()
+            (zombie / 'stat').write_text('123 (fixture worker) Z 1 456 123\n')
+            self.assertFalse(gate.linux_group_alive(456, root))
+            running = root / '124'
+            running.mkdir()
+            (running / 'stat').write_text('124 (fixture worker) S 1 456 123\n')
+            self.assertTrue(gate.linux_group_alive(456, root))
+            self.assertTrue(gate.linux_group_alive(789, root))
+
+    def test_linux_group_alive_fails_closed_when_proc_is_unavailable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertTrue(gate.linux_group_alive(456, root / 'missing'))
+            process = root / '123'
+            process.mkdir()
+            (process / 'stat').write_text('invalid\n')
+            self.assertTrue(gate.linux_group_alive(456, root))
+
     def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

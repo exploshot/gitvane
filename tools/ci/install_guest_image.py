@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -245,7 +246,9 @@ def dev_fetch_blob(origin, repository, blob_digest, size, name, path):
 def dev_fetch(origin, repository, reference, artifact, staged, oci_path):
     digest = reference.rsplit('@sha256:', 1)[1]
     manifest_url = f'{origin}/v2/{repository}/manifests/sha256:{digest}'
-    with open_registry(manifest_url) as response:
+    manifest_request = urllib.request.Request(
+        manifest_url, headers={'Accept': guest_image_media.OCI_MANIFEST_TYPE})
+    with open_registry(manifest_request) as response:
         encoded = response.read(MAX_MANIFEST_BYTES + 1)
     if len(encoded) > MAX_MANIFEST_BYTES or hashlib.sha256(encoded).hexdigest() != digest:
         raise ValueError(f'{artifact} OCI manifest digest mismatch')

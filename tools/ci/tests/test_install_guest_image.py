@@ -211,6 +211,26 @@ class GuestImageInstallValidationTests(unittest.TestCase):
         parsed = installer.read_pins(legacy, self.architecture)
         self.assertNotIn(installer.BUILDER_ARTIFACT, parsed)
 
+    def test_dev_fetch_requests_the_oci_manifest_type(self):
+        requests = []
+
+        def refuse(request):
+            requests.append(request)
+            raise ValueError('registry refused')
+
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory)
+            with mock.patch.object(installer, 'open_registry', side_effect=refuse):
+                with self.assertRaisesRegex(ValueError, 'registry refused'):
+                    installer.dev_fetch('https://registry.test', 'gitvane-agent-guest',
+                                        f'registry.test/gitvane-agent-guest@sha256:{DIGEST}',
+                                        'base', staged, staged / 'oci.json')
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0].full_url,
+                         f'https://registry.test/v2/gitvane-agent-guest/manifests/sha256:{DIGEST}')
+        self.assertEqual(requests[0].get_header('Accept'),
+                         installer.guest_image_media.OCI_MANIFEST_TYPE)
+
     def test_default_pins_path_is_script_relative(self):
         with mock.patch.object(installer, 'install') as install:
             with mock.patch.dict('os.environ', {}, clear=True):

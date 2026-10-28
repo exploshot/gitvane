@@ -516,9 +516,9 @@ build-daemon:
 	if [ "$$DAEMON_TARGET" = "$(DAEMON_TARGET_MACOS)" ]; then \
 		sdk="$${MACOS_SDK:-}"; if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
 		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-daemon: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" export --path="$$temporary/bundle"; \
+		$(DAGGER_RUN) daemon-macos-build --source=. --macos-sdk="$$sdk" $(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)") export --path="$$temporary/bundle"; \
 	else \
-		$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" export --path="$$temporary/bundle"; \
+		$(if $(DAEMON_DEV_GUEST_PINS),echo 'build-daemon: DAEMON_DEV_GUEST_PINS requires DAEMON_TARGET=$(DAEMON_TARGET_MACOS)' >&2; exit 1; )$(DAGGER_RUN) daemon-build --source=. --target="$$DAEMON_TARGET" export --path="$$temporary/bundle"; \
 	fi; \
 	test -s "$$temporary/bundle/gitvane-daemon"; \
 	test -s "$$temporary/bundle/manifest.json"; \

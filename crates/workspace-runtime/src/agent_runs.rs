@@ -95,8 +95,10 @@ const FIRST_ATTEMPT: u64 = 0;
 const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
+const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
+const CLI_STDERR_REDACTED_LINE: &str = "[redacted]\n";
 const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -550,6 +552,9 @@ struct OutputSlot {
     artifact_id: AsyncMutex<Option<String>>,
     artifact_capacity: AtomicBool,
     serial_artifact_kind: String,
+    stderr_artifact_kind: String,
+    stderr_tail: AsyncMutex<Vec<u8>>,
+    stderr_artifact_id: AsyncMutex<Option<String>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -1126,6 +1131,35 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
+        if let Some(root) = &entry.output_slot.artifact_root {
+            let bytes = entry.output_slot.stderr_tail.lock().await.clone();
+            if !bytes.is_empty() {
+                let mut artifact_id = entry.output_slot.stderr_artifact_id.lock().await;
+                if artifact_id.is_none() {
+                    let mut text = String::new();
+                    for line in String::from_utf8_lossy(&bytes).split_inclusive('\n') {
+                        if CLI_SESSION_FIELDS.iter().any(|field| line.contains(field)) {
+                            text.push_str(CLI_STDERR_REDACTED_LINE);
+                        } else {
+                            text.push_str(line);
+                        }
+                    }
+                    let artifact = crate::agent_history::AgentHistoryService::new(
+                        Arc::clone(&self.store),
+                        root.clone(),
+                    )
+                    .record_artifact(
+                        current.run.run_id,
+                        None,
+                        entry.output_slot.stderr_artifact_kind.clone(),
+                        text.into_bytes(),
+                        now_ms()?,
+                    )
+                    .await?;
+                    *artifact_id = Some(artifact.id);
+                }
+            }
+        }
         let artifact =
             guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?;
         self.terminal_transition_with_artifact(current, RunTransition::Failed(failure), artifact)
@@ -3222,6 +3256,12 @@ impl RunServices {
                         "{GUEST_SERIAL_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
+                    stderr_artifact_kind: format!(
+                        "{CLI_STDERR_ARTIFACT_KIND}-{}",
+                        running.run.attempt.value()
+                    ),
+                    stderr_tail: AsyncMutex::new(Vec::new()),
+                    stderr_artifact_id: AsyncMutex::new(None),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -3250,6 +3290,7 @@ impl RunServices {
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
+                            Some(&slot.stderr_tail),
                         )
                         .await
                     }
@@ -6478,6 +6519,7 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
+        None,
     )
     .await
 }
@@ -6500,6 +6542,7 @@ pub async fn validate_runner_output_with_stop_for_test(
             await_on_interruption: false,
             pending_inbox_failure: None,
         },
+        None,
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -6518,6 +6561,7 @@ async fn validate_runner_output_until_stop(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
     stop_signals: OutputStopSignals<'_>,
+    stderr_tail: Option<&AsyncMutex<Vec<u8>>>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let OutputStopSignals {
         stop: stop_output,
@@ -6598,6 +6642,9 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stderr.extend_from_slice(chunk.as_slice());
+                    if let Some(tail) = stderr_tail {
+                        tail.lock().await.extend_from_slice(chunk.as_slice());
+                    }
                 } else {
                     invalid = true;
                 }

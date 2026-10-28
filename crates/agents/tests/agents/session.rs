@@ -29,10 +29,10 @@ use agents::microvm::protocol::{
 };
 use agents::microvm::session::{
     GatewayEgressBody, GatewayEgressDecision, GatewayEgressOutcome, GatewayEgressRequest,
-    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, MicroVmRunner,
-    MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits, SelectedCliProfile,
-    SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity, SessionClock,
-    SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
+    GatewayEgressResponse, GatewayEgressVerdict, GatewayFuture, GuestTransport, McpHostChannel,
+    MicroVmRunner, MicroVmSession, MicroVmWorkerBackend, NativeSessionBackend, ResourceLimits,
+    SelectedCliProfile, SessionArtifactFiles, SessionArtifacts, SessionBackend, SessionCapacity,
+    SessionClock, SessionFuture, SessionGateway, SessionRecords, SessionServices, SessionSpec,
     clear_idle_read_timeout, connect_session_stream, forward_worker_events,
     guest_subscription_command, read_handshake_frame_bounded, read_output_ready_bounded,
     validate_preview_snapshot_mount, validate_worker_mount,
@@ -77,6 +77,64 @@ use shared_types::repository_configuration::{
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
+
+const MCP_READ_TIMEOUTS: usize = 3;
+const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
+
+struct TimeoutThenHelloStream {
+    timeouts: Arc<AtomicUsize>,
+    hello: Cursor<Vec<u8>>,
+}
+
+impl Read for TimeoutThenHelloStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if self.timeouts.fetch_add(1, Ordering::AcqRel) < MCP_READ_TIMEOUTS {
+            return Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        }
+        self.hello.read(bytes)
+    }
+}
+
+impl Write for TimeoutThenHelloStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for TimeoutThenHelloStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
+
+#[tokio::test]
+async fn mcp_host_channel_keeps_reading_after_three_timeouts() {
+    let timeouts = Arc::new(AtomicUsize::new(0));
+    let stream = TimeoutThenHelloStream {
+        timeouts: Arc::clone(&timeouts),
+        hello: Cursor::new(MCP_TEST_HELLO.to_vec()),
+    };
+    let channel = McpHostChannel::for_test_stream(
+        AgentRunId::from_bytes(RUN_BYTES),
+        Box::new(stream),
+        Arc::new(AtomicBool::new(false)),
+    )
+    .expect("test MCP channel");
+    let bytes = tokio::time::timeout(Duration::from_secs(1), channel.read(MCP_TEST_HELLO.len()))
+        .await
+        .expect("MCP read deadline")
+        .expect("MCP hello");
+    assert_eq!(bytes.as_slice(), MCP_TEST_HELLO);
+    assert_eq!(timeouts.load(Ordering::Acquire), MCP_READ_TIMEOUTS + 1);
+}
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 

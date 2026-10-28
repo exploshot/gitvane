@@ -2590,7 +2590,9 @@ static int bridge_mcp(int host, int listener, pid_t task,
     int relay = -1;
     while (relay < 0) {
         uint64_t now_ms;
-        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) { return -1; }
+        if (monotonic_ms(&now_ms) != 0 || now_ms >= deadline_ms) {
+            report_step("mcp bridge timeout"); return -1;
+        }
         int wait_ms = (int)(deadline_ms - now_ms);
         struct pollfd pending[2] = {
             { .fd = host, .events = POLLIN },
@@ -2600,11 +2602,16 @@ static int bridge_mcp(int host, int listener, pid_t task,
         if (ready < 0 && errno == EINTR) { continue; }
         if (ready < 0 || pending[0].revents
                 & (POLLIN | POLLERR | POLLHUP | POLLNVAL)
-            || pending[1].revents & (POLLERR | POLLHUP | POLLNVAL)) { return -1; }
+            || pending[1].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            report_step("mcp bridge refused"); return -1;
+        }
         if (pending[1].revents & POLLIN) {
             relay = accept(listener, NULL, NULL);
-            if (relay < 0 && errno != EINTR) { return -1; }
+            if (relay < 0 && errno != EINTR) {
+                report_step("mcp relay refused"); return -1;
+            }
             if (relay >= 0 && !authenticated_mcp_relay(relay, task)) {
+                report_step("mcp relay authentication failed");
                 close(relay);
                 relay = -1;
             }
@@ -2830,6 +2837,7 @@ static int serve_listener(int listener, int mcp_listener)
                 result = child > 0 ? 0 : -1;
                 if (child > 0) { mcp_bridge = child; }
             }
+            if (result != 0) { report_step("mcp frame refused"); }
         } else if (result == 0) {
             result = parse_task(bytes, length, &task);
             report_step(result == 0 ? "request decoded" : "request rejected");

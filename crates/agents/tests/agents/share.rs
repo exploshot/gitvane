@@ -32,6 +32,8 @@ const GIT_INDEX: &str = "index";
 const GIT_HEAD: &str = "HEAD";
 const GIT_HEAD_LOCK: &str = "HEAD.lock";
 const GIT_INDEX_LOCK: &str = "index.lock";
+const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
+const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
 const BARE_GUEST_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
@@ -372,6 +374,86 @@ fn failed_index_write_restores_the_host_head() {
     );
     assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
     assert!(staged.exists());
+}
+
+fn simulate_interrupted_reconcile(fixture: &Fixture, write_index: bool) -> git2::Oid {
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let journal = host.path().join(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::copy(host.path().join(GIT_HEAD), journal.join("head")).expect("original head backup");
+    fs::copy(host.path().join(GIT_INDEX), journal.join(GIT_INDEX)).expect("original index backup");
+    fs::write(staged.join("config"), BARE_GUEST_CONFIG).expect("neutral guest config");
+    let guest = Repository::open_bare(&staged).expect("guest repository");
+    let guest_head = guest.head().expect("guest head").target().expect("guest commit");
+    let guest_object = guest.odb().expect("guest objects").read(guest_head).expect("guest commit");
+    let host_object = host
+        .odb()
+        .expect("host objects")
+        .write(guest_object.kind(), guest_object.data())
+        .expect("imported guest commit");
+    assert_eq!(host_object, guest_head);
+    host.set_head_detached(guest_head).expect("interrupted head update");
+    if write_index {
+        let mut guest_index = guest.index().expect("guest index");
+        guest_index.clear().expect("clear guest index");
+        guest_index.write().expect("write guest index");
+        fs::copy(staged.join(GIT_INDEX), host.path().join(GIT_INDEX))
+            .expect("interrupted index update");
+    }
+    guest_head
+}
+
+#[test]
+fn stage_recovers_a_reconcile_interrupted_after_head_update() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let guest_head = simulate_interrupted_reconcile(&fixture, false);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    assert_ne!(
+        fs::read(host.path().join(GIT_HEAD)).expect("partial head"),
+        fs::read(host.path().join(RECONCILE_JOURNAL).join("head")).expect("original head")
+    );
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("recover and restage"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
+    assert_eq!(host.head().expect("recovered head").target(), Some(guest_head));
+    assert_eq!(host.index().expect("recovered index").len(), 1);
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_recovers_a_reconcile_interrupted_after_index_update() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let guest_head = simulate_interrupted_reconcile(&fixture, true);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("partial host");
+    assert!(host.index().expect("partial index").is_empty());
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover and restage");
+    let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
+    assert_eq!(host.head().expect("recovered head").target(), Some(guest_head));
+    assert!(host.index().expect("recovered index").is_empty());
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
+}
+
+#[test]
+fn stage_finishes_a_committed_reconcile_before_restaging() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let journal = host.path().join(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("finish cleanup and restage");
+    assert!(!journal.exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
 }
 
 fn copy_guest_gitdir(source: &Path, target: &Path) {

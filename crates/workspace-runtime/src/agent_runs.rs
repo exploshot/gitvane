@@ -3017,9 +3017,11 @@ impl RunServices {
                             observe_cli_limits,
                             strict_cli_records,
                             slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
-                            Some((&slot.stop_output, &slot.stop_output_notify)),
-                            true,
-                            Some(&slot.pending_inbox_failure_stop),
+                            OutputStopSignals {
+                                stop: Some((&slot.stop_output, &slot.stop_output_notify)),
+                                await_on_interruption: true,
+                                pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
+                            },
                         )
                         .await
                     }
@@ -6219,9 +6221,7 @@ pub async fn validate_runner_output_with_limit(
         observe_cli_limits,
         strict_cli_records,
         egress,
-        None,
-        false,
-        None,
+        OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
     )
     .await
 }
@@ -6239,12 +6239,20 @@ pub async fn validate_runner_output_with_stop_for_test(
         false,
         false,
         None,
-        Some((stop_output, stop_output_notify)),
-        false,
-        None,
+        OutputStopSignals {
+            stop: Some((stop_output, stop_output_notify)),
+            await_on_interruption: false,
+            pending_inbox_failure: None,
+        },
     )
     .await
     .and_then(|(output, _, _, _)| output)
+}
+
+struct OutputStopSignals<'a> {
+    stop: Option<(&'a AtomicBool, &'a Notify)>,
+    await_on_interruption: bool,
+    pending_inbox_failure: Option<&'a AtomicBool>,
 }
 
 async fn validate_runner_output_until_stop(
@@ -6253,10 +6261,13 @@ async fn validate_runner_output_until_stop(
     observe_cli_limits: bool,
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
-    stop_output: Option<(&AtomicBool, &Notify)>,
-    await_stop_on_interruption: bool,
-    pending_inbox_failure_stop: Option<&AtomicBool>,
+    stop_signals: OutputStopSignals<'_>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
+    let OutputStopSignals {
+        stop: stop_output,
+        await_on_interruption: await_stop_on_interruption,
+        pending_inbox_failure: pending_inbox_failure_stop,
+    } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut invalid = false;

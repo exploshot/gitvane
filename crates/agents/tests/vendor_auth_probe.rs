@@ -142,7 +142,7 @@ fn noncanonical_profile_is_unavailable() {
 }
 
 #[test]
-fn concurrent_login_after_precheck_restores_new_credentials() {
+fn concurrent_login_before_publish_keeps_new_credentials() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     let original = br#"{"session":"original"}"#;

@@ -122,6 +122,8 @@ const CODEX_CLI: &str = "codex";
 const CLAUDE_CLI: &str = "claude";
 const CLAUDE_CLI_LAYER: &str = "claude-code";
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
+const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
 const CLAUDE_GUEST_PROFILE: &str = "/run/gitvane/claude";
@@ -4130,12 +4132,33 @@ pub fn guest_subscription_command(
             MicroVmRefusal::InvalidGuestLaunchEnvironment,
         ));
     }
+    let refresh_account = if cli == CODEX_CLI {
+        let account = command
+            .environment
+            .iter()
+            .find(|(name, _)| name == GUEST_EGRESS_ACCOUNT_KEY)
+            .map(|(_, value)| value)
+            .ok_or_else(|| {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+            })?;
+        Some(AccountId::try_from(account.to_owned()).map_err(|_| {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+        })?)
+    } else {
+        None
+    };
     let mut guest = command.clone();
     guest.environment.retain(|(name, _)| name.as_str() != GUEST_EGRESS_ACCOUNT_KEY);
     for (name, value) in &mut guest.environment {
         if name.as_str() == key {
             *value = path.to_owned();
         }
+    }
+    if let Some(account) = refresh_account {
+        guest.environment.push((
+            CODEX_REFRESH_TOKEN_URL_KEY.to_owned(),
+            format!("{CODEX_REFRESH_GUEST_ROUTE}/{}/oauth/token", account.as_str()),
+        ));
     }
     Ok(guest)
 }

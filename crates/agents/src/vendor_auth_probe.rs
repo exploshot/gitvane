@@ -1,4 +1,4 @@
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
@@ -178,33 +178,15 @@ fn replace_selected_cli_credential_with_pre_publish(
         return Err(unavailable());
     }
     before_publish();
-    if renameat_with(
-        &directory,
-        name.as_str(),
-        &directory,
-        credential_name(tool),
-        RenameFlags::EXCHANGE,
-    )
-    .is_err()
-    {
+    let current = read_credential_in_directory(&directory, credential_name(tool));
+    if !matches!(current, Ok(Some(ref current)) if current == expected) {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
         return Err(unavailable());
     }
-    let previous = read_credential_in_directory(&directory, OsStr::new(&name));
-    if !matches!(previous, Ok(Some(ref previous)) if previous == expected) {
-        renameat_with(
-            &directory,
-            name.as_str(),
-            &directory,
-            credential_name(tool),
-            RenameFlags::EXCHANGE,
-        )
-        .map_err(|_| unavailable())?;
+    if renameat(&directory, name.as_str(), &directory, credential_name(tool)).is_err() {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
-        directory.sync_all().map_err(|_| unavailable())?;
         return Err(unavailable());
     }
-    unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
     directory.sync_all().map_err(|_| unavailable())
 }
 

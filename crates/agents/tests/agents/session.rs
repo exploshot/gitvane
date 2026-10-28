@@ -4969,7 +4969,32 @@ fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
         ],
     );
     let guest = guest_subscription_command(&command, "codex").expect("guest command");
-    assert_eq!(guest.environment, vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())]);
+    assert_eq!(
+        guest.environment,
+        vec![
+            ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                "http://127.0.0.1:43175/codex-auth/00000000-0000-0000-0000-000000000075/oauth/token"
+                    .to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn codex_subscription_refuses_invalid_refresh_account() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[("CODEX_HOME", "/host/codex"), ("GITVANE_EGRESS_ACCOUNT_ID", "../other-account")],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
 }
 
 #[test]

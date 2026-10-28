@@ -43,6 +43,8 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
+const CODEX_AUTH_HOST: &str = "auth.openai.com";
+const CODEX_AUTH_PATH: &str = "/oauth/token";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
@@ -546,6 +548,16 @@ impl ProfileCredentials {
                 account_id: account.id.as_str().to_owned(),
                 handle,
             });
+            if account.tool == AccountToolKind::Codex
+                && matches!(&account.credential, AccountCredentialReference::SubscriptionProfile)
+            {
+                policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
+                credentials.model_entries.push(ModelCredential {
+                    host: CODEX_AUTH_HOST,
+                    account_id: account.id.as_str().to_owned(),
+                    handle: None,
+                });
+            }
         }
         Ok((policy, credentials))
     }
@@ -756,6 +768,8 @@ impl EgressService {
             })
             || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
+            || (header_host.as_deref() == Some(CODEX_AUTH_HOST)
+                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (!request.headers.is_empty()
                 && !matches!(
                     header_host.as_deref(),
@@ -763,6 +777,7 @@ impl EgressService {
                         MODEL_OPENAI_HOST
                             | MODEL_ANTHROPIC_HOST
                             | MODEL_CHATGPT_HOST
+                            | CODEX_AUTH_HOST
                             | PACKAGE_NIX_CACHE_HOST
                     )
                 ))
@@ -1024,6 +1039,9 @@ impl EgressProxy {
             _ => return Err(EgressRefusal::InvalidRequest),
         };
         if host == MODEL_CHATGPT_HOST && !url.path().starts_with(MODEL_CHATGPT_PATH) {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
+        if host == CODEX_AUTH_HOST && (url.path() != CODEX_AUTH_PATH || url.query().is_some()) {
             return Err(EgressRefusal::HostNotAllowed);
         }
         let authority = request

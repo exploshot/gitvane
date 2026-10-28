@@ -810,6 +810,53 @@ class GuestEgressTests(unittest.TestCase):
                               forwarded[0]['headers'])
                 self.assertIn(['content-encoding', 'zstd'], forwarded[0]['headers'])
 
+    def test_codex_refresh_route_forwards_only_token_post(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK, 2) + b'ok')
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        for method, suffix in (('GET', 'oauth/token'),
+                                               ('POST', 'oauth/token?other=1'),
+                                               ('POST', 'api/auth/session')):
+                            client.request(method, f'/codex-auth/{account}/{suffix}')
+                            denied = client.getresponse()
+                            self.assertEqual(denied.status, 400)
+                            denied.read()
+                        client.request('POST', f'/codex-auth/{account}/oauth/token',
+                                       b'{"grant_type":"refresh_token"}')
+                        accepted = client.getresponse()
+                        self.assertEqual(accepted.status, HTTP_OK)
+                        self.assertEqual(accepted.read(), b'ok')
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['account_id'], account)
+                self.assertEqual(forwarded[0]['url'], 'https://auth.openai.com/oauth/token')
+
     def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
         account = '22222222-2222-2222-2222-222222222222'
         with tempfile.TemporaryDirectory() as directory:

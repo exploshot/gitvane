@@ -21,6 +21,7 @@ MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
+    "codex-auth": "auth.openai.com",
 }
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
@@ -362,6 +363,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.send_error(HTTP_BAD_REQUEST)
             return
         elif parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
+            self.send_error(HTTP_BAD_REQUEST)
+            return
+        elif parts[1] == "codex-auth" and (parts[3] != "oauth/token"
+                                                or target.query or method != "POST"):
             self.send_error(HTTP_BAD_REQUEST)
             return
         else:

@@ -40,6 +40,7 @@ const DISABLED_ACCOUNT_ID: &str = "22222222-2222-2222-2222-222222222222";
 const MODEL_HOST: &str = "api.anthropic.com";
 const DISABLED_MODEL_HOST: &str = "api.openai.com";
 const CHATGPT_MODEL_HOST: &str = "chatgpt.com";
+const CODEX_AUTH_HOST: &str = "auth.openai.com";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const CHATGPT_SUBSCRIPTION_ID: &str = "acct-subscription";
 const PACKAGE_HOST: &str = "registry.npmjs.org";
@@ -319,6 +320,55 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
         &resolver,
     ));
     assert_eq!(resolver.answers.lock().expect("answers").len(), 1);
+}
+
+#[tokio::test]
+async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, credentials) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert!(policy.hosts().len() >= 3);
+    assert!(policy.hosts().iter().any(|host| host.host() == CODEX_AUTH_HOST));
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let request = EgressRequest {
+        url: format!("https://{CODEX_AUTH_HOST}/oauth/token"),
+        method: EgressMethod::Post,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    let exchange = EgressService::new(policy.clone())
+        .execute(
+            session('a'),
+            request,
+            br#"{"grant_type":"refresh_token"}"#,
+            &resolver,
+            &transport,
+            &credentials,
+        )
+        .await
+        .expect("exchange");
+    assert_eq!(exchange.response.expect("response").status, 200);
+    assert_eq!(transport.calls.lock().expect("calls").len(), 1);
+    let id = session('b');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let wrong_path = EgressRequest {
+        url: format!("https://{CODEX_AUTH_HOST}/api/auth/session"),
+        method: EgressMethod::Post,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    assert_denied(proxy.authorize(&id, &nonce, &wrong_path, &resolver));
+    let wrong_method = EgressRequest {
+        url: format!("https://{CODEX_AUTH_HOST}/oauth/token"),
+        method: EgressMethod::Get,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    assert_denied(proxy.authorize(&id, &nonce, &wrong_method, &resolver));
 }
 
 #[tokio::test]

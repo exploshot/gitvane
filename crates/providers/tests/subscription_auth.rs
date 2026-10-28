@@ -88,7 +88,7 @@ async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
     let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
     let disk: Value = serde_json::from_slice(&disk).expect("stored JSON");
     assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
-    assert_eq!(guest["tokens"]["refresh_token"], "");
+    assert_eq!(guest["tokens"]["refresh_token"], NEW_REFRESH);
     assert_eq!(disk["tokens"]["access_token"], FRESH_ACCESS);
     assert_eq!(disk["tokens"]["refresh_token"], NEW_REFRESH);
     let refreshed_at = disk["last_refresh"].as_str().expect("last refresh");
@@ -146,6 +146,28 @@ async fn near_expiry_codex_profile_refreshes_before_staging() {
     let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
     assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
+async fn fresh_codex_profile_keeps_refresh_token_for_guest_renewal() {
+    let (_root, profile_root, directory, original) = fixture();
+    let mut credential: Value = serde_json::from_slice(&original).expect("credential");
+    credential["tokens"]["access_token"] = Value::String(FRESH_ACCESS.to_owned());
+    let current = serde_json::to_vec(&credential).expect("credential JSON");
+    std::fs::write(directory.join("auth.json"), &current).expect("fresh credential");
+    let (network, mock) = transport(StatusCode::OK, json!({}));
+    let guest = prepare_guest_subscription_credential(
+        AccountToolKind::Codex,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await
+    .expect("guest credential");
+    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
+    assert_eq!(guest["tokens"]["refresh_token"], OLD_REFRESH);
+    assert_eq!(std::fs::read(directory.join("auth.json")).expect("stored credential"), current);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
 }
 
 #[tokio::test]
@@ -255,6 +277,31 @@ async fn mismatched_refreshed_id_token_refuses_staging() {
         Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
     ));
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("credential"), original);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
+}
+
+#[tokio::test]
+async fn refreshed_id_token_without_optional_claims_is_accepted() {
+    let (_root, profile_root, directory, _) = fixture();
+    let (network, mock) = transport(
+        StatusCode::OK,
+        json!({
+            "access_token": FRESH_ACCESS,
+            "refresh_token": NEW_REFRESH,
+            "id_token": "e30.e30.c2ln"
+        }),
+    );
+    let guest = prepare_guest_subscription_credential(
+        AccountToolKind::Codex,
+        &profile_root,
+        &directory,
+        &network,
+    )
+    .await
+    .expect("refreshed guest credential");
+    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
+    assert_eq!(guest["tokens"]["id_token"], "e30.e30.c2ln");
+    assert_eq!(guest["tokens"]["refresh_token"], NEW_REFRESH);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
 

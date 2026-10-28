@@ -50,7 +50,8 @@ fn access_claims(token: &str) -> Result<(u64, String)> {
         return Err(refresh_failed());
     }
     let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| refresh_failed())?;
-    let claims: Value = serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
+    let claims: serde_json::Map<String, Value> =
+        serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
     let expiration = claims.get("exp").and_then(Value::as_u64).ok_or_else(refresh_failed)?;
     let account_id = claims
         .get("https://api.openai.com/auth")
@@ -60,6 +61,33 @@ fn access_claims(token: &str) -> Result<(u64, String)> {
         .map(str::to_owned)
         .ok_or_else(refresh_failed)?;
     Ok((expiration, account_id))
+}
+
+fn id_token_account_id(token: &str) -> Result<Option<String>> {
+    let mut parts = token.split('.');
+    let (Some(header), Some(payload), Some(signature), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(refresh_failed());
+    };
+    if header.is_empty() || payload.is_empty() || signature.is_empty() {
+        return Err(refresh_failed());
+    }
+    let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| refresh_failed())?;
+    let claims: serde_json::Map<String, Value> =
+        serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
+    let auth = match claims.get("https://api.openai.com/auth") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Object(auth)) => auth,
+        _ => return Err(refresh_failed()),
+    };
+    match auth.get("chatgpt_account_id") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(account_id)) if !account_id.is_empty() => {
+            Ok(Some(account_id.to_owned()))
+        }
+        _ => Err(refresh_failed()),
+    }
 }
 
 fn codex_tokens(value: &Value) -> Result<&serde_json::Map<String, Value>> {
@@ -173,8 +201,7 @@ pub async fn prepare_guest_subscription_credential(
         tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
         if let Some(id_token_value) = response.get("id_token") {
             let id_token = id_token_value.as_str().ok_or_else(refresh_failed)?;
-            let (_, id_account_id) = access_claims(id_token)?;
-            if id_account_id != account_id {
+            if id_token_account_id(id_token)?.is_some_and(|id| id != account_id) {
                 return Err(refresh_failed());
             }
             tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
@@ -195,9 +222,6 @@ pub async fn prepare_guest_subscription_credential(
         credential["last_refresh"] =
             Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
     }
-    let tokens =
-        credential.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(refresh_failed)?;
-    tokens.insert("refresh_token".to_owned(), Value::String(String::new()));
     serde_json::to_vec(&credential).map_err(|_| refresh_failed())
 }
 

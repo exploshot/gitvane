@@ -598,7 +598,30 @@ it('deduplicates typed failures by source, code and connection instead of wordin
   expect(messages.items[0]).toMatchObject({ count: 2, text: 'Tracker request failed.' })
   expect(messages.items.slice(1).map(item => item.failure?.code)).toEqual(['tracker', 'authorization'])
   messages.dismissKey('issues:operation')
+  expect(messages.items).toHaveLength(3)
+  messages.dismissKey('issues:background')
   expect(messages.items).toHaveLength(2)
+})
+
+it.each(['key', 'identity'] as const)('keeps a merged coded failure until its last owner recovers by %s', recovery => {
+  const messages = useMessagesStore()
+  const failure = { code: 'tracker', provider: 'connection-1', repository: '/repo' }
+  const background = { key: 'issues:background', identity: { kind: 'issues' as const, subject: 'background' },
+    failure: { ...failure, kind: 'issues' } }
+  const operation = { key: 'issues:operation', identity: { kind: 'component-progress' as const, subject: 'operation' },
+    failure: { ...failure, kind: 'component-progress' } }
+  const shared = { severity: 'error' as const, source: 'Repository issues', text: 'Tracker request failed.' }
+  const first = messages.add({ ...shared, ...background })
+  expect(messages.add({ ...shared, ...operation })).toBe(first)
+  expect(messages.items).toHaveLength(1)
+
+  if (recovery === 'key') messages.dismissKey(operation.key)
+  else messages.dismissIdentity(operation.identity, operation.failure)
+  expect(messages.items).toMatchObject([{ id: first, identity: background.identity, failure: { kind: 'issues', code: 'tracker' } }])
+
+  if (recovery === 'key') messages.dismissKey(background.key)
+  else messages.dismissIdentity(background.identity, background.failure)
+  expect(messages.items).toHaveLength(0)
 })
 
 it.each(['repository_identity_changed', 'repository_metadata_changed', 'repository_scope_busy',

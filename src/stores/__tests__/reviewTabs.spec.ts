@@ -19,7 +19,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
-import { GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_PAGE_LIMIT, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { REVIEW_REPOSITORY_LINK_COPY } from '@/constants/reviewRepository'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import { COUPLING_COPY } from '@/constants/repositoryCoupling'
@@ -28,6 +28,7 @@ import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderCheckDiagnostic, ProviderRepository, ProviderReviewDetail, ProviderReviewSection } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), getProviderJobLog: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), resolveReviewPullRequestId: vi.fn(), resolveMergeBase: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn(), listDiffFiles: vi.fn(), openRepository: vi.fn(), linkReviewTabRepository: vi.fn(), getDiffFile: vi.fn(), getRepositoryCoupling: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
@@ -2163,7 +2164,7 @@ describe('auto-paging the files section', () => {
       await Promise.resolve()
       expect(useMessagesStore().items).toHaveLength(0)
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(REVIEW_JOB_LOG_BUSY_BACKOFF_MS)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
       await reading
       expect(commands.getProviderJobLog).toHaveBeenCalledTimes(2)
       expect(useMessagesStore().items).toHaveLength(0)
@@ -2171,24 +2172,30 @@ describe('auto-paging the files section', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it.each(['returned', 'rejected'] as const)('publishes one exhausted %s busy job-log failure', async outcome => {
+  it.each(['returned', 'rejected'] as const)('keeps a %s busy job-log read waiting beyond the old retry budget', async outcome => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const reviews = useReviewTabsStore()
       const id = open()
       const error = { code: 'scheduler_saturated' as const, message: 'Workers busy' }
-      if (outcome === 'returned') commands.getProviderJobLog.mockResolvedValue({ status: 'error', error })
-      else commands.getProviderJobLog.mockRejectedValue(error)
+      const busyResponses = TRANSIENT_READ_RETRY.attempts * 2
+      for (let index = 0; index < busyResponses; index += 1) {
+        if (outcome === 'returned') commands.getProviderJobLog.mockResolvedValueOnce({ status: 'error', error })
+        else commands.getProviderJobLog.mockRejectedValueOnce(error)
+      }
+      commands.getProviderJobLog.mockResolvedValueOnce({ status: 'ok', data: { checkId: 'job-a', lines: [], truncated: false,
+        byteLength: 0, ansiStripped: false, searchHits: [], searchHitsTruncated: false } })
       const reading = reviews.openJobLog(id, 'check-a', 'job-a')
-      for (let attempt = 1; attempt < REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(REVIEW_JOB_LOG_BUSY_BACKOFF_MS
-          * REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+        expect(commands.getProviderJobLog).toHaveBeenCalledTimes(attempt + 1)
+        expect(useMessagesStore().items).toHaveLength(0)
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
       }
       await reading
-      expect(commands.getProviderJobLog).toHaveBeenCalledTimes(REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS)
-      expect(useMessagesStore().items).toHaveLength(1)
-      expect(useMessagesStore().items[0]?.action?.disabled?.()).toBe(false)
-      expect(useBackgroundTasksStore().failures).toHaveLength(1)
+      expect(commands.getProviderJobLog).toHaveBeenCalledTimes(busyResponses + 1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 

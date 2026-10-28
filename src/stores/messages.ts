@@ -23,12 +23,15 @@ export interface MessageInput {
   action?: ToastInput['action']
   onDismiss?: () => void
 }
+export interface MessageOwner {
+  key: string
+  identities: readonly MessageIdentity[]
+  failureKinds: readonly string[]
+}
 export interface Message extends MessageInput {
   identity: MessageIdentity
   ownerKey: string
-  ownerKeys?: readonly string[]
-  identityAliases?: readonly MessageIdentity[]
-  failureKinds?: readonly string[]
+  owners: readonly MessageOwner[]
   id: number
   count: number
   timestamp: number
@@ -56,6 +59,24 @@ function failureIdentity(input: MessageInput): MessageIdentity {
   ]) }
   if (input.severity === 'error') return { kind: 'message', subject: input.key }
   return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
+}
+
+function sameIdentity(left: MessageIdentity, right: MessageIdentity): boolean {
+  return left.kind === right.kind && left.subject === right.subject
+}
+
+function withOwner(owners: readonly MessageOwner[], key: string, identity: MessageIdentity,
+  failureKind: string | undefined): MessageOwner[] {
+  const kinds = failureKind === undefined ? [] : [failureKind]
+  const existing = owners.find(owner => owner.key === key)
+  if (existing === undefined) return [...owners, { key, identities: [identity], failureKinds: kinds }]
+  const updated = {
+    key,
+    identities: existing.identities.some(known => sameIdentity(known, identity))
+      ? existing.identities : [...existing.identities, identity],
+    failureKinds: [...new Set([...existing.failureKinds, ...kinds])],
+  }
+  return owners.map(owner => owner === existing ? updated : owner)
 }
 
 function sameFailureScope(previous: Message, input: MessageInput): boolean {
@@ -222,18 +243,10 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.read = false
       previous.text = input.text
       previous.detail = input.detail
-      const previousFailureKind = previous.failure?.kind
       previous.failure = input.failure
       previous.action = input.action
       previous.onDismiss = input.onDismiss
-      previous.ownerKeys = [...new Set([...(previous.ownerKeys ?? [previous.ownerKey]), input.key])]
-      if (input.failure !== undefined) previous.failureKinds = [...new Set([
-        ...(previous.failureKinds ?? (previousFailureKind === undefined ? [] : [previousFailureKind])),
-        input.failure.kind,
-      ])]
-      const aliases = previous.identityAliases ?? [previous.identity]
-      previous.identityAliases = aliases.some(alias => alias.kind === identity.kind && alias.subject === identity.subject)
-        ? aliases : [...aliases, identity]
+      previous.owners = withOwner(previous.owners, input.key, identity, input.failure?.kind)
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
       if (options.toast !== false) {
@@ -248,8 +261,8 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null, id]) : input.key
-    const next = [...items.value, { ...input, key, ownerKey: input.key, ownerKeys: [input.key], identity,
-      identityAliases: [identity], failureKinds: input.failure === undefined ? [] : [input.failure.kind],
+    const next = [...items.value, { ...input, key, ownerKey: input.key, identity,
+      owners: withOwner([], input.key, identity, input.failure?.kind),
       id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
@@ -268,10 +281,26 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(message => message.id !== id)
     toasts.remove(item.key)
   }
-  function dismissKey(key: string): void {
-    const removed = items.value.filter(item => (item.ownerKeys ?? [item.ownerKey]).includes(key))
+  function releaseOwners(item: Message, recovered: (owner: MessageOwner) => boolean): boolean {
+    const remaining = item.owners.filter(owner => !recovered(owner))
+    if (remaining.length === 0) return true
+    item.owners = remaining
+    item.ownerKey = remaining[0]?.key ?? item.ownerKey
+    const latest = remaining.at(-1)
+    const identity = latest?.identities.at(-1)
+    if (identity !== undefined) item.identity = identity
+    const failureKind = latest?.failureKinds.at(-1)
+    if (failureKind !== undefined && item.failure !== undefined) item.failure = { ...item.failure, kind: failureKind }
+    return false
+  }
+  function dropMessages(removed: readonly Message[]): void {
+    if (removed.length === 0) return
     items.value = items.value.filter(item => !removed.includes(item))
     for (const item of removed) toasts.remove(item.key)
+  }
+  function dismissKey(key: string): void {
+    dropMessages(items.value.filter(item => item.owners.some(owner => owner.key === key)
+      && releaseOwners(item, owner => owner.key === key)))
     toasts.remove(key)
   }
   function retireAction(id: number, action: NonNullable<MessageInput['action']>): void {
@@ -282,21 +311,19 @@ export const useMessagesStore = defineStore('messages', () => {
     if (toast?.action !== undefined && toRaw(toast.action) === toRaw(action)) toasts.update({ ...toast, action: undefined })
   }
   function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {
-    const matching = items.value.filter(item => (item.identityAliases ?? [item.identity]).some(alias =>
-      alias.kind === identity.kind && alias.subject === identity.subject)
+    const recovered = (owner: MessageOwner): boolean => owner.identities.some(known => sameIdentity(known, identity))
+      && (failure === undefined || owner.failureKinds.includes(failure.kind))
+    const matching = items.value.filter(item => item.owners.some(recovered)
       && (failure === undefined ? item.failure === undefined : item.failure !== undefined
-        && (item.failureKinds ?? [item.failure.kind]).includes(failure.kind)
         && item.failure.provider === failure.provider
         && item.failure.repository === failure.repository))
-    for (const item of matching) dismiss(item.id)
+    for (const item of matching) if (releaseOwners(item, recovered)) dismiss(item.id)
   }
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
     identityKey: string | null): void {
-    const matching = items.value.filter(item => (item.identityAliases ?? [item.identity]).some(alias =>
-      alias.kind === kind && alias.subject === JSON.stringify([repoPath, subject, identityKey])))
-    if (matching.length === 0) return
-    items.value = items.value.filter(item => !matching.includes(item))
-    for (const item of matching) toasts.remove(item.key)
+    const operation = { kind, subject: JSON.stringify([repoPath, subject, identityKey]) }
+    const recovered = (owner: MessageOwner): boolean => owner.identities.some(known => sameIdentity(known, operation))
+    dropMessages(items.value.filter(item => item.owners.some(recovered) && releaseOwners(item, recovered)))
   }
   function clear(): void {
     const removed = items.value

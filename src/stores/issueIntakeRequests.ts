@@ -358,7 +358,7 @@ function create(context: IssueIntakeRequestsContext) {
     void loadTrackers(path, owner)
     if (!isRemoteRepository(path)) void loadMentions(path, owner)
     try {
-      const link = await resolveRepositoryIssueProviderLink(path)
+      const link = await resolveRepositoryIssueProviderLink(path, () => owner === generation.value)
       if (owner !== generation.value) return
       if (link.kind !== 'connected') {
         if (link.kind === 'credentialStoreUnavailable') {

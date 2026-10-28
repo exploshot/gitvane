@@ -665,6 +665,28 @@ describe('history snapshot paging', () => {
     expect(pages.error.value).toBeNull()
     expect(addMessage).not.toHaveBeenCalled()
   })
+  it.each([
+    [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'result'], [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'rejection'],
+    [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'result'], [TRANSIENT_ERROR_CODE.repositoryIdentityChanged, 'rejection'],
+  ] as const)('refreshes the snapshot when a %s ref race delivered as %s interrupts a later page', async (code, delivery) => {
+    const { repository, pages } = setup()
+    const messages = useMessagesStore()
+    const addMessage = vi.spyOn(messages, 'add')
+    const race = { code, message: 'References changed during paging' }
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
+    if (delivery === 'result') getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: race })
+    else getCommitGraphPage.mockRejectedValueOnce(race)
+    getCommitGraphPage.mockResolvedValue(respond(page([node(2)], null, 'snapshot-b')))
+    expect(await pages.loadMore()).toBe(true)
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphPage.mock.calls.map(call => call[1].cursor)).toEqual([
+      null, { snapshotId: 'snapshot-a', position: 'page-2' }, null,
+    ])
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha])
+    expect(pages.error.value).toBeNull()
+    expect(addMessage).not.toHaveBeenCalled()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  })
   it('keeps repeated snapshot moves queued and retries without clearing the last rendered page', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     const { repository, pages } = setup()

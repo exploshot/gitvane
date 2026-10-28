@@ -1,6 +1,7 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import { useMessagesStore } from '@/stores/messages'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
@@ -737,6 +738,33 @@ it.each(['error result', 'rejected promise'] as const)(
       expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'issues' && task.repoPath === path
         && task.subject === repository.fullPath)).toHaveLength(0)
       expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
+      wrapper.unmount()
+    } finally { vi.useRealTimers() }
+  })
+
+it.each([TRANSIENT_ERROR_CODE.providerLeaseBusy, TRANSIENT_ERROR_CODE.repositoryScopeBusy])(
+  'keeps a %s provider link waiting until the lease clears and fills the issues pane', async code => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const busyReads = TRANSIENT_READ_RETRY.attempts * 4
+      for (let attempt = 0; attempt < busyReads; attempt += 1) {
+        ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: { code, message: 'Provider link busy.' } })
+      }
+      const wrapper = mount(GcIssueIntake, { props: { repoPath: '/repos/next-git-gui' } })
+      await flushPromises()
+      for (let attempt = 1; attempt <= busyReads; attempt += 1) {
+        expect(wrapper.text()).not.toContain(issue.title)
+        expect(useMessagesStore().items.filter(item => item.failure?.code === code)).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+      }
+      await flushPromises()
+
+      expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(busyReads + 1)
+      expect(ipc.listProviderIssues).toHaveBeenCalledWith(repository, null, 'open')
+      expect(wrapper.attributes('data-issues-state')).toBe('ready')
+      expect(wrapper.text()).toContain(issue.title)
+      expect(useMessagesStore().items.filter(item => item.severity === 'error')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'issues')).toHaveLength(0)
       wrapper.unmount()
     } finally { vi.useRealTimers() }
   })

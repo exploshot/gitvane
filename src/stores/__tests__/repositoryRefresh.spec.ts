@@ -20,6 +20,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import type { IpcError, JobId, RepositoryStatus, Result, Worktree } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -1080,26 +1081,29 @@ describe('repository refresh reconciliation', () => {
     { kind: 'commit', failure: 'rejection' },
     { kind: 'working', failure: 'result' },
     { kind: 'working', failure: 'rejection' },
-  ] as const)('retries an exhausted $kind diff $failure without a Message', async ({ kind, failure }) => {
+  ] as const)('keeps a busy $kind diff $failure loading without a Message until it lists', async ({ kind, failure }) => {
     vi.useFakeTimers()
     try {
       const store = ready()
       const busy: IpcError = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
-      if (failure === 'result') commands.listDiffFiles.mockResolvedValue({ status: 'error', error: busy })
-      else commands.listDiffFiles.mockRejectedValue(busy)
+      const busyResponses = TRANSIENT_READ_RETRY.attempts * 4
+      commands.listDiffFiles.mockImplementation(async () => {
+        if (commands.listDiffFiles.mock.calls.length > busyResponses) return { status: 'ok', data: [diffFile] }
+        if (failure === 'rejection') throw busy
+        return { status: 'error', error: busy }
+      })
       const read = kind === 'commit' ? store.loadCommitDiff() : store.loadDiff()
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * (1 + TRANSIENT_READ_RETRY.multiplier))
+      for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+        expect(commands.listDiffFiles).toHaveBeenCalledTimes(attempt + 1)
+        if (attempt < busyResponses) {
+          expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('loading')
+        }
+        expect(useBackgroundTasksStore().failures).toHaveLength(0)
+        expect(useMessagesStore().items).toHaveLength(0)
+      }
       await read
-      expect(commands.listDiffFiles).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-      expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('idle')
-      expect(useBackgroundTasksStore().failures).toHaveLength(0)
-      expect(useMessagesStore().items).toHaveLength(0)
-
-      commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
-      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
-      await flushPromises()
-      expect(commands.listDiffFiles).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+      expect(commands.listDiffFiles).toHaveBeenCalledTimes(busyResponses + 1)
       expect(kind === 'commit' ? store.commitDiffLoadState : store.diffLoadState).toBe('ready')
       expect(useBackgroundTasksStore().failures).toHaveLength(0)
       expect(useMessagesStore().items).toHaveLength(0)

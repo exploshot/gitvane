@@ -304,7 +304,8 @@ export const useProvidersStore = defineStore('providers', {
       this.accountLoadDetails = null
       this.accountLoadCode = null
       try {
-        const result = await retryTransientRead(() => commands.listProviderAccounts())
+        const result = await retryTransientRead(() => commands.listProviderAccounts(),
+          { wait: () => request === this.accountLoadGeneration })
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
           this.reportAccountLoadFailure(result.error)

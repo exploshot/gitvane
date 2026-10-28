@@ -1,7 +1,7 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
+import { abandonedWait, errorMessage, ipcErrorCode, isNonFailureOperation, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
@@ -201,30 +201,24 @@ export function useGraphPages() {
     if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
 
-  const retryablePageRace = (reason: unknown) => isTransientBusy(reason)
-    || ipcErrorCode(reason) === TRANSIENT_ERROR_CODE.repositoryMetadataChanged
+  const refRace = (code: string, cursorBound: boolean) => cursorBound
+    && (code === IPC_GRAPH_CURSOR_ERROR_CODE || isRepositoryChangeCode(code))
 
-  async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean): Promise<Result<T, IpcError> | null> {
-    for (let attempt = 1; ; attempt += 1) {
-      if (!current()) return null
-      let job: JobId | null = null
-      try {
-        job = await issueJobId(queryKey)
-        if (!current()) return null
-        activeJob.value = job
-        const result = await read(job)
-        if (!current()) return null
-        if (result.status !== 'error' || !retryablePageRace(result.error)) return result
-      } catch (reason: unknown) {
-        if (!current() || !retryablePageRace(reason)) throw reason
+  async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean,
+    retryRepositoryChange: boolean): Promise<Result<T, IpcError> | null> {
+    const result = await retryTransientRead(async (): Promise<Result<T, IpcError>> => {
+      const job = await issueJobId(queryKey)
+      if (!current()) return abandonedWait<T>()
+      activeJob.value = job
+      try { return await read(job) }
+      catch (reason: unknown) {
+        if (isRepositoryChangeCode(ipcErrorCode(reason))) return { status: 'error', error: toIpcError(reason, GRAPH_PAGES.invalid) }
+        throw reason
       } finally {
-        if (job !== null && activeJob.value === job) activeJob.value = null
+        if (activeJob.value === job) activeJob.value = null
       }
-      await new Promise<void>(resolve => setTimeout(resolve,
-        attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
-          : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
-      if (!current()) return null
-    }
+    }, { wait: current, retryRepositoryChange })
+    return current() ? result : null
   }
 
   async function loadMore(target: string | null = null, minimumPage: number | null = null): Promise<boolean> {
@@ -266,11 +260,11 @@ export function useGraphPages() {
         const requestedCursor = cursor.value
         const result = await readPage(job => readCommands.getCommitGraphPage(path, { cursor: requestedCursor,
           limit: Math.min(performance.graphPageSize, performance.graphNodeLimit - previous.length),
-          seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job), current)
+          seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job), current, requestedCursor === null)
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (requestedCursor !== null && result.error.code === IPC_GRAPH_CURSOR_ERROR_CODE) {
+          if (refRace(result.error.code, requestedCursor !== null)) {
             if (!await restartMovedSnapshot()) return false
             continue
           }
@@ -299,11 +293,11 @@ export function useGraphPages() {
           while (offset !== null && current()) {
             const requestedOffset: number = offset
             const refsResult = await readPage(job => readCommands.getCommitGraphRefsPage(path,
-              { snapshotId: page.snapshotId, offset: requestedOffset }, job), current)
+              { snapshotId: page.snapshotId, offset: requestedOffset }, job), current, false)
             if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              if (refsResult.error.code === IPC_GRAPH_CURSOR_ERROR_CODE) {
+              if (refRace(refsResult.error.code, true)) {
                 if (!await restartMovedSnapshot()) return false
                 continue paging
               }

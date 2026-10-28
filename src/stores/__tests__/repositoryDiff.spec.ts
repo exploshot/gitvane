@@ -10,6 +10,7 @@ import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
 import { useToastStore } from '@/stores/toasts'
 import type { DiffFile, IpcError, Result } from '@/types/generated/bindings'
@@ -59,32 +60,34 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('repository diff slice', () => {
-  it('publishes diff scheduler saturation after the transient bound', async () => {
+  it('keeps a saturated diff listing loading without a Message beyond the old retry budget', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = useRepositoryStore()
     store.repoPath = '/repo'
     const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
-    listDiffFiles.mockResolvedValue({ status: 'error', error: saturated })
+    const saturatedResponses = TRANSIENT_READ_RETRY.attempts * 4
+    for (let index = 0; index < saturatedResponses; index += 1) {
+      listDiffFiles.mockResolvedValueOnce({ status: 'error', error: saturated })
+    }
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [] })
     const loading = store.loadDiff()
     await flushPromises()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(store.diffLoadState).toBe('loading')
-    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(0)
-    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    for (let attempt = 1; attempt <= saturatedResponses; attempt += 1) {
+      expect(store.diffLoadState).toBe('loading')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
       expect(listDiffFiles).toHaveBeenCalledTimes(attempt + 1)
-      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
     }
     await loading
     const jobs = listDiffFiles.mock.calls.map(([, , job]) => job.sequence)
-    expect(jobs).toHaveLength(TRANSIENT_READ_RETRY.attempts)
-    expect(new Set(jobs).size).toBe(jobs.length)
-    expect(store.diffError).toEqual(saturated)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    expect(new Set(jobs).size).toBe(saturatedResponses + 1)
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.diffError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.count).toBe(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('recovers a saturated diff listing inside its queued task', async () => {
@@ -108,28 +111,48 @@ describe('repository diff slice', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('retries the workbench diff list with a new job before reporting saturation', async () => {
+  it('keeps a saturated workbench diff list waiting with a new job per attempt until it loads', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
-    listDiffFiles.mockResolvedValue({ status: 'error', error: saturated })
+    const saturatedResponses = TRANSIENT_READ_RETRY.attempts * 4
+    for (let index = 0; index < saturatedResponses; index += 1) {
+      listDiffFiles.mockResolvedValueOnce({ status: 'error', error: saturated })
+    }
+    listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [] })
     const loading = useRepositoryStore().listDiffFiles('/repo', { kind: 'workdirToIndex' })
     await flushPromises()
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
-    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(0)
-    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    for (let attempt = 1; attempt <= saturatedResponses; attempt += 1) {
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
       expect(listDiffFiles).toHaveBeenCalledTimes(attempt + 1)
-      if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
     }
-    expect(await loading).toEqual({ status: 'error', error: saturated })
+    expect(await loading).toEqual({ status: 'ok', data: [] })
     const jobs = listDiffFiles.mock.calls.map(([, , job]) => job.sequence)
-    expect(jobs).toHaveLength(TRANSIENT_READ_RETRY.attempts)
+    expect(jobs).toHaveLength(saturatedResponses + 1)
     expect(new Set(jobs).size).toBe(jobs.length)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useMessagesStore().items).toMatchObject([{ failure: { code: saturated.code }, count: 1 }])
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('settles a cancelled saturated diff list wait as cancelled without a failure', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    listDiffFiles.mockResolvedValue({ status: 'error', error: { code: 'scheduler_saturated', message: 'scheduler saturated' } })
+    const loading = useRepositoryStore().listDiffFiles('/repo', { kind: 'workdirToIndex' })
+    await flushPromises()
+    const tasks = useBackgroundTasksStore()
+    const waiting = tasks.tasks.filter(task => task.kind === 'diff')
+    expect(waiting).toHaveLength(1)
+    tasks.cancel(waiting[0]!.id)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    expect((await loading).status).toBe('error')
+    expect(listDiffFiles).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks.filter(task => task.kind === 'diff')).toMatchObject([{ outcome: 'cancelled' }])
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('shows per-file diff progress before the listing completes', async () => {

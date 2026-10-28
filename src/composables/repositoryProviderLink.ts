@@ -16,7 +16,7 @@ import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
 import type { LinkedProviderRepository } from '@/types/generated/bindings'
-import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, retryTransientRead } from '@/utils/ipcError'
 
 export type RepositoryProviderLink =
   | { kind: 'noProvider' }
@@ -63,11 +63,13 @@ function unavailableForCode(code: string): RepositoryProviderLink | null {
   return null
 }
 
-async function resolveProviderLink(repoPath: string, allowUnverified: boolean): Promise<RepositoryProviderLink> {
+async function resolveProviderLink(repoPath: string, allowUnverified: boolean, active?: () => boolean): Promise<RepositoryProviderLink> {
   const providers = useProvidersStore()
   let outcome: Awaited<ReturnType<typeof commands.resolveRepositoryProviderLink>>
   try {
-    outcome = await commands.resolveRepositoryProviderLink(repoPath)
+    outcome = active === undefined
+      ? await commands.resolveRepositoryProviderLink(repoPath)
+      : await retryTransientRead(() => commands.resolveRepositoryProviderLink(repoPath), { wait: active })
   } catch (reason: unknown) {
     const code = ipcErrorCode(reason)
     if (code !== undefined) {
@@ -112,8 +114,8 @@ export function resolveRepositoryProviderLink(repoPath: string): Promise<Reposit
   return resolveProviderLink(repoPath, false)
 }
 
-export function resolveRepositoryIssueProviderLink(repoPath: string): Promise<RepositoryProviderLink> {
-  return resolveProviderLink(repoPath, true)
+export function resolveRepositoryIssueProviderLink(repoPath: string, active?: () => boolean): Promise<RepositoryProviderLink> {
+  return resolveProviderLink(repoPath, true, active)
 }
 
 export function useRepositoryProviderAccount(repoPath: () => string | null) {

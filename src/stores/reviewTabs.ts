@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -289,21 +289,11 @@ function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string 
   }
 }
 
-async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean):
-  Promise<Awaited<ReturnType<typeof commands.getProviderJobLog>> | null> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const result = await commands.getProviderJobLog(request)
-      if (!current()) return null
-      if (result.status === 'ok' || !isTransientBusy(result.error) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) return result
-    } catch (reason: unknown) {
-      if (!current()) return null
-      if (!isTransientBusy(reason) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) throw reason
-    }
-    await new Promise<void>(resolve => { setTimeout(resolve,
-      REVIEW_JOB_LOG_BUSY_BACKOFF_MS * REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER ** (attempt - 1)) })
-    if (!current()) return null
-  }
+async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean,
+  cancelled: () => boolean): Promise<Awaited<ReturnType<typeof commands.getProviderJobLog>> | null> {
+  const result = await retryTransientRead(() => commands.getProviderJobLog(request),
+    { wait: () => current() && !cancelled() })
+  return current() ? result : null
 }
 
 function linkedFilesFailureKey(context: WorkspaceReview, detail: ProviderReviewDetail, operation: string): string {
@@ -615,7 +605,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const failureKey = jobLogFailureKey(record, checkId, jobId)
       const source = { kind: 'component-progress' as const, repoPath: null,
         subject: PROVIDER_COPY.jobLogLoading, identityKey: failureKey }
-      const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE })
+      let cancelled = false
+      const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+        cancel: () => { cancelled = true } })
       const failLog = (message: string, code: string): void => {
         publishJobLogFailure(record, checkId, jobId, failureKey, message, code)
         tasks.fail(taskId, message, {
@@ -629,8 +621,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       try {
         const result = await readJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null },
-          () => this.records[id] === record && this.jobLogs[id] === current)
+          () => this.records[id] === record && this.jobLogs[id] === current, () => cancelled)
         if (result === null) { tasks.abandon(taskId); return }
+        if (cancelled && result.status === 'error') { tasks.finishClone(taskId, 'cancelled'); return }
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             if (isJobCancelled(result.error)) tasks.finishClone(taskId, 'cancelled')

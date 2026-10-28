@@ -5,6 +5,7 @@ import * as providerMappingCache from '@/composables/providerRepositoryMappingCa
 import { IpcApiError } from '@/api/ipcResult'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import {
   CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
   CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
@@ -38,41 +39,44 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('provider accounts', () => {
-  it.each(['returned', 'rejected'] as const)('reports a terminal %s busy account load with a working retry action', async outcome => {
+  it.each(['returned', 'rejected'] as const)('keeps a %s busy account load waiting beyond the old retry budget', async outcome => {
     vi.useFakeTimers()
     const store = useProvidersStore()
     const messages = useMessagesStore()
     const error: IpcError = { code: 'scheduler_saturated', message: 'Account loading is busy' }
-    if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValue({ status: 'error', error })
-    else commands.listProviderAccounts.mockRejectedValue(new IpcApiError(error))
+    const busyResponses = TRANSIENT_READ_RETRY.attempts * 2
+    for (let index = 0; index < busyResponses; index += 1) {
+      if (outcome === 'returned') commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error })
+      else commands.listProviderAccounts.mockRejectedValueOnce(new IpcApiError(error))
+    }
 
     const loading = store.loadAccounts()
     await vi.advanceTimersByTimeAsync(0)
     expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
-    expect(messages.items).toHaveLength(0)
-    for (let attempt = 2; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 2))
-      expect(commands.listProviderAccounts).toHaveBeenCalledTimes(attempt)
-      expect(messages.items).toHaveLength(attempt === TRANSIENT_READ_RETRY.attempts ? 1 : 0)
+    for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+      expect(commands.listProviderAccounts).toHaveBeenCalledTimes(attempt + 1)
+      expect(messages.items).toHaveLength(0)
+      expect(store.error).toBeNull()
     }
     await loading
-    expect(store.accountLoadCode).toBe(error.code)
-    expect(store.error).toBe(PROVIDER_COPY.operationFailed)
-    expect(useBackgroundTasksStore().queued).toHaveLength(0)
-    const [failure] = messages.items
-    expect(failure?.key).toBe(PROVIDER_ACCOUNT_LOAD_TOAST_KEY)
-    expect(failure?.failure?.code).toBe(error.code)
-    expect(failure?.detail).toBe(error.message)
-    expect(failure?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.attempts)
-    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-
-    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account], unavailable: [] } })
-    await messages.act(failure!.id)
-    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
     expect(store.accounts).toEqual([account])
+    expect(store.accountLoadCode).toBeNull()
     expect(messages.items).toHaveLength(0)
+  })
+  it('stops a busy account load wait once a newer load supersedes it', async () => {
+    vi.useFakeTimers()
+    const store = useProvidersStore()
+    const error: IpcError = { code: 'scheduler_saturated', message: 'Account loading is busy' }
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error })
+    const stale = store.loadAccounts()
+    await vi.advanceTimersByTimeAsync(0)
+    const fresh = store.loadAccounts()
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    await Promise.all([stale, fresh])
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
+    expect(store.accounts).toEqual([account])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['returned', 'rejected'] as const)('queues a direct %s credential approval without a message', async outcome => {
     const store = useProvidersStore()

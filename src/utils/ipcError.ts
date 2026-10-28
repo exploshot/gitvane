@@ -38,21 +38,37 @@ export function isTransientBusy(reason: unknown): boolean {
   return isBusyCode(reason)
 }
 
+export interface TransientRetryOptions {
+  retryRepositoryChange?: boolean
+  wait?: () => boolean
+}
+
+export function transientRetryDelayMs(attempt: number): number {
+  return attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
+    : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)
+}
+
+function retriesTransient(reason: unknown, attempt: number, options: TransientRetryOptions): boolean {
+  return !isCredentialPending(reason) && isRetryableTransient(reason)
+    && !(options.retryRepositoryChange === false && isRepositoryChangeCode(ipcErrorCode(reason)))
+    && (options.wait !== undefined || attempt < TRANSIENT_READ_RETRY.attempts)
+}
+
+export function abandonedWait<T>(): Result<T, IpcError> {
+  return { status: 'error', error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: IPC_CONTRACT_COPY.waitAbandoned } }
+}
+
 export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>,
-  options: { retryRepositoryChange?: boolean } = {}): Promise<Result<T, IpcError>> {
+  options: TransientRetryOptions = {}): Promise<Result<T, IpcError>> {
   for (let attempt = 1; ; attempt += 1) {
+    if (options.wait !== undefined && !options.wait()) return abandonedWait()
     try {
       const result = await read()
-      if (result.status !== 'error' || isCredentialPending(result.error) || !isRetryableTransient(result.error)
-        || options.retryRepositoryChange === false && isRepositoryChangeCode(result.error.code)
-        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+      if (result.status !== 'error' || !retriesTransient(result.error, attempt, options)) return result
     } catch (reason: unknown) {
-      if (isCredentialPending(reason) || !isRetryableTransient(reason)
-        || options.retryRepositoryChange === false && isRepositoryChangeCode(ipcErrorCode(reason))
-        || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+      if (!retriesTransient(reason, attempt, options)) throw reason
     }
-    await new Promise<void>(resolve => setTimeout(resolve,
-      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+    await new Promise<void>(resolve => setTimeout(resolve, transientRetryDelayMs(attempt)))
   }
 }
 

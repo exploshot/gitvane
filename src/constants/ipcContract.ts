@@ -3,6 +3,7 @@ import { TRANSIENT_BUSY_CODES, TRANSIENT_ERROR_CODE } from '@/utils/transientErr
 export const IPC_CONTRACT_COPY = {
   heading: 'Bindings out of date',
   recovery: 'The app and generated IPC bindings disagree. Run make generate-types, then restart the dev app.',
+  waitAbandoned: 'The request stopped waiting for a busy resource.',
 } as const
 
 export const IPC_JOB_CANCELLED_ERROR_CODE = TRANSIENT_ERROR_CODE.jobCancelled

@@ -959,6 +959,11 @@ class GuestEgressTests(unittest.TestCase):
             'account_routing_override': module.ROUTING_US,
         }]}).encode()
         missing_selected = json.dumps({'accounts': [{'id': UNRELATED_CHATGPT_ACCOUNT}]}).encode()
+        invalid_other_account = json.dumps({'accounts': [
+            {'id': selected, 'workspace_backend_origin': 'https://chatgpt.com',
+             'account_routing_override': module.ROUTING_US},
+            {'workspace_backend_origin': GOV_ORIGIN},
+        ]}).encode()
         forwarded = []
         pending = threading.Event()
         release = threading.Event()
@@ -975,7 +980,7 @@ class GuestEgressTests(unittest.TestCase):
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
                     module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
                 listener.bind(path)
-                listener.listen(7)
+                listener.listen(9)
                 listener.settimeout(2)
 
                 def answer_one(status, body):
@@ -988,6 +993,8 @@ class GuestEgressTests(unittest.TestCase):
                     answer_one(module.HTTP_SERVICE_UNAVAILABLE, b'failed')
                     answer_one(HTTP_OK, b'ok')
                     answer_one(HTTP_OK, missing_selected)
+                    answer_one(HTTP_OK, b'ok')
+                    answer_one(HTTP_OK, invalid_other_account)
                     answer_one(HTTP_OK, b'ok')
                     with listener.accept()[0] as discovery:
                         forwarded.append(json.loads(module.read_message(discovery)))
@@ -1014,6 +1021,9 @@ class GuestEgressTests(unittest.TestCase):
                                          (module.HTTP_SERVICE_UNAVAILABLE, b'failed'))
                         self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
                         self.assertEqual(send(client, 'GET', check), (HTTP_OK, missing_selected))
+                        self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
+                        self.assertEqual(send(client, 'GET', check)[0],
+                                         module.HTTP_SERVICE_UNAVAILABLE)
                         self.assertEqual(send(client, 'POST', model), (HTTP_OK, b'ok'))
 
                         def discover():
@@ -1042,8 +1052,10 @@ class GuestEgressTests(unittest.TestCase):
                     host.join(2)
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
-                self.assertEqual(len(forwarded), 7)
+                self.assertEqual(len(forwarded), 9)
                 self.assertEqual([entry['url'] for entry in forwarded], [
+                    'https://chatgpt.com/backend-api/wham/accounts/check',
+                    'https://gov.chatgpt.com/backend-api/codex/responses',
                     'https://chatgpt.com/backend-api/wham/accounts/check',
                     'https://gov.chatgpt.com/backend-api/codex/responses',
                     'https://chatgpt.com/backend-api/wham/accounts/check',
@@ -1177,6 +1189,82 @@ class GuestEgressTests(unittest.TestCase):
                 }]}).encode()
                 with self.assertRaises(ValueError):
                     module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
+
+    def test_codex_workspace_routing_refuses_invalid_unrelated_account_fields(self):
+        invalid_accounts = (
+            None,
+            {},
+            {'id': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'plan_type': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'workspace_backend_origin': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'account_routing_override': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'name': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'profile_picture_url': 7},
+            {'id': UNRELATED_CHATGPT_ACCOUNT, 'structure': 7},
+        )
+        self.assertGreater(len(invalid_accounts), 0)
+        for invalid in invalid_accounts:
+            with self.subTest(invalid=invalid):
+                body = json.dumps({'accounts': [
+                    {'id': SELECTED_CHATGPT_ACCOUNT,
+                     'workspace_backend_origin': GOV_ORIGIN,
+                     'account_routing_override': module.ROUTING_US},
+                    invalid,
+                ]}).encode()
+                with self.assertRaises(ValueError):
+                    module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
+
+    def test_codex_workspace_routing_refuses_invalid_top_level_fields(self):
+        invalid_fields = (
+            {'account_ordering': None},
+            {'account_ordering': [7]},
+            {'default_account_id': 7},
+        )
+        self.assertGreater(len(invalid_fields), 0)
+        for fields in invalid_fields:
+            with self.subTest(fields=fields):
+                body = json.dumps({'accounts': [
+                    {'id': SELECTED_CHATGPT_ACCOUNT,
+                     'workspace_backend_origin': GOV_ORIGIN,
+                     'account_routing_override': module.ROUTING_US},
+                ], **fields}).encode()
+                with self.assertRaises(ValueError):
+                    module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
+
+    def test_codex_workspace_routing_refuses_expanded_response_above_limit(self):
+        response = {'accounts': [{
+            'id': SELECTED_CHATGPT_ACCOUNT,
+            'workspace_backend_origin': 'https://chatgpt.com',
+            'account_routing_override': module.ROUTING_US,
+            'name': 'é' * 100,
+        }]}
+        body = json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode()
+        response['accounts'][0]['workspace_backend_origin'] = module.CHATGPT_PROXY_TLS_ORIGIN
+        expanded = json.dumps(response, separators=(',', ':'), ensure_ascii=False).encode()
+        self.assertGreater(len(expanded), len(body))
+        with mock.patch.object(module, 'MAX_RESPONSE_BODY', len(body)):
+            with self.assertRaises(ValueError):
+                module.proxied_workspace_routing_response(body, SELECTED_CHATGPT_ACCOUNT)
+
+    def test_codex_workspace_routing_refuses_json_codex_cannot_decode(self):
+        prefix = json.dumps({'accounts': [{
+            'id': SELECTED_CHATGPT_ACCOUNT,
+            'workspace_backend_origin': GOV_ORIGIN,
+            'account_routing_override': module.ROUTING_US,
+        }]}).encode()[:-1]
+        invalid_fields = (
+            b',"value":1e999}',
+            b',"value":18446744073709551616}',
+            b',"value":NaN}',
+            b',"value":"\\ud800"}',
+            b',"accounts":[]}',
+        )
+        self.assertGreater(len(invalid_fields), 0)
+        for field in invalid_fields:
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError):
+                    module.proxied_workspace_routing_response(
+                        prefix + field, SELECTED_CHATGPT_ACCOUNT)
 
     def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
         account = '22222222-2222-2222-2222-222222222222'

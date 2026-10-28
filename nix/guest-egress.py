@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import select
@@ -59,6 +60,8 @@ REQUEST_ID_BYTES = 8
 BITS_PER_BYTE = 8
 MAX_BODY = 512 * 1024
 MAX_RESPONSE_BODY = 64 * 1024 * 1024
+MIN_JSON_INTEGER = -(1 << 63)
+MAX_JSON_INTEGER = (1 << 64) - 1
 CLIENT_TIMEOUT_SECONDS = 2
 EGRESS_TIMEOUTS = json.loads(Path(__file__).with_name("egress-timeouts.json").read_text())
 FIRST_REPLY_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["first_reply_seconds"]
@@ -149,8 +152,53 @@ def workspace_backend_host(origin):
     return host
 
 
+def invalid_routing_json_constant(_value):
+    raise ValueError("invalid workspace routing response")
+
+
+def bounded_routing_json_integer(value):
+    number = int(value)
+    if number < MIN_JSON_INTEGER or number > MAX_JSON_INTEGER:
+        raise ValueError("invalid workspace routing response")
+    return number
+
+
+def finite_routing_json_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("invalid workspace routing response")
+    return number
+
+
+def unique_routing_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("invalid workspace routing response")
+        result[key] = value
+    return result
+
+
+def validate_workspace_routing_response(response, accounts):
+    ordering = response.get("account_ordering", [])
+    if not isinstance(ordering, list) or any(not isinstance(value, str) for value in ordering) \
+            or not isinstance(response.get("default_account_id"), (str, type(None))):
+        raise ValueError("invalid workspace routing response")
+    for account in accounts:
+        if not isinstance(account, dict) or not isinstance(account.get("id"), str) \
+                or not isinstance(account.get("structure", ""), str) \
+                or any(not isinstance(account.get(key), (str, type(None))) for key in (
+                    "plan_type", "workspace_backend_origin", "account_routing_override",
+                    "name", "profile_picture_url",
+                )):
+            raise ValueError("invalid workspace routing response")
+
+
 def proxied_workspace_routing_response(body, selected_account_id):
-    response = json.loads(body)
+    response = json.loads(body, parse_constant=invalid_routing_json_constant,
+                          parse_int=bounded_routing_json_integer,
+                          parse_float=finite_routing_json_float,
+                          object_pairs_hook=unique_routing_json_object)
     if not isinstance(response, dict):
         raise ValueError("invalid workspace routing response")
     accounts = response.get("accounts")
@@ -164,13 +212,17 @@ def proxied_workspace_routing_response(body, selected_account_id):
     origin = account.get("workspace_backend_origin")
     if origin is None:
         return body, None
+    validate_workspace_routing_response(response, accounts)
     if account.get("account_routing_override") not in ROUTING_OVERRIDES:
         raise ValueError("invalid workspace routing override")
     if origin == ROUTING_NO_CONSTRAINT:
         return body, MODEL_ORIGINS["chatgpt"]
     host = workspace_backend_host(origin)
     account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
-    return json.dumps(response, separators=(",", ":")).encode(), host
+    rewritten = json.dumps(response, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(rewritten) > MAX_RESPONSE_BODY:
+        raise ValueError("workspace routing response too large")
+    return rewritten, host
 
 
 class WorkspaceRoutes:

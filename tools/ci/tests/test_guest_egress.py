@@ -34,6 +34,7 @@ REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
 LARGE_POST_BYTES = 32 * 1024
 SLOW_READ_DELAY_SECONDS = 0.02
 UPSTREAM_CHUNK_HEADROOM_SECONDS = 1
+ZSTD_BODY = bytes.fromhex('28b52ffd20021100007b7d')
 
 
 class GuestEgressTests(unittest.TestCase):
@@ -784,9 +785,10 @@ class GuestEgressTests(unittest.TestCase):
                         self.assertEqual(denied.status, 400)
                         denied.read()
                         client.request('POST',
-                                       f'/chatgpt/{account}/backend-api/codex/responses', b'{}',
+                                       f'/chatgpt/{account}/backend-api/codex/responses', ZSTD_BODY,
                                        {'Authorization': 'Bearer subscription-token',
-                                        'ChatGPT-Account-ID': 'acct-subscription'})
+                                        'ChatGPT-Account-ID': 'acct-subscription',
+                                        'Content-Encoding': 'zstd'})
                         accepted = client.getresponse()
                         self.assertEqual(accepted.status, HTTP_OK)
                         self.assertEqual(accepted.read(), b'ok')
@@ -801,10 +803,12 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertEqual(forwarded[0]['account_id'], account)
                 self.assertEqual(forwarded[0]['url'],
                                  'https://chatgpt.com/backend-api/codex/responses')
+                self.assertEqual(bytes(forwarded[0]['body']), ZSTD_BODY)
                 self.assertIn(['authorization', 'Bearer subscription-token'],
                               forwarded[0]['headers'])
                 self.assertIn(['chatgpt-account-id', 'acct-subscription'],
                               forwarded[0]['headers'])
+                self.assertIn(['content-encoding', 'zstd'], forwarded[0]['headers'])
 
     def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
         account = '22222222-2222-2222-2222-222222222222'

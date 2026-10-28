@@ -49,6 +49,8 @@ const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 const ACCEPT_HEADER: &str = "accept";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CONTENT_ENCODING_HEADER: &str = "content-encoding";
+const ZSTD_CONTENT_ENCODING: &str = "zstd";
 const MAX_GUEST_HEADERS: usize = 8;
 const MAX_GUEST_HEADER_VALUE_BYTES: usize = 4096;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -444,6 +446,10 @@ pub struct ProfileCredentials {
 }
 
 impl ProfileCredentials {
+    pub fn model_host(&self) -> Option<&'static str> {
+        self.model_entries.first().map(|entry| entry.host)
+    }
+
     pub fn from_profiles(profiles: &[ProviderProfile]) -> Result<(EgressPolicy, Self)> {
         let mut entries = Vec::new();
         let mut hosts = Vec::new();
@@ -738,8 +744,13 @@ impl EgressService {
                         | ANTHROPIC_BETA_HEADER
                         | ACCEPT_HEADER
                         | CHATGPT_ACCOUNT_HEADER
+                        | CONTENT_ENCODING_HEADER
                 ) || (name == CHATGPT_ACCOUNT_HEADER
                     && header_host.as_deref() != Some(MODEL_CHATGPT_HOST))
+                    || (name == CONTENT_ENCODING_HEADER
+                        && (header_host.as_deref() != Some(MODEL_CHATGPT_HOST)
+                            || request.method != EgressMethod::Post
+                            || value != ZSTD_CONTENT_ENCODING))
                     || value.len() > MAX_GUEST_HEADER_VALUE_BYTES
                     || HeaderValue::try_from(value.as_str()).is_err()
             })

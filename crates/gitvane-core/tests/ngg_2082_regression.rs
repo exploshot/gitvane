@@ -12,11 +12,13 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::agent_tooling::ModelField;
+use shared_types::microvm::EgressDenyReason;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use store::AccountRegistryMutation;
 
 const SESSION: &str = "20822082208220822082208220822082";
+const REPOSITORY_ID: &str = "ngg-2082-regression";
 const NONCE: [u8; 32] = [7; 32];
 const EGRESS_REVISION: u64 = 1;
 const ACCOUNT_ID: &str = "a02e7451-7128-43c0-b039-a1722b58aca3";
@@ -30,6 +32,11 @@ const GUEST_PROXY_ROUTES: &[(&str, &str)] =
 const MODELS_PATH: &str = "/models?client_version=0.157.0";
 const RESPONSES_PATH: &str = "/responses";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
+const CONTENT_ENCODING_HEADER: &str = "content-encoding";
+const ZSTD_CONTENT_ENCODING: &str = "zstd";
+const ZSTD_BODY: &[u8] = &[0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x02, 0x11, 0x00, 0x00, 0x7b, 0x7d];
+const UNAPPROVED_HOST: &str = "unapproved.example.org";
+const UNAPPROVED_URL: &str = "https://unapproved.example.org/";
 const GUEST_BEARER: &str = "Bearer guest-subscription-token";
 const GUEST_CHATGPT_ACCOUNT: &str = "acct-subscription";
 const UPSTREAM_OK: u16 = 200;
@@ -51,18 +58,28 @@ impl Resolver for PublicResolver {
     }
 }
 
+struct RecordedRequest {
+    url: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
 #[derive(Default)]
-struct RecordingTransport(Mutex<Vec<String>>);
+struct RecordingTransport(Mutex<Vec<RecordedRequest>>);
 
 impl HttpTransport for RecordingTransport {
     fn exchange<'a>(
         &'a self,
         _destination: &'a PinnedDestination,
         request: &'a EgressRequest,
-        _body: &'a [u8],
+        body: &'a [u8],
         _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
     ) -> HttpFuture<'a> {
-        self.0.lock().expect("transport calls").push(request.url.clone());
+        self.0.lock().expect("transport calls").push(RecordedRequest {
+            url: request.url.clone(),
+            headers: request.headers.clone(),
+            body: body.to_vec(),
+        });
         Box::pin(async {
             Ok(HttpResponse {
                 status: UPSTREAM_OK,
@@ -148,17 +165,26 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
     let selected = AccountId::try_from(ACCOUNT_ID.to_owned()).expect("selected account");
     let capability =
         gateway.issue(&session, &NONCE, EGRESS_REVISION, Some(&selected)).expect("capability");
+    gateway.switch_policy(&session, REPOSITORY_ID, &[], &[], true).expect("agent phase policy");
     let upstream = guest_proxy_upstream(&guest_model_base_url());
     let headers = vec![
         ("authorization".to_owned(), GUEST_BEARER.to_owned()),
         (CHATGPT_ACCOUNT_HEADER.to_owned(), GUEST_CHATGPT_ACCOUNT.to_owned()),
     ];
+    let model_headers = headers.clone();
+    let mut compressed_headers = headers.clone();
+    compressed_headers.push((CONTENT_ENCODING_HEADER.to_owned(), ZSTD_CONTENT_ENCODING.to_owned()));
     let requests = [
-        (format!("{upstream}{MODELS_PATH}"), GatewayEgressMethod::Get, Vec::new()),
-        (format!("{upstream}{RESPONSES_PATH}"), GatewayEgressMethod::Post, b"{}".to_vec()),
+        (format!("{upstream}{MODELS_PATH}"), GatewayEgressMethod::Get, Vec::new(), headers),
+        (
+            format!("{upstream}{RESPONSES_PATH}"),
+            GatewayEgressMethod::Post,
+            ZSTD_BODY.to_vec(),
+            compressed_headers,
+        ),
     ];
     assert_eq!(requests.len(), 2);
-    for (url, method, body) in requests {
+    for (url, method, body, headers) in requests {
         let outcome = gateway
             .request(
                 session.clone(),
@@ -170,7 +196,7 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
                     method,
                     account_id: ACCOUNT_ID.to_owned(),
                     body,
-                    headers: headers.clone(),
+                    headers,
                 },
             )
             .await
@@ -179,7 +205,55 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
         assert!(matches!(outcome.decisions[0].verdict, GatewayEgressVerdict::Allowed));
         assert_eq!(outcome.response.expect("upstream response").status, UPSTREAM_OK);
     }
+    gateway
+        .switch_policy(&session, REPOSITORY_ID, &[], &[UNAPPROVED_HOST.to_owned()], true)
+        .expect("unapproved agent hosts");
+    let model = gateway
+        .request(
+            session.clone(),
+            NONCE,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability: capability.clone(),
+                url: format!("{upstream}{MODELS_PATH}"),
+                method: GatewayEgressMethod::Get,
+                account_id: ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: model_headers,
+            },
+        )
+        .await
+        .expect("model decision with unapproved agent host");
+    assert!(
+        matches!(model.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed))
+    );
+    assert_eq!(model.response.expect("model response").status, UPSTREAM_OK);
+    let agent_host = gateway
+        .request(
+            session,
+            NONCE,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: UNAPPROVED_URL.to_owned(),
+                method: GatewayEgressMethod::Get,
+                account_id: ACCOUNT_ID.to_owned(),
+                body: Vec::new(),
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("agent host decision");
+    assert!(
+        matches!(agent_host.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Denied(EgressDenyReason::HostApprovalRequired)))
+    );
     let calls = transport.0.lock().expect("transport calls");
-    assert_eq!(calls.len(), 2);
-    assert!(calls.iter().all(|url| url.starts_with(CHATGPT_CODEX_UPSTREAM)));
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|request| request.url.starts_with(CHATGPT_CODEX_UPSTREAM)));
+    assert_eq!(calls[1].body.as_slice(), ZSTD_BODY);
+    assert!(
+        calls[1]
+            .headers
+            .contains(&(CONTENT_ENCODING_HEADER.to_owned(), ZSTD_CONTENT_ENCODING.to_owned()))
+    );
 }

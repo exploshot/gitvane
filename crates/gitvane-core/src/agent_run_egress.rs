@@ -25,6 +25,7 @@ struct SessionCapability {
     revoked: bool,
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
+    model_host: Option<&'static str>,
 }
 
 struct SessionEgress {
@@ -129,7 +130,7 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
-        let egress = match &self.profile_store {
+        let (egress, model_host) = match &self.profile_store {
             Some(store) => {
                 let network =
                     workspace_runtime::operational_settings::app_settings(store.as_ref())?
@@ -149,13 +150,21 @@ impl SessionGateway for ProviderSessionGateway {
                     AgentNetworkPolicy::Off => EgressPolicy::new(Vec::new()),
                     AgentNetworkPolicy::Allowlist => policy,
                 };
-                Arc::new(SessionEgress {
-                    service: EgressService::new(policy),
-                    credentials: Arc::new(credentials),
-                    unapproved_hosts: Vec::new(),
-                })
+                let model_host = if network == AgentNetworkPolicy::Allowlist {
+                    credentials.model_host()
+                } else {
+                    None
+                };
+                (
+                    Arc::new(SessionEgress {
+                        service: EgressService::new(policy),
+                        credentials: Arc::new(credentials),
+                        unapproved_hosts: Vec::new(),
+                    }),
+                    model_host,
+                )
             }
-            None => Arc::clone(&self.default_egress),
+            None => (Arc::clone(&self.default_egress), None),
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         if sessions.contains_key(session) {
@@ -167,7 +176,15 @@ impl SessionGateway for ProviderSessionGateway {
         let credentials = Arc::clone(&egress.credentials);
         sessions.insert(
             session.clone(),
-            SessionCapability { gateway, nonce, revision, revoked: false, egress, credentials },
+            SessionCapability {
+                gateway,
+                nonce,
+                revision,
+                revoked: false,
+                egress,
+                credentials,
+                model_host,
+            },
         );
         Ok(bytes)
     }
@@ -229,18 +246,32 @@ impl SessionGateway for ProviderSessionGateway {
         if record.revoked {
             return Err(unavailable());
         }
+        let model_host = if credentials_enabled { record.model_host } else { None };
+        let mut policy_hosts = if approved { allowed } else { Vec::new() };
+        if let Some(host) = model_host {
+            policy_hosts.push(
+                AllowedHost::new(host, vec![EgressMethod::Get, EgressMethod::Post])
+                    .map_err(|_| unavailable())?,
+            );
+        }
         record.egress = Arc::new(SessionEgress {
-            service: EgressService::new(EgressPolicy::new(if approved {
-                allowed
-            } else {
-                Vec::new()
-            })),
+            service: EgressService::new(EgressPolicy::new(policy_hosts)),
             credentials: if credentials_enabled {
                 Arc::clone(&record.credentials)
             } else {
                 Arc::new(NoCredentials)
             },
-            unapproved_hosts: if approved { Vec::new() } else { hosts.to_vec() },
+            unapproved_hosts: if approved {
+                Vec::new()
+            } else {
+                hosts
+                    .iter()
+                    .filter(|host| {
+                        !model_host.is_some_and(|model| host_pattern_matches(host, model))
+                    })
+                    .cloned()
+                    .collect()
+            },
         });
         Ok(())
     }

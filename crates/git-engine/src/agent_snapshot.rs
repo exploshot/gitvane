@@ -7,7 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use git2::{
-    Config, ObjectType, Oid, Reference, Repository, RepositoryInitOptions, RepositoryOpenFlags,
+    Config, Index, ObjectType, Oid, Reference, Repository, RepositoryInitOptions,
+    RepositoryOpenFlags,
 };
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentRunId;
@@ -23,6 +24,8 @@ const MICROVM_WORKTREE_EXCLUDE: &str = ".gitvane-guest-git/\n";
 const OBJECTS_DIRECTORY: &str = "objects";
 const ALTERNATES_FILE: &str = "objects/info/alternates";
 const CONFIG_FILE: &str = "config";
+const HEAD_FILE: &str = "HEAD";
+const INDEX_FILE: &str = "index";
 const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -94,6 +97,20 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
             {
                 return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
             }
+            if fs::read(directory.join(HEAD_FILE))
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?
+                != format!("{}\n", head.id()).as_bytes()
+            {
+                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
+            }
+            let host_index = source
+                .index()
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
+            let guest_index = Index::open(&directory.join(INDEX_FILE))
+                .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))?;
+            if !indexes_match(&host_index, &guest_index) {
+                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
+            }
             return Ok(guest_path);
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -150,9 +167,12 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
             .head()
             .and_then(|reference| reference.peel_to_commit())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-        let host_head = host
-            .head()
-            .and_then(|reference| reference.peel_to_commit())
+        let host_head_reference = host
+            .find_reference(HEAD_FILE)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        let original_symbolic_head = host_head_reference.symbolic_target().map(str::to_owned);
+        let host_head = host_head_reference
+            .peel_to_commit()
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
         if guest_head.id() != host_head.id()
             && !guest
@@ -162,9 +182,17 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
         }
         copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
-        copy_index(&guest, &host, MicroVmStage::Reconcile)?;
+        let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
         host.set_head_detached(guest_head.id())
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        if imported_index.write().is_err() {
+            match original_symbolic_head {
+                Some(ref name) => host.set_head(name),
+                None => host.set_head_detached(host_head.id()),
+            }
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
+        }
         Ok(())
     })();
     fs::write(&config_path, MICROVM_WORKTREE_CONFIG)
@@ -175,6 +203,16 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
 }
 
 fn copy_index(source: &Repository, destination: &Repository, stage: MicroVmStage) -> Result<()> {
+    prepare_index(source, destination, stage)?
+        .write()
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn prepare_index(
+    source: &Repository,
+    destination: &Repository,
+    stage: MicroVmStage,
+) -> Result<Index> {
     let index = source.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     let mut imported =
         destination.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
@@ -210,7 +248,18 @@ fn copy_index(source: &Repository, destination: &Repository, stage: MicroVmStage
         }
         imported.add(&entry).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     }
-    imported.write().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+    Ok(imported)
+}
+
+fn indexes_match(host: &Index, guest: &Index) -> bool {
+    host.len() == guest.len()
+        && host.iter().zip(guest.iter()).all(|(host_entry, guest_entry)| {
+            host_entry.path == guest_entry.path
+                && host_entry.id == guest_entry.id
+                && host_entry.mode == guest_entry.mode
+                && host_entry.flags == guest_entry.flags
+                && host_entry.flags_extended == guest_entry.flags_extended
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

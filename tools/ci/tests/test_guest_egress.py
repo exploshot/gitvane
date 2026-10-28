@@ -787,8 +787,9 @@ class GuestEgressTests(unittest.TestCase):
                         client.request('POST',
                                        f'/chatgpt/{account}/backend-api/codex/responses', ZSTD_BODY,
                                        {'Authorization': 'Bearer subscription-token',
-                                        'ChatGPT-Account-ID': 'acct-subscription',
-                                        'Content-Encoding': 'zstd'})
+                                         'ChatGPT-Account-ID': 'acct-subscription',
+                                         'Content-Encoding': 'zstd',
+                                         'x-openai-account-routing-override': 'us'})
                         accepted = client.getresponse()
                         self.assertEqual(accepted.status, HTTP_OK)
                         self.assertEqual(accepted.read(), b'ok')
@@ -809,6 +810,79 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertIn(['chatgpt-account-id', 'acct-subscription'],
                               forwarded[0]['headers'])
                 self.assertIn(['content-encoding', 'zstd'], forwarded[0]['headers'])
+                self.assertIn(['x-openai-account-routing-override', 'us'],
+                              forwarded[0]['headers'])
+
+    def test_codex_workspace_routing_get_is_forwarded_and_origin_stays_in_proxy(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        response_body = json.dumps({'accounts': [{
+            'id': 'acct-subscription',
+            'workspace_backend_origin': 'https://chatgpt.com',
+            'account_routing_override': 'us',
+        }]}).encode()
+        forwarded = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        forwarded.append(json.loads(module.read_message(connection)))
+                        module.write_message(connection, struct.pack('>HI', HTTP_OK,
+                                                                     len(response_body)) + response_body)
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        route = f'/chatgpt/{account}/wham/accounts/check'
+                        for method, path in [('POST', route),
+                                             ('GET', route + '?expand=true'),
+                                             ('GET', f'/chatgpt/{account}/wham/accounts/other')]:
+                            client.request(method, path, b'' if method == 'POST' else None)
+                            denied = client.getresponse()
+                            self.assertEqual(denied.status, module.HTTP_BAD_REQUEST)
+                            denied.read()
+                        client.request('GET', route, headers={
+                            'Authorization': 'Bearer subscription-token',
+                            'ChatGPT-Account-ID': 'acct-subscription',
+                        })
+                        accepted = client.getresponse()
+                        self.assertEqual(accepted.status, HTTP_OK)
+                        delivered = json.loads(accepted.read())
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+                self.assertEqual(len(forwarded), 1)
+                self.assertEqual(forwarded[0]['url'],
+                                 'https://chatgpt.com/wham/accounts/check')
+                self.assertEqual(forwarded[0]['method'], 'GET')
+                self.assertIn(['authorization', 'Bearer subscription-token'],
+                              forwarded[0]['headers'])
+                self.assertEqual(delivered['accounts'][0]['workspace_backend_origin'],
+                                 'NO_CONSTRAINT')
+                self.assertEqual(delivered['accounts'][0]['account_routing_override'], 'us')
+
+    def test_codex_workspace_routing_refuses_unproxied_backend_origin(self):
+        body = json.dumps({'accounts': [{
+            'id': 'acct-subscription',
+            'workspace_backend_origin': 'https://other.example',
+            'account_routing_override': 'us',
+        }]}).encode()
+        with self.assertRaises(ValueError):
+            module.proxied_workspace_routing_response(body)
 
     def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
         account = '22222222-2222-2222-2222-222222222222'

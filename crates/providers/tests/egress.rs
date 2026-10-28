@@ -321,6 +321,37 @@ fn selected_codex_subscription_is_limited_to_chatgpt_model_path() {
     assert_eq!(resolver.answers.lock().expect("answers").len(), 1);
 }
 
+#[test]
+fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
+    let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
+    let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");
+    assert_eq!(registry.accounts().len(), 1);
+    let selected = AccountId::try_from(MODEL_ACCOUNT_ID.to_owned()).expect("selected account");
+    let (policy, _) =
+        ProfileCredentials::from_configuration(&[], &registry, Some(&selected)).expect("policy");
+    assert!(policy.hosts().iter().any(|host| host.host() == CHATGPT_MODEL_HOST));
+    let id = session('a');
+    let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let check = format!("https://{CHATGPT_MODEL_HOST}/wham/accounts/check");
+    let request = |url: String, method| EgressRequest {
+        url,
+        method,
+        account_id: MODEL_ACCOUNT_ID.to_owned(),
+        headers: Vec::new(),
+    };
+    assert!(
+        proxy.authorize(&id, &nonce, &request(check.clone(), EgressMethod::Get), &resolver).is_ok()
+    );
+    for rejected in [
+        request(check.clone(), EgressMethod::Post),
+        request(format!("{check}?expand=true"), EgressMethod::Get),
+        request(format!("https://{CHATGPT_MODEL_HOST}/wham/accounts/other"), EgressMethod::Get),
+    ] {
+        assert_denied(proxy.authorize(&id, &nonce, &rejected, &resolver));
+    }
+}
+
 #[tokio::test]
 async fn configured_post_accepts_real_cli_body_above_old_bound() {
     let registry = AccountRegistry::new(
@@ -454,7 +485,10 @@ async fn codex_account_header_reaches_only_chatgpt_transport() {
     let service = EgressService::new(policy);
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
     let transport = FakeHttpTransport::new(vec![reply(200, None)]);
-    let headers = vec![(CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned())];
+    let headers = vec![
+        (CHATGPT_ACCOUNT_HEADER.to_owned(), CHATGPT_SUBSCRIPTION_ID.to_owned()),
+        ("x-openai-account-routing-override".to_owned(), "us".to_owned()),
+    ];
     let allowed = service
         .execute(
             session('a'),

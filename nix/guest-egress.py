@@ -22,11 +22,14 @@ MODEL_ORIGINS = {
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
 }
+CHATGPT_ROUTING_PATH = "wham/accounts/check"
+CHATGPT_BACKEND_ORIGIN = "https://chatgpt.com"
+ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
     "authorization", "x-api-key", "anthropic-version", "anthropic-beta", "accept",
-    "chatgpt-account-id", "content-encoding",
+    "chatgpt-account-id", "content-encoding", ACCOUNT_ROUTING_HEADER,
 ))
 MAX_PAYLOAD = 4 * 1024 * 1024
 HEADER_BYTES = 74
@@ -109,6 +112,21 @@ def is_stream_request(body):
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False
     return isinstance(request, dict) and request.get("stream") is True
+
+
+def proxied_workspace_routing_response(body):
+    response = json.loads(body)
+    if not isinstance(response, dict) or not isinstance(response.get("accounts"), list):
+        raise ValueError("invalid workspace routing response")
+    for account in response["accounts"]:
+        if not isinstance(account, dict):
+            raise ValueError("invalid workspace routing account")
+        origin = account.get("workspace_backend_origin")
+        if origin == CHATGPT_BACKEND_ORIGIN:
+            account["workspace_backend_origin"] = "NO_CONSTRAINT"
+        elif origin != "NO_CONSTRAINT":
+            raise ValueError("unsupported workspace backend origin")
+    return json.dumps(response, separators=(",", ":")).encode()
 
 
 class ReplyMailbox:
@@ -361,7 +379,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
             self.send_error(HTTP_BAD_REQUEST)
             return
-        elif parts[1] == "chatgpt" and not parts[3].startswith("backend-api/codex/"):
+        elif parts[1] == "chatgpt" and not (
+                parts[3].startswith("backend-api/codex/") or
+                (parts[3] == CHATGPT_ROUTING_PATH and method == "GET" and not target.query)):
             self.send_error(HTTP_BAD_REQUEST)
             return
         else:
@@ -408,6 +428,19 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
+            routing_response = (not package_request and parts[1] == "chatgpt"
+                                and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
+            if routing_response:
+                if streaming:
+                    raise ValueError("invalid workspace routing response")
+                payload = bytearray(content)
+                while len(payload) < remaining:
+                    chunk = read_message(channel)
+                    if not chunk or len(payload) + len(chunk) > remaining:
+                        raise ValueError("invalid egress response length")
+                    payload.extend(chunk)
+                content = proxied_workspace_routing_response(bytes(payload))
+                remaining = len(content)
             self.send_response(status)
             if streaming:
                 self.send_header("Transfer-Encoding", HTTP_CHUNKED)

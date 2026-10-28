@@ -1,5 +1,5 @@
 use crate::RepositoryLeaseFence;
-use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree};
+use git_engine::{AgentWorktreeIdentity, inspect_agent_worktree, stage_microvm_worktree_gitdir};
 use rustix::fs::{
     AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
 };
@@ -86,6 +86,7 @@ impl WorktreeShare {
     ) -> Result<Self> {
         let directory = open_directory(&identity.canonical_path, MicroVmStage::Preflight)?;
         validate_owner(identity, active_checkout, MicroVmStage::Preflight)?;
+        stage_microvm_worktree_gitdir(&identity.canonical_path)?;
         let metadata =
             directory.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Preflight))?;
         check_directory_identity(

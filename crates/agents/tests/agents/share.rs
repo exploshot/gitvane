@@ -1,6 +1,6 @@
 use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
-use git_engine::AgentWorktreeIdentity;
+use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Index, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
@@ -30,6 +30,7 @@ const REPLACEMENT_FILE_BYTES: &[u8] = b"replacement tracked bytes";
 const GIT_DIRECTORY: &str = ".git";
 const GIT_INDEX: &str = "index";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
+const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
 const MAX_GIT_DIRECTORY_POINTER_BYTES: u64 = 4096;
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -174,6 +175,100 @@ fn assert_unsafe<T>(result: shared_errors::Result<T>, stage: MicroVmStage) {
         Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::UnsafeWorktree })
             if actual == stage
     ));
+}
+
+#[test]
+fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
+    let fixture = Fixture::new();
+    fs::write(fixture.identity.canonical_path.join("pre-staged"), b"staged before boot\n")
+        .expect("pre-staged file");
+    let host_before = Repository::open(&fixture.identity.canonical_path).expect("host before boot");
+    let mut host_index = host_before.index().expect("host index before boot");
+    host_index.add_path(Path::new("pre-staged")).expect("pre-stage file");
+    host_index.write().expect("write pre-staged index");
+    let share = fixture.share();
+    let host_pointer = fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
+        .expect("host worktree pointer");
+    assert!(host_pointer.starts_with(GIT_DIRECTORY_POINTER_PREFIX));
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert!(staged.is_dir());
+    assert!(fs::read_dir(&staged).expect("staged entries").count() > 0);
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("guest gitdir path"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    let guest_root = tempfile::tempdir().expect("guest root");
+    let guest_gitdir = guest_root.path().join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    copy_guest_gitdir(&staged, &guest_gitdir);
+    fs::write(guest_root.path().join(INITIAL_FILE), INITIAL_FILE_BYTES)
+        .expect("guest initial file");
+    fs::write(guest_root.path().join("pre-staged"), b"staged before boot\n")
+        .expect("guest staged file");
+    fs::write(
+        guest_root.path().join(GIT_DIRECTORY),
+        format!("{GIT_DIRECTORY_POINTER_PREFIX}{}\n", guest_gitdir.display()),
+    )
+    .expect("guest worktree pointer");
+    let config = fs::read_to_string(guest_gitdir.join("config")).expect("guest config");
+    assert!(config.contains("/worktree"));
+    assert!(!config.contains(&fixture.root_path.to_string_lossy().to_string()));
+    fs::write(
+        guest_gitdir.join("config"),
+        config.replace("/worktree", &guest_root.path().to_string_lossy()),
+    )
+    .expect("test guest mount path");
+    let guest = Repository::open(guest_root.path()).expect("guest repository");
+    assert_eq!(guest.path(), guest_gitdir.as_path());
+    assert_eq!(guest.commondir(), guest_gitdir.as_path());
+    assert_eq!(guest.index().expect("guest staged index").len(), 2);
+    let initial = guest.head().expect("guest head").target().expect("guest base");
+    fs::write(guest_root.path().join("guest-change"), b"committed in guest\n")
+        .expect("guest change");
+    let mut index = guest.index().expect("guest index");
+    index.add_path(Path::new("guest-change")).expect("stage guest change");
+    index.write().expect("write guest index");
+    let tree_id = index.write_tree().expect("guest tree id");
+    let tree = guest.find_tree(tree_id).expect("guest tree");
+    let parent = guest.find_commit(initial).expect("guest parent");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("guest author");
+    let committed = guest
+        .commit(Some("HEAD"), &author, &author, "guest commit", &tree, &[&parent])
+        .expect("guest commit");
+    assert_ne!(committed, initial);
+    fs::write(fixture.identity.canonical_path.join("guest-change"), b"committed in guest\n")
+        .expect("merged guest change");
+    fs::remove_dir_all(&staged).expect("remove pre-run staged gitdir");
+    copy_guest_gitdir(&guest_gitdir, &staged);
+    git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("reconcile guest commit");
+    assert!(!staged.exists());
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    assert_eq!(host.head().expect("host head").target(), Some(committed));
+    assert_eq!(host.index().expect("host index").len(), 3);
+    assert_eq!(
+        fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
+            .expect("host pointer retained"),
+        host_pointer
+    );
+    share.revalidate().expect("host share remains valid");
+}
+
+fn copy_guest_gitdir(source: &Path, target: &Path) {
+    fs::create_dir(target).expect("guest gitdir");
+    let entries: Vec<_> = fs::read_dir(source)
+        .expect("staged gitdir")
+        .map(|entry| entry.expect("staged entry"))
+        .collect();
+    for entry in entries {
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        if entry.file_type().expect("staged type").is_dir() {
+            copy_guest_gitdir(&path, &destination);
+        } else {
+            fs::copy(&path, &destination).expect("copy staged file");
+        }
+    }
 }
 
 #[test]

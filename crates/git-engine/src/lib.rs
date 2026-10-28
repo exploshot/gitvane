@@ -93,8 +93,9 @@ mod working_file;
 mod worktrees;
 
 pub use agent_snapshot::{
-    AgentSnapshotSession, HarvestedRef, ObjectSnapshot, create_agent_object_snapshot,
-    harvest_microvm_ref,
+    AgentSnapshotSession, HarvestedRef, MICROVM_WORKTREE_GIT_DIRECTORY, ObjectSnapshot,
+    create_agent_object_snapshot, harvest_microvm_ref, reconcile_microvm_worktree_gitdir,
+    stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,

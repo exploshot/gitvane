@@ -3803,6 +3803,9 @@ async fn stop_inner_with_failure(
     }
     if guest_stopped {
         lock(&inner.artifacts, id)?.take();
+        if git_engine::reconcile_microvm_worktree_gitdir(&inner.worktree_path).is_err() {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+        }
     }
     match &backend_exit {
         Ok(_) => {}

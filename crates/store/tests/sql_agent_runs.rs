@@ -1345,7 +1345,7 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
         .iter()
         .filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND)
         .collect();
-    assert!(terminal_detail.artifacts.len() >= 1);
+    assert!(!terminal_detail.artifacts.is_empty());
     assert_eq!(serial_artifacts.len(), 1);
     let serial = reopened
         .read_agent_artifact_chunk(

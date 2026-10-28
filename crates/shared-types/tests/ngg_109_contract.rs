@@ -327,16 +327,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             checked.insert(stringify!($ty));
         }};
     }
-    check!(
-        DiffBlob,
-        DiffBlob { oid: Some("a".repeat(40)), bytes: 8, working_path: None },
-        ["bytes", "oid"]
-    );
-    check!(
-        DiffBlob,
-        DiffBlob { oid: Some("a".repeat(40)), bytes: 8, working_path: Some("image.png".into()) },
-        ["bytes", "oid", "workingPath"]
-    );
+    check!(DiffBlob, DiffBlob { oid: Some("a".repeat(40)), bytes: 8 }, ["bytes", "oid"]);
     check!(
         ImageBlobRead,
         ImageBlobRead::Ready { mime_type: "image/png".into(), bytes: vec![1, 2], size: 2 },
@@ -344,8 +335,6 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     );
     check!(ImageBlobRead, ImageBlobRead::TooLarge { size: 9 }, ["kind", "size"]);
     check!(ImageBlobRead, ImageBlobRead::Unsupported { size: 9 }, ["kind", "size"]);
-    check!(ImageBlobRead, ImageBlobRead::Stale, ["kind"]);
-    check!(ImageBlobRead, ImageBlobRead::NotRegularFile, ["kind"]);
     check!(HistorySearchMode, HistorySearchMode::Occurrences, []);
     check!(
         HistorySearchRequest,

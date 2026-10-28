@@ -1,6 +1,5 @@
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::symlink;
 
 use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
@@ -9,7 +8,8 @@ use shared_types::{DiffTarget, ImageBlobRead};
 use crate::common::commit_all;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-const REFUSAL_FLOOR: usize = 4;
+const SNAPSHOT_COUNT: usize = 17;
+const SNAPSHOT_FLOOR: usize = 2;
 
 #[test]
 fn image_blob_read_enforces_size_cap_before_loading_content() {
@@ -43,7 +43,7 @@ fn image_blob_read_rejects_invalid_and_non_blob_object_ids() {
 }
 
 #[test]
-fn edited_working_image_returns_stale_without_writing_an_object() {
+fn edited_working_image_keeps_immutable_object_id_without_writing_an_object() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let image = directory.path().join("image.png");
@@ -62,57 +62,56 @@ fn edited_working_image_returns_stale_without_writing_an_object() {
     let parsed = Oid::from_str(&hash).expect("hash object id");
     assert_eq!(parsed, Oid::hash_object(ObjectType::Blob, &changed).expect("content hash"));
     assert!(!repo.odb().expect("object database").exists(parsed));
-    assert!(matches!(git_engine::read_working_image(path, "image.png", &hash).expect("preview"),
+    assert!(matches!(git_engine::read_image_blob(path, &hash).expect("preview"),
         ImageBlobRead::Ready { bytes, size, .. } if bytes == changed && size == changed.len() as u64));
     std::fs::write(&image, PNG_SIGNATURE).expect("subsequent edit");
-    assert!(matches!(
-        git_engine::read_working_image(path, "image.png", &hash).expect("stale preview"),
-        ImageBlobRead::Stale
-    ));
+    assert!(matches!(git_engine::read_image_blob(path, &hash).expect("original preview"),
+        ImageBlobRead::Ready { bytes, .. } if bytes == changed));
     assert!(!repo.odb().expect("object database").exists(parsed));
+    let other_directory = tempfile::tempdir().expect("other directory");
+    Repository::init(other_directory.path()).expect("other repository");
+    let other_path = other_directory.path().to_str().expect("other repository path");
+    assert!(matches!(git_engine::read_image_blob(other_path, &hash), Err(Error::Git { .. })));
 }
 
 #[test]
-fn working_image_refuses_symlinks_fifo_and_oversize() {
+fn working_image_snapshots_remain_readable_across_many_diffs() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    Repository::init(directory.path()).expect("repository");
-    let outside = tempfile::tempdir().expect("outside directory");
-    std::fs::write(outside.path().join("image.png"), PNG_SIGNATURE).expect("outside image");
-    symlink(outside.path().join("image.png"), directory.path().join("link.png"))
-        .expect("symlinked file");
-    symlink(outside.path(), directory.path().join("parent")).expect("symlinked ancestor");
-    let fifo = std::ffi::CString::new(directory.path().join("pipe.png").as_os_str().as_bytes())
-        .expect("fifo path");
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
-    std::fs::write(
-        directory.path().join("huge.png"),
-        vec![0; git_engine::MAX_IMAGE_BLOB_BYTES + 1],
-    )
-    .expect("oversized image");
+    let repo = Repository::init(directory.path()).expect("repository");
+    for index in 0..SNAPSHOT_COUNT {
+        let name = format!("image-{index}.png");
+        std::fs::write(directory.path().join(&name), PNG_SIGNATURE).expect("initial image");
+        let mut git_index = repo.index().expect("index");
+        git_index.add_path(std::path::Path::new(&name)).expect("stage image");
+        git_index.write().expect("write index");
+    }
+    commit_all(&repo, "initial", None);
+    let path = directory.path().to_str().expect("repository path");
+    let mut expected = Vec::new();
+    for index in 0..SNAPSHOT_COUNT {
+        let name = format!("image-{index}.png");
+        let mut bytes = vec![index as u8; git_engine::MAX_IMAGE_BLOB_BYTES - 1];
+        bytes[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
+        std::fs::write(directory.path().join(&name), &bytes).expect("changed image");
+        let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, &name)
+            .expect("image diff");
+        let oid = file.new_blob.expect("new blob").oid.expect("snapshot oid");
+        expected.push((oid, bytes));
+    }
     let discovered = std::fs::read_dir(directory.path())
         .expect("fixture directory")
         .filter_map(Result::ok)
-        .filter(|entry| {
-            matches!(
-                entry.file_name().to_str(),
-                Some("link.png" | "parent" | "pipe.png" | "huge.png")
-            )
-        })
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".png"))
         .count();
-    assert!(discovered >= REFUSAL_FLOOR);
-    let path = directory.path().to_str().expect("repository path");
-    let expected =
-        Oid::hash_object(ObjectType::Blob, PNG_SIGNATURE).expect("expected hash").to_string();
-    for candidate in ["link.png", "parent/image.png", "pipe.png"] {
-        assert!(matches!(
-            git_engine::read_working_image(path, candidate, &expected).expect("refusal"),
-            ImageBlobRead::NotRegularFile
-        ));
+    assert!(discovered >= SNAPSHOT_FLOOR);
+    assert_eq!(expected.len(), discovered);
+    std::fs::write(directory.path().join("image-0.png"), PNG_SIGNATURE).expect("later edit");
+    for (oid, bytes) in expected {
+        let parsed = Oid::from_str(&oid).expect("object id");
+        assert!(!repo.odb().expect("object database").exists(parsed));
+        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("snapshot preview"),
+            ImageBlobRead::Ready { bytes: actual, .. } if actual == bytes));
     }
-    assert!(
-        matches!(git_engine::read_working_image(path, "huge.png", &expected).expect("size refusal"),
-        ImageBlobRead::TooLarge { size } if size == (git_engine::MAX_IMAGE_BLOB_BYTES + 1) as u64)
-    );
 }
 
 #[test]
@@ -132,11 +131,10 @@ fn oversized_working_image_has_no_preview_object_id() {
     let blob = file.new_blob.expect("new blob");
     assert_eq!(blob.bytes, (git_engine::MAX_IMAGE_BLOB_BYTES + 1) as u64);
     assert!(blob.oid.is_none());
-    assert_eq!(blob.working_path.as_deref(), Some("image.png"));
 }
 
 #[test]
-fn non_utf8_working_image_is_previewed_by_path_and_hash() {
+fn non_utf8_working_image_is_previewed_by_object_id() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let relative = std::path::Path::new(OsStr::from_bytes(b"image-\xff.png"));
@@ -156,7 +154,7 @@ fn non_utf8_working_image_is_previewed_by_path_and_hash() {
     assert!(identity.starts_with("git-raw-path:"));
     let hash =
         files[0].new_blob.as_ref().and_then(|blob| blob.oid.as_deref()).expect("working hash");
-    assert!(matches!(git_engine::read_working_image(path, identity, hash).expect("preview"),
+    assert!(matches!(git_engine::read_image_blob(path, hash).expect("preview"),
         ImageBlobRead::Ready { bytes, .. } if bytes == changed));
 }
 

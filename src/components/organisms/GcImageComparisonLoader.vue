@@ -4,12 +4,12 @@ import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import type { ImageReadSource } from '@/constants/imageDiff'
 import { commands } from '@/api/ipcCommands'
 import { useSettingsStore } from '@/stores/settings'
-import type { DiffBlob, DiffFile, WorkspaceReview } from '@/types/generated/bindings'
+import type { DiffFile, WorkspaceReview } from '@/types/generated/bindings'
 
 const props = defineProps<{ file: DiffFile; repoPath: string | null; review?: WorkspaceReview | null;
   baseOid?: string | null; headOid?: string | null; binaryMessage?: string; readSource?: ImageReadSource | null;
   preferReview?: boolean }>()
-const emit = defineEmits<{ unsupported: []; refresh: [] }>()
+const emit = defineEmits<{ unsupported: [] }>()
 const settings = useSettingsStore()
 const source = computed<ImageReadSource | null>(() => {
   if (props.readSource !== undefined) return props.readSource
@@ -20,9 +20,8 @@ const source = computed<ImageReadSource | null>(() => {
   if (props.repoPath !== null) return { kind: 'local', repoPath: props.repoPath }
   return reviewSource
 })
-function readBlob(source: ImageReadSource, blob: DiffBlob, oid: string) {
+function readBlob(source: ImageReadSource, oid: string) {
   if (source.kind === 'local') {
-    if (blob.workingPath) return commands.readWorkingImage(source.repoPath, blob.workingPath, oid)
     return commands.readImageBlob(source.repoPath, oid)
   }
   return commands.readReviewImageBlob(source.review, source.baseOid, source.headOid, oid)
@@ -31,5 +30,5 @@ function readBlob(source: ImageReadSource, blob: DiffBlob, oid: string) {
 
 <template>
   <GcImageComparison :file="file" :source="source" :binary-message="binaryMessage"
-    :layout="settings.diffLayout" :read-blob="readBlob" @unsupported="emit('unsupported')" @refresh="emit('refresh')" />
+    :layout="settings.diffLayout" :read-blob="readBlob" @unsupported="emit('unsupported')" />
 </template>

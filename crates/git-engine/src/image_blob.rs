@@ -1,4 +1,10 @@
-use git2::ObjectType;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use git2::{ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
 
@@ -6,6 +12,60 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
+const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
+
+struct SnapshotStore {
+    spool: Option<File>,
+    entries: HashMap<(PathBuf, Oid), (u64, usize)>,
+}
+
+static SNAPSHOTS: OnceLock<Mutex<SnapshotStore>> = OnceLock::new();
+
+fn snapshot_error(detail: impl ToString) -> Error {
+    Error::Repo { operation: SNAPSHOT_OPERATION, path: None, detail: detail.to_string() }
+}
+
+fn snapshots() -> &'static Mutex<SnapshotStore> {
+    SNAPSHOTS.get_or_init(|| Mutex::new(SnapshotStore { spool: None, entries: HashMap::new() }))
+}
+
+fn repository_key(repo: &Repository) -> Result<PathBuf, Error> {
+    repo.path().canonicalize().map_err(snapshot_error)
+}
+
+pub(crate) fn snapshot_working_image(repo: &Repository, bytes: &[u8]) -> Result<String, Error> {
+    if bytes.len() > MAX_IMAGE_BLOB_BYTES {
+        return Err(snapshot_error("image exceeds preview limit"));
+    }
+    let oid = Oid::hash_object(ObjectType::Blob, bytes)
+        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+    let key = (repository_key(repo)?, oid);
+    let mut store = snapshots().lock().map_err(snapshot_error)?;
+    if store.entries.contains_key(&key) {
+        return Ok(oid.to_string());
+    }
+    if store.spool.is_none() {
+        store.spool = Some(tempfile::tempfile().map_err(snapshot_error)?);
+    }
+    let spool = store.spool.as_mut().ok_or_else(|| snapshot_error("snapshot spool missing"))?;
+    let offset = spool.seek(SeekFrom::End(0)).map_err(snapshot_error)?;
+    spool.write_all(bytes).map_err(snapshot_error)?;
+    store.entries.insert(key, (offset, bytes.len()));
+    Ok(oid.to_string())
+}
+
+fn read_snapshot(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
+    let key = (repository_key(repo)?, oid);
+    let mut store = snapshots().lock().map_err(snapshot_error)?;
+    let Some((offset, length)) = store.entries.get(&key).copied() else {
+        return Ok(None);
+    };
+    let spool = store.spool.as_mut().ok_or_else(|| snapshot_error("snapshot spool missing"))?;
+    spool.seek(SeekFrom::Start(offset)).map_err(snapshot_error)?;
+    let mut bytes = vec![0; length];
+    spool.read_exact(&mut bytes).map_err(snapshot_error)?;
+    Ok(Some(bytes))
+}
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
     let extension = path
@@ -90,6 +150,9 @@ fn after_doctype(text: &str) -> Option<&str> {
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
+    if let Some(bytes) = read_snapshot(&repo, oid)? {
+        return Ok(image_blob_read(&bytes));
+    }
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
     let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;
     if kind != ObjectType::Blob {

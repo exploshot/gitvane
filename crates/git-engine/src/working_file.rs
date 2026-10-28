@@ -47,49 +47,20 @@ pub(crate) fn inspect_working_image(
     inspect_source_bounded(&workdir(repo)?, &relative, path)
 }
 
-pub(crate) fn hash_working_image(repo: &Repository, path: &str) -> Result<WorkingImageHash, Error> {
+pub(crate) fn snapshot_working_image(
+    repo: &Repository,
+    path: &str,
+) -> Result<WorkingImageHash, Error> {
     match inspect_working_image(repo, path)? {
         WorkingImageInspection::Ready(inspection) => {
             let size = inspection.bytes.len() as u64;
-            let oid = Oid::hash_object(ObjectType::Blob, &inspection.bytes).map_err(|error| {
-                Error::Git { operation: HASH_OPERATION, detail: error.message().to_string() }
-            })?;
-            Ok(WorkingImageHash::Ready { oid: oid.to_string(), size })
+            let oid = crate::image_blob::snapshot_working_image(repo, &inspection.bytes)?;
+            Ok(WorkingImageHash::Ready { oid, size })
         }
         WorkingImageInspection::TooLarge { size } => Ok(WorkingImageHash::TooLarge { size }),
         WorkingImageInspection::Unavailable(reason) => {
             Err(unsupported(path, unavailable_reason(reason)))
         }
-    }
-}
-
-pub fn read_working_image(
-    repo_path: &str,
-    path: &str,
-    expected_hash: &str,
-) -> Result<shared_types::ImageBlobRead, Error> {
-    let expected = crate::validation::validated_oid(expected_hash)?;
-    let repo = open_repository(repo_path)?;
-    match inspect_working_image(&repo, path) {
-        Ok(WorkingImageInspection::Ready(inspection)) => {
-            let hash = Oid::hash_object(ObjectType::Blob, &inspection.bytes).map_err(|error| {
-                Error::Git { operation: HASH_OPERATION, detail: error.message().to_string() }
-            })?;
-            if hash != expected {
-                return Ok(shared_types::ImageBlobRead::Stale);
-            }
-            Ok(crate::image_blob::image_blob_read(&inspection.bytes))
-        }
-        Ok(WorkingImageInspection::TooLarge { size }) => {
-            Ok(shared_types::ImageBlobRead::TooLarge { size })
-        }
-        Ok(WorkingImageInspection::Unavailable(WorkingFileUnavailable::NotRegularFile)) => {
-            Ok(shared_types::ImageBlobRead::NotRegularFile)
-        }
-        Ok(WorkingImageInspection::Unavailable(_)) | Err(Error::WorkingFileStale { .. }) => {
-            Ok(shared_types::ImageBlobRead::Stale)
-        }
-        Err(error) => Err(error),
     }
 }
 const MAX_EDIT_READ: u64 = MAX_EDIT_BYTES as u64 + 1;

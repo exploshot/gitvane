@@ -392,8 +392,8 @@ pub struct SandboxingSettings {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSettingsStatus {
-    pub codex_installed: bool,
-    pub claude_code_installed: bool,
+    pub codex_installed: Option<bool>,
+    pub claude_code_installed: Option<bool>,
     pub effective_backend: Option<crate::agent_runtime::IsolationClass>,
     pub fallback_reason: Option<shared_errors::MicroVmRefusal>,
     pub mcp_endpoint_enabled: bool,

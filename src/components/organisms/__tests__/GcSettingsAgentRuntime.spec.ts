@@ -24,6 +24,21 @@ beforeEach(() => {
 })
 
 describe('agent runtime settings', () => {
+  it('keeps backend status visible when the other CLI probe is unknown', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: null, effectiveBackend: 'microVm',
+      fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const agents = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(settings.agentStatus?.effectiveBackend).toBe('microVm')
+    expect(agents.findAll('button[title="Not installed on host"]')).toHaveLength(0)
+    expect(agents.findAll('button:disabled').length).toBeGreaterThan(0)
+  })
+
   it('shows CLI installation and persists a concurrency change', async () => {
     const pinia = createPinia()
     const settings = useSettingsStore(pinia)

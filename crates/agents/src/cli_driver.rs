@@ -625,7 +625,8 @@ impl ClaudeCodeDriver {
             program: CLAUDE_PROGRAM,
             arguments,
             environment,
-            stdin: request.input.instructions().as_str().as_bytes().to_vec(),
+            stdin: serde_json::to_vec(&request.input)
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })
@@ -732,7 +733,8 @@ impl CodexDriver {
             program: CODEX_PROGRAM,
             arguments,
             environment: request.environment.clone(),
-            stdin: request.input.instructions().as_str().as_bytes().to_vec(),
+            stdin: serde_json::to_vec(&request.input)
+                .map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?,
             input: request.input.clone(),
             resume_session: session_id.cloned(),
         })

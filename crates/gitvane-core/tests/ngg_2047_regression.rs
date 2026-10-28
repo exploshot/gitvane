@@ -370,7 +370,9 @@ async fn desktop_zero_account_startup_accepts_micro_vm_runs_after_the_first_acco
             panic!("subscription launch");
         };
         assert_eq!(command.program, GUEST_EXECUTABLE);
-        assert_eq!(command.stdin.as_slice(), RUN_INSTRUCTIONS.as_bytes());
+        let guest_input: AgentRunInput =
+            serde_json::from_slice(&command.stdin).expect("complete guest input");
+        assert_eq!(guest_input.instructions().as_str(), RUN_INSTRUCTIONS);
         assert!(!command.environment.is_empty());
         assert!(command.environment.iter().any(|(_, value)| {
             value.as_str() == profile_directory.to_str().expect("profile directory UTF-8")

@@ -1,5 +1,6 @@
 use gitvane_core::model_providers::{
-    cli_search_paths_in, resolve_cli_in, tool_available_from_resolution,
+    cli_search_paths_in, resolve_cli_in, tool_availability_for_settings_from_resolution,
+    tool_available_from_resolution,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
 use std::fs;
@@ -81,24 +82,25 @@ fn availability_propagates_shell_path_failure() {
 }
 
 #[test]
-fn settings_availability_propagates_other_cli_discovery_failure() {
+fn settings_availability_preserves_unknown_other_cli_and_typed_errors() {
     let failure = Error::MicroVmRefused {
         stage: MicroVmStage::Preflight,
         reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
     };
-    let codex_installed = tool_available_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
-        .expect("installed Codex");
-    assert!(codex_installed);
+    let codex_installed =
+        tool_availability_for_settings_from_resolution(Ok(Some(PathBuf::from("/bin/true"))))
+            .expect("installed Codex");
+    assert_eq!(codex_installed, Some(true));
+    assert_eq!(
+        tool_availability_for_settings_from_resolution(Err(failure)).expect("unknown CLI status"),
+        None
+    );
+    assert_eq!(
+        tool_availability_for_settings_from_resolution(Ok(None)).expect("missing CLI status"),
+        Some(false)
+    );
     assert!(matches!(
-        tool_available_from_resolution(Err(failure)),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchPathDiscoveryFailed(GuestImageProbeFailure::TimedOut),
-            ..
-        })
-    ));
-    assert!(!tool_available_from_resolution(Ok(None)).expect("missing CLI"));
-    assert!(matches!(
-        tool_available_from_resolution(Err(Error::ModelProviderLoginFailed)),
+        tool_availability_for_settings_from_resolution(Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
     ));
 }

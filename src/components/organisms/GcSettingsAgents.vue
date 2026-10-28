@@ -18,8 +18,9 @@ useBackgroundStatusTask({ kind: 'component-progress', active: () => settings.age
 onMounted(() => { void settings.loadAgentStatus() })
 const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => {
   const installed = option.value === 'codex' ? settings.agentStatus?.codexInstalled : settings.agentStatus?.claudeCodeInstalled
-  return { ...option, disabled: installed !== true, status: installed === undefined ? undefined : installed ? 'available' as const : 'missing' as const,
-    statusLabel: installed === undefined ? undefined : installed ? copy.installed : copy.missing }
+  const unknown = installed === null || installed === undefined
+  return { ...option, disabled: installed !== true, status: unknown ? undefined : installed ? 'available' as const : 'missing' as const,
+    statusLabel: unknown ? undefined : installed ? copy.installed : copy.missing }
 }))
 const ready = computed(() => settings.loaded && !settings.busy)
 const codexModel = ref('')

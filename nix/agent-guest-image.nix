@@ -225,6 +225,7 @@ let
     { name = "busybox"; package = busybox; }
     { name = "e2fsprogs"; package = pkgs.e2fsprogs; }
     { name = "git"; package = git; }
+    { name = "openssl"; package = pkgs.openssl; }
     { name = "nodejs"; package = nodejs; }
     { name = "npm"; package = nodejs.npm; }
     { name = "python3"; package = python3; }
@@ -375,6 +376,16 @@ let
     ${busybox}/bin/chmod ${temporaryMode} /tmp
     step runtime-directory
     ${busybox}/bin/mkdir -p /run/gitvane
+    step egress-certificate
+    ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
+      -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
+      -days 365 -subj /CN=gitvane-egress \
+      -addext 'subjectAltName=IP:127.0.0.1' \
+      -addext 'basicConstraints=critical,CA:TRUE' \
+      -addext 'keyUsage=critical,digitalSignature,keyEncipherment,keyCertSign' \
+      -addext 'extendedKeyUsage=serverAuth' >/dev/null 2>&1
+    ${busybox}/bin/chmod 0400 /run/gitvane/egress-key.pem
+    ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem
     step worktree-virtiofs
     printf 'gitvane-init: awaiting worktree virtiofs\n'
     attempt=0

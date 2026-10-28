@@ -43,7 +43,7 @@ const MODEL_OPENAI_HOST: &str = "api.openai.com";
 const MODEL_ANTHROPIC_HOST: &str = "api.anthropic.com";
 const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
-const MODEL_CHATGPT_ROUTING_PATH: &str = "/wham/accounts/check";
+const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
 const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
@@ -51,6 +51,8 @@ const ACCEPT_HEADER: &str = "accept";
 const PACKAGE_NIX_CACHE_HOST: &str = "cache.nixos.org";
 const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const ACCOUNT_ROUTING_HEADER: &str = "x-openai-account-routing-override";
+const ACCOUNT_ROUTING_US: &str = "us";
+const ACCOUNT_ROUTING_US_CR: &str = "us_cr";
 const CONTENT_ENCODING_HEADER: &str = "content-encoding";
 const ZSTD_CONTENT_ENCODING: &str = "zstd";
 const MAX_GUEST_HEADERS: usize = 8;
@@ -752,7 +754,10 @@ impl EgressService {
                     && header_host.as_deref() != Some(MODEL_CHATGPT_HOST))
                     || (name == ACCOUNT_ROUTING_HEADER
                         && (header_host.as_deref() != Some(MODEL_CHATGPT_HOST)
-                            || !matches!(value.as_str(), "us" | "us_cr")))
+                            || !matches!(
+                                value.as_str(),
+                                ACCOUNT_ROUTING_US | ACCOUNT_ROUTING_US_CR
+                            )))
                     || (name == CONTENT_ENCODING_HEADER
                         && (header_host.as_deref() != Some(MODEL_CHATGPT_HOST)
                             || request.method != EgressMethod::Post

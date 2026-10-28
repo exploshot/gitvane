@@ -333,7 +333,7 @@ fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
     let id = session('a');
     let (mut proxy, nonce) = EgressProxy::new(id.clone(), policy).expect("proxy");
     let resolver = FakeResolver::new(&[PUBLIC_V4]);
-    let check = format!("https://{CHATGPT_MODEL_HOST}/wham/accounts/check");
+    let check = format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/check");
     let request = |url: String, method| EgressRequest {
         url,
         method,
@@ -346,7 +346,10 @@ fn selected_codex_subscription_admits_only_workspace_routing_discovery_get() {
     for rejected in [
         request(check.clone(), EgressMethod::Post),
         request(format!("{check}?expand=true"), EgressMethod::Get),
-        request(format!("https://{CHATGPT_MODEL_HOST}/wham/accounts/other"), EgressMethod::Get),
+        request(
+            format!("https://{CHATGPT_MODEL_HOST}/backend-api/wham/accounts/other"),
+            EgressMethod::Get,
+        ),
     ] {
         assert_denied(proxy.authorize(&id, &nonce, &rejected, &resolver));
     }

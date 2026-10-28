@@ -150,11 +150,11 @@ fn subscription_cli_model_urls_use_selected_guest_egress_account() {
             }
             AccountToolKind::Codex => {
                 let backend =
-                    format!("http://127.0.0.1:43175/chatgpt/{}/backend-api", profile.id.as_str());
+                    format!("https://127.0.0.1:43176/chatgpt/{}/backend-api", profile.id.as_str());
                 assert!(
                     command.arguments.contains(&format!("openai_base_url=\"{backend}/codex\""))
                 );
-                assert!(command.arguments.contains(&format!("chatgpt_base_url=\"{backend}/\"")));
+                assert!(command.arguments.contains(&format!("chatgpt_base_url=\"{backend}\"")));
                 assert!(command.arguments.iter().all(|value| !value.contains("/openai/")));
             }
         }

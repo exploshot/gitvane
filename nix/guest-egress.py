@@ -3,6 +3,7 @@ import os
 import re
 import select
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -16,14 +17,19 @@ PORT = 1026
 SOCKET_PATH = "/run/gitvane/egress.sock"
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 43175
+HTTPS_PORT = 43176
+TLS_CERT_PATH = "/run/gitvane/egress-cert.pem"
+TLS_KEY_PATH = "/run/gitvane/egress-key.pem"
 ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
 }
-CHATGPT_ROUTING_PATH = "wham/accounts/check"
+CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
 CHATGPT_BACKEND_ORIGIN = "https://chatgpt.com"
+CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
+ROUTING_NO_CONSTRAINT = "NO_CONSTRAINT"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
@@ -122,9 +128,9 @@ def proxied_workspace_routing_response(body):
         if not isinstance(account, dict):
             raise ValueError("invalid workspace routing account")
         origin = account.get("workspace_backend_origin")
-        if origin == CHATGPT_BACKEND_ORIGIN:
-            account["workspace_backend_origin"] = "NO_CONSTRAINT"
-        elif origin != "NO_CONSTRAINT":
+        if origin in (CHATGPT_BACKEND_ORIGIN, ROUTING_NO_CONSTRAINT):
+            account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
+        else:
             raise ValueError("unsupported workspace backend origin")
     return json.dumps(response, separators=(",", ":")).encode()
 
@@ -484,14 +490,23 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
 
 
 def serve():
-    with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http:
-        worker = threading.Thread(target=http.serve_forever, daemon=True)
-        worker.start()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(TLS_CERT_PATH, TLS_KEY_PATH)
+    os.unlink(TLS_KEY_PATH)
+    with ThreadingHTTPServer((HTTP_HOST, HTTP_PORT), ModelHttpHandler) as http, \
+            ThreadingHTTPServer((HTTP_HOST, HTTPS_PORT), ModelHttpHandler) as https:
+        https.socket = context.wrap_socket(https.socket, server_side=True)
+        workers = [threading.Thread(target=server.serve_forever, daemon=True)
+                   for server in (http, https)]
+        for worker in workers:
+            worker.start()
         try:
             serve_vsock()
         finally:
-            http.shutdown()
-            worker.join()
+            for server in (http, https):
+                server.shutdown()
+            for worker in workers:
+                worker.join()
 
 
 def serve_local_client(client, bridge, slots):

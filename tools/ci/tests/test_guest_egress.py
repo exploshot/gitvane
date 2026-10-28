@@ -38,6 +38,27 @@ ZSTD_BODY = bytes.fromhex('28b52ffd20021100007b7d')
 
 
 class GuestEgressTests(unittest.TestCase):
+    def test_service_binds_https_loopback_with_guest_certificate(self):
+        addresses = []
+        server_type = module.ThreadingHTTPServer
+        context = mock.Mock()
+        context.wrap_socket.side_effect = lambda connection, server_side: connection
+
+        def server(address, handler):
+            addresses.append(address)
+            return server_type((address[0], 0), handler)
+
+        with mock.patch.object(module, 'ThreadingHTTPServer', side_effect=server), \
+                mock.patch.object(module.ssl, 'SSLContext', return_value=context), \
+                mock.patch.object(module.os, 'unlink') as unlink, \
+                mock.patch.object(module, 'serve_vsock'):
+            module.serve()
+        self.assertEqual(addresses, [(module.HTTP_HOST, module.HTTP_PORT),
+                                     (module.HTTP_HOST, module.HTTPS_PORT)])
+        context.load_cert_chain.assert_called_once_with(module.TLS_CERT_PATH, module.TLS_KEY_PATH)
+        self.assertEqual(context.wrap_socket.call_args.kwargs, {'server_side': True})
+        unlink.assert_called_once_with(module.TLS_KEY_PATH)
+
     def test_guest_first_reply_covers_host_chunk_budget(self):
         contract = json.loads(MODULE_PATH.with_name('egress-timeouts.json').read_text())
         image = MODULE_PATH.with_name('agent-guest-image.nix').read_text()
@@ -843,10 +864,10 @@ class GuestEgressTests(unittest.TestCase):
                     with mock.patch.object(module, 'SOCKET_PATH', path):
                         client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
                                                             timeout=1)
-                        route = f'/chatgpt/{account}/wham/accounts/check'
+                        route = f'/chatgpt/{account}/backend-api/wham/accounts/check'
                         for method, path in [('POST', route),
                                              ('GET', route + '?expand=true'),
-                                             ('GET', f'/chatgpt/{account}/wham/accounts/other')]:
+                                             ('GET', f'/chatgpt/{account}/backend-api/wham/accounts/other')]:
                             client.request(method, path, b'' if method == 'POST' else None)
                             denied = client.getresponse()
                             self.assertEqual(denied.status, module.HTTP_BAD_REQUEST)
@@ -867,13 +888,24 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(host.is_alive())
                 self.assertEqual(len(forwarded), 1)
                 self.assertEqual(forwarded[0]['url'],
-                                 'https://chatgpt.com/wham/accounts/check')
+                                 'https://chatgpt.com/backend-api/wham/accounts/check')
                 self.assertEqual(forwarded[0]['method'], 'GET')
                 self.assertIn(['authorization', 'Bearer subscription-token'],
                               forwarded[0]['headers'])
                 self.assertEqual(delivered['accounts'][0]['workspace_backend_origin'],
-                                 'NO_CONSTRAINT')
+                                 module.CHATGPT_PROXY_TLS_ORIGIN)
                 self.assertEqual(delivered['accounts'][0]['account_routing_override'], 'us')
+
+    def test_codex_workspace_routing_no_constraint_stays_in_https_proxy(self):
+        body = json.dumps({'accounts': [{
+            'id': 'acct-subscription',
+            'workspace_backend_origin': module.ROUTING_NO_CONSTRAINT,
+            'account_routing_override': 'us_cr',
+        }]}).encode()
+        delivered = json.loads(module.proxied_workspace_routing_response(body))
+        self.assertEqual(delivered['accounts'][0]['workspace_backend_origin'],
+                         module.CHATGPT_PROXY_TLS_ORIGIN)
+        self.assertEqual(delivered['accounts'][0]['account_routing_override'], 'us_cr')
 
     def test_codex_workspace_routing_refuses_unproxied_backend_origin(self):
         body = json.dumps({'accounts': [{

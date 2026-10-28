@@ -675,20 +675,28 @@ describe('history snapshot paging', () => {
       getCommitGraphPage.mockResolvedValueOnce(respond(page([node(move + 1)], null, `snapshot-${move}`)))
         .mockResolvedValueOnce(respond(page([node(move + 10)], 'page-2', `snapshot-${move}`)))
     }
-    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(99)], null, 'snapshot-overflow')))
+    let resolveOverflow!: (result: ReturnType<typeof respond>) => void
+    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { resolveOverflow = resolve }))
       .mockResolvedValueOnce(respond(page([node(100)], null, 'snapshot-stable')))
     expect(await pages.loadMore()).toBe(true)
     const loading = pages.loadMore()
     await flushPromises()
-    for (let move = 1; move <= GRAPH_PAGES.snapshotRestartBackoffAfter; move += 1) {
+    const readsBeforeBackoff = 2 * GRAPH_PAGES.snapshotRestartBackoffAfter + 2
+    for (let advance = 0; advance < readsBeforeBackoff && getCommitGraphPage.mock.calls.length < readsBeforeBackoff; advance += 1) {
       await vi.advanceTimersToNextTimerAsync()
     }
-    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartBackoffAfter + 2)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartBackoffAfter + 10).sha])
+    expect(pages.busy.value).toBe(true)
     expect(pages.error.value).toBeNull()
     expect(messages.items).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs)
+    resolveOverflow(respond(page([node(99)], null, 'snapshot-overflow')))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs - 1)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff)
+    await vi.advanceTimersByTimeAsync(1)
     expect(await loading).toBe(true)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff + 1)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(100).sha])
     expect(pages.error.value).toBeNull()
     expect(messages.items).toHaveLength(0)

@@ -32,7 +32,7 @@ export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId 
 }
 
 export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null, owner: object): Promise<Result<DiffFile, IpcError>> {
-  return retryTransientRead(() => commandsForOwner(owner).getDiffFile(repoPath, target, path, job))
+  return commandsForOwner(owner).getDiffFile(repoPath, target, path, job)
 }
 
 export function fetchSubmodules(repoPath: string, job: JobId, owner: object): Promise<Result<SubmoduleListing, IpcError>> {

@@ -169,6 +169,7 @@ describe('repository diff slice', () => {
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     await flushPromises()
     expect(getDiffFile).toHaveBeenCalledTimes(2)
+    expect(getDiffFile.mock.calls[0]?.[3].sequence).not.toBe(getDiffFile.mock.calls[1]?.[3].sequence)
     expect(store.diffLoadState).toBe('ready')
     expect(store.diffFiles).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(0)

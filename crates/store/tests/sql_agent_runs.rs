@@ -291,6 +291,7 @@ const HISTORY_AGE_MS: i64 = 100;
 const HISTORY_ARTIFACT_BYTES: &[u8] = b"durable artifact";
 const HISTORY_OUTPUT_KIND: &str = "run-output-1";
 const HISTORY_SERIAL_KIND: &str = "guest-serial-tail-1";
+const HISTORY_STDERR_KIND: &str = "cli-stderr-tail-1";
 const HISTORY_OUTPUT_TIMESTAMP_BASE: i64 = 1000;
 const HISTORY_EGRESS_DENIAL_HOST: &str = "blocked.example.test";
 const HISTORY_EGRESS_DENIAL_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
@@ -1321,17 +1322,17 @@ async fn egress_denial_ledger_is_bounded_when_artifacts_are_full() {
     failed.run.failure = Some(RunFailure::RunnerLost);
     failed.ended_at_ms = Some(failed.run.updated_at_ms);
     reopened
-        .write_agent_failure_artifact_with_transition(
+        .write_agent_failure_artifacts_with_transition(
             directory.path(),
             run_id,
             current.run.revision,
             failed.clone(),
             failure_step,
-            AgentArtifactWriteInput {
+            vec![AgentArtifactWriteInput {
                 kind: HISTORY_SERIAL_KIND.to_owned(),
                 bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
                 created_at_ms: failed.run.updated_at_ms,
-            },
+            }],
         )
         .await
         .expect("failure advances at artifact capacity");
@@ -1439,17 +1440,24 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
     failed.run.failure = Some(RunFailure::RunnerLost);
     failed.ended_at_ms = Some(failed.run.updated_at_ms);
     store
-        .write_agent_failure_artifact_with_transition(
+        .write_agent_failure_artifacts_with_transition(
             directory.path(),
             run_id,
             running.run.revision,
             failed.clone(),
             step,
-            AgentArtifactWriteInput {
-                kind: HISTORY_SERIAL_KIND.to_owned(),
-                bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
-                created_at_ms: failed.run.updated_at_ms,
-            },
+            vec![
+                AgentArtifactWriteInput {
+                    kind: HISTORY_STDERR_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+                AgentArtifactWriteInput {
+                    kind: HISTORY_SERIAL_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+            ],
         )
         .await
         .expect("failure transition at protected capacity");
@@ -1466,13 +1474,17 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .expect("protected artifact overflow page");
     assert!(next.next_artifact_id.is_none());
     detail.artifacts.extend(next.artifacts);
-    assert_eq!(detail.artifacts.len(), capacity + 1);
+    assert_eq!(detail.artifacts.len(), capacity + 2);
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_OUTPUT_KIND).count(),
         output_ids.len()
     );
     assert_eq!(
         detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_SERIAL_KIND).count(),
+        1
+    );
+    assert_eq!(
+        detail.artifacts.iter().filter(|artifact| artifact.kind == HISTORY_STDERR_KIND).count(),
         1
     );
     for id in &output_ids {
@@ -1505,6 +1517,42 @@ async fn terminal_failure_survives_full_output_artifact_capacity() {
         .await
         .expect("serial remains readable");
     assert_eq!(serial.bytes, HISTORY_ARTIFACT_BYTES);
+    let artifact_files_before = std::fs::read_dir(directory.path().join("agent-artifacts"))
+        .expect("artifact directory")
+        .count();
+    assert_eq!(artifact_files_before, capacity + 2);
+    let (retry, retry_step) =
+        advance(&running, RunState::Failed, RunStepKind::Execution, HISTORY_EGRESS_DENIAL_SEQUENCE);
+    let rejected = store
+        .write_agent_failure_artifacts_with_transition(
+            directory.path(),
+            run_id,
+            running.run.revision,
+            retry,
+            retry_step,
+            vec![
+                AgentArtifactWriteInput {
+                    kind: HISTORY_STDERR_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+                AgentArtifactWriteInput {
+                    kind: HISTORY_SERIAL_KIND.to_owned(),
+                    bytes: HISTORY_ARTIFACT_BYTES.to_vec(),
+                    created_at_ms: failed.run.updated_at_ms,
+                },
+            ],
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } })
+    ));
+    assert_eq!(store.get_agent_run(run_id).await.expect("failed run remains"), failed);
+    let artifact_files_after = std::fs::read_dir(directory.path().join("agent-artifacts"))
+        .expect("artifact directory")
+        .count();
+    assert_eq!(artifact_files_after, artifact_files_before);
 }
 
 #[tokio::test]

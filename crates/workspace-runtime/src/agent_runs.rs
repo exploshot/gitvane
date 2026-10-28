@@ -554,7 +554,6 @@ struct OutputSlot {
     serial_artifact_kind: String,
     stderr_artifact_kind: String,
     stderr_tail: AsyncMutex<Vec<u8>>,
-    stderr_artifact_id: AsyncMutex<Option<String>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -568,24 +567,52 @@ fn guest_serial_artifact(
     slot: &OutputSlot,
     handle: &RunHandle,
     run_id: AgentRunId,
-) -> Result<Option<(PathBuf, AgentArtifactWriteInput)>> {
-    let Some(root) = &slot.artifact_root else {
-        return Ok(None);
-    };
+) -> Result<Option<AgentArtifactWriteInput>> {
     let Some(bytes) = handle.console_tail()? else {
         return Ok(None);
     };
     if bytes.len() > agents::microvm::backend::CONSOLE_TAIL_BYTES {
         return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
     }
-    Ok(Some((
-        root.clone(),
-        AgentArtifactWriteInput {
-            kind: slot.serial_artifact_kind.clone(),
-            bytes,
+    Ok(Some(AgentArtifactWriteInput {
+        kind: slot.serial_artifact_kind.clone(),
+        bytes,
+        created_at_ms: now_ms()?,
+    }))
+}
+
+async fn failure_artifacts(
+    slot: &OutputSlot,
+    handle: &RunHandle,
+    run_id: AgentRunId,
+) -> Result<Option<(PathBuf, Vec<AgentArtifactWriteInput>)>> {
+    let Some(root) = &slot.artifact_root else {
+        return Ok(None);
+    };
+    let mut artifacts = Vec::new();
+    let stderr = slot.stderr_tail.lock().await.clone();
+    if !stderr.is_empty() {
+        let mut text = String::new();
+        for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
+            if CLI_SESSION_FIELDS.iter().any(|field| line.contains(field)) {
+                text.push_str(CLI_STDERR_REDACTED_LINE);
+            } else {
+                text.push_str(line);
+            }
+        }
+        artifacts.push(AgentArtifactWriteInput {
+            kind: slot.stderr_artifact_kind.clone(),
+            bytes: text.into_bytes(),
             created_at_ms: now_ms()?,
-        },
-    )))
+        });
+    }
+    if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
+        artifacts.push(serial);
+    }
+    if artifacts.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((root.clone(), artifacts)))
 }
 
 #[cfg(feature = "test-support")]
@@ -1085,14 +1112,14 @@ impl RunServices {
         current: &AgentRunRecord,
         transition: RunTransition,
     ) -> Result<AgentRun> {
-        self.terminal_transition_with_artifact(current, transition, None).await
+        self.terminal_transition_with_artifacts(current, transition, None).await
     }
 
-    async fn terminal_transition_with_artifact(
+    async fn terminal_transition_with_artifacts(
         &self,
         current: &AgentRunRecord,
         transition: RunTransition,
-        artifact: Option<(PathBuf, AgentArtifactWriteInput)>,
+        artifacts: Option<(PathBuf, Vec<AgentArtifactWriteInput>)>,
     ) -> Result<AgentRun> {
         #[cfg(feature = "test-support")]
         if self
@@ -1102,18 +1129,18 @@ impl RunServices {
         {
             return Err(persistence());
         }
-        let run = match artifact {
-            Some((root, input)) => {
+        let run = match artifacts {
+            Some((root, inputs)) => {
                 let now = now_ms()?.max(current.run.updated_at_ms);
                 let (next, step) = apply_run_transition(current, &transition, now)?;
                 self.store
-                    .write_agent_failure_artifact_with_transition(
+                    .write_agent_failure_artifacts_with_transition(
                         &root,
                         current.run.run_id,
                         current.run.revision,
                         next.clone(),
                         step,
-                        input,
+                        inputs,
                     )
                     .await?;
                 next.run
@@ -1131,38 +1158,10 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        if let Some(root) = &entry.output_slot.artifact_root {
-            let bytes = entry.output_slot.stderr_tail.lock().await.clone();
-            if !bytes.is_empty() {
-                let mut artifact_id = entry.output_slot.stderr_artifact_id.lock().await;
-                if artifact_id.is_none() {
-                    let mut text = String::new();
-                    for line in String::from_utf8_lossy(&bytes).split_inclusive('\n') {
-                        if CLI_SESSION_FIELDS.iter().any(|field| line.contains(field)) {
-                            text.push_str(CLI_STDERR_REDACTED_LINE);
-                        } else {
-                            text.push_str(line);
-                        }
-                    }
-                    let artifact = crate::agent_history::AgentHistoryService::new(
-                        Arc::clone(&self.store),
-                        root.clone(),
-                    )
-                    .record_artifact(
-                        current.run.run_id,
-                        None,
-                        entry.output_slot.stderr_artifact_kind.clone(),
-                        text.into_bytes(),
-                        now_ms()?,
-                    )
-                    .await?;
-                    *artifact_id = Some(artifact.id);
-                }
-            }
-        }
-        let artifact =
-            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?;
-        self.terminal_transition_with_artifact(current, RunTransition::Failed(failure), artifact)
+        let artifacts =
+            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
+                .await?;
+        self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
             .await
     }
 
@@ -1243,7 +1242,7 @@ impl RunServices {
             return Err(persistence());
         }
         let stop = self.stop_terminal_guest(current, entry).await?;
-        let artifact = if matches!(
+        let artifacts = if matches!(
             stop.as_ref().map(RunnerStopReport::verdict),
             Some(RunnerStopVerdict::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                 code: SUCCESS_GUEST_EXIT_CODE
@@ -1251,16 +1250,16 @@ impl RunServices {
         ) {
             None
         } else {
-            guest_serial_artifact(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)?
+            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id).await?
         };
         self.lifecycle
-            .settle_with_failure_artifact(
+            .settle_with_failure_artifacts(
                 current.run.run_id,
                 current.run.revision,
                 entry.permit.as_ref(),
                 entry.handle.as_ref(),
                 now,
-                artifact,
+                artifacts,
             )
             .await
     }
@@ -3261,7 +3260,6 @@ impl RunServices {
                         running.run.attempt.value()
                     ),
                     stderr_tail: AsyncMutex::new(Vec::new()),
-                    stderr_artifact_id: AsyncMutex::new(None),
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),

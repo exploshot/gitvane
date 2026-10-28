@@ -3482,6 +3482,80 @@ async fn microvm_settlement_waits_for_denial_output_ingestion() {
 }
 
 #[tokio::test]
+async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
+    let fixture = microvm_fixture().await;
+    let (revisions, _) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let (control, mut controls) = mpsc::channel(INBOX_TEST_SIGNAL_CAPACITY);
+    let gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let services = fixture
+        .services
+        .with_mcp_host(Arc::new(RecordingMcpHost::default()))
+        .with_bus(BusService::new(fixture.store.bus().expect("bus store")))
+        .with_runner_for_test(Arc::new(DoorbellRunner {
+            revisions,
+            send_failure: None,
+            control: Some(control),
+        }))
+        .with_history_root(fixture._scratch.path().to_path_buf())
+        .with_output_before_finish_for_test(Arc::clone(&gate));
+    let mut request = request(&fixture.path);
+    request.kind = RunKind::Reviewer;
+    request.required_isolation = IsolationClass::MicroVm;
+    let running = services.submit(request).await.expect("running guest");
+    let (sender, status) = tokio::time::timeout(TEST_OPERATION_DEADLINE, controls.recv())
+        .await
+        .expect("control deadline")
+        .expect("guest control");
+    sender
+        .send(SessionEvent::Stderr {
+            sequence: EGRESS_DENIAL_SEQUENCE,
+            bytes: GUEST_STDERR_OUTPUT.as_bytes().to_vec().try_into().expect("stderr bytes"),
+        })
+        .await
+        .expect("stderr event");
+    sender
+        .send(SessionEvent::Exited {
+            sequence: EGRESS_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+        })
+        .await
+        .expect("exit event");
+    status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
+        code: DOORBELL_FAILURE_EXIT_CODE,
+    })));
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
+        .await
+        .expect("output ingestion deadline");
+    assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
+    gate.release.notify_one();
+    let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
+    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let history =
+        AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
+    let detail = history
+        .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+        .await
+        .expect("failed run detail");
+    assert!(detail.artifacts.len() >= 2);
+    let stderr: Vec<_> =
+        detail.artifacts.iter().filter(|artifact| artifact.kind == "cli-stderr-tail-1").collect();
+    let serial: Vec<_> =
+        detail.artifacts.iter().filter(|artifact| artifact.kind == "guest-serial-tail-1").collect();
+    assert_eq!(stderr.len(), 1);
+    assert_eq!(serial.len(), 1);
+    let stderr_chunk = history
+        .artifact_chunk(stderr[0].id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+        .await
+        .expect("CLI stderr artifact");
+    assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+    let serial_chunk = history
+        .artifact_chunk(serial[0].id.clone(), 0, GUEST_SERIAL_TEST_TAIL.len() as u32)
+        .await
+        .expect("guest serial artifact");
+    assert_eq!(serial_chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
+}
+
+#[tokio::test]
 async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_durable_inbox() {
     let mut launch = process_config(PROCESS_ARGUMENT);
     launch

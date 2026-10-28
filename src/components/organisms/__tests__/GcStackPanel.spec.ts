@@ -3280,27 +3280,26 @@ describe('GcStackPanel', () => {
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(reasons.length)
   })
 
-  it('offers undo for exactly the undoable operation states and withholds it for every other one', async () => {
-    const declaredKinds = Object.keys(STACK_OPERATION_STATE_LABELS).filter(isOperationStateKind)
-    expect(declaredKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
+  const operationKinds = Object.keys(STACK_OPERATION_STATE_LABELS).filter(isOperationStateKind)
+
+  it('covers every declared undo operation state', () => {
+    expect([...operationKinds].sort()).toEqual([
+      'aborted', 'completed', 'failed', 'paused', 'planned', 'running',
+    ])
     expect(STACK_UNDOABLE_OPERATION_STATES.length).toBeGreaterThan(0)
-    const offered: StackOperationStateKind[] = []
-    const stack = diamondStackFixture()
-    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-    const { wrapper, store } = panel(liveTips([stack]))
-    await flushPromises()
-    expect(store.stateFor(repoPath).selectedStackId).toBe(stack.id)
+    expect(operationKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
+  })
 
-    for (const kind of declaredKinds) {
-      store.recordOperation(repoPath, stackOperationFixture({ state: operationState(kind) }))
-      await flushPromises()
-      expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
-      if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)
-      expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
-    }
+  it.each(operationKinds)('offers undo only when the applied operation is %s', async (kind) => {
+    const operation = stackOperationFixture({ state: operationState(kind) })
+    const { wrapper, store } = await appliedRestack(operation)
 
-    expect([...offered].sort()).toEqual([...STACK_UNDOABLE_OPERATION_STATES].sort())
-    expect(mockCommands.applyStackRestack).not.toHaveBeenCalled()
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).operation).toEqual(operation)
+    expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo]').exists())
+      .toBe(STACK_UNDOABLE_OPERATION_STATES.includes(kind))
+    expect(wrapper.find('[data-ui="stacks.undo.body"]').exists()).toBe(false)
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 

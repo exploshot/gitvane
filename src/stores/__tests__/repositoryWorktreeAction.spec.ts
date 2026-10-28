@@ -38,24 +38,44 @@ it('keeps a worktree lease refusal queued until the action succeeds', async () =
   expect(useMessagesStore().items).toHaveLength(0)
 })
 
-it.each(['result', 'rejection'] as const)('reports one typed %s lease refusal after the retry budget', async kind => {
+it.each(['result', 'rejection'] as const)('keeps a typed %s lease refusal queued beyond the old retry budget', async kind => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const operation = vi.fn()
-  if (kind === 'result') operation.mockResolvedValue({ status: 'error', error: LEASE_BUSY })
-  else operation.mockRejectedValue(LEASE_BUSY)
+  const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+  const operation = vi.fn().mockImplementation(async () => {
+    if (operation.mock.calls.length > busyResponses) return { status: 'ok', data: null }
+    if (kind === 'rejection') throw LEASE_BUSY
+    return { status: 'error', error: LEASE_BUSY }
+  })
   const pending = useRepositoryStore().performWorktreeAction(REPO_PATH, LEASE_IDENTITY, operation)
   await flushPromises()
   expect(operation).toHaveBeenCalledTimes(1)
   expect(useMessagesStore().items).toHaveLength(0)
-  for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-      * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+  for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+      ? TRANSIENT_READ_RETRY.waitDelayMs
+      : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
     expect(operation).toHaveBeenCalledTimes(attempt + 1)
-    if (attempt + 1 < TRANSIENT_READ_RETRY.attempts) expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(attempt < busyResponses ? 1 : 0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   }
-  expect(await pending).toEqual({ status: 'error', error: LEASE_BUSY })
+  expect(await pending).toEqual({ status: 'ok', data: null })
   expect(useBackgroundTasksStore().tasks).toHaveLength(0)
-  expect(useBackgroundTasksStore().failures).toHaveLength(1)
-  expect(useMessagesStore().items).toMatchObject([{ failure: { code: LEASE_BUSY.code }, count: 1 }])
-  expect(useMessagesStore().items).toHaveLength(1)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
+it('abandons a queued lease wait when its repository scope changes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const operation = vi.fn().mockResolvedValue({ status: 'error', error: LEASE_BUSY })
+  const store = useRepositoryStore()
+  const pending = store.performWorktreeAction(REPO_PATH, LEASE_IDENTITY, operation)
+  await flushPromises()
+  store.repoPath = '/another-repo'
+  await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+  expect((await pending).status).toBe('error')
+  expect(operation).toHaveBeenCalledOnce()
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
 })

@@ -132,13 +132,13 @@ async function retryWorktreeLease<T>(operation: () => Promise<Result<T, IpcError
       error: { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: WORKTREE_COPY.failed } }
     try {
       const result = await operation()
-      if (result.status !== 'error' || !isWorktreeLeaseBusy(result.error)
-        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+      if (result.status !== 'error' || !isWorktreeLeaseBusy(result.error)) return result
     } catch (reason: unknown) {
-      if (!isWorktreeLeaseBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+      if (!isWorktreeLeaseBusy(reason)) throw reason
     }
     await new Promise<void>(resolve => setTimeout(resolve,
-      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+      attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
+        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
   }
 }
 

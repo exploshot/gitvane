@@ -12,6 +12,7 @@ import { GRAPH_PAGES } from '@/constants/graphPages'
 import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { IPC_GRAPH_CURSOR_ERROR_CODE, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { DEFAULT_PERFORMANCE_SETTINGS } from '@/constants/performance'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -125,7 +126,44 @@ describe('history snapshot paging', () => {
     expect(getCommitGraphRefsPage).not.toHaveBeenCalled()
     expect(useMessagesStore().items).toEqual([expect.objectContaining({
       severity: 'error', source: GRAPH_PAGES.errorSource, text: failure.message,
+      failure: { kind: 'history-pages', code: failure.code, repository: '/repo' },
     })])
+  })
+  it.each([
+    ['graph', 'result'], ['graph', 'rejection'], ['refs', 'result'], ['refs', 'rejection'],
+  ] as const)('keeps a %s metadata race delivered as %s queued until history loads', async (source, delivery) => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const { repository, pages } = setup()
+    const failure = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'References changed' }
+    const raceResponses = TRANSIENT_READ_RETRY.attempts + 1
+    if (source === 'graph') {
+      for (let index = 0; index < raceResponses; index += 1) {
+        if (delivery === 'result') getCommitGraphPage.mockResolvedValueOnce({ status: 'error', error: failure })
+        else getCommitGraphPage.mockRejectedValueOnce(failure)
+      }
+      getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
+    } else {
+      getCommitGraphPage.mockResolvedValue(respond(page([node(1)], null)))
+      for (let index = 0; index < raceResponses; index += 1) {
+        if (delivery === 'result') getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'error', error: failure })
+        else getCommitGraphRefsPage.mockRejectedValueOnce(failure)
+      }
+    }
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(0)
+    for (let attempt = 1; attempt <= raceResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+        ? TRANSIENT_READ_RETRY.waitDelayMs
+        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    }
+    expect(await loading).toBe(true)
+    expect(source === 'graph' ? getCommitGraphPage : getCommitGraphRefsPage).toHaveBeenCalledTimes(raceResponses + 1)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha])
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it.each(['graph', 'refs'] as const)('keeps a busy %s page queued beyond the old retry bound', async source => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
@@ -627,29 +665,31 @@ describe('history snapshot paging', () => {
     expect(pages.error.value).toBeNull()
     expect(addMessage).not.toHaveBeenCalled()
   })
-  it('reports a bounded snapshot move and retries without clearing the last rendered page', async () => {
+  it('keeps repeated snapshot moves queued and retries without clearing the last rendered page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
     const { repository, pages } = setup()
     const messages = useMessagesStore()
     const addMessage = vi.spyOn(messages, 'add')
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
-    for (let move = 1; move <= GRAPH_PAGES.snapshotRestarts; move += 1) {
+    for (let move = 1; move <= GRAPH_PAGES.snapshotRestartBackoffAfter; move += 1) {
       getCommitGraphPage.mockResolvedValueOnce(respond(page([node(move + 1)], null, `snapshot-${move}`)))
         .mockResolvedValueOnce(respond(page([node(move + 10)], 'page-2', `snapshot-${move}`)))
     }
     getCommitGraphPage.mockResolvedValueOnce(respond(page([node(99)], null, 'snapshot-overflow')))
       .mockResolvedValueOnce(respond(page([node(100)], null, 'snapshot-stable')))
     expect(await pages.loadMore()).toBe(true)
-    expect(await pages.loadMore()).toBe(false)
-    expect(getCommitGraphPage.mock.calls.length).toBeGreaterThanOrEqual(GRAPH_PAGES.snapshotRestarts + 2)
-    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestarts + 2)
-    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestarts + 10).sha])
-    expect(pages.error.value).toBe(GRAPH_PAGES.moved)
-    expect(messages.items).toHaveLength(1)
-    expect(addMessage).toHaveBeenCalledOnce()
-    await messages.act(messages.items[0]!.id)
+    const loading = pages.loadMore()
+    await flushPromises()
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartBackoffAfter + 2)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartBackoffAfter + 10).sha])
+    expect(pages.error.value).toBeNull()
+    expect(messages.items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs)
+    expect(await loading).toBe(true)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(100).sha])
     expect(pages.error.value).toBeNull()
     expect(messages.items).toHaveLength(0)
+    expect(addMessage).not.toHaveBeenCalled()
   })
   it('restarts when a refs page belongs to a moved snapshot', async () => {
     const { repository, pages } = setup()
@@ -666,6 +706,20 @@ describe('history snapshot paging', () => {
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha])
     expect(pages.error.value).toBeNull()
     expect(addMessage).not.toHaveBeenCalled()
+  })
+  it('restarts when a refs page rejects an expired snapshot', async () => {
+    const { repository, pages } = setup()
+    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], null)))
+      .mockResolvedValueOnce(respond(page([node(2)], null, 'snapshot-b')))
+    getCommitGraphRefsPage.mockResolvedValueOnce({ status: 'error', error: {
+      code: IPC_GRAPH_CURSOR_ERROR_CODE, message: 'Snapshot expired',
+    } })
+    expect(await pages.loadMore()).toBe(true)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2)
+    expect(getCommitGraphRefsPage).toHaveBeenCalledTimes(2)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(2).sha])
+    expect(pages.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   const malformedPages: { kind: string; response: GraphPage; limited: boolean }[] = [
     { kind: 'cursor mismatch', response: { ...page([node(1)], 'page-2'), nextCursor: { snapshotId: 'other', position: 'page-2' } }, limited: false },

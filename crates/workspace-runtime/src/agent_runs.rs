@@ -262,13 +262,13 @@ async fn send_inbox_doorbell_live(
         }
         let deadline = first_delivery_attempt.map(|at| at + INBOX_RELAY_BIND_WINDOW);
         if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+            return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
         }
         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
             if matches!(outcome, DoorbellOutcome::RunEnded)
                 && deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
             {
-                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
             }
             return Ok(outcome);
         }
@@ -278,7 +278,7 @@ async fn send_inbox_doorbell_live(
             result = handle.terminal_waiter() => {
                 result?;
                 if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
-                    return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+                    return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                 }
                 return terminal_doorbell_outcome(handle, mcp_host_exit).await;
             }
@@ -288,7 +288,7 @@ async fn send_inbox_doorbell_live(
                     tokio::time::sleep_until(deadline).await;
                 }
             }, if deadline.is_some() => {
-                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
             }
             result = async {
                 tokio::time::sleep_until(attempt_at).await;
@@ -317,13 +317,13 @@ async fn send_inbox_doorbell_live(
                         let deadline = *first_delivery_attempt.get_or_insert(attempt_started)
                             + INBOX_RELAY_BIND_WINDOW;
                         if tokio::time::Instant::now() >= deadline {
-                            return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+                            return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                         }
                         if let Some(outcome) = mcp_host_resolution(handle, mcp_host_exit).await? {
                             if matches!(outcome, DoorbellOutcome::RunEnded)
                                 && tokio::time::Instant::now() >= deadline
                             {
-                                return Ok(DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable));
+                                return relay_bind_deadline_outcome(handle, mcp_host_exit).await;
                             }
                             return Ok(outcome);
                         }
@@ -335,6 +335,20 @@ async fn send_inbox_doorbell_live(
             }
         }
     }
+}
+
+async fn relay_bind_deadline_outcome(
+    handle: &RunHandle,
+    signal: &McpHostExitSignal,
+) -> Result<DoorbellOutcome> {
+    let outcome =
+        expired_doorbell_outcome(handle, signal, RunFailure::InboxRelayUnavailable).await?;
+    Ok(match outcome {
+        DoorbellOutcome::Failed(RunFailure::InboxRelayExited) => {
+            DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
+        }
+        _ => DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable),
+    })
 }
 
 async fn terminal_doorbell_outcome(
@@ -2957,6 +2971,7 @@ impl RunServices {
                             strict_cli_records,
                             slot.artifact_root.as_ref().map(|_| Arc::clone(&artifact_store)),
                             Some((&slot.stop_output, &slot.stop_output_notify)),
+                            true,
                         )
                         .await
                     }
@@ -6134,6 +6149,7 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         None,
+        false,
     )
     .await
 }
@@ -6152,6 +6168,7 @@ pub async fn validate_runner_output_with_stop_for_test(
         false,
         None,
         Some((stop_output, stop_output_notify)),
+        false,
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -6164,6 +6181,7 @@ async fn validate_runner_output_until_stop(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
     stop_output: Option<(&AtomicBool, &Notify)>,
+    await_stop_on_interruption: bool,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
@@ -6198,27 +6216,27 @@ async fn validate_runner_output_until_stop(
                 break RunTerminal::Failed;
             }
             Some(Ok(Some(frame))) => frame,
-            Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } }))
-                if stop_output.is_some_and(|(stop_flag, _)| stop_flag.load(Ordering::Acquire))
-                    && (!stdout.is_empty() || !stderr.is_empty()) =>
-            {
-                interrupted = true;
-                break RunTerminal::Failed;
-            }
             Some(Ok(None) | Err(Error::AgentRun { reason: AgentRunError::RunnerLost { .. } })) => {
+                if (!stdout.is_empty() || !stderr.is_empty())
+                    && output_stop_observed(stop_output, await_stop_on_interruption).await
+                {
+                    interrupted = true;
+                    break RunTerminal::Failed;
+                }
                 return Err(run_error(AgentRunError::OutputTerminalMissing {
                     run_id: run_id.to_hex(),
                 }));
             }
-            Some(Err(error))
-                if stop_output.is_some_and(|(stop_flag, _)| stop_flag.load(Ordering::Acquire))
-                    && (!stdout.is_empty() || !stderr.is_empty()) =>
-            {
-                eprintln!("agent output stream interrupted after bounded text: {error}");
-                interrupted = true;
-                break RunTerminal::Failed;
+            Some(Err(error)) => {
+                if (!stdout.is_empty() || !stderr.is_empty())
+                    && output_stop_observed(stop_output, await_stop_on_interruption).await
+                {
+                    eprintln!("agent output stream interrupted after bounded text: {error}");
+                    interrupted = true;
+                    break RunTerminal::Failed;
+                }
+                return Err(error);
             }
-            Some(Err(error)) => return Err(error),
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
@@ -6314,6 +6332,29 @@ async fn validate_runner_output_until_stop(
         .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))
         .and_then(|text| AgentRunOutput::new(text, Vec::new(), terminal));
     Ok((output, observed, terminal_signal, raw_cli_output))
+}
+
+async fn output_stop_observed(
+    stop_output: Option<(&AtomicBool, &Notify)>,
+    await_stop_on_interruption: bool,
+) -> bool {
+    let Some((stop_flag, stop_notify)) = stop_output else {
+        return false;
+    };
+    if stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    if !await_stop_on_interruption {
+        return false;
+    }
+    let notified = stop_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if stop_flag.load(Ordering::Acquire) {
+        return true;
+    }
+    tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, notified).await.is_ok()
+        && stop_flag.load(Ordering::Acquire)
 }
 
 #[derive(Clone, Copy)]

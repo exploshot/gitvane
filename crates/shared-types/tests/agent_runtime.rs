@@ -419,8 +419,10 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::Persistence,
         AgentRunError::RandomUnavailable,
     ];
-    let mapped_code_count =
-        shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();
+    let mapped_code_count = shared_errors::ERROR_CODES
+        .iter()
+        .filter(|code| code.starts_with("agent_run_") && !code.starts_with("agent_run_host_"))
+        .count();
     assert!(!reasons.is_empty());
     assert_eq!(reasons.len(), mapped_code_count);
     let offenders: Vec<_> = reasons

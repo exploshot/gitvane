@@ -14,6 +14,7 @@ use crate::validation::validated_oid;
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
 const MAX_IMAGE_SNAPSHOT_BYTES: usize = 80 * 1024 * 1024;
 const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
+const MAX_IMAGE_SNAPSHOT_LOCATORS: usize = 256;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
 
 struct SnapshotEntry {
@@ -24,7 +25,15 @@ struct SnapshotEntry {
 struct SnapshotStore {
     entries: HashMap<(PathBuf, Oid), SnapshotEntry>,
     insertion_order: VecDeque<(PathBuf, Oid)>,
+    locator_paths: HashMap<(PathBuf, Oid), String>,
+    locator_order: VecDeque<(PathBuf, Oid)>,
     total_bytes: usize,
+}
+
+enum SnapshotRead {
+    Bytes(Vec<u8>),
+    Path(String),
+    Missing,
 }
 
 pub(crate) struct SnapshotBatch {
@@ -43,6 +52,8 @@ fn snapshots() -> &'static Mutex<SnapshotStore> {
         Mutex::new(SnapshotStore {
             entries: HashMap::new(),
             insertion_order: VecDeque::new(),
+            locator_paths: HashMap::new(),
+            locator_order: VecDeque::new(),
             total_bytes: 0,
         })
     })
@@ -63,8 +74,9 @@ impl SnapshotBatch {
     pub(crate) fn snapshot_working_image(
         &mut self,
         repo: &Repository,
+        path: &str,
         bytes: &[u8],
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<String, Error> {
         if bytes.len() > MAX_IMAGE_BLOB_BYTES {
             return Err(snapshot_error("image exceeds preview limit"));
         }
@@ -73,10 +85,8 @@ impl SnapshotBatch {
         let key = (repository_key(repo)?, oid);
         if self.store.entries.contains_key(&key) {
             self.protected.insert(key);
-            return Ok(Some(oid.to_string()));
+            return Ok(oid.to_string());
         }
-        let mut file = tempfile::tempfile().map_err(snapshot_error)?;
-        file.write_all(bytes).map_err(snapshot_error)?;
         while self.store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
             || self.store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
         {
@@ -86,7 +96,8 @@ impl SnapshotBatch {
                 .iter()
                 .position(|candidate| !self.protected.contains(candidate))
             else {
-                return Ok(None);
+                self.record_locator(key.clone(), path)?;
+                return Ok(oid.to_string());
             };
             let oldest = self
                 .store
@@ -104,24 +115,59 @@ impl SnapshotBatch {
                 .checked_sub(removed.size)
                 .ok_or_else(|| snapshot_error("snapshot size inconsistent"))?;
         }
+        let mut file = tempfile::tempfile().map_err(snapshot_error)?;
+        file.write_all(bytes).map_err(snapshot_error)?;
         self.store.total_bytes += bytes.len();
         self.store.insertion_order.push_back(key.clone());
         self.store.entries.insert(key.clone(), SnapshotEntry { file, size: bytes.len() });
         self.protected.insert(key);
-        Ok(Some(oid.to_string()))
+        Ok(oid.to_string())
+    }
+
+    fn record_locator(&mut self, key: (PathBuf, Oid), path: &str) -> Result<(), Error> {
+        if let Some(existing) = self.store.locator_paths.get_mut(&key) {
+            *existing = path.to_string();
+        } else {
+            while self.store.locator_paths.len() >= MAX_IMAGE_SNAPSHOT_LOCATORS {
+                let Some(position) = self
+                    .store
+                    .locator_order
+                    .iter()
+                    .position(|candidate| !self.protected.contains(candidate))
+                else {
+                    break;
+                };
+                let oldest = self
+                    .store
+                    .locator_order
+                    .remove(position)
+                    .ok_or_else(|| snapshot_error("snapshot locator order missing"))?;
+                self.store
+                    .locator_paths
+                    .remove(&oldest)
+                    .ok_or_else(|| snapshot_error("snapshot locator missing"))?;
+            }
+            self.store.locator_order.push_back(key.clone());
+            self.store.locator_paths.insert(key.clone(), path.to_string());
+        }
+        self.protected.insert(key);
+        Ok(())
     }
 }
 
-fn read_snapshot(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
+fn read_snapshot(repo: &Repository, oid: Oid) -> Result<SnapshotRead, Error> {
     let key = (repository_key(repo)?, oid);
     let mut store = snapshots().lock().map_err(snapshot_error)?;
-    let Some(entry) = store.entries.get_mut(&key) else {
-        return Ok(None);
-    };
-    entry.file.seek(SeekFrom::Start(0)).map_err(snapshot_error)?;
-    let mut bytes = vec![0; entry.size];
-    entry.file.read_exact(&mut bytes).map_err(snapshot_error)?;
-    Ok(Some(bytes))
+    if let Some(entry) = store.entries.get_mut(&key) {
+        entry.file.seek(SeekFrom::Start(0)).map_err(snapshot_error)?;
+        let mut bytes = vec![0; entry.size];
+        entry.file.read_exact(&mut bytes).map_err(snapshot_error)?;
+        return Ok(SnapshotRead::Bytes(bytes));
+    }
+    match store.locator_paths.get(&key) {
+        Some(path) => Ok(SnapshotRead::Path(path.clone())),
+        None => Ok(SnapshotRead::Missing),
+    }
 }
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {
@@ -207,8 +253,22 @@ fn after_doctype(text: &str) -> Option<&str> {
 pub fn read_image_blob(repo_path: &str, oid: &str) -> Result<ImageBlobRead, Error> {
     let oid = validated_oid(oid)?;
     let repo = open_repository(repo_path)?;
-    if let Some(bytes) = read_snapshot(&repo, oid)? {
-        return Ok(image_blob_read(&bytes));
+    match read_snapshot(&repo, oid)? {
+        SnapshotRead::Bytes(bytes) => return Ok(image_blob_read(&bytes)),
+        SnapshotRead::Path(path) => {
+            match crate::working_file::inspect_working_image(&repo, &path)? {
+                crate::working_file::WorkingImageInspection::Ready(inspection) => {
+                    let current = Oid::hash_object(ObjectType::Blob, &inspection.bytes)
+                        .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
+                    if current == oid {
+                        return Ok(image_blob_read(&inspection.bytes));
+                    }
+                }
+                crate::working_file::WorkingImageInspection::TooLarge { .. }
+                | crate::working_file::WorkingImageInspection::Unavailable(_) => {}
+            }
+        }
+        SnapshotRead::Missing => {}
     }
     let odb = repo.odb().map_err(|error| git_err("image_blob_odb", error))?;
     let (size, kind) = odb.read_header(oid).map_err(|error| git_err("image_blob_header", error))?;

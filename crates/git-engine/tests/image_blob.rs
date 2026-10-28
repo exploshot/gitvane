@@ -11,7 +11,6 @@ use crate::common::commit_all;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const SNAPSHOT_COUNT: usize = 21;
 const RETAINED_SNAPSHOT_COUNT: usize = 17;
-const BATCH_PREVIEW_COUNT: usize = 20;
 const SNAPSHOT_FLOOR: usize = 2;
 
 #[test]
@@ -132,7 +131,7 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
 }
 
 #[test]
-fn worktree_wip_diff_keeps_returned_image_ids_readable_within_snapshot_budget() {
+fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let repo = Repository::init(directory.path()).expect("repository");
     let mut git_index = repo.index().expect("index");
@@ -155,24 +154,20 @@ fn worktree_wip_diff_keeps_returned_image_ids_readable_within_snapshot_budget() 
     let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
     assert!(files.len() >= SNAPSHOT_FLOOR);
     assert_eq!(files.len(), SNAPSHOT_COUNT);
+    assert_eq!(changed.len(), SNAPSHOT_COUNT);
     let mut previewed = 0;
-    let mut unavailable = 0;
     for file in files {
         let name = file.new_path.expect("image path");
         let bytes = changed.get(&name).expect("changed image bytes");
         let blob = file.new_blob.expect("new blob");
         assert_eq!(blob.bytes, bytes.len() as u64);
-        if let Some(oid) = blob.oid {
-            previewed += 1;
-            assert!(matches!(git_engine::read_image_blob(path, &oid).expect("snapshot preview"),
-                ImageBlobRead::Ready { bytes: actual, .. } if actual.as_slice() == bytes.as_slice()));
-        } else {
-            unavailable += 1;
-        }
+        let oid = blob.oid.expect("working image object id");
+        previewed += 1;
+        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("snapshot preview"),
+            ImageBlobRead::Ready { bytes: actual, .. } if actual.as_slice() == bytes.as_slice()));
     }
     assert!(previewed >= SNAPSHOT_FLOOR);
-    assert_eq!(previewed, BATCH_PREVIEW_COUNT);
-    assert_eq!(unavailable, SNAPSHOT_COUNT - BATCH_PREVIEW_COUNT);
+    assert_eq!(previewed, SNAPSHOT_COUNT);
 }
 
 #[test]

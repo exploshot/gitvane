@@ -1281,10 +1281,6 @@ fn attach_selected_context(
                         size = actual;
                         None
                     }
-                    crate::working_file::WorkingImageHash::Unavailable { size: actual } => {
-                        size = actual;
-                        None
-                    }
                 }
             } else {
                 None

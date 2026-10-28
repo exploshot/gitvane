@@ -34,7 +34,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
-    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY,
+    ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
@@ -2800,7 +2800,11 @@ impl MicroVmSession {
             crate::MAX_WORKER_OUTPUT_UPDATES,
             environment_overlay,
         )?;
-        self.launch_guest_request(request).await
+        self.launch_guest_request(request).await?;
+        match command.stdin_mode {
+            GuestStdinMode::ClosedAfterPayload => self.close_stdin().await,
+            GuestStdinMode::Interactive => Ok(()),
+        }
     }
 
     async fn launch_guest_request(&self, request: Vec<u8>) -> Result<()> {

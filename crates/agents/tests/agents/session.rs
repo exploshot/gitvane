@@ -44,10 +44,10 @@ use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
 use agents::{
     AccountLease, AgentEnvironmentCommand, AgentEnvironmentRun, AgentRunner, ContainedFuture,
     ContainedWorkerBackend, ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile,
-    GuestMcpAdmission, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    GuestMcpAdmission, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService,
+    LeaseStatus, RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::AgentWorktreeIdentity;
 use git2::{Repository, Signature};
@@ -2773,6 +2773,8 @@ struct FakeTransport {
     mounted_root: Arc<Mutex<Option<MountReport>>>,
     mounted_path: Arc<Mutex<Option<PathBuf>>>,
     exchange_active: Arc<AtomicBool>,
+    doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
+    stdin_closes: Arc<Mutex<Vec<usize>>>,
 }
 
 fn guest_mcp_reply(frame: &GuestFrame, payload: Vec<u8>) -> Result<GuestFrame> {
@@ -3070,6 +3072,8 @@ impl GuestTransport for FakeTransport {
 
     fn close_stdin(&self, _sequence: u64) -> Result<()> {
         self.log.lock().expect("log").push("close_stdin");
+        let launched = self.doorbell_requests.lock().expect("requests").len();
+        self.stdin_closes.lock().expect("stdin closes").push(launched);
         if self.stream_failed.load(Ordering::Acquire) {
             return Err(Error::MicroVmFailed {
                 stage: MicroVmStage::Stream,
@@ -3235,6 +3239,7 @@ struct Fixture {
     early_exit: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
+    stdin_closes: Arc<Mutex<Vec<usize>>>,
     services: SessionServices,
     backend_service: Arc<dyn SessionBackend>,
     record_service: Arc<dyn SessionRecords>,
@@ -3477,6 +3482,7 @@ impl Fixture {
         let exchange_active = Arc::new(AtomicBool::new(false));
         let mounted_root = Arc::new(Mutex::new(None));
         let mounted_path = Arc::new(Mutex::new(None));
+        let stdin_closes = Arc::new(Mutex::new(Vec::new()));
         let backend_service: Arc<dyn SessionBackend> = Arc::new(FakeBackend {
             log: Arc::clone(&log),
             failure,
@@ -3531,6 +3537,8 @@ impl Fixture {
             mounted_root,
             mounted_path,
             exchange_active: Arc::clone(&exchange_active),
+            doorbell_requests: Arc::clone(&doorbell_requests),
+            stdin_closes: Arc::clone(&stdin_closes),
         });
         let clock_service: Arc<dyn SessionClock> = Arc::new(FakeClock);
         let services = SessionServices::new(
@@ -3571,6 +3579,7 @@ impl Fixture {
             early_exit,
             exit_notify,
             exchange_active,
+            stdin_closes,
             services,
             backend_service,
             record_service,
@@ -3584,6 +3593,14 @@ impl Fixture {
             limits,
         }
     }
+}
+
+fn assert_stdin_closed_after_cli_launch(log: &Log, stdin_closes: &Mutex<Vec<usize>>, sent: usize) {
+    assert!(sent >= 1);
+    assert_eq!(*stdin_closes.lock().expect("stdin closes"), vec![sent]);
+    let log = log.lock().expect("log");
+    let closed = log.iter().position(|entry| *entry == "close_stdin").expect("stdin closed");
+    assert!(!log[..closed].contains(&"revoke"));
 }
 
 fn session_id() -> MicroVmSessionId {
@@ -4875,6 +4892,7 @@ fn subscription_command(program: &'static str, environment: &[(&str, &str)]) -> 
             .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect(),
         stdin: Vec::new(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: AgentRunInput::new(
             BoundedText::new(CONTAINED_TASK.to_owned()).expect("task text"),
             Vec::new(),
@@ -4988,6 +5006,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     *fixture.doorbell_reply.lock().expect("guest reply") = guest_reply;
     let requests = Arc::clone(&fixture.doorbell_requests);
     let log = Arc::clone(&fixture.log);
+    let stdin_closes = Arc::clone(&fixture.stdin_closes);
     let (_lease, worktree_handle) = contained_service(&fixture);
     let input = AgentRunInput::new(
         BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
@@ -5004,6 +5023,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             ("GITVANE_EGRESS_ACCOUNT_ID".to_owned(), selected_account.as_str().to_owned()),
         ],
         stdin: CONTAINED_TASK.as_bytes().to_vec(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
         resume_session: Some(session_id),
     };
@@ -5132,6 +5152,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     }
     let sent = requests.lock().expect("requests").clone();
     assert_eq!(sent.len(), 2);
+    assert_stdin_closed_after_cli_launch(&log, &stdin_closes, sent.len());
     let setup_command =
         agents::microvm::task_protocol::supported_executable(Path::new("/bin/true"))
             .expect("setup command");

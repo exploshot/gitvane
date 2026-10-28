@@ -76,10 +76,10 @@ export const IPC_ERROR_CODES = [
   'agent_run_host_busy', 'agent_run_host_starting', 'agent_run_host_unavailable',
   'agent_run_account_credential_unavailable',
   'agent_run_input_unavailable', 'agent_run_artifact_reference_required',
-  'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
+  'agent_run_no_output', 'agent_run_output_terminal_missing', 'agent_run_output_invalid', 'agent_run_output_unread',
   'agent_run_output_retention_capacity', 'conflict_agent_refused',
   'agent_history_invalid_request', 'agent_history_invalid_retention_settings', 'agent_history_artifact_missing',
-  'agent_history_artifact_digest_mismatch', 'agent_history_storage_unavailable',
+  'agent_history_artifact_digest_mismatch', 'agent_history_artifact_capacity', 'agent_history_storage_unavailable',
   'credential_store_unavailable', 'credential_store_pending', 'credential_store_locked', 'credential_store_denied', 'model_provider_login_busy', 'model_provider_login_failed',
   'model_provider_login_unavailable', 'review_analysis_stale', 'signing',
 ] as const satisfies readonly IpcErrorCode[]

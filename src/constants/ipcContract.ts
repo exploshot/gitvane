@@ -17,6 +17,7 @@ export const IPC_BUSY_ERROR_CODES: ReadonlySet<string> = new Set([
   'microvm_guest_base_view_in_use',
   'agent_run_capacity',
   'agent_run_host_busy',
+  'agent_history_artifact_capacity',
   'agent_run_lease_occupied',
   'agent_bus_queue_full',
   'agent_bus_subscription_capacity',

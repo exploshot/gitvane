@@ -2789,7 +2789,7 @@ export const useRepositoryStore = defineStore('repository', {
           && live.state[pathKey] === path ? live : null
       }
       const retryBusy = (error: IpcError): boolean => {
-        if (!isTransientBusy(error) || isSchedulerSaturated(error)) return false
+        if (!isTransientBusy(error)) return false
         const live = current()
         if (live !== null) {
           live.state[loadStateKey] = 'idle'

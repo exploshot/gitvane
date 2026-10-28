@@ -436,7 +436,7 @@ function create(context: IssueIntakeRequestsContext) {
       severity: 'error', source: copy.title,
       text: copy.trackerFailed, detail,
       action: { label: BACKGROUND_TASK_COPY.retry,
-        identity: operation === 'list' ? trackerIssueToastKey(path, connectionId)
+        identity: operation === 'list' ? trackerIssueToastKey(path, 'list')
           : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
         run: async () => { if (operation === 'lookup') await loadMentionedIssues(path, generation.value, false, `${connectionId}:${issueId}`)
@@ -819,7 +819,8 @@ function create(context: IssueIntakeRequestsContext) {
           publishMessage: automatic,
           toast: automatic,
           outcome: response => response === null || owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
-            || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
+            || response.status === 'error' && (isCredentialPending(ipcErrorCode(response.error))
+               || classifyProviderRepositoryError(response.error) === 'unavailable') ? TASK_ABANDONED
             : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`,
               ipcErrorCode(response.error)) : TASK_SETTLED,
           retry: { available: () => path === props.repoPath && context.getRepository() === target && cursor.value === sourceCursor && issueState.value === requestedState,

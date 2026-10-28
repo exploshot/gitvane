@@ -2,7 +2,7 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { transientRetryDelayMs } from '@/utils/ipcError'
-import { useMessagesStore } from '@/stores/messages'
+import { groupMessageRows, useMessagesStore } from '@/stores/messages'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useIssueIntakeRequestsStore } from '@/stores/issueIntakeRequests'
@@ -868,11 +868,12 @@ it('keeps distinct tracker connection failures and clears them after retry', asy
     JSON.stringify([path, 'tracker-list', 'second', '']),
   ])
   expect(failures.map(item => item.action?.identity)).toEqual([
-    trackerIssueToastKey(path, 'first'), trackerIssueToastKey(path, 'second'),
+    trackerIssueToastKey(path, 'list'), trackerIssueToastKey(path, 'list'),
   ])
   expect(failures.map(item => [item.detail, item.count])).toEqual([
     [copy.network, 1], [copy.network, 1],
   ])
+  expect(groupMessageRows(failures)).toMatchObject([{ count: 2, members: [{}, {}] }])
   await wrapper.get('[data-ui="issues.refresh"]').trigger('click')
   await flushPromises()
 

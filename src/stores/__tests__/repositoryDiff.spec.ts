@@ -6,7 +6,7 @@ import { flushPromises } from '@vue/test-utils'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DIFF_COPY } from '@/constants/diff'
-import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -152,6 +152,25 @@ describe('repository diff slice', () => {
     expect(listDiffFiles).toHaveBeenCalledTimes(1)
     expect(tasks.tasks.filter(task => task.kind === 'diff')).toMatchObject([{ outcome: 'cancelled' }])
     expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['error result', 'rejected promise'] as const)('retries a saturated selected-file read delivered as %s without a Message', async delivery => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const store = useRepositoryStore()
+    store.repoPath = '/repo'
+    listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
+    const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
+    if (delivery === 'error result') getDiffFile.mockResolvedValueOnce({ status: 'error', error: saturated })
+    else getDiffFile.mockRejectedValueOnce(saturated)
+    await store.loadDiff()
+    expect(getDiffFile).toHaveBeenCalledTimes(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(getDiffFile).toHaveBeenCalledTimes(2)
+    expect(store.diffLoadState).toBe('ready')
+    expect(store.diffFiles).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(0)
   })
 

@@ -687,42 +687,31 @@ describe('history snapshot paging', () => {
     expect(addMessage).not.toHaveBeenCalled()
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
   })
-  it('keeps repeated snapshot moves queued and retries without clearing the last rendered page', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] })
+  it('stops after bounded snapshot recaptures and retries from the first page', async () => {
     const { repository, pages } = setup()
     const messages = useMessagesStore()
-    const addMessage = vi.spyOn(messages, 'add')
-    getCommitGraphPage.mockResolvedValueOnce(respond(page([node(1)], 'page-2')))
-    for (let move = 1; move <= GRAPH_PAGES.snapshotRestartBackoffAfter; move += 1) {
-      getCommitGraphPage.mockResolvedValueOnce(respond(page([node(move + 1)], null, `snapshot-${move}`)))
-        .mockResolvedValueOnce(respond(page([node(move + 10)], 'page-2', `snapshot-${move}`)))
-    }
-    let resolveOverflow!: (result: ReturnType<typeof respond>) => void
-    getCommitGraphPage.mockImplementationOnce(() => new Promise(resolve => { resolveOverflow = resolve }))
-      .mockResolvedValueOnce(respond(page([node(100)], null, 'snapshot-stable')))
+    let snapshotNumber = 0
+    getCommitGraphPage.mockImplementation(async (_path, request) => {
+      if (request.cursor === null) {
+        snapshotNumber += 1
+        return respond(page([node(snapshotNumber)], 'page-2', `snapshot-${snapshotNumber}`))
+      }
+      return respond(page([node(snapshotNumber + 100)], null, `snapshot-${snapshotNumber + 1}`))
+    })
     expect(await pages.loadMore()).toBe(true)
-    const loading = pages.loadMore()
-    await flushPromises()
-    const readsBeforeBackoff = 2 * GRAPH_PAGES.snapshotRestartBackoffAfter + 2
-    for (let advance = 0; advance < readsBeforeBackoff && getCommitGraphPage.mock.calls.length < readsBeforeBackoff; advance += 1) {
-      await vi.advanceTimersToNextTimerAsync()
-    }
-    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff)
-    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartBackoffAfter + 10).sha])
-    expect(pages.busy.value).toBe(true)
-    expect(pages.error.value).toBeNull()
-    expect(messages.items).toHaveLength(0)
-    resolveOverflow(respond(page([node(99)], null, 'snapshot-overflow')))
-    await flushPromises()
-    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.waitDelayMs - 1)
-    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(await loading).toBe(true)
-    expect(getCommitGraphPage).toHaveBeenCalledTimes(readsBeforeBackoff + 1)
+    expect(await pages.loadMore()).toBe(false)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartLimit + 2)
+    expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(GRAPH_PAGES.snapshotRestartLimit + 1).sha])
+    expect(pages.error.value).toBe(GRAPH_PAGES.snapshotChanged)
+    expect(messages.items).toMatchObject([{ text: GRAPH_PAGES.snapshotChanged, count: 1 }])
+    const failure = messages.items[0]
+    expect(failure?.action).toBeDefined()
+    getCommitGraphPage.mockResolvedValue(respond(page([node(100)], null, 'snapshot-stable')))
+    await messages.act(failure!.id)
+    expect(getCommitGraphPage).toHaveBeenCalledTimes(2 * GRAPH_PAGES.snapshotRestartLimit + 3)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(100).sha])
     expect(pages.error.value).toBeNull()
     expect(messages.items).toHaveLength(0)
-    expect(addMessage).not.toHaveBeenCalled()
   })
   it('restarts when a refs page belongs to a moved snapshot', async () => {
     const { repository, pages } = setup()

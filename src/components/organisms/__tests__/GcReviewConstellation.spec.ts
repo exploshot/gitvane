@@ -474,7 +474,7 @@ function lastAnchor(wrapper: Canvas) {
 }
 
 describe('GcReviewConstellation', () => {
-  it.each([null, '/linked'])('uses managed Review blob sources for canvas cards with repo path %s', async repoPath => {
+  it.each([null, '/linked'])('uses managed Review blobs and scrolls image previews with repo path %s', async repoPath => {
     const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
     const plan = analysis()
     expect(plan.files.length).toBeGreaterThan(0)
@@ -496,6 +496,19 @@ describe('GcReviewConstellation', () => {
     expect(preview).toHaveLength(1)
     expect(preview[0]?.props('source')).toEqual({ kind: 'review', review, baseOid, headOid })
     expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    const imagePanel = wrapper.get('.review-constellation-file-preview').element as HTMLElement
+    Object.defineProperty(imagePanel, 'scrollHeight', { value: DIFF_SCROLL_HEIGHT_PX, configurable: true })
+    Object.defineProperty(imagePanel, 'clientHeight', { value: DIFF_CLIENT_HEIGHT_PX, configurable: true })
+    const resting = stageTransform(wrapper)
+    const scrolling = wheelEvent(WHEEL_DELTA_PX, false)
+    imagePanel.dispatchEvent(scrolling)
+    expect(scrolling.defaultPrevented).toBe(false)
+    expect(stageTransform(wrapper)).toBe(resting)
+    imagePanel.scrollTop = DIFF_SCROLL_HEIGHT_PX - DIFF_CLIENT_HEIGHT_PX
+    const atEnd = wheelEvent(WHEEL_DELTA_PX, false)
+    imagePanel.dispatchEvent(atEnd)
+    expect(atEnd.defaultPrevented).toBe(true)
+    expect(stageTransform(wrapper)).toBe(resting)
   })
   it('states the empty and busy canvases without a skeleton', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })

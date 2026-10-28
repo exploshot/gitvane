@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -12,11 +12,19 @@ use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
 
 pub const MAX_IMAGE_BLOB_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMAGE_SNAPSHOT_BYTES: usize = 80 * 1024 * 1024;
+const MAX_IMAGE_SNAPSHOT_ENTRIES: usize = 256;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
 
+struct SnapshotEntry {
+    file: File,
+    size: usize,
+}
+
 struct SnapshotStore {
-    spool: Option<File>,
-    entries: HashMap<(PathBuf, Oid), (u64, usize)>,
+    entries: HashMap<(PathBuf, Oid), SnapshotEntry>,
+    insertion_order: VecDeque<(PathBuf, Oid)>,
+    total_bytes: usize,
 }
 
 static SNAPSHOTS: OnceLock<Mutex<SnapshotStore>> = OnceLock::new();
@@ -26,7 +34,13 @@ fn snapshot_error(detail: impl ToString) -> Error {
 }
 
 fn snapshots() -> &'static Mutex<SnapshotStore> {
-    SNAPSHOTS.get_or_init(|| Mutex::new(SnapshotStore { spool: None, entries: HashMap::new() }))
+    SNAPSHOTS.get_or_init(|| {
+        Mutex::new(SnapshotStore {
+            entries: HashMap::new(),
+            insertion_order: VecDeque::new(),
+            total_bytes: 0,
+        })
+    })
 }
 
 fn repository_key(repo: &Repository) -> Result<PathBuf, Error> {
@@ -44,26 +58,39 @@ pub(crate) fn snapshot_working_image(repo: &Repository, bytes: &[u8]) -> Result<
     if store.entries.contains_key(&key) {
         return Ok(oid.to_string());
     }
-    if store.spool.is_none() {
-        store.spool = Some(tempfile::tempfile().map_err(snapshot_error)?);
+    let mut file = tempfile::tempfile().map_err(snapshot_error)?;
+    file.write_all(bytes).map_err(snapshot_error)?;
+    while store.total_bytes > MAX_IMAGE_SNAPSHOT_BYTES - bytes.len()
+        || store.entries.len() >= MAX_IMAGE_SNAPSHOT_ENTRIES
+    {
+        let oldest = store
+            .insertion_order
+            .pop_front()
+            .ok_or_else(|| snapshot_error("snapshot order missing"))?;
+        let removed = store
+            .entries
+            .remove(&oldest)
+            .ok_or_else(|| snapshot_error("snapshot entry missing"))?;
+        store.total_bytes = store
+            .total_bytes
+            .checked_sub(removed.size)
+            .ok_or_else(|| snapshot_error("snapshot size inconsistent"))?;
     }
-    let spool = store.spool.as_mut().ok_or_else(|| snapshot_error("snapshot spool missing"))?;
-    let offset = spool.seek(SeekFrom::End(0)).map_err(snapshot_error)?;
-    spool.write_all(bytes).map_err(snapshot_error)?;
-    store.entries.insert(key, (offset, bytes.len()));
+    store.total_bytes += bytes.len();
+    store.insertion_order.push_back(key.clone());
+    store.entries.insert(key, SnapshotEntry { file, size: bytes.len() });
     Ok(oid.to_string())
 }
 
 fn read_snapshot(repo: &Repository, oid: Oid) -> Result<Option<Vec<u8>>, Error> {
     let key = (repository_key(repo)?, oid);
     let mut store = snapshots().lock().map_err(snapshot_error)?;
-    let Some((offset, length)) = store.entries.get(&key).copied() else {
+    let Some(entry) = store.entries.get_mut(&key) else {
         return Ok(None);
     };
-    let spool = store.spool.as_mut().ok_or_else(|| snapshot_error("snapshot spool missing"))?;
-    spool.seek(SeekFrom::Start(offset)).map_err(snapshot_error)?;
-    let mut bytes = vec![0; length];
-    spool.read_exact(&mut bytes).map_err(snapshot_error)?;
+    entry.file.seek(SeekFrom::Start(0)).map_err(snapshot_error)?;
+    let mut bytes = vec![0; entry.size];
+    entry.file.read_exact(&mut bytes).map_err(snapshot_error)?;
     Ok(Some(bytes))
 }
 

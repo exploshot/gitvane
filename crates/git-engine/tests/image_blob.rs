@@ -8,7 +8,8 @@ use shared_types::{DiffTarget, ImageBlobRead};
 use crate::common::commit_all;
 
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
-const SNAPSHOT_COUNT: usize = 17;
+const SNAPSHOT_COUNT: usize = 21;
+const RETAINED_SNAPSHOT_COUNT: usize = 17;
 const SNAPSHOT_FLOOR: usize = 2;
 
 #[test]
@@ -88,7 +89,7 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
     commit_all(&repo, "initial", None);
     let path = directory.path().to_str().expect("repository path");
     let mut expected = Vec::new();
-    for index in 0..SNAPSHOT_COUNT {
+    for index in 0..RETAINED_SNAPSHOT_COUNT {
         let name = format!("image-{index}.png");
         let mut bytes = vec![index as u8; git_engine::MAX_IMAGE_BLOB_BYTES - 1];
         bytes[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
@@ -104,14 +105,28 @@ fn working_image_snapshots_remain_readable_across_many_diffs() {
         .filter(|entry| entry.file_name().to_string_lossy().ends_with(".png"))
         .count();
     assert!(discovered >= SNAPSHOT_FLOOR);
-    assert_eq!(expected.len(), discovered);
+    assert_eq!(discovered, SNAPSHOT_COUNT);
+    assert_eq!(expected.len(), RETAINED_SNAPSHOT_COUNT);
+    let oldest = expected.first().expect("first snapshot").0.clone();
     std::fs::write(directory.path().join("image-0.png"), PNG_SIGNATURE).expect("later edit");
-    for (oid, bytes) in expected {
-        let parsed = Oid::from_str(&oid).expect("object id");
+    for (oid, bytes) in &expected {
+        let parsed = Oid::from_str(oid).expect("object id");
         assert!(!repo.odb().expect("object database").exists(parsed));
-        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("snapshot preview"),
+        assert!(matches!(git_engine::read_image_blob(path, oid).expect("snapshot preview"),
+            ImageBlobRead::Ready { bytes: actual, .. } if actual.as_slice() == bytes.as_slice()));
+    }
+    for index in RETAINED_SNAPSHOT_COUNT..SNAPSHOT_COUNT {
+        let name = format!("image-{index}.png");
+        let mut bytes = vec![index as u8; git_engine::MAX_IMAGE_BLOB_BYTES - 1];
+        bytes[..PNG_SIGNATURE.len()].copy_from_slice(PNG_SIGNATURE);
+        std::fs::write(directory.path().join(&name), &bytes).expect("changed image");
+        let file = git_engine::get_diff_file(path, &DiffTarget::WorkdirToIndex, &name)
+            .expect("image diff");
+        let oid = file.new_blob.expect("new blob").oid.expect("snapshot oid");
+        assert!(matches!(git_engine::read_image_blob(path, &oid).expect("recent preview"),
             ImageBlobRead::Ready { bytes: actual, .. } if actual == bytes));
     }
+    assert!(matches!(git_engine::read_image_blob(path, &oldest), Err(Error::Git { .. })));
 }
 
 #[test]

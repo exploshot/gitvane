@@ -13,7 +13,11 @@ use tokio::sync::Mutex;
 use crate::transport::HttpTransport;
 
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+const CODEX_OAUTH_ISSUER: &str = "https://auth.openai.com";
 const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+const MAX_CODEX_CLIENT_ID_BYTES: usize = 256;
+const CODEX_AUTH_MODE: &str = "chatgpt";
+const OAUTH_REFRESH_GRANT_TYPE: &str = "refresh_token";
 const CODEX_ACCESS_REFRESH_WINDOW_SECONDS: u64 = 5 * 60;
 const MILLISECONDS_PER_SECOND: u64 = 1_000;
 const MAX_REFRESH_RESPONSE_BYTES: usize = 64 * 1024;
@@ -68,7 +72,7 @@ fn codex_client_id(tokens: &serde_json::Map<String, Value>) -> Result<&str> {
         Some(provenance) => provenance,
     };
     let issuer = provenance.get("issuer").and_then(Value::as_str).ok_or_else(refresh_failed)?;
-    if issuer != "https://auth.openai.com" {
+    if issuer != CODEX_OAUTH_ISSUER {
         return Err(refresh_failed());
     }
     provenance
@@ -76,7 +80,7 @@ fn codex_client_id(tokens: &serde_json::Map<String, Value>) -> Result<&str> {
         .and_then(Value::as_str)
         .filter(|id| {
             !id.is_empty()
-                && id.len() <= 256
+                && id.len() <= MAX_CODEX_CLIENT_ID_BYTES
                 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         })
         .ok_or_else(refresh_failed)
@@ -94,7 +98,7 @@ async fn refresh_codex_token(
         .insert(CONTENT_TYPE, JSON_CONTENT_TYPE.parse().map_err(|_| refresh_failed())?);
     *request.body_mut() = Some(
         serde_json::to_vec(&json!({
-            "grant_type": "refresh_token",
+            "grant_type": OAUTH_REFRESH_GRANT_TYPE,
             "client_id": client_id,
             "refresh_token": refresh_token,
             "refresh_reason": REFRESH_REASON,
@@ -123,7 +127,7 @@ pub async fn prepare_guest_subscription_credential(
     let bytes =
         read_selected_cli_credential(tool, profile_root, directory).map_err(|_| unavailable())?;
     let mut credential: Value = serde_json::from_slice(&bytes).map_err(|_| refresh_failed())?;
-    if credential.get("auth_mode").and_then(Value::as_str) != Some("chatgpt") {
+    if credential.get("auth_mode").and_then(Value::as_str) != Some(CODEX_AUTH_MODE) {
         return Err(refresh_failed());
     }
     let tokens = codex_tokens(&credential)?;

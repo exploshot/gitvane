@@ -64,12 +64,14 @@ CREDIT_PER_FRAME = 1
 DISCONNECT_PEEK_BYTES = 1
 HTTP_BAD_REQUEST = 400
 HTTP_REQUEST_TOO_LARGE = 413
+HTTP_UPGRADE_REQUIRED = 426
 HTTP_SERVICE_UNAVAILABLE = 503
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
 STREAM_DATA = 1
 STREAM_END = 0
 STREAM_FAILED = 2
 HTTP_PROTOCOL = "HTTP/1.1"
+WEBSOCKET_PROTOCOL = "websocket"
 HTTP_CHUNKED = "chunked"
 HTTP_CHUNK_END = b"0\r\n\r\n"
 HTTP_CRLF = b"\r\n"
@@ -332,6 +334,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
 
     def handle_model(self, method):
         self.response_started = False
+        if self.headers.get("upgrade", "").strip().lower() == WEBSOCKET_PROTOCOL:
+            self.send_error(HTTP_UPGRADE_REQUIRED)
+            return
         try:
             self.forward(method)
         except (OSError, ValueError):

@@ -149,10 +149,13 @@ fn subscription_cli_model_urls_use_selected_guest_egress_account() {
                         == &format!("http://127.0.0.1:43175/anthropic/{}", profile.id.as_str())))
             }
             AccountToolKind::Codex => {
-                assert!(command.arguments.iter().any(|value| value.contains(&format!("/openai/{}/v1", profile.id.as_str()))));
-                assert!(command.arguments.iter().any(|value| {
-                    value.contains(&format!("/chatgpt/{}/backend-api", profile.id.as_str()))
-                }));
+                let backend =
+                    format!("http://127.0.0.1:43175/chatgpt/{}/backend-api", profile.id.as_str());
+                assert!(
+                    command.arguments.contains(&format!("openai_base_url=\"{backend}/codex\""))
+                );
+                assert!(command.arguments.contains(&format!("chatgpt_base_url=\"{backend}/\"")));
+                assert!(command.arguments.iter().all(|value| !value.contains("/openai/")));
             }
         }
     }

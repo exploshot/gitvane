@@ -5091,7 +5091,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         arguments: vec![
             "-c".to_owned(),
             format!(
-                "openai_base_url=\"http://127.0.0.1:43175/openai/{}/v1\"",
+                "openai_base_url=\"http://127.0.0.1:43175/chatgpt/{}/backend-api/codex\"",
                 selected_account.as_str()
             ),
             "-c".to_owned(),

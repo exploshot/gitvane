@@ -806,6 +806,31 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertIn(['chatgpt-account-id', 'acct-subscription'],
                               forwarded[0]['headers'])
 
+    def test_websocket_upgrade_is_answered_locally_so_codex_falls_back_to_http(self):
+        account = '22222222-2222-2222-2222-222222222222'
+        with tempfile.TemporaryDirectory() as directory:
+            absent = str(Path(directory) / 'absent.sock')
+            with module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                worker = threading.Thread(target=server.serve_forever)
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', absent):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('GET', f'/chatgpt/{account}/backend-api/codex/responses',
+                                       headers={'Connection': 'Upgrade', 'Upgrade': 'websocket',
+                                                'Sec-WebSocket-Version': '13',
+                                                'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ=='})
+                        upgrade = client.getresponse()
+                        upgrade.read()
+                        client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(upgrade.status, module.HTTP_UPGRADE_REQUIRED)
+                self.assertFalse(Path(absent).exists())
+
     def test_stream_response_requires_true_json_field(self):
         bodies = [
             b'{"stream":true}',
@@ -825,7 +850,8 @@ class GuestEgressTests(unittest.TestCase):
         calls = [node for node in methods if isinstance(node, ast.Call) and
                  isinstance(node.func, ast.Attribute) and node.func.attr == 'send_error']
         self.assertGreaterEqual(len(calls), 3)
-        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE'}
+        names = {'HTTP_BAD_REQUEST', 'HTTP_REQUEST_TOO_LARGE', 'HTTP_SERVICE_UNAVAILABLE',
+                 'HTTP_UPGRADE_REQUIRED'}
         self.assertEqual({call.args[0].id for call in calls
                           if len(call.args) == 1 and isinstance(call.args[0], ast.Name)}, names)
         self.assertTrue(all(len(call.args) == 1 and isinstance(call.args[0], ast.Name)

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcImageComparison from '@/components/molecules/GcImageComparison.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { CANVAS_ARIA } from '@/constants/canvas'
@@ -473,6 +474,46 @@ function lastAnchor(wrapper: Canvas) {
 }
 
 describe('GcReviewConstellation', () => {
+  it.each([null, '/linked'])('uses managed Review blobs and scrolls image previews with repo path %s', async repoPath => {
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const plan = analysis()
+    expect(plan.files.length).toBeGreaterThan(0)
+    const binaryReview: ReviewFile = { ...plan.files[0]!, path: 'assets/image.png',
+      lineCoverage: { kind: 'noTextualChanges', reason: 'binary' }, sectionTree: null }
+    const imagePlan = { ...plan, files: plan.files.map(file => file.id === 'runtime' ? binaryReview : file) }
+    const imageFile: DiffFile = { ...diffOf('assets/image.png'), binary: true, hunks: [],
+      oldBlob: { oid: baseOid, bytes: 8 }, newBlob: { oid: headOid, bytes: 12 } }
+    const fileDiffs = { runtime: { diff: imageFile, loading: false, error: null } }
+    expect(Object.keys(fileDiffs).length).toBeGreaterThan(0)
+    expect(binaryReview.sectionTree).toBeNull()
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: imagePlan, density: '10x',
+      repoPath, review, baseOid, headOid } })
+    const fileCards = wrapper.findAll('[data-review-canvas-file="runtime"]')
+    expect(fileCards).toHaveLength(1)
+    const requests = wrapper.emitted<[readonly string[]]>('requestFileDiffs') ?? []
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.some(([ids]) => ids.includes('runtime'))).toBe(true)
+    await wrapper.setProps({ fileDiffs })
+    await wrapper.get('[data-review-canvas-file="runtime"]').trigger('click')
+    await nextTick()
+    const preview = wrapper.findAllComponents(GcImageComparison)
+    expect(preview).toHaveLength(1)
+    expect(preview[0]?.props('source')).toEqual({ kind: 'review', review, baseOid, headOid })
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    const imagePanel = wrapper.get('.review-constellation-file-preview').element as HTMLElement
+    Object.defineProperty(imagePanel, 'scrollHeight', { value: DIFF_SCROLL_HEIGHT_PX, configurable: true })
+    Object.defineProperty(imagePanel, 'clientHeight', { value: DIFF_CLIENT_HEIGHT_PX, configurable: true })
+    const resting = stageTransform(wrapper)
+    const scrolling = wheelEvent(WHEEL_DELTA_PX, false)
+    imagePanel.dispatchEvent(scrolling)
+    expect(scrolling.defaultPrevented).toBe(false)
+    expect(stageTransform(wrapper)).toBe(resting)
+    imagePanel.scrollTop = DIFF_SCROLL_HEIGHT_PX - DIFF_CLIENT_HEIGHT_PX
+    const atEnd = wheelEvent(WHEEL_DELTA_PX, false)
+    imagePanel.dispatchEvent(atEnd)
+    expect(atEnd.defaultPrevented).toBe(true)
+    expect(stageTransform(wrapper)).toBe(resting)
+  })
   it('states the empty and busy canvases without a skeleton', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)

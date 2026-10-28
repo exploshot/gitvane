@@ -246,6 +246,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   setReviewNodesExpanded: notFixtured('setReviewNodesExpanded'),
   rankPullRequestInbox: notFixtured('rankPullRequestInbox'),
   getReviewFileDiff: notFixtured('getReviewFileDiff'),
+  getReviewImageDiff: notFixtured('getReviewImageDiff'),
+  readReviewImageBlob: notFixtured('readReviewImageBlob'),
 
   getProviderOauthAvailability: notFixtured('getProviderOauthAvailability'),
   beginProviderSignIn: notFixtured('beginProviderSignIn'),
@@ -360,6 +362,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listDiffFiles: notFixtured('listDiffFiles'),
   resolveMergeBase: notFixtured('resolveMergeBase'),
   getDiffFile: notFixtured('getDiffFile'),
+  readImageBlob: notFixtured('readImageBlob'),
   getDiffFileStats: notFixtured('getDiffFileStats'),
   getDiffContext: notFixtured('getDiffContext'),
   readWorkingFile: notFixtured('readWorkingFile'),

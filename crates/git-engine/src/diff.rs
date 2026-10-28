@@ -12,7 +12,8 @@ use git2::{
 use git2::{DiffOptions, FileMode, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 use shared_types::{
-    DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
+    DiffBlob, DiffFile, DiffFileStatus, DiffFileSummary, DiffHunk, DiffLine, DiffLineOrigin,
+    DiffTarget,
 };
 
 use crate::{
@@ -222,7 +223,6 @@ struct RenameCacheEntry {
 }
 
 static RENAME_CACHE: OnceLock<Mutex<VecDeque<RenameCacheEntry>>> = OnceLock::new();
-
 fn detect_similar(
     repo: &Repository,
     diff: &mut Diff<'_>,
@@ -294,7 +294,7 @@ fn selectable_diff(
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         let snapshot = if selected_path.is_some() {
             crate::staging::snapshot(repo)?
@@ -443,7 +443,7 @@ fn tree_diff_files(
             None => DiffTarget::EmptyTreeToTree { new_sha: new_sha.to_string() },
         };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -486,7 +486,7 @@ fn workdir_diff_files(
         let mut files = collect_diff_files_with_progress(&diff, checkpoint, progress)?;
         let target = DiffTarget::TreeToWorkdir { sha: sha.to_string() };
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, &target, None, None)?;
+        attach_selected_context(repo, &diff, &mut files, &target, None, None, None)?;
         checkpoint()?;
         Ok(files)
     })
@@ -585,11 +585,14 @@ pub fn get_worktree_wip_diff_with_progress(
         .ok_or_else(|| Error::Diff { detail: "WIP final diff entry has no path".to_string() })?;
         final_paths.insert(path.to_vec());
     }
-    crate::diff_context::attach_context(
+    attach_selected_context(
         &repo,
         &diff,
         &mut files,
         &DiffTarget::TreeToWorkdir { sha: base.to_string() },
+        None,
+        None,
+        Some(&final_paths),
     )?;
     let mut retained = Vec::with_capacity(files.len());
     let first_pass_units = u32::try_from(files.len()).map_err(|_| Error::Diff {
@@ -1019,7 +1022,7 @@ fn get_diff_path_validated(
             }
         }
         checkpoint()?;
-        attach_selected_context(repo, &diff, &mut files, target, None, selected)?;
+        attach_selected_context(repo, &diff, &mut files, target, None, selected, None)?;
         Ok(files)
     })
 }
@@ -1242,7 +1245,52 @@ fn attach_selected_context(
     target: &DiffTarget,
     requested: Option<&str>,
     selected: Option<usize>,
+    retained_paths: Option<&HashSet<Vec<u8>>>,
 ) -> Result<(), Error> {
+    let mut snapshot_batch = crate::image_blob::begin_snapshot_batch()?;
+    for (position, file) in files.iter_mut().enumerate() {
+        let delta = match selected {
+            Some(index) => diff.get_delta(index),
+            None => diff.get_delta(position),
+        }
+        .ok_or_else(missing_diff_file)?;
+        if !matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. })
+            || file.status == DiffFileStatus::Deleted
+        {
+            continue;
+        }
+        let path = delta.new_file().path_bytes().ok_or_else(missing_diff_file)?;
+        if retained_paths.is_some_and(|paths| !paths.contains(path)) {
+            continue;
+        }
+        let Some(metadata) = existing_repo_file_metadata_raw(repo, path)? else {
+            continue;
+        };
+        let mut size = metadata.len();
+        let image_path = crate::image_blob::is_image_path(path);
+        let oid = if image_path {
+            if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
+                let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
+                match crate::working_file::snapshot_working_image(repo, name, &mut snapshot_batch)?
+                {
+                    crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
+                        size = actual;
+                        Some(oid)
+                    }
+                    crate::working_file::WorkingImageHash::TooLarge { size: actual } => {
+                        size = actual;
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        } else {
+            file.new_blob.as_ref().and_then(|blob| blob.oid.clone())
+        };
+        file.new_blob = Some(DiffBlob { oid, bytes: size });
+    }
+    drop(snapshot_batch);
     match (requested, selected) {
         (Some(_), None) => Ok(()),
         (_, Some(index)) => {
@@ -1308,6 +1356,14 @@ impl DiffAccumulator {
             new_path,
             status,
             binary: false,
+            old_blob: (status != DiffFileStatus::Added).then(|| DiffBlob {
+                oid: (!delta.old_file().id().is_zero()).then(|| delta.old_file().id().to_string()),
+                bytes: delta.old_file().size(),
+            }),
+            new_blob: (status != DiffFileStatus::Deleted).then(|| DiffBlob {
+                oid: (!delta.new_file().id().is_zero()).then(|| delta.new_file().id().to_string()),
+                bytes: delta.new_file().size(),
+            }),
             hunks: Vec::new(),
             context: None,
             context_unavailable_reason: None,

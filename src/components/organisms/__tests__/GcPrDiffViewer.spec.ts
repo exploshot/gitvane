@@ -29,6 +29,8 @@ const commands = vi.hoisted(() => ({
   confirmReviewDraftSubmission: vi.fn(),
   reopenUnconfirmedReviewDraft: vi.fn(),
   computeAnchorContextHash: vi.fn(),
+  readImageBlob: vi.fn(),
+  readReviewImageBlob: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
@@ -78,6 +80,9 @@ function activeRowIdentifier(wrapper: VueWrapper): string {
 beforeEach(() => {
   vi.resetAllMocks()
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  commands.readReviewImageBlob.mockResolvedValue({ status: 'ok', data: {
+    kind: 'ready', mimeType: 'image/png', bytes: [137, 80, 78, 71, 13, 10, 26, 10], size: 8,
+  } })
   setActivePinia(createPinia())
   storage = new Map<string, string>()
   vi.stubGlobal('localStorage', {
@@ -528,6 +533,131 @@ describe('GcPrDiffViewer', () => {
     expect(getLinkedRepositoryDiff).toHaveBeenCalledWith('/linked', 'c'.repeat(40), 'b'.repeat(40), 'src/local.ts')
     expect(wrapper.findComponent(GcDiffHunk).exists()).toBe(true)
     expect(wrapper.text()).not.toContain(REVIEW_DIFF_COPY.patchUnavailable)
+    wrapper.unmount()
+  })
+
+  it('loads a PR image from a managed repository without a linked path', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const oldOid = 'c'.repeat(40)
+    const newOid = 'd'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: oldOid, bytes: 8 }, newBlob: { oid: newOid, bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: {
+      files: imageFiles,
+      selectedPath: 'image.png', review, baseOid, headOid,
+    } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledTimes(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, oldOid)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, newOid)
+    wrapper.unmount()
+  })
+
+  it('previews a provider image with patch hunks', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const path = 'image.png'
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: path, newPath: path, status: 'modified', binary: false,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 },
+      hunks: [{ selection: null, header: '@@ -1 +1 @@', oldStart: 1, oldLines: 1,
+        newStart: 1, newLines: 1, lines: [] }] }
+    const imageFiles: ProviderChangedFile[] = [{ path, previousPath: null,
+      kind: 'modified', additions: 1, deletions: 1, binary: false,
+      patch: '@@ -1 +1 @@\n-before\n+after\n' }]
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles, selectedPath: path,
+      review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(imageFile.hunks.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, path, null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('uses the managed Before source when a linked merge base is absent', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const linked = vi.spyOn(useReviewTabsStore(), 'getLinkedRepositoryDiff')
+    const managed = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles, selectedPath: 'image.png',
+      linkedRepositoryPath: '/linked', linkedMergeBaseOid: null, review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(linked).not.toHaveBeenCalled()
+    expect(managed).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledWith(review, baseOid, headOid, 'c'.repeat(40))
+    expect(commands.readImageBlob).not.toHaveBeenCalled()
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('recovers binary byte sizes when provider and linked base revisions are absent', async () => {
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const binaryFiles: ProviderChangedFile[] = [{ path: 'archive.bin', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const binaryFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'archive.bin', newPath: 'archive.bin', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 12 }, hunks: [] }
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: binaryFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: binaryFiles,
+      selectedPath: 'archive.bin', review, baseOid: null, linkedMergeBaseOid: null, headOid } })
+    await flushPromises()
+    expect(binaryFiles.length).toBeGreaterThan(0)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, null, headOid, 'archive.bin', null)
+    expect(wrapper.findAll('[data-diff-binary]')).toHaveLength(1)
+    expect(wrapper.text()).toContain('8 B → 12 B')
+    wrapper.unmount()
+  })
+
+  it('loads a PR image from the managed repository when the linked checkout lacks the head', async () => {
+    const baseOid = 'a'.repeat(40)
+    const headOid = 'b'.repeat(40)
+    const review = { connectionId: 'github|review', remoteId: 'repository', fullPath: 'owner/repository', number: 7 }
+    const imageFile: DiffFile = { context: null, contextUnavailableReason: null,
+      oldPath: 'image.png', newPath: 'image.png', status: 'modified', binary: true,
+      oldBlob: { oid: 'c'.repeat(40), bytes: 8 }, newBlob: { oid: 'd'.repeat(40), bytes: 8 }, hunks: [] }
+    const imageFiles: ProviderChangedFile[] = [{ path: 'image.png', previousPath: null,
+      kind: 'modified', additions: null, deletions: null, binary: true, patch: null }]
+    const getLinkedRepositoryDiff = vi.spyOn(useReviewTabsStore(), 'getLinkedRepositoryDiff')
+      .mockRejectedValue(new Error('head unavailable'))
+    const getReviewImageDiff = vi.spyOn(useReviewTabsStore(), 'getReviewImageDiff')
+      .mockResolvedValue({ status: 'ok', data: imageFile })
+    const wrapper = mount(GcPrDiffViewer, { props: { files: imageFiles,
+      selectedPath: 'image.png', linkedRepositoryPath: '/linked', linkedMergeBaseOid: 'e'.repeat(40),
+      review, baseOid, headOid } })
+    await flushPromises()
+    expect(imageFiles.length).toBeGreaterThan(0)
+    expect(getLinkedRepositoryDiff).toHaveBeenCalledTimes(1)
+    expect(getReviewImageDiff).toHaveBeenCalledWith(review, baseOid, headOid, 'image.png', null)
+    expect(wrapper.findAll('[data-image-comparison]')).toHaveLength(1)
+    expect(wrapper.findAll('img')).toHaveLength(2)
+    expect(commands.readReviewImageBlob).toHaveBeenCalledTimes(2)
     wrapper.unmount()
   })
 

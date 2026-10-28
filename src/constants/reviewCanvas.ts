@@ -57,7 +57,7 @@ export const REVIEW_CANVAS_EXPANDED_DIFF_ROW_HEIGHT_PX = 24
 export const REVIEW_CANVAS_EXPANDED_DIFF_PADDING_PX = 32
 export const REVIEW_CANVAS_EXPANDED_EMPTY_HEIGHT_PX = 64
 
-export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport, .review-canvas-preview, .review-canvas-expanded'
+export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport, .review-canvas-preview, .review-canvas-expanded, .review-constellation-file-preview'
 
 export const REVIEW_CANVAS_CARD_SELECTOR = '[data-review-canvas-node]'
 

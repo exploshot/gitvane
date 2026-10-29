@@ -5,7 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
-const MIN_CARGO_TARGET_NAMES = 9
+const MIN_CARGO_TARGET_NAMES = 12
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
@@ -13,6 +13,11 @@ const STRUCTURE = fileURLToPath(new URL('./cargo_cache_structure.py', import.met
 const SHARED_VOLUMES = ['CARGO_REGISTRY_VOLUME', 'CARGO_GIT_VOLUME', 'PNPM_CACHE_VOLUME', 'CARGO_DENY_HOME_VOLUME']
 const SLOTS = ['a', 'b']
 const CARGO_CACHE_PREFIX = 'ngg-cargo-target-rust-1.98.0'
+const DAEMON_CACHE_PREFIX = 'ngg-daemon'
+const DAEMON_RELEASE_CACHE = 'rust-1.98-daemon-release'
+const DAEMON_TEST_CACHE = 'rust-1.98-test'
+const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
+const nativeTarget = 'fixture-native'
 const target = 'fixture-target'
 const arch = 'fixture-arch'
 const EXPECTED_DEFAULT_NAMES = [
@@ -25,6 +30,9 @@ const EXPECTED_DEFAULT_NAMES = [
   'ngg-cargo-target-rust-1.98.0-macos-build',
   'ngg-cargo-target-rust-1.98.0-microvm-measurement-fixture-target',
   'ngg-cargo-target-rust-1.98.0-test-binaries-fixture-arch',
+  'ngg-daemon-fixture-native-fixture-target-rust-1.98-daemon-release',
+  'ngg-daemon-x86_64-unknown-linux-musl-rust-1.98-test',
+  'ngg-daemon-fixture-target-rust-1.98-test',
 ]
 const EXPECTED_TARGET_MOUNTS = 1
 
@@ -34,6 +42,11 @@ test('all cargo target names retain their default and isolate each slot', () => 
   assert.equal(new Set(templates).size, templates.length)
   assert.ok(SOURCE.includes("const RUST_TOOLCHAIN = '1.98.0'"))
   assert.ok(SOURCE.includes("const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`"))
+  assert.ok(SOURCE.includes("const DAEMON_CACHE_PREFIX = 'ngg-daemon'"))
+  assert.ok(SOURCE.includes("const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`"))
+  assert.ok(SOURCE.includes("const DAEMON_RELEASE_PROFILE = 'daemon-release'"))
+  assert.ok(SOURCE.includes("const DAEMON_TEST_CACHE = 'rust-1.98-test'"))
+  assert.ok(SOURCE.includes("const MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'"))
 
   const start = SOURCE.indexOf(METHOD_START)
   assert.ok(start >= 0)
@@ -45,8 +58,9 @@ test('all cargo target names retain their default and isolate each slot', () => 
   assert.equal(mountedTargets, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 
+  const templateValues = { CARGO_CACHE_PREFIX, DAEMON_CACHE_PREFIX, DAEMON_RELEASE_CACHE, DAEMON_TEST_CACHE, MUSL_LINT_TARGET, nativeTarget, target, arch }
   const names = templates.map(template =>
-    new Function('CARGO_CACHE_PREFIX', 'target', 'arch', `return ${template}`)(CARGO_CACHE_PREFIX, target, arch))
+    new Function(...Object.keys(templateValues), `return ${template}`)(...Object.values(templateValues)))
   assert.deepEqual([...names].sort(), [...EXPECTED_DEFAULT_NAMES].sort())
   for (const name of names) {
     assert.equal(volumeName.call({ cacheSlot: '' }, name), name)

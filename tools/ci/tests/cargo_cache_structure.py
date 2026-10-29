@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / 'ci/src/index.ts'
 CACHE_ARGUMENTS = {'withCargoTargetCache': 1, 'rustToolchainContainer': 2, 'muslContainer': 2}
+CARGO_TARGET_PREFIXES = {'CARGO_CACHE_PREFIX', 'DAEMON_CACHE_PREFIX'}
 OPENING = {'(': ')', '[': ']', '{': '}'}
 CLOSING = {value: key for key, value in OPENING.items()}
 
@@ -246,7 +247,7 @@ def cargo_volume_templates(source):
         for token in expression:
             if token.startswith('`'):
                 identifiers = template_identifiers(token)
-                if 'CARGO_CACHE_PREFIX' in identifiers:
+                if CARGO_TARGET_PREFIXES.intersection(identifiers):
                     templates.add(token)
                 for name in identifiers:
                     resolve(name, position)

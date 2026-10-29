@@ -15,7 +15,7 @@ GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'
 CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
 STRUCTURE_PATH = ROOT / 'tools/ci/tests/cargo_cache_structure.py'
-MIN_CARGO_TARGET_NAMES = 9
+MIN_CARGO_TARGET_NAMES = 12
 EXPECTED_WATCH_MODULE_CALLS = 2
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
@@ -139,6 +139,16 @@ class CacheSlotTests(unittest.TestCase):
                                       'container', 1)
         with self.assertRaisesRegex(ValueError, 'must reach the cargo target mount'):
             structure.cargo_volume_templates(disconnected)
+
+    def test_daemon_template_requires_a_mounted_cache_argument(self):
+        source = CARGO_SOURCE_PATH.read_text()
+        templates, mounts = structure.cargo_volume_templates(source)
+        disconnected = source.replace('this.muslContainer(source, nativeTarget, cache,',
+                                      'this.muslContainer(source, nativeTarget, CARGO_TARGET_VOLUME,', 1)
+        disconnected_templates, disconnected_mounts = structure.cargo_volume_templates(disconnected)
+        self.assertEqual(len(templates), MIN_CARGO_TARGET_NAMES)
+        self.assertEqual(len(disconnected_templates), len(templates) - 1)
+        self.assertEqual(disconnected_mounts, mounts)
 
     def test_makefile_forwards_slot_at_every_dagger_entry_point(self):
         source = MAKE_PATH.read_text()

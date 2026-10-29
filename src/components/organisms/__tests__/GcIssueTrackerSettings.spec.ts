@@ -7,6 +7,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
 import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
+import { retryCredentialStore } from '@/api/credentialStore'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), connectJiraIssueTracker: vi.fn() }))
 vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: vi.fn(async (reload: () => void | Promise<void>) => { await reload() }) }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
@@ -14,6 +15,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => { vi.useRealTimers() })
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
+  vi.mocked(retryCredentialStore).mockImplementation(async reload => { await reload() })
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
   ipc.getIssueTrackerBindings.mockResolvedValue({ status: 'ok', data: { bindings: [], lookupFailures: [] } })
 })
@@ -159,6 +161,7 @@ it('replays a credential-pending connect when the window regains focus', async (
   expect(useMessagesStore().items).toHaveLength(0)
   window.dispatchEvent(new Event('focus'))
   await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+  await flushPromises()
   expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
   expect(ipc.connectIssueTracker.mock.calls[1]![1]).toBe('private-test-token')
   expect(tracker.credentialWaiting).toBe(false)

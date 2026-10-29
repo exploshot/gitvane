@@ -170,7 +170,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     const replays = previous === null ? 0 : previous.replays + 1
     if (wait.kind === 'busy' && replays >= ISSUE_TRACKER_MUTATION_REPLAY.maxReplays) {
       dropWaiting(key)
-      publishIssueTrackerFailure(operation, wait.code, wait.message, subject)
+      publishIssueTrackerFailure(operation, wait.code, message({ code: wait.code, message: wait.message }), subject)
       return
     }
     const tasks = useBackgroundTasksStore()

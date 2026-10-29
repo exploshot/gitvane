@@ -250,6 +250,7 @@ describe('issue tracker waiting mutations', () => {
     const messages = useMessagesStore().items
     expect(messages).toHaveLength(1)
     expect(messages[0]).toMatchObject({ severity: 'error', failure: { kind: 'issue-tracker', code: 'busy', repository: '/repo' } })
+    expect(messages[0]?.text).toBe('busy: Scheduler busy')
     expect(store.error).toBe('busy: Scheduler busy')
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs * 10)

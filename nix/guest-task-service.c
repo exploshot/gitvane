@@ -23,6 +23,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <linux/vm_sockets.h>
+#include <linux/capability.h>
+#include <linux/securebits.h>
+#include <sys/syscall.h>
 
 #define TASK_PORT 1024
 #define MAX_REQUEST_BYTES 524288
@@ -82,6 +85,10 @@
 #define OUTPUT_TIMEOUT 2
 #define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
+#define STAGED_CONFLICT_BUNDLE TASK_ROOT "/.gitvane-conflict-bundle.json"
+#define STAGED_CONFLICT_BUNDLE_MODE 0444
+#define STAGED_BUNDLE_MISSING -1
+#define STAGED_BUNDLE_OPEN_FAILED -2
 #define SETUP_STAGE_NAME "GITVANE_SETUP_STAGE"
 #define SETUP_STAGE_PREFIX ".gitvane-setup-"
 #define SETUP_OUTPUT_DIRECTORY "/scratch/agent-setup-output"
@@ -1158,6 +1165,41 @@ static int prepare_agent_workspace(const struct task *task)
     return 0;
 }
 
+static int staged_conflict_bundle_file(void)
+{
+    int file = open(STAGED_CONFLICT_BUNDLE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    return file >= 0 ? file
+        : errno == ENOENT ? STAGED_BUNDLE_MISSING : STAGED_BUNDLE_OPEN_FAILED;
+}
+
+static int protect_staged_conflict_bundle(int file)
+{
+    if (file < 0) { return 0; }
+    struct stat metadata;
+    int valid = fstat(file, &metadata) == 0 && S_ISREG(metadata.st_mode)
+        && metadata.st_nlink == 1
+        && (metadata.st_mode & 0777) == STAGED_CONFLICT_BUNDLE_MODE;
+    char source[SETUP_STAGE_PATH_BYTES];
+    int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", file);
+    int mounted = valid && length > 0 && (size_t)length < sizeof(source)
+        && mount(source, STAGED_CONFLICT_BUNDLE, NULL, MS_BIND, NULL) == 0
+        && mount(NULL, STAGED_CONFLICT_BUNDLE, NULL,
+            MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0;
+    int closed = close(file);
+    return mounted && closed == 0 ? 1 : -1;
+}
+
+static int drop_agent_capabilities(void)
+{
+    struct __user_cap_header_struct header = {
+        .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
+    };
+    struct __user_cap_data_struct data[_LINUX_CAPABILITY_U32S_3] = {0};
+    return prctl(PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED) == 0
+        && prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0
+        && syscall(SYS_capset, &header, data) == 0 ? 0 : -1;
+}
+
 static int remove_overlay_entry(int directory, const char *name)
 {
     struct stat metadata;
@@ -2026,12 +2068,29 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (!task->agent_overlay) { close(channel); }
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
-        if (task->agent_overlay && prepare_agent_workspace(task) != 0) {
+        int bundle_file = task->agent_overlay
+            ? staged_conflict_bundle_file() : STAGED_BUNDLE_MISSING;
+        if (task->agent_overlay
+            && (bundle_file == STAGED_BUNDLE_OPEN_FAILED
+                || prepare_agent_workspace(task) != 0)) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
                 ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
                     ? task->runtime_ms : ACK_TIMEOUT_MS));
             close(channel);
+            _exit(126);
+        }
+        int protected_bundle = task->agent_overlay
+            ? protect_staged_conflict_bundle(bundle_file) : 0;
+        if (protected_bundle < 0
+            || (task->agent_overlay && drop_agent_capabilities() != 0)) {
+            report_step_to(diagnostic, "agent mount isolation failed");
+            if (task->agent_overlay) {
+                send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
+                    ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
+                        ? task->runtime_ms : ACK_TIMEOUT_MS));
+                close(channel);
+            }
             _exit(126);
         }
         struct rlimit process_limit = {
@@ -2852,9 +2911,13 @@ static int serve_listener(int listener, int mcp_listener)
             }
         }
         if (!(incoming[0].revents & POLLIN)) { continue; }
-        int channel = accept(listener, NULL, NULL);
+        struct sockaddr_vm peer = {0};
+        socklen_t peer_length = sizeof(peer);
+        int channel = accept(listener, (struct sockaddr *)&peer, &peer_length);
         if (channel < 0 && errno == EINTR) { continue; }
         if (channel < 0) { close(listener); return 1; }
+        if (peer_length != sizeof(peer) || peer.svm_family != AF_VSOCK
+            || peer.svm_cid != VMADDR_CID_HOST) { close(channel); continue; }
         report_step("accepted");
         uint64_t accepted_ms;
         if (monotonic_ms(&accepted_ms) != 0) { close(channel); continue; }

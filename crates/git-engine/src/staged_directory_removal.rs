@@ -266,6 +266,9 @@ fn validate_snapshot_kind(kind: SnapshotKind, file_type: FileType) -> io::Result
 
 #[cfg(unix)]
 fn restore_owner_access(directory: &OwnedFd, metadata: &Stat) -> io::Result<()> {
+    if metadata.st_uid != rustix::process::geteuid().as_raw() {
+        return Ok(());
+    }
     let mode = Mode::from_raw_mode(metadata.st_mode);
     if mode.contains(Mode::RWXU) {
         return Ok(());

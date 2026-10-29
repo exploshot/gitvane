@@ -115,16 +115,15 @@ fn image_read_completes_while_a_batch_is_still_attaching() {
         scope.spawn(|| {
             sender.send(read_image_blob_in(&store, path, &oid)).expect("deliver read");
         });
-        let read = receiver
-            .recv_timeout(CONCURRENT_READ_DEADLINE)
-            .expect("read completes without waiting for the batch")
-            .expect("snapshot preview");
+        let read = receiver.recv_timeout(CONCURRENT_READ_DEADLINE);
+        let second =
+            batch.snapshot_working_image(&repo, "second.png", &image_bytes(1, SMALL_IMAGE_BYTES));
+        batch.release().expect("release batch");
+        second.expect("second snapshot while a read is served");
+        let read =
+            read.expect("read completes without waiting for the batch").expect("snapshot preview");
         assert!(matches!(read, ImageBlobRead::Ready { bytes, .. } if bytes == first));
-        batch
-            .snapshot_working_image(&repo, "second.png", &image_bytes(1, SMALL_IMAGE_BYTES))
-            .expect("second snapshot while a read is served");
     });
-    batch.release().expect("release batch");
 }
 
 #[test]

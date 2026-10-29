@@ -18,7 +18,6 @@ const PREVIEW_OVERFLOW_COUNT: usize = 513;
 const DESCRIPTOR_OVERFLOW_COUNT: usize = 1025;
 const LOCATOR_OVERFLOW_COUNT: usize = 2049;
 const DESCRIPTOR_BOUND: usize = 8;
-const SNAPSHOT_FILE_PREFIX: &str = "gitvane-image-snapshot-";
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn isolate_snapshots() -> MutexGuard<'static, ()> {
@@ -269,34 +268,8 @@ fn read_all_previews(
     (ready, unavailable, oids)
 }
 
-#[cfg(target_os = "macos")]
-fn descriptor_target(descriptor: i32) -> Option<std::path::PathBuf> {
-    let mut buffer = [0 as libc::c_char; libc::PATH_MAX as usize];
-    let status = unsafe { libc::fcntl(descriptor, libc::F_GETPATH, buffer.as_mut_ptr()) };
-    (status != -1).then(|| {
-        let text = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) };
-        std::path::PathBuf::from(OsStr::from_bytes(text.to_bytes()))
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn descriptor_target(descriptor: i32) -> Option<std::path::PathBuf> {
-    std::fs::read_link(format!("/proc/self/fd/{descriptor}")).ok()
-}
-
-fn open_snapshot_descriptors() -> usize {
-    std::fs::read_dir("/dev/fd")
-        .expect("descriptor directory")
-        .filter_map(Result::ok)
-        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
-        .filter_map(descriptor_target)
-        .filter(|target| {
-            target
-                .file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|name| name.starts_with(SNAPSHOT_FILE_PREFIX))
-        })
-        .count()
+fn open_descriptors() -> usize {
+    std::fs::read_dir("/dev/fd").expect("descriptor directory").count()
 }
 
 #[test]
@@ -322,6 +295,8 @@ fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let changed = commit_changed_images(directory.path(), DESCRIPTOR_OVERFLOW_COUNT);
     let path = directory.path().to_str().expect("repository path");
+    let baseline_descriptors = open_descriptors();
+    assert!(baseline_descriptors >= SNAPSHOT_FLOOR);
     let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
     assert!(files.len() >= SNAPSHOT_FLOOR);
     assert_eq!(files.len(), DESCRIPTOR_OVERFLOW_COUNT);
@@ -330,11 +305,11 @@ fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
         .filter(|file| file.new_blob.as_ref().is_some_and(|blob| blob.oid.is_some()))
         .count();
     assert_eq!(snapshotted, DESCRIPTOR_OVERFLOW_COUNT);
-    assert!(open_snapshot_descriptors() <= DESCRIPTOR_BOUND);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
     let (ready, unavailable, _) = read_all_previews(path, files, &changed);
     assert_eq!(ready + unavailable, DESCRIPTOR_OVERFLOW_COUNT);
     assert_eq!(ready, DESCRIPTOR_OVERFLOW_COUNT);
-    assert!(open_snapshot_descriptors() <= DESCRIPTOR_BOUND);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
 }
 
 #[test]

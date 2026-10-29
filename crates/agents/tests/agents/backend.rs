@@ -1484,6 +1484,7 @@ fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
 const PREVIEW_TEST_MAX_CONNECTIONS: usize = 16;
+const PREVIEW_TEST_ADMISSION_MARKER: u8 = b'a';
 const PREVIEW_TEST_RESPONSE_HEAD_BYTES: usize = 4096;
 const PREVIEW_TEST_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 const PREVIEW_TEST_WRITE_CHUNK: usize = 16 * 1024;
@@ -2940,7 +2941,8 @@ impl BackendDriver for PreviewHeldReplacementDriver {
         let second_gate = Arc::clone(&self.second_gate);
         std::thread::spawn(move || {
             let head = preview_guest_head(&mut guest);
-            if head.starts_with("GET /replacement-first ") {
+            let first_replacement = head.starts_with("GET /replacement-first ");
+            if first_replacement {
                 held.send(()).expect("first replacement held");
                 first_gate.wait();
             } else if head.starts_with("GET /replacement-second ") {
@@ -2952,6 +2954,9 @@ impl BackendDriver for PreviewHeldReplacementDriver {
             guest
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
                 .expect("stream response head");
+            if first_replacement {
+                guest.write_all(&[PREVIEW_TEST_ADMISSION_MARKER]).expect("admission marker");
+            }
             let mut byte = [0];
             while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
         });
@@ -3775,6 +3780,9 @@ fn preview_forwarding_pending_replacements_below_cap_do_not_evict_established_st
     first_gate.release();
     first.set_read_timeout(Some(PREVIEW_TEST_DISCONNECT_BOUND)).expect("first response timeout");
     assert!(preview_read_response_head(&mut first).starts_with(b"HTTP/1.1 200"));
+    let mut marker = [0];
+    first.read_exact(&mut marker).expect("first replacement admitted");
+    assert_eq!(marker, [PREVIEW_TEST_ADMISSION_MARKER]);
     assert_preview_existing_streams_alive(&mut clients, &guests);
     second_gate.release();
 }

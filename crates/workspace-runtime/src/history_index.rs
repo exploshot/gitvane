@@ -922,7 +922,7 @@ fn index_snapshot(
             activity_complete: true,
             activity_cancelled: false,
             activity_failure: None,
-                activity_failure_code: None,
+            activity_failure_code: None,
         })?;
         return Ok(());
     }
@@ -978,7 +978,7 @@ fn index_snapshot(
             activity_complete: true,
             activity_cancelled: false,
             activity_failure: None,
-                activity_failure_code: None,
+            activity_failure_code: None,
         })?;
         if !reused_overlay {
             reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
@@ -1233,7 +1233,7 @@ fn index_snapshot(
                     activity_complete: false,
                     activity_cancelled: false,
                     activity_failure: None,
-                activity_failure_code: None,
+                    activity_failure_code: None,
                 })?;
             }
         }
@@ -1265,7 +1265,7 @@ fn index_snapshot(
         activity_complete: true,
         activity_cancelled: false,
         activity_failure: None,
-                activity_failure_code: None,
+        activity_failure_code: None,
     })?;
     reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
     validated_layouts

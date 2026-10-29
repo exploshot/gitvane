@@ -77,6 +77,7 @@ use workspace_runtime::agent_environment::{AGENT_CONFIG_PATH, agent_environment_
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
+use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult, execute};
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
     RunProvenance, RunServices, classify_run_replay, inbox_relay_bind_window_for_test,
@@ -11098,22 +11099,29 @@ async fn cancelled_submit_during_launch_still_starts_the_run() {
 }
 
 #[tokio::test]
-async fn external_start_returns_the_admitted_run_while_its_launch_continues() {
+async fn routed_remote_start_returns_at_admission_while_launch_is_held() {
     let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
     let run = request(&fixture.path);
     let run_id = run.run_id;
     let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
     let services = fixture.services.clone().with_before_launch_for_test(Arc::clone(&gate));
-    let admitted =
-        tokio::time::timeout(LIVE_STATE_DEADLINE, services.submit_external_admitted(run))
-            .await
-            .expect("admitted reply deadline")
-            .expect("admitted run");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("repository admission"));
+    let reply = tokio::time::timeout(
+        LIVE_STATE_DEADLINE,
+        execute(&services, &admission, AgentRunOperation::Start(Box::new(run))),
+    )
+    .await
+    .expect("remote start reply deadline")
+    .expect("remote start reply");
+    let AgentRunResult::Run(admitted) = reply else {
+        panic!("remote start returned another result");
+    };
     assert_eq!(admitted.run_id, run_id);
-    assert!(matches!(admitted.state, RunState::Queued | RunState::Preparing));
+    assert_eq!(admitted.state, RunState::Queued);
     tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
         .await
         .expect("launch gate deadline");
+    assert_eq!(services.get(run_id).await.expect("held run").state, RunState::Preparing);
     gate.release.notify_one();
     let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
         loop {

@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const EXPIRED_ACCESS: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
 const FRESH_ACCESS: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
+const EXPIRED_ACCESS_WITHOUT_ACCOUNT: &str = "e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_REFRESH: &str = "fixture-new-refresh";
 const PRIVATE_FILE_MODE: u32 = 0o600;
@@ -271,29 +272,28 @@ async fn concurrent_codex_login_is_preserved_during_refresh() {
 }
 
 #[tokio::test]
-async fn missing_original_account_claim_refuses_refresh() {
+async fn missing_original_access_account_claim_uses_id_token_identity() {
     let (_root, profile_root, directory, original) = fixture();
     let mut credential: Value = serde_json::from_slice(&original).expect("credential");
-    credential["tokens"]["access_token"] =
-        Value::String("e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln".to_owned());
+    credential["tokens"]["access_token"] = Value::String(EXPIRED_ACCESS_WITHOUT_ACCOUNT.to_owned());
+    credential["tokens"].as_object_mut().expect("tokens").remove("account_id");
     std::fs::write(directory.join("auth.json"), serde_json::to_vec(&credential).expect("json"))
         .expect("credential");
     let (network, mock) = transport(
         StatusCode::OK,
         json!({ "access_token": FRESH_ACCESS, "refresh_token": NEW_REFRESH }),
     );
-    let outcome = prepare_guest_subscription_credential(
+    let guest = prepare_guest_subscription_credential(
         AccountToolKind::Codex,
         &profile_root,
         &directory,
         &network,
     )
-    .await;
-    assert!(matches!(
-        outcome,
-        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
-    ));
-    assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+    .await
+    .expect("refreshed guest credential");
+    let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
+    assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
+    assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
 
 #[tokio::test]

@@ -81,7 +81,7 @@ fn guest_refresh_handle(directory: &Path, account_id: &str) -> Result<String> {
     Ok(format!("{GUEST_REFRESH_HANDLE_PREFIX}{}", URL_SAFE_NO_PAD.encode(digest.finalize())))
 }
 
-fn access_claims(token: &str) -> Result<(u64, String)> {
+fn jwt_claims(token: &str) -> Result<serde_json::Map<String, Value>> {
     let mut parts = token.split('.');
     let (Some(header), Some(payload), Some(signature), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -92,32 +92,10 @@ fn access_claims(token: &str) -> Result<(u64, String)> {
         return Err(refresh_failed());
     }
     let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| refresh_failed())?;
-    let claims: serde_json::Map<String, Value> =
-        serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
-    let expiration = claims.get("exp").and_then(Value::as_u64).ok_or_else(refresh_failed)?;
-    let account_id = claims
-        .get("https://api.openai.com/auth")
-        .and_then(|auth| auth.get("chatgpt_account_id"))
-        .and_then(Value::as_str)
-        .filter(|account_id| !account_id.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(refresh_failed)?;
-    Ok((expiration, account_id))
+    serde_json::from_slice(&decoded).map_err(|_| refresh_failed())
 }
 
-fn id_token_account_id(token: &str) -> Result<Option<String>> {
-    let mut parts = token.split('.');
-    let (Some(header), Some(payload), Some(signature), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(refresh_failed());
-    };
-    if header.is_empty() || payload.is_empty() || signature.is_empty() {
-        return Err(refresh_failed());
-    }
-    let decoded = URL_SAFE_NO_PAD.decode(payload).map_err(|_| refresh_failed())?;
-    let claims: serde_json::Map<String, Value> =
-        serde_json::from_slice(&decoded).map_err(|_| refresh_failed())?;
+fn account_id_claim(claims: &serde_json::Map<String, Value>) -> Result<Option<String>> {
     let auth = match claims.get("https://api.openai.com/auth") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::Object(auth)) => auth,
@@ -130,6 +108,45 @@ fn id_token_account_id(token: &str) -> Result<Option<String>> {
         }
         _ => Err(refresh_failed()),
     }
+}
+
+fn access_claims(token: &str) -> Result<(u64, Option<String>)> {
+    let claims = jwt_claims(token)?;
+    let expiration = claims.get("exp").and_then(Value::as_u64).ok_or_else(refresh_failed)?;
+    Ok((expiration, account_id_claim(&claims)?))
+}
+
+fn id_token_account_id(token: &str) -> Result<Option<String>> {
+    account_id_claim(&jwt_claims(token)?)
+}
+
+fn verify_account_id(expected: Option<&str>, observed: Option<&str>) -> Result<()> {
+    if matches!((expected, observed), (Some(expected), Some(observed)) if expected != observed) {
+        return Err(refresh_failed());
+    }
+    Ok(())
+}
+
+fn credential_account_id(
+    tokens: &serde_json::Map<String, Value>,
+    access_account_id: Option<String>,
+) -> Result<String> {
+    let stored_account_id = match tokens.get("account_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(account_id)) if !account_id.is_empty() => Some(account_id.as_str()),
+        _ => return Err(refresh_failed()),
+    };
+    let id_account_id = match tokens.get("id_token") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(token)) => id_token_account_id(token)?,
+        _ => return Err(refresh_failed()),
+    };
+    let account_id =
+        access_account_id.as_deref().or(stored_account_id).or(id_account_id.as_deref());
+    verify_account_id(account_id, access_account_id.as_deref())?;
+    verify_account_id(account_id, stored_account_id)?;
+    verify_account_id(account_id, id_account_id.as_deref())?;
+    account_id.map(str::to_owned).ok_or_else(refresh_failed)
 }
 
 fn codex_tokens(value: &Value) -> Result<&serde_json::Map<String, Value>> {
@@ -195,11 +212,10 @@ fn apply_codex_refresh(
         .filter(|value| !value.is_empty())
         .ok_or_else(refresh_failed)?;
     let (next_expiration, next_account_id) = access_claims(next_access)?;
-    if next_expiration <= now_seconds()?.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
-        || next_account_id != account_id
-    {
+    if next_expiration <= now_seconds()?.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
         return Err(refresh_failed());
     }
+    verify_account_id(Some(account_id), next_account_id.as_deref())?;
     let next_refresh = match response.get("refresh_token") {
         None | Some(Value::Null) => refresh_token,
         Some(value) => {
@@ -212,9 +228,9 @@ fn apply_codex_refresh(
     tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
     if let Some(id_token_value) = response.get("id_token") {
         let id_token = id_token_value.as_str().ok_or_else(refresh_failed)?;
-        if id_token_account_id(id_token)?.is_some_and(|id| id != account_id) {
-            return Err(refresh_failed());
-        }
+        let id_account_id = id_token_account_id(id_token)?;
+        verify_account_id(Some(account_id), id_account_id.as_deref())?;
+        verify_account_id(next_account_id.as_deref(), id_account_id.as_deref())?;
         tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
     }
     credential["last_refresh"] =
@@ -240,12 +256,8 @@ pub async fn begin_guest_codex_refresh(
     }
     let tokens = codex_tokens(&credential)?;
     let access = tokens.get("access_token").and_then(Value::as_str).ok_or_else(refresh_failed)?;
-    let (_, account_id) = access_claims(access)?;
-    match tokens.get("account_id") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(stored_account_id)) if stored_account_id == &account_id => {}
-        _ => return Err(refresh_failed()),
-    }
+    let (_, access_account_id) = access_claims(access)?;
+    let account_id = credential_account_id(tokens, access_account_id)?;
     let refresh_token = tokens
         .get("refresh_token")
         .and_then(Value::as_str)
@@ -328,12 +340,8 @@ pub async fn prepare_guest_subscription_credential(
     }
     let tokens = codex_tokens(&credential)?;
     let access = tokens.get("access_token").and_then(Value::as_str).ok_or_else(refresh_failed)?;
-    let (expiration, account_id) = access_claims(access)?;
-    match tokens.get("account_id") {
-        None | Some(Value::Null) => {}
-        Some(Value::String(stored_account_id)) if stored_account_id == &account_id => {}
-        _ => return Err(refresh_failed()),
-    }
+    let (expiration, access_account_id) = access_claims(access)?;
+    let account_id = credential_account_id(tokens, access_account_id)?;
     let now = now_seconds()?;
     if expiration <= now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
         let refresh = tokens

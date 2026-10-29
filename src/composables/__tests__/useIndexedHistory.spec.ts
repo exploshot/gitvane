@@ -397,6 +397,36 @@ it.each([
   scope.stop()
 })
 
+it('resets the recapture bound after each successful nonempty partial history read', async () => {
+  const changed = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'References changed' }
+  commands.getCommitIndexStatus.mockImplementation(async () => ({ status: 'ok', data: {
+    refs: [], snapshot: `capture-${commands.getCommitIndexStatus.mock.calls.length}`,
+    indexedCount: 1, totalCount: null, isComplete: false,
+  } }))
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'error', error: changed })
+  commands.getCommitRange.mockImplementation(async (_repo, { snapshot, start }) => ({ status: 'ok', data: {
+    snapshot, start, indexedCount: 1, isComplete: false, layoutPending: false,
+    nodes: [childCommit], layout: [{ sha: childCommit.sha, row: start, lane: 0, edges: [] }],
+  } }))
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(32)
+  expect(REF_CHANGE_RECAPTURE.maxAttempts).toBeGreaterThan(1)
+  expect(history.nodes.value.size).toBe(1)
+  for (let attempt = 1; attempt <= REF_CHANGE_RECAPTURE.maxAttempts; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + refChangeRecaptureDelayMs(1) + 32)
+    expect(history.snapshot.value).toBe(`capture-${attempt + 1}`)
+    expect(history.nodes.value.size).toBe(1)
+    expect(history.error.value).toBeNull()
+  }
+  expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts + 1)
+  expect(commands.getCommitRange).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts + 1)
+  expect(useMessagesStore().items).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  scope.stop()
+})
+
 const REF_CHANGE_RECAPTURE_WINDOW_MS = Array.from({ length: REF_CHANGE_RECAPTURE.maxAttempts - 1 },
   (_, attempt) => refChangeRecaptureDelayMs(attempt + 1)).reduce((total, delay) => total + delay, 0)
   + INDEX_RECOVERY_MS * REF_CHANGE_RECAPTURE.maxAttempts

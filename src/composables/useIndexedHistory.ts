@@ -351,7 +351,6 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       nodes.value = next
       layout.value = nextLayout
       progressed = range.nodes.length > 0
-      if (progressed && isComplete.value && !range.layoutPending) refChangeAttempts = 0
       if (progressed && !range.layoutPending) clearRetired()
       if (progressed && !range.layoutPending && isComplete.value && progressTask !== null) {
         tasks.settle(progressTask)
@@ -362,6 +361,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         && Array.from({ length: count }, (_, offset) => first + offset)
           .every(position => nodes.value.has(position) && layout.value.has(position))
       if (completeRange) {
+        refChangeAttempts = 0
         transientRangeAttempts.delete(rangeKey)
         interruptedRangeAttempts.delete(rangeKey)
         rangeFailures = 0

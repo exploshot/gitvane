@@ -1326,6 +1326,10 @@ describe('GcAgentsView', () => {
     const subscriptions = mocks.subscribeAgentRuns.mock.calls
     expect(subscriptions.length).toBeGreaterThan(0)
     const receive = subscriptions[0]?.[2] as (event: ReturnType<typeof agentEvent>) => void
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ state: 'running', revision: run.revision + 1 }),
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+    })
     receive(agentEvent({ runId: run.runId, state: 'running', revision: run.revision + 1, sequence: 1 }))
     await flushPromises()
     expect(wrapper.get(`[data-node-id="run:${run.runId}"]`).attributes('data-state')).toBe('running')

@@ -192,9 +192,11 @@ describe('agent runs store', () => {
     expect(subscription).toHaveLength(6)
     const receive = subscription[2] as (event: ReturnType<typeof agentEvent>) => void
     const reconnect = subscription[5] as () => Promise<number>
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'paused', revision: 5 }) })
     receive(agentEvent({ sequence: 1 }))
     await flushPromises()
     expect(store.lastSequence).toBe(1)
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'running', revision: 6 }) })
     mocks.getAgentRunReplay.mockResolvedValueOnce(agentReplay({ events: [agentEvent({ sequence: 2, state: 'running', revision: 6 })], nextSequence: 2 }))
     expect(await reconnect()).toBe(2)
     expect(mocks.getAgentRunReplay).toHaveBeenLastCalledWith(AGENT_TEST_REPOSITORY, 1)
@@ -209,6 +211,7 @@ describe('agent runs store', () => {
     expect(subscription).toHaveLength(6)
     const receive = subscription[2] as (event: ReturnType<typeof agentEvent>) => void
     const reconnect = subscription[5] as () => Promise<number>
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'paused', revision: 5 }) })
     receive(agentEvent({ sequence: 1 }))
     await flushPromises()
     expect(store.lastSequence).toBe(1)
@@ -229,6 +232,7 @@ describe('agent runs store', () => {
     const receive = subscription[2] as (event: ReturnType<typeof agentEvent>) => void
     const gap = subscription[3] as (afterSequence: number, nextSequence: number) => void
     const reconnect = subscription[5] as () => Promise<number>
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'paused', revision: 5 }) })
     receive(agentEvent({ sequence: 1 }))
     await flushPromises()
     expect(store.lastSequence).toBe(1)

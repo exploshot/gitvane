@@ -225,6 +225,31 @@ fn unix_only() {}
                 with self.assertRaisesRegex(ValueError, 'expected one documented count'):
                     repin.docs_count(f'{target}\n{example}', repin.DOC_COUNT_PATTERNS[label], label, 4)
 
+    def test_aarch64_agent_pins_follow_the_agents_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            main = Path(directory) / 'main.rs'
+            main.write_text('#[test]\nfn first() {}\n')
+            pins = "AARCH64_LINUX_AGENT_TEST_COUNT = 0\nAARCH64_LINUX_AGENT_NAME_DIGEST = ''\n"
+            first = repin.aarch64_agent_pins(pins, main)
+            self.assertEqual(repin.assignment_value(first, 'AARCH64_LINUX_AGENT_TEST_COUNT'), 1)
+            self.assertEqual(repin.assignment_value(first, 'AARCH64_LINUX_AGENT_NAME_DIGEST'),
+                             repin.digest(['first'], 'agents'))
+            main.write_text('#[test]\nfn first() {}\n#[test]\nfn second() {}\n')
+            second = repin.aarch64_agent_pins(first, main)
+            self.assertEqual(repin.assignment_value(second, 'AARCH64_LINUX_AGENT_TEST_COUNT'), 2)
+            self.assertEqual(repin.assignment_value(second, 'AARCH64_LINUX_AGENT_NAME_DIGEST'),
+                             repin.digest(['first', 'second'], 'agents'))
+            self.assertNotEqual(first, second)
+            main.write_text('')
+            with self.assertRaisesRegex(ValueError, 'empty population'):
+                repin.aarch64_agent_pins(second, main)
+
+    def test_updated_files_include_the_lane_population_test_pins(self):
+        spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)
+        lane = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lane)
+        self.assertIn(repin.LANE_TEST_PATH, repin.updated_files(lane))
+
     def test_current_tree_pins_and_documented_counts_match_source(self):
         spec = importlib.util.spec_from_file_location('lane_population', repin.LANE_PATH)
         lane = importlib.util.module_from_spec(spec)

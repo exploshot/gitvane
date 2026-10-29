@@ -12,7 +12,9 @@ The `Desktop bundles` workflow ([`.github/workflows/desktop-bundles.yml`](../.gi
 | `linux` | `aarch64-unknown-linux-gnu` | `*.deb`, `*.AppImage`, `SHA256SUMS`, `source-revision.txt` |
 | `macos` | `aarch64-apple-darwin` | `GitVane_<version>_aarch64-apple-darwin.dmg`, `GitVane_<version>_aarch64-apple-darwin.app.zip`, `signing.txt`, `SHA256SUMS`, `source-revision.txt` |
 
-Linux file names follow the Tauri bundler pattern; the workflow selects them by extension. There is no public download page. The workflow does not upload GitHub Actions artifacts. Each bundle directory is stored in the tailnet registry `registry.example`, repository `gitvane-bundles`, tag `<commit-sha>-<target>`. Fetching requires access to that tailnet and `python3`:
+Linux file names follow the Tauri bundler pattern; the workflow selects them by extension. There is no public download page. The workflow does not upload GitHub Actions artifacts. Each bundle directory is stored in the tailnet registry `registry.example`, repository `gitvane-bundles`, tag `<commit-sha>-<target>`.
+
+Get a local checkout of this GitVane repository at the workflow run's source commit. Ask a repository maintainer for access and the full 40-character commit SHA if needed. The checkout supplies [`tools/ci/macos_sdk_artifact.py`](../tools/ci/macos_sdk_artifact.py). Connect to the tailnet and run this from the checkout root with `python3`, using the target from the table above:
 
 ```sh
 python3 tools/ci/macos_sdk_artifact.py fetch --repository gitvane-bundles --tag <commit-sha>-<target> --directory <empty-directory>
@@ -32,8 +34,8 @@ Targets: x86_64 and aarch64. Use the `.deb` on Debian or Ubuntu; use the `.AppIm
 | --- | --- |
 | WebKitGTK 4.1 and GTK 3 | The Tauri webview. `apt` pulls them in when installing the `.deb`; the CI smoke job installs the `.deb` with `apt-get install` and no explicit WebKit package. |
 | `desktop-file-utils`, `xdg-utils` | Declared `depends` of the deb and rpm bundles (`src-tauri/tauri.conf.json`). |
-| A running Secret Service on the session D-Bus, such as `gnome-keyring`, with an unlocked login keyring | Provider tokens are stored in the OS keychain through the `keyring` crate's `sync-secret-service` backend (`Cargo.toml`). Ubuntu desktop sessions have one. Minimal, SSH-only or VM images often do not: install `gnome-keyring` and log in to a graphical session, or sign-in cannot store credentials. |
-| FUSE 2 (`libfuse2`) for the AppImage | Needed to run an AppImage directly. Without it, run `./<file>.AppImage --appimage-extract` and start `squashfs-root/AppRun`. |
+| A running Secret Service on the session D-Bus, such as `gnome-keyring`, with an unlocked login keyring | Provider tokens use the `keyring` crate's `sync-secret-service` backend (`Cargo.toml`). **Unverified platform guidance:** configure a Secret Service and unlock its keyring before provider sign-in, especially on minimal, SSH-only or VM images. |
+| FUSE 2 (`libfuse2`) for the AppImage | **Unverified platform guidance:** direct AppImage execution may require FUSE 2. If it fails because FUSE is missing, run `./<file>.AppImage --appimage-extract` and start `squashfs-root/AppRun`. |
 | A graphical session (X11 or Wayland) | The app is a desktop window. |
 
 ### Install the deb
@@ -57,13 +59,13 @@ Start GitVane from the application menu or run `ngg` (deb). Open a repository fr
 
 ## macOS
 
-Target: Apple silicon only (`aarch64-apple-darwin`). Intel Macs are not built.
+Target: Apple silicon only (`aarch64-apple-darwin`), macOS 11.0 or later. Intel Macs are not built.
 
 1. Fetch the bundle directory, then read `signing.txt`: `unsigned`, `signed` or `notarized`.
 2. Open the `.dmg` and drag `GitVane.app` to `/Applications`, or unzip the `.app.zip`.
 3. Start the app.
 
-Gatekeeper accepts only a `notarized` bundle without further steps. For `unsigned` or `signed`, macOS can refuse to open the app. Open System Settings, Privacy & Security, and choose Open Anyway after the first refusal; or clear the quarantine flag:
+**Unverified platform guidance:** a `notarized` bundle should open without a Gatekeeper override. For `unsigned` or `signed`, macOS may refuse to open the app. Open System Settings, Privacy & Security, and choose Open Anyway after the first refusal; or clear the quarantine flag:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/GitVane.app
@@ -71,7 +73,7 @@ xattr -dr com.apple.quarantine /Applications/GitVane.app
 
 Launching the macOS bundle is not covered by CI: the app launch smoke is deferred to NGG-2071 (`tools/ci/desktop-bundles.md`). Report any launch failure with the contents of `signing.txt` and `source-revision.txt`.
 
-The first provider sign-in asks for keychain access; macOS binds an "Always Allow" grant to the app's code identity, so a differently signed bundle asks again.
+**Unverified platform guidance:** the first provider sign-in may ask for keychain access. An "Always Allow" grant can be tied to the app's code identity, so a differently signed bundle may ask again.
 
 ## Add a provider account
 

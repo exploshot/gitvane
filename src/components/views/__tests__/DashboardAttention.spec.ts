@@ -71,7 +71,9 @@ describe('Dashboard attention', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const path = '/busy/repository'
     const pinia = createActivePinia()
-    useRecentRepositories(pinia).recordRepository(path, 1)
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(path, 1)
+    await recent.flush()
     const busy = { status: 'error' as const, error: { code: 'scheduler_saturated' as const, message: 'Workers busy' } }
     const grants = { status: 'ok' as const, data: { grants: [], unreadableCount: 0 } }
     const probe = vi.spyOn(commands, 'probeRepositoryPath')

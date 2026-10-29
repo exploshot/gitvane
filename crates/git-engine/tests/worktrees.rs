@@ -5875,3 +5875,170 @@ fn add_worktree_rejects_malformed_branch_reference_name() {
     .expect_err("malformed branch reference name must be rejected");
     assert!(matches!(err, Error::Worktree { operation: "add", .. }));
 }
+
+#[cfg(unix)]
+const UNPRIVILEGED_UID: u32 = 65534;
+#[cfg(unix)]
+const WORLD_WRITABLE_MODE: u32 = 0o777;
+#[cfg(unix)]
+const READ_ONLY_DIRECTORY_MODE: u32 = 0o555;
+#[cfg(unix)]
+const ROOT_EFFECTIVE_UID: u32 = 0;
+#[cfg(unix)]
+const SINGLE_TEST_PASSED: &str = "1 passed";
+#[cfg(unix)]
+const FORCE_REMOVE_IGNORED_TREE: u8 = 1;
+#[cfg(unix)]
+const READ_ONLY_OUTER: &str = "locked";
+#[cfg(unix)]
+const READ_ONLY_INNER: &str = "nested";
+#[cfg(unix)]
+const READ_ONLY_LEAF: &str = "leaf.txt";
+#[cfg(unix)]
+const REMOVE_READ_ONLY_TEST: &str =
+    "worktrees::remove_worktree_deletes_read_only_directories_without_leaving_staging";
+#[cfg(unix)]
+const PRUNE_READ_ONLY_TEST: &str =
+    "worktrees::prune_collects_a_stale_staging_directory_containing_read_only_directories";
+
+#[cfg(unix)]
+fn run_without_root(test_name: &str, scenario: fn()) {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+    if rustix::process::geteuid().as_raw() != ROOT_EFFECTIVE_UID {
+        scenario();
+        return;
+    }
+    let scratch = tempfile::tempdir().expect("unprivileged scratch must be creatable");
+    std::fs::set_permissions(scratch.path(), std::fs::Permissions::from_mode(WORLD_WRITABLE_MODE))
+        .expect("unprivileged scratch must be writable");
+    let output = process::Command::new(std::env::current_exe().expect("test binary must resolve"))
+        .args([test_name, "--exact", "--nocapture"])
+        .env("TMPDIR", scratch.path())
+        .current_dir(scratch.path())
+        .uid(UNPRIVILEGED_UID)
+        .output()
+        .expect("unprivileged test process must start");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains(SINGLE_TEST_PASSED), "{stdout}");
+}
+
+#[cfg(unix)]
+fn create_read_only_tree(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let outer = root.join(READ_ONLY_OUTER);
+    let inner = outer.join(READ_ONLY_INNER);
+    std::fs::create_dir_all(&inner).expect("read-only tree must be creatable");
+    std::fs::write(inner.join(READ_ONLY_LEAF), b"leaf").expect("read-only leaf must be writable");
+    for directory in [&inner, &outer] {
+        std::fs::set_permissions(
+            directory,
+            std::fs::Permissions::from_mode(READ_ONLY_DIRECTORY_MODE),
+        )
+        .expect("directory must become read-only");
+    }
+    outer
+}
+
+#[cfg(unix)]
+fn staging_leftovers(fixture: &Fixture) -> Vec<String> {
+    let mut leftovers = Vec::new();
+    for directory in [fixture.path.clone(), fixture.repo.commondir().to_path_buf()] {
+        let entries = std::fs::read_dir(&directory)
+            .expect("staging parent must be readable")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("staging parent entries must be readable");
+        assert!(!entries.is_empty());
+        for entry in entries {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(CHECKOUT_STAGING_PREFIX) || name.starts_with(ADMIN_STAGING_PREFIX) {
+                leftovers.push(entry.path().to_string_lossy().into_owned());
+            }
+        }
+    }
+    leftovers
+}
+
+#[cfg(unix)]
+fn remove_read_only_scenario() {
+    let fixture = build_fixture("remove-read-only");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = Path::new(&added.worktree.path);
+    let locked = create_read_only_tree(checkout);
+    assert!(locked.is_dir());
+
+    git_engine::remove_worktree(
+        repo_path(&fixture),
+        &added.worktree.path,
+        FORCE_REMOVE_IGNORED_TREE,
+    )
+    .expect("worktree with read-only directories must be removed");
+
+    assert!(!checkout.exists());
+    assert_eq!(staging_leftovers(&fixture), Vec::<String>::new());
+    assert!(!fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY).exists());
+    assert!(!fixture.path.join(REMOVAL_STAGING_DIRECTORY).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_deletes_read_only_directories_without_leaving_staging() {
+    run_without_root(REMOVE_READ_ONLY_TEST, remove_read_only_scenario);
+}
+
+#[cfg(unix)]
+fn prune_read_only_scenario() {
+    let fixture = build_fixture("prune-read-only");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        git_engine::remove_worktree_with(repo_path(&fixture), &added.worktree.path, 0, |_| {
+            panic!("interrupt after recording and staging");
+        })
+    }));
+    assert!(interrupted.is_err());
+    let recovery = fixture.repo.commondir().join(REMOVAL_RECOVERY_DIRECTORY);
+    let markers = std::fs::read_dir(&recovery)
+        .expect("recovery directory must exist")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("recovery markers must be readable");
+    assert_eq!(markers.len(), 1);
+    let record: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(markers[0].path()).expect("recovery marker must be readable"),
+    )
+    .expect("recovery marker must parse");
+    let staged = PathBuf::from(record["staging"].as_str().expect("staging path must be recorded"));
+    let locked = create_read_only_tree(&staged.join("stranded"));
+    assert!(locked.is_dir());
+
+    let result = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must collect");
+
+    assert_eq!(result.staged_path_outcomes.len(), 1);
+    assert_eq!(result.staged_path_outcomes[0].path, staged.to_str().expect("UTF-8 staging path"));
+    assert_eq!(result.staged_path_outcomes[0].status, git_engine::StagedPathStatus::Completed);
+    assert!(result.unrecovered_staged_paths.is_empty());
+    assert!(!staged.exists());
+    assert!(!recovery.exists());
+    assert_eq!(staging_leftovers(&fixture), Vec::<String>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn prune_collects_a_stale_staging_directory_containing_read_only_directories() {
+    run_without_root(PRUNE_READ_ONLY_TEST, prune_read_only_scenario);
+}

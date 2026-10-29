@@ -307,8 +307,13 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   }
 
   useCredentialStoreFocusRetry(() => state.value.kind === 'credentialStoreUnavailable', () => resolve(props.repoPath))
-  useCredentialApprovalTask(() => trackerDetail.value.kind === 'pending' && state.value.kind === 'ready',
-    () => props.repoPath, () => JSON.stringify([props.repoPath, selectedKey.value]))
+  useCredentialApprovalTask(
+    () => state.value.kind === 'credentialStoreUnavailable'
+      || (trackerDetail.value.kind === 'pending' && state.value.kind === 'ready'),
+    () => props.repoPath,
+    () => state.value.kind === 'credentialStoreUnavailable'
+      ? props.repoPath : JSON.stringify([props.repoPath, selectedKey.value]),
+  )
   useCredentialStoreFocusRetry(() => trackerDetail.value.kind === 'pending' && state.value.kind === 'ready', loadTrackerDetail)
   watch(() => props.repoPath, path => { void resolve(path) }, { immediate: true })
   watch(filter, (current, previous) => {

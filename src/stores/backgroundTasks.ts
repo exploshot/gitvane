@@ -376,22 +376,33 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           busyJobPoll(id, sequence, job, { code })
           current.phase = 'queued'
           current.progress = null
+          const timer = jobTimers.get(id)
+          if (timer !== undefined) clearInterval(timer)
+          jobTimers.delete(id)
           const retry = busyRetries.get(current.id)
           if (retry === undefined) return
           if (!busyRetryTimers.has(current.id)) {
-            const delay = (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now()
-            busyRetryTimers.set(current.id, setTimeout(() => {
-              busyRetryTimers.delete(current.id)
-              const activeJob = find(id)?.job
-              if (activeJob === null || activeJob === undefined
-                || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
-              try {
-                retry()
-              } catch (reason: unknown) {
-                if (isCredentialPending(reason)) return
-                fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
-              }
-            }, delay))
+            const schedule = (): void => {
+              const delay = Math.max(BACKGROUND_TASK_JOB_POLL_MS, (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now())
+              busyRetryTimers.set(current.id, setTimeout(() => {
+                busyRetryTimers.delete(current.id)
+                const activeJob = find(id)?.job
+                if (activeJob === null || activeJob === undefined
+                  || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
+                try {
+                  retry()
+                } catch (reason: unknown) {
+                  if (isTransientBusy(reason) || isCredentialPending(reason)) {
+                    const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+                    busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
+                    schedule()
+                    return
+                  }
+                  fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
+                }
+              }, delay))
+            }
+            schedule()
           }
           return
         }

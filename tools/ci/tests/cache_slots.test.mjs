@@ -25,7 +25,7 @@ test('all cargo target names retain their default and isolate each slot', () => 
   const end = SOURCE.indexOf(METHOD_END, bodyStart)
   assert.ok(end > bodyStart)
   const volumeName = new Function('name', SOURCE.slice(bodyStart, end))
-  assert.ok(SOURCE.includes("constructor(private readonly cacheSlot: string = '')"))
+  assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+constructor\(cacheSlot: string = ''\) \{\s+this\.cacheSlot = cacheSlot\s+\}/)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 
   const names = templates.map(template =>

@@ -266,7 +266,12 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 
 @object()
 export class Ci {
-  constructor(private readonly cacheSlot: string = '') {}
+  @func()
+  cacheSlot: string
+
+  constructor(cacheSlot: string = '') {
+    this.cacheSlot = cacheSlot
+  }
 
   private cargoTargetVolume(name: string): string {
     return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name

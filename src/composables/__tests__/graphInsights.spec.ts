@@ -3,6 +3,9 @@ import { graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composable
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { transientRetryDelayMs } from '@/utils/ipcError'
+import { IpcApiError } from '@/api/ipcResult'
+import { issueJobId } from '@/utils/jobId'
+import type { JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getGraphDateMap: vi.fn(), getGraphDateSelection: vi.fn(), getGraphHeatRange: vi.fn(),
@@ -12,11 +15,11 @@ beforeEach(() => vi.resetAllMocks())
 
 const graphReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
 
-function graphRead(stage: typeof graphReadStages[number], wait: () => boolean = () => true) {
-  const job = { queryKey: 'graph-insight-test', sequence: 1 }
-  if (stage === 'dateMap') return graphInsightsIpc.dateMap('/repo', 'snapshot', job, {}, wait)
-  if (stage === 'dateSelection') return graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {}, wait)
-  return graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {}, wait)
+async function graphRead(stage: typeof graphReadStages[number], wait: () => boolean = () => true, onJob?: (job: JobId) => void) {
+  const job = await issueJobId('graph-insight-test')
+  if (stage === 'dateMap') return graphInsightsIpc.dateMap('/repo', 'snapshot', job, {}, wait, onJob)
+  if (stage === 'dateSelection') return graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {}, wait, onJob)
+  return graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {}, wait, onJob)
 }
 
 function graphCommand(stage: typeof graphReadStages[number]) {
@@ -32,15 +35,27 @@ it.each(graphReadStages.flatMap(stage => (['returned', 'rejected'] as const).map
       const command = graphCommand(stage)
       const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
       const ready = { status: 'ready', data: { snapshot: 'snapshot' } }
-      if (outcome === 'returned') command.mockResolvedValueOnce({ status: 'error', error: busy })
-      else command.mockRejectedValueOnce(busy)
-      command.mockResolvedValueOnce({ status: 'ok', data: ready })
-      const read = graphRead(stage)
+      const seen = new Set<number>()
+      command.mockImplementation(async (...args: unknown[]) => {
+        const job = args.at(-1) as { sequence: number }
+        if (seen.has(job.sequence)) return { status: 'error', error: { code: 'validation', message: 'duplicate job' } }
+        seen.add(job.sequence)
+        if (seen.size === 1) {
+          if (outcome === 'returned') return { status: 'error', error: busy }
+          throw busy
+        }
+        return { status: 'ok', data: ready }
+      })
+      const submittedJobs: JobId[] = []
+      const read = graphRead(stage, () => true, job => submittedJobs.push(job))
       await Promise.resolve()
       expect(command).toHaveBeenCalledTimes(1)
       await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
       await expect(read).resolves.toEqual(ready)
       expect(command).toHaveBeenCalledTimes(2)
+      expect(seen.size).toBe(2)
+      expect(submittedJobs).toHaveLength(2)
+      expect(submittedJobs[1]).toEqual(command.mock.calls[1]?.at(-1))
     } finally { vi.useRealTimers() }
   })
 
@@ -50,9 +65,14 @@ it.each(graphReadStages)('keeps a busy %s read queued past the retry bound until
     const command = graphCommand(stage)
     const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
     const ready = { status: 'ready', data: { snapshot: 'snapshot' } }
-    let attempts = 0
-    command.mockImplementation(async () => attempts++ < TRANSIENT_READ_RETRY.attempts + 1
-      ? { status: 'error', error: busy } : { status: 'ok', data: ready })
+    const seen = new Set<number>()
+    command.mockImplementation(async (...args: unknown[]) => {
+      const job = args.at(-1) as { sequence: number }
+      if (seen.has(job.sequence)) return { status: 'error', error: { code: 'validation', message: 'duplicate job' } }
+      seen.add(job.sequence)
+      return seen.size <= TRANSIENT_READ_RETRY.attempts + 1
+        ? { status: 'error', error: busy } : { status: 'ok', data: ready }
+    })
     const read = graphRead(stage)
     let resolved = false
     void read.then(() => { resolved = true })
@@ -65,8 +85,19 @@ it.each(graphReadStages)('keeps a busy %s read queued past the retry bound until
       + transientRetryDelayMs(TRANSIENT_READ_RETRY.attempts + 1))
     await expect(read).resolves.toEqual(ready)
     expect(command).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 2)
+    expect(seen.size).toBe(TRANSIENT_READ_RETRY.attempts + 2)
   } finally { vi.useRealTimers() }
 })
+
+it.each(graphReadStages.flatMap(stage => (['returned', 'rejected'] as const).map(outcome => ({ stage, outcome }))))(
+  'returns a $outcome reference race from $stage for snapshot recapture', async ({ stage, outcome }) => {
+    const command = graphCommand(stage)
+    const changed = { code: 'history_index_references_changed', message: 'references changed' }
+    if (outcome === 'returned') command.mockResolvedValueOnce({ status: 'error', error: changed })
+    else command.mockRejectedValueOnce(new IpcApiError(changed))
+    await expect(graphRead(stage)).rejects.toMatchObject({ ipcError: changed })
+    expect(command).toHaveBeenCalledTimes(1)
+  })
 
 it.each(graphReadStages)('abandons a busy %s read when its view expires', async stage => {
   vi.useFakeTimers({ toFake: ['setTimeout'] })

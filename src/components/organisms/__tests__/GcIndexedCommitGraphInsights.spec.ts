@@ -15,6 +15,7 @@ import { INDEX_ACTIVITY_OPERATION, INDEX_VISIBLE_ROW_PADDING } from '@/constants
 import { GRAPH_HEAT_RANGE_LIMIT, GRAPH_HEAT_REQUEST_DELAY_MS, GRAPH_INSIGHTS_COPY, GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { graphDateBounds } from '@/composables/graphInsights'
 import { IpcApiError } from '@/api/ipcResult'
+import { refChangeRecaptureDelayMs } from '@/utils/ipcError'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -426,6 +427,45 @@ it.each(insightReadStages)('waits for %s submission before polling', async insig
     points: Array.from({ length: commits.length }, (_, position) => ({ position, value: 20 })) } })
   await vi.advanceTimersByTimeAsync(0)
   expect(submitted).toHaveBeenCalledOnce()
+})
+
+it.each(insightReadStages)('recaptures history when %s observes changed references', async insight => {
+  readyHistory()
+  let statusReads = 0
+  commands.getCommitIndexStatus.mockImplementation(async () => ({ status: 'ok', data: {
+    refs: [], snapshot: ++statusReads === 1 ? 'snapshot' : 'recaptured',
+    indexedCount: commits.length, totalCount: commits.length, isComplete: true,
+  } }))
+  insights.dateMap.mockImplementation(async (_repo, snapshot) => ({ status: 'ready', data: {
+    ...COMMIT_DATE_MAP, snapshot,
+  } }))
+  insights.heatRange.mockImplementation(async (_repo, snapshot, start, count, metric) => ({
+    status: 'ready', data: { snapshot, start, metric,
+      points: Array.from({ length: count }, (_, offset) => ({ position: start + offset, value: 20 })) },
+  }))
+  insights[insight].mockRejectedValueOnce(new IpcApiError({
+    code: 'history_index_references_changed', message: 'references changed',
+  }))
+  const pinia = createPinia()
+  const wrapper = graph(pinia)
+  await vi.advanceTimersByTimeAsync(HISTORY_SETTLE_MS)
+  await wrapper.get('[data-ui="graph-insights.toggle"]').trigger('click')
+  await vi.advanceTimersByTimeAsync(0)
+  if (insight === 'dateSelection') {
+    await wrapper.get('[data-ui="graph-insights.to"]').setValue(String(MIDDLE_DATE_BIN))
+    await vi.advanceTimersByTimeAsync(GRAPH_HEAT_REQUEST_DELAY_MS)
+  } else if (insight === 'heatRange') {
+    await wrapper.get('[data-ui="graph-insights.metric"]').setValue('churn')
+    await vi.advanceTimersByTimeAsync(GRAPH_HEAT_REQUEST_DELAY_MS)
+  }
+  expect(insights[insight]).toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(refChangeRecaptureDelayMs(1) + GRAPH_HEAT_REQUEST_DELAY_MS)
+  expect(statusReads).toBe(2)
+  expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(2, '/repo', null, true)
+  expect(insights.dateMap).toHaveBeenCalledWith('/repo', 'recaptured',
+    expect.any(Object), expect.any(Object), expect.any(Function))
+  expect(wrapper.getComponent(GcGraphInsights).props('snapshot')).toBe('recaptured')
+  expect(useMessagesStore(pinia).items.filter(item => item.severity === 'error')).toHaveLength(0)
 })
 
 it.each(insightReadStages)('shows %s protocol rejection as an error', async insight => {

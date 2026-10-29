@@ -11,7 +11,6 @@ const MESSAGE: &str = "fixture";
 const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
 const ADMIN_DIRECTORY: &str = "worktrees";
 const REMOVING_WORKTREE: &str = "removing-agent-worktree";
-const ROOT_ESCAPING_SEGMENTS: usize = 256;
 const RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const CREATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -111,15 +110,18 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
     let removing = common.join(ADMIN_DIRECTORY).join(REMOVING_WORKTREE);
     std::fs::create_dir_all(&removing).expect("removing admin directory");
     std::fs::write(removing.join("HEAD"), format!("{head_oid}\n")).expect("removing HEAD");
-    let gitdir = directory.path().join(REMOVING_WORKTREE).join(".git");
+    let removed_worktree = directory.path().join(REMOVING_WORKTREE);
+    let gitdir = removed_worktree.join(".git");
     std::fs::write(removing.join("gitdir"), gitdir.to_str().expect("removing gitdir path"))
         .expect("removing gitdir");
-    std::fs::write(removing.join("commondir"), "../".repeat(ROOT_ESCAPING_SEGMENTS))
+    std::fs::write(removing.join("commondir"), common.to_str().expect("common path"))
         .expect("removing commondir");
     let listed = repository.worktrees().expect("list worktrees");
     assert_eq!(listed.len(), 1, "half-removed worktree population");
     assert_eq!(listed.get(0).expect("listed worktree name"), Some(REMOVING_WORKTREE));
-    assert!(repository.find_worktree(REMOVING_WORKTREE).is_err(), "half-removed lookup fails");
+    assert!(!removed_worktree.exists(), "removing worktree directory is absent");
+    let stale = repository.find_worktree(REMOVING_WORKTREE).expect("half-removed worktree");
+    assert!(stale.validate().is_err(), "half-removed worktree is invalid");
 
     let path = directory.path().to_str().expect("fixture path").to_owned();
     let (sender, receiver) = mpsc::channel();

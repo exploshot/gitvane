@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::future::Future;
 use std::io::Write;
@@ -1554,9 +1554,15 @@ pub struct McpHostChannel {
     peer_session_id: MicroVmSessionId,
     peer_run_id: AgentRunId,
     peer_nonce: [u8; HOST_NONCE_BYTES],
-    reader: Arc<Mutex<Box<dyn VmStream>>>,
+    reader: Arc<Mutex<McpReader>>,
+    read_gate: tokio::sync::Mutex<()>,
     writer: Arc<Mutex<Box<dyn VmStream>>>,
     stopping: Arc<AtomicBool>,
+}
+
+struct McpReader {
+    stream: Box<dyn VmStream>,
+    pending: VecDeque<u8>,
 }
 
 impl McpHostChannel {
@@ -1580,7 +1586,8 @@ impl McpHostChannel {
             peer_session_id,
             peer_run_id: run_id,
             peer_nonce: [0; HOST_NONCE_BYTES],
-            reader: Arc::new(Mutex::new(stream)),
+            reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
+            read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
             stopping,
         })
@@ -1620,19 +1627,24 @@ impl McpHostChannel {
         if max_bytes == 0 || max_bytes > FrameLimits::default().max_payload_bytes() {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
+        let _read_gate = self.read_gate.lock().await;
         loop {
             if self.stopping.load(Ordering::Acquire) {
                 return Err(failed(MicroVmStage::Stream, &self.peer_session_id));
             }
             let stream = Arc::clone(&self.reader);
             let id = self.peer_session_id.clone();
-            let bytes = tokio::task::spawn_blocking(move || {
+            let ready = tokio::task::spawn_blocking(move || {
+                let mut reader = stream.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
+                if !reader.pending.is_empty() {
+                    return Ok(true);
+                }
                 let mut bytes = vec![0_u8; max_bytes];
-                let mut stream = stream.lock().map_err(|_| failed(MicroVmStage::Stream, &id))?;
-                match stream.read(&mut bytes) {
+                match reader.stream.read(&mut bytes) {
                     Ok(count) => {
                         bytes.truncate(count);
-                        Ok(Some(bytes))
+                        reader.pending.extend(bytes);
+                        Ok(true)
                     }
                     Err(error)
                         if matches!(
@@ -1642,15 +1654,20 @@ impl McpHostChannel {
                                 | io::ErrorKind::WouldBlock
                         ) =>
                     {
-                        Ok(None)
+                        Ok(false)
                     }
                     Err(_) => Err(failed(MicroVmStage::Stream, &id)),
                 }
             })
             .await
             .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))??;
-            if let Some(bytes) = bytes {
-                return Ok(bytes);
+            if ready {
+                let mut reader = self
+                    .reader
+                    .lock()
+                    .map_err(|_| failed(MicroVmStage::Stream, &self.peer_session_id))?;
+                let count = max_bytes.min(reader.pending.len());
+                return Ok(reader.pending.drain(..count).collect());
             }
             tokio::task::yield_now().await;
         }
@@ -2773,7 +2790,8 @@ impl MicroVmSession {
             peer_session_id: self.inner.description.session_id.clone(),
             peer_run_id: run_id,
             peer_nonce: self.inner.nonce,
-            reader: Arc::new(Mutex::new(stream)),
+            reader: Arc::new(Mutex::new(McpReader { stream, pending: VecDeque::new() })),
+            read_gate: tokio::sync::Mutex::new(()),
             writer: Arc::new(Mutex::new(writer)),
             stopping: Arc::clone(&self.inner.stopping),
         })

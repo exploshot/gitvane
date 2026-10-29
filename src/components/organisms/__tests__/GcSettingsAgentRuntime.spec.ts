@@ -45,7 +45,9 @@ describe('agent runtime settings', () => {
     settings.loaded = true
     const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
     await flushPromises()
-    expect(wrapper.findAll('button[title="Not installed on host"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title="Guest layer not installed"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title="Guest layer installed"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title="Not installed on host"]')).toHaveLength(0)
     expect(wrapper.findAll('button:disabled').length).toBeGreaterThan(0)
     expect(wrapper.text()).toContain('No persistent MCP endpoint')
     await wrapper.get('#agent-concurrency').setValue('3')
@@ -97,6 +99,39 @@ describe('agent runtime settings', () => {
     await flushPromises()
     expect(settings.settings.sandboxing.cpuCount).toBe(3)
     expect(commands.saveAppSettings).toHaveBeenCalled()
+  })
+
+  it('reports host executables when the OS sandbox is the effective backend', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: 'osSandbox',
+      fallbackReason: 'missingKvm', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.findAll('button[title="Not installed on host"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title="Installed on host"]')).toHaveLength(3)
+    expect(wrapper.findAll('button[title^="Guest layer"]')).toHaveLength(0)
+  })
+
+  it('enables a role choice backed by an installed guest layer without a host executable', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      codexInstalled: false, claudeCodeInstalled: true, effectiveBackend: 'microVm',
+      fallbackReason: null, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const pinia = createPinia()
+    const settings = useSettingsStore(pinia)
+    settings.loaded = true
+    const wrapper = mount(GcSettingsAgents, { global: { plugins: [pinia] } })
+    await flushPromises()
+    const guestReady = wrapper.findAll('button[title="Guest layer installed"]')
+    expect(guestReady).toHaveLength(3)
+    expect(guestReady.every(button => button.attributes('disabled') === undefined)).toBe(true)
+    const guestMissing = wrapper.findAll('button[title="Guest layer not installed"]')
+    expect(guestMissing).toHaveLength(3)
+    expect(guestMissing.every(button => button.attributes('disabled') !== undefined)).toBe(true)
   })
 
   it('shows the typed fallback reason beside the effective backend', async () => {

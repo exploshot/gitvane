@@ -1,13 +1,14 @@
 use agents::{AccountPool, CoolingUntil, PoolAccountStatus, SystemAccountPoolClock};
 use serde::Serialize;
 use shared_errors::{
-    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal, Result,
+    AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal,
+    MicroVmStage, Result,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
     DEFAULT_ACCOUNT_CONCURRENCY_CAP,
 };
-use shared_types::agent_runtime::AgentRunId;
+use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
 use std::collections::HashMap;
@@ -23,6 +24,9 @@ use tokio::sync::watch;
 use workspace_runtime::agent_run_accounts::{model_accounts, model_accounts_for_tool};
 pub use workspace_runtime::agent_run_launch::{
     cli_search_paths, cli_search_paths_in, cli_search_paths_without_shell,
+};
+use workspace_runtime::guest_layers::{
+    CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
 };
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
@@ -515,6 +519,49 @@ pub fn tool_availability_for_settings_from_resolution(
             reason: MicroVmRefusal::LaunchPathDiscoveryFailed(_), ..
         }) => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+pub async fn tool_availability_for_backend(
+    tool: AccountToolKind,
+    backend: Option<IsolationClass>,
+    guest_layer_root: Option<&Path>,
+) -> Result<Option<bool>> {
+    match backend {
+        Some(IsolationClass::MicroVm) => {
+            let Some(data_dir) = guest_layer_root else {
+                return Ok(None);
+            };
+            let statuses = match guest_layer_status(data_dir).await {
+                Ok(statuses) => statuses,
+                Err(Error::MicroVmRefused { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            guest_cli_layer_availability(tool, &statuses)
+        }
+        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => {
+            tool_availability_for_settings(tool)
+        }
+    }
+}
+
+pub fn guest_cli_layer_availability(
+    tool: AccountToolKind,
+    statuses: &[GuestLayerStatus],
+) -> Result<Option<bool>> {
+    let name = guest_cli_layer_name(tool);
+    let layer =
+        statuses.iter().find(|status| status.name == name).ok_or(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::GuestLayerUnavailable,
+        })?;
+    Ok(Some(layer.installed && !layer.corrupt))
+}
+
+fn guest_cli_layer_name(tool: AccountToolKind) -> &'static str {
+    match tool {
+        AccountToolKind::Codex => CODEX_LAYER_NAME,
+        AccountToolKind::ClaudeCode => CLAUDE_CODE_LAYER_NAME,
     }
 }
 

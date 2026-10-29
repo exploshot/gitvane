@@ -664,6 +664,8 @@ async fn agent_settings_accepts_cli_in_path_with_parent_component() {
     let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
     assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(status.fallback_reason, None);
+    assert_eq!(status.codex_installed, None);
+    assert_eq!(status.claude_code_installed, None);
 }
 
 #[tokio::test]

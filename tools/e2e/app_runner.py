@@ -185,6 +185,8 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                    continue
                 try:
                     environment = (entry / 'environ').read_bytes()
                 except PermissionError:

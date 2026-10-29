@@ -523,15 +523,18 @@ else:
             root = Path(directory)
             foreign = root / '99999991'
             owned = root / '99999992'
-            for entry, parent in ((foreign, 1), (owned, os.getpid())):
+            dead = root / '99999993'
+            for entry, parent, state in ((foreign, 1, 'S'),
+                                         (owned, os.getpid(), 'S'),
+                                         (dead, os.getpid(), 'Z')):
                 entry.mkdir()
                 (entry / 'stat').write_text(
                     f'{entry.name} (process) ' + ' '.join(
-                        ['S', str(parent), *(['0'] * 17), '123']))
+                        [state, str(parent), *(['0'] * 17), '123']))
                 (entry / 'environ').write_bytes(
                     f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode())
             original_read = Path.read_bytes
-            unreadable = {foreign / 'environ'}
+            unreadable = {foreign / 'environ', dead / 'environ'}
 
             def read_bytes(path):
                 if path in unreadable:

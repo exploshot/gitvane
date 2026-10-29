@@ -8,11 +8,49 @@ use git2::{Repository, Signature};
 const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";
 const MESSAGE: &str = "fixture";
+#[cfg(target_os = "linux")]
 const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
+#[cfg(target_os = "linux")]
 const ADMIN_DIRECTORY: &str = "worktrees";
+#[cfg(target_os = "linux")]
 const REMOVING_WORKTREE: &str = "removing-agent-worktree";
+#[cfg(target_os = "linux")]
 const RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+#[cfg(target_os = "linux")]
 const CREATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[cfg(target_os = "linux")]
+fn reservation_waiter_visible(inode: u64) -> bool {
+    let locks = std::fs::read_to_string("/proc/locks").expect("read kernel locks");
+    let mut held = false;
+    let mut waiting = false;
+    for line in locks.lines() {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let is_waiter = fields.get(1) == Some(&"->");
+        let kind = if is_waiter { 2 } else { 1 };
+        let key = if is_waiter { 6 } else { 5 };
+        if fields.get(kind) != Some(&"FLOCK") {
+            continue;
+        }
+        let lock_inode = fields
+            .get(key)
+            .expect("lock identity")
+            .rsplit_once(':')
+            .expect("lock inode")
+            .1
+            .parse::<u64>()
+            .expect("numeric lock inode");
+        if lock_inode == inode {
+            if is_waiter {
+                waiting = true;
+            } else {
+                held = true;
+            }
+        }
+    }
+    assert!(held, "held reservation absent from kernel locks");
+    waiting
+}
 
 #[test]
 fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch() {
@@ -84,9 +122,11 @@ fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered
     recover_local_check_worktree(&common, &name, &path).expect("idempotent recovery");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
     use rustix::fs::{FlockOperation, flock};
+    use std::os::unix::fs::MetadataExt;
     use std::sync::mpsc;
 
     let directory = tempfile::tempdir().expect("fixture directory");
@@ -106,6 +146,7 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
         .open(common.join(RESERVATION_LOCK_FILE))
         .expect("reservation lock");
     flock(&lock, FlockOperation::LockExclusive).expect("hold reservation");
+    let lock_inode = lock.metadata().expect("reservation metadata").ino();
 
     let removing = common.join(ADMIN_DIRECTORY).join(REMOVING_WORKTREE);
     std::fs::create_dir_all(&removing).expect("removing admin directory");
@@ -131,14 +172,24 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
             .expect("send creation result");
     });
 
-    let blocked =
-        matches!(receiver.recv_timeout(RESERVATION_WAIT), Err(mpsc::RecvTimeoutError::Timeout));
+    let deadline = std::time::Instant::now() + RESERVATION_WAIT;
+    loop {
+        if reservation_waiter_visible(lock_inode) {
+            break;
+        }
+        match receiver.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => panic!("creation thread disconnected"),
+            Ok(_) => panic!("creation returned before attempting reservation"),
+        }
+        assert!(std::time::Instant::now() < deadline, "creation never attempted reservation");
+        std::thread::yield_now();
+    }
     std::fs::remove_dir_all(&removing).expect("finish removal");
     drop(lock);
 
     let result = receiver.recv_timeout(CREATION_WAIT).expect("creation result");
     creation.join().expect("creation thread");
-    assert!(blocked, "creation raced a worktree removal holding the checkout reservation");
     let worktree = result.expect("local check worktree");
     let isolated = Repository::open(worktree.path()).expect("isolated repository");
     assert_eq!(isolated.head().expect("head").target(), Some(head_oid));

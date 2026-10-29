@@ -1,4 +1,4 @@
-pub use agents::GuestLaunchProfile;
+pub use agents::{GuestLaunchProfile, GuestRunLaunch};
 use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
@@ -165,10 +165,7 @@ impl RunLaunchConfig {
         cli: AgentCli,
         paths: impl IntoIterator<Item = PathBuf>,
     ) -> Result<()> {
-        let program = match cli {
-            AgentCli::Codex => GUEST_PROGRAM_CODEX,
-            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
-        };
+        let program = guest_program(cli);
         let mut executable = None;
         let mut probe_failure = None;
         for directory in paths.into_iter().filter(|directory| directory.is_absolute()) {
@@ -229,25 +226,28 @@ impl RunLaunchConfig {
         self.resolve(LOCAL_TASK_PROFILE)
     }
 
-    pub fn resolve_guest_local_task(&self, cli: AgentCli) -> Result<GuestLaunchProfile> {
-        let program = match cli {
-            AgentCli::Codex => GUEST_PROGRAM_CODEX,
-            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
-        };
-        let profile = if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
-            self.resolve_guest(LOCAL_TASK_PROFILE)?
+    pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {
+        if self.invalid {
+            return Err(invalid_profile());
+        }
+        let program = guest_program(cli);
+        let (profile, environment) = if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
+            let host = self.profiles.get(LOCAL_TASK_PROFILE).ok_or_else(invalid_profile)?;
+            (self.resolve_guest(LOCAL_TASK_PROFILE)?, host.environment().to_vec())
         } else {
-            self.resolve_local_task(cli)?;
-            GuestLaunchProfile {
-                program: program.to_owned(),
-                arguments: Vec::new(),
-                environment_names: Vec::new(),
-            }
+            (
+                GuestLaunchProfile {
+                    program: program.to_owned(),
+                    arguments: Vec::new(),
+                    environment_names: Vec::new(),
+                },
+                Vec::new(),
+            )
         };
         if profile.program != program {
             return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
         }
-        Ok(profile)
+        Ok(GuestRunLaunch { profile, environment, limits: worker_limits() })
     }
 
     pub fn ensure_local_task_profile_with_executable(
@@ -258,10 +258,7 @@ impl RunLaunchConfig {
         if self.invalid {
             return Err(invalid_profile());
         }
-        let program = match cli {
-            AgentCli::Codex => GUEST_PROGRAM_CODEX,
-            AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
-        };
+        let program = guest_program(cli);
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             let executable =
                 executable.ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?;
@@ -342,12 +339,7 @@ impl RunLaunchConfig {
         Ok(WorkerProcessLaunch {
             profile: Arc::clone(profile),
             input: None,
-            limits: WorkerProcessLimits {
-                max_runtime: WORKER_RUNTIME,
-                termination_grace: WORKER_STOP_WINDOW,
-                drain_deadline: WORKER_STOP_WINDOW,
-                output_updates: WORKER_OUTPUT_UPDATES,
-            },
+            limits: worker_limits(),
         })
     }
 
@@ -505,6 +497,22 @@ pub fn cli_search_paths() -> Result<Vec<PathBuf>> {
 pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {
     let home = std::env::var_os(HOME_ENVIRONMENT).map(PathBuf::from);
     cli_search_paths_in(std::env::var_os(PATH_ENVIRONMENT).as_deref(), &[], home.as_deref())
+}
+
+fn guest_program(cli: AgentCli) -> &'static str {
+    match cli {
+        AgentCli::Codex => GUEST_PROGRAM_CODEX,
+        AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
+    }
+}
+
+fn worker_limits() -> WorkerProcessLimits {
+    WorkerProcessLimits {
+        max_runtime: WORKER_RUNTIME,
+        termination_grace: WORKER_STOP_WINDOW,
+        drain_deadline: WORKER_STOP_WINDOW,
+        output_updates: WORKER_OUTPUT_UPDATES,
+    }
 }
 
 fn invalid_profile() -> Error {

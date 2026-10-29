@@ -3,7 +3,7 @@
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::{
     AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
+    RunContext, RunHandle, RunLaunch, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
@@ -173,10 +173,10 @@ impl AgentRunner for FakeVmRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
-        self.guest_launches
-            .lock()
-            .expect("guest launches")
-            .push(context.guest_launch.clone().expect("guest launch profile"));
+        self.guest_launches.lock().expect("guest launches").push(match &context.launch {
+            RunLaunch::Guest(guest) => guest.profile.clone(),
+            RunLaunch::HostProcess(_) => panic!("guest launch profile"),
+        });
         let stops = Arc::clone(&self.stops);
         let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
@@ -266,11 +266,11 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
         "claude"
     );
     assert!(matches!(
-        overridden.resolve_guest_local_task(AgentCli::Codex),
+        overridden.resolve_guest_run(AgentCli::Codex),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
     ));
     assert_eq!(
-        overridden.resolve_guest_local_task(AgentCli::ClaudeCode).expect("selected guest").program,
+        overridden.resolve_guest_run(AgentCli::ClaudeCode).expect("selected guest").profile.program,
         "claude"
     );
 }
@@ -299,7 +299,7 @@ fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failu
                 .to_path_buf(),
             scratch.path().join("bin").join(program).canonicalize().expect("canonical CLI")
         );
-        assert_eq!(config.resolve_guest_local_task(cli).expect("guest profile").program, program);
+        assert_eq!(config.resolve_guest_run(cli).expect("guest profile").profile.program, program);
     }
     let invalid_path = scratch.path().join("not-a-directory");
     fs::write(&invalid_path, b"file").expect("invalid PATH component");

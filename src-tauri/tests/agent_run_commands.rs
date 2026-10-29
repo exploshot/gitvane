@@ -597,8 +597,8 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
         None,
     )
     .await;
-    assert_eq!(status.effective_backend, None);
-    assert_eq!(status.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+    assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(status.fallback_reason, None);
 }
 
 #[tokio::test]
@@ -608,13 +608,8 @@ async fn agent_settings_reports_unreadable_launch_executable() {
     std::fs::write(&invalid_path, b"file").expect("invalid search path");
     let launch = RunLaunchConfig::default().with_search_paths(vec![invalid_path]);
     let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
-    assert_eq!(status.effective_backend, None);
-    assert_eq!(
-        status.fallback_reason,
-        Some(MicroVmRefusal::LaunchExecutableUnreadable(
-            shared_errors::GuestImageProbeFailure::NotADirectory
-        ))
-    );
+    assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(status.fallback_reason, None);
     let launch =
         RunLaunchConfig::default().with_search_paths(vec![scratch.path().join("not-a-directory")]);
     let status = agent_settings_status_with(
@@ -748,7 +743,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
             true,
             Some(MicroVmRefusal::MissingEntitlement),
         ),
-        (FixtureBundle::Installed, None, false, Some(MicroVmRefusal::MissingLaunchProfile)),
+        (FixtureBundle::Installed, None, false, None),
     ];
     let population = cases.len();
     assert!(population > 0);
@@ -955,8 +950,8 @@ async fn installed_micro_vm_uses_current_author_cli_after_settings_change() {
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
             .expect("missing CLI status");
-    assert_eq!(missing.effective_backend, None);
-    assert_eq!(missing.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+    assert_eq!(missing.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(missing.fallback_reason, None);
     assert_eq!(
         fixture.services.conflict_model_family().expect("independent conflict model"),
         Some("claude".to_owned())
@@ -987,7 +982,7 @@ async fn author_isolation_uses_author_cli_when_reviewer_cli_differs() {
     );
     assert_eq!(
         fixture.services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("reviewer refusal"),
-        Some(MicroVmRefusal::MissingLaunchProfile)
+        None
     );
     settings.agents.feature_cli = AgentCli::ClaudeCode;
     settings.agents.reviewer_cli = AgentCli::Codex;
@@ -997,8 +992,8 @@ async fn author_isolation_uses_author_cli_when_reviewer_cli_differs() {
         ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
             .await
             .expect("author status");
-    assert_eq!(reviewer_only.effective_backend, None);
-    assert_eq!(reviewer_only.fallback_reason, Some(MicroVmRefusal::MissingLaunchProfile));
+    assert_eq!(reviewer_only.effective_backend, Some(IsolationClass::MicroVm));
+    assert_eq!(reviewer_only.fallback_reason, None);
     assert_eq!(
         fixture
             .services

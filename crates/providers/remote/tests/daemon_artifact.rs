@@ -1,8 +1,10 @@
 #![cfg(unix)]
 
+use std::ffi::OsStr;
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use providers_remote::{
@@ -20,6 +22,18 @@ use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 const VERSION: &str = "1.2.3";
 const TARGET: DaemonArtifactTarget = DaemonArtifactTarget::Aarch64UnknownLinuxMusl;
 const CONTENT: &[u8] = b"immutable fixture bytes; actual executable tested by artifact pipeline";
+const DENIED_TEST_PHASE: &str = "GITVANE_DENIED_ARTIFACT_TEST_PHASE";
+const DENIED_TEST_BASE: &str = "GITVANE_DENIED_ARTIFACT_TEST_BASE";
+const DENIED_TEST_NAME: &str = "unreadable_bundle_root_is_typed_denied_not_absent";
+const DENIED_TEST_PARENT_DIR: &str = "sealed";
+const DENIED_TEST_READABLE_PHASE: &str = "readable";
+const DENIED_TEST_DENIED_PHASE: &str = "denied";
+const DENIED_TEST_PASS_MARKER: &str = "1 passed";
+const SHARED_TEMP_DIRECTORY: &str = "/tmp";
+const TRAVERSABLE_DIRECTORY_MODE: u32 = 0o755;
+const READABLE_RESOURCE_MODE: u32 = 0o644;
+const DENIED_DIRECTORY_MODE: u32 = 0o000;
+const UNPRIVILEGED_ID: libc::uid_t = 65534;
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -218,6 +232,83 @@ fn missing_bundle_root_is_typed_absent() {
         verify_daemon_artifact_bundle(&missing, TARGET, VERSION),
         Err(DaemonArtifactError::Absent { path }) if path == missing
     ));
+}
+
+#[test]
+fn unreadable_bundle_root_is_typed_denied_not_absent() {
+    if let Some(phase) = std::env::var_os(DENIED_TEST_PHASE) {
+        let base = PathBuf::from(std::env::var_os(DENIED_TEST_BASE).unwrap());
+        if unsafe { libc::geteuid() } == 0 {
+            assert_eq!(unsafe { libc::setgid(UNPRIVILEGED_ID) }, 0);
+            assert_eq!(unsafe { libc::setuid(UNPRIVILEGED_ID) }, 0);
+        }
+        assert_ne!(unsafe { libc::geteuid() }, 0);
+        let bundle = base.join(DENIED_TEST_PARENT_DIR).join(TARGET.as_str());
+        match phase.as_os_str() {
+            phase if phase == OsStr::new(DENIED_TEST_READABLE_PHASE) => {
+                let catalog =
+                    load_daemon_artifact_catalog(&base.join(DENIED_TEST_PARENT_DIR), VERSION);
+                assert_eq!(catalog.len(), 1);
+                assert_eq!(catalog[0].manifest().target(), TARGET);
+                assert_eq!(catalog[0].bytes(), CONTENT);
+                assert_eq!(
+                    verify_daemon_artifact_bundle(&bundle, TARGET, VERSION).unwrap().bytes(),
+                    CONTENT
+                );
+            }
+            phase if phase == OsStr::new(DENIED_TEST_DENIED_PHASE) => {
+                assert!(matches!(
+                    verify_daemon_artifact_bundle(&bundle, TARGET, VERSION),
+                    Err(DaemonArtifactError::Denied { path }) if path == bundle
+                ));
+                assert!(
+                    load_daemon_artifact_catalog(&base.join(DENIED_TEST_PARENT_DIR), VERSION)
+                        .is_empty()
+                );
+            }
+            _ => panic!("unknown denied test phase"),
+        }
+        return;
+    }
+    let root = tempfile::tempdir_in(SHARED_TEMP_DIRECTORY).unwrap();
+    let base = root.path().canonicalize().unwrap();
+    fs::set_permissions(&base, fs::Permissions::from_mode(TRAVERSABLE_DIRECTORY_MODE)).unwrap();
+    let sealed = base.join(DENIED_TEST_PARENT_DIR);
+    fs::create_dir(&sealed).unwrap();
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(TRAVERSABLE_DIRECTORY_MODE)).unwrap();
+    let bundle = sealed.join(TARGET.as_str());
+    fs::create_dir(&bundle).unwrap();
+    fs::set_permissions(&bundle, fs::Permissions::from_mode(TRAVERSABLE_DIRECTORY_MODE)).unwrap();
+    let binary = bundle.join(DAEMON_ARTIFACT_FILENAME);
+    fs::write(&binary, CONTENT).unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(READABLE_RESOURCE_MODE)).unwrap();
+    let manifest = bundle.join("manifest.json");
+    fs::write(
+        &manifest,
+        manifest_json(TARGET, CONTENT.len() as u64, format!("{:x}", Sha256::digest(CONTENT))),
+    )
+    .unwrap();
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(READABLE_RESOURCE_MODE)).unwrap();
+    run_denied_artifact_test_child(&base, DENIED_TEST_READABLE_PHASE);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(DENIED_DIRECTORY_MODE)).unwrap();
+    run_denied_artifact_test_child(&base, DENIED_TEST_DENIED_PHASE);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(TRAVERSABLE_DIRECTORY_MODE)).unwrap();
+}
+
+fn run_denied_artifact_test_child(base: &Path, phase: &str) {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", DENIED_TEST_NAME, "--nocapture"])
+        .env(DENIED_TEST_PHASE, phase)
+        .env(DENIED_TEST_BASE, base)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "child failed: {stdout}\n{stderr}");
+    assert!(
+        stdout.contains(DENIED_TEST_PASS_MARKER),
+        "child did not run the test: {stdout}\n{stderr}"
+    );
 }
 
 fn manifest_json(target: DaemonArtifactTarget, byte_length: u64, sha256: String) -> Vec<u8> {

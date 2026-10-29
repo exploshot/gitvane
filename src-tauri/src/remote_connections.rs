@@ -1189,7 +1189,9 @@ fn fenced(operation: &RepositoryOperation) -> bool {
         RepositoryOperation::Read(_)
             | RepositoryOperation::ReadInLane { .. }
             | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
-            | RepositoryOperation::LeaseControl(LeaseControlOperation::List {})
+            | RepositoryOperation::LeaseControl(
+                LeaseControlOperation::List {} | LeaseControlOperation::ListRepository {},
+            )
     )
 }
 fn launches(operation: &RepositoryOperation) -> bool {

@@ -44,8 +44,6 @@ const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
 const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
 const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
 const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
-const LEASE_UNAVAILABLE_NOTICE: &str =
-    "Agent lease state unavailable; in-use protection unavailable";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -91,15 +89,12 @@ struct HygieneCleanupResult {
     report: Option<shared_types::BranchHygieneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lease_error: Option<String>,
 }
 
 impl HygieneCleanupResult {
     fn from_actions(
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
-        lease_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
@@ -109,7 +104,6 @@ impl HygieneCleanupResult {
             planned: Vec::new(),
             report,
             report_error,
-            lease_error,
         };
         for action in actions {
             match action {
@@ -160,9 +154,6 @@ impl HygieneCleanupResult {
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
-        }
-        if let Some(error) = &self.lease_error {
-            lines.push(format!("{LEASE_UNAVAILABLE_NOTICE}: {}", views::sanitize(error)));
         }
         if lines.is_empty() {
             return "No branches to clean up\n".to_owned();
@@ -494,20 +485,19 @@ async fn cleanup_branches(
     include_ignored: bool,
     fresh_grace: Duration,
 ) -> Result<Output, Failure> {
-    let (leased_paths, lease_error) = match target.agent_leases().await {
-        Ok(leases) => (
-            Some(leases.into_iter().map(|lease| lease.worktree_path).collect::<HashSet<_>>()),
-            None,
-        ),
-        Err(error) => (None, Some(error.message())),
-    };
+    let leased_paths = target
+        .repository_leases()
+        .await?
+        .into_iter()
+        .map(|lease| lease.worktree_path)
+        .collect::<HashSet<_>>();
     let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
         &report,
         dry_run,
         include_ignored,
         workspace_runtime::branch_hygiene::CleanupGuard {
             fresh_grace,
-            leased_paths: leased_paths.as_ref(),
+            leased_paths: Some(&leased_paths),
         },
         workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
@@ -543,7 +533,6 @@ async fn cleanup_branches(
     let result = HygieneCleanupResult::from_actions(
         post_report,
         report_error.as_ref().map(ToString::to_string),
-        lease_error,
         run.actions,
         &run.worktree_logical_bytes,
     );

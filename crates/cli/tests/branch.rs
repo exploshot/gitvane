@@ -1,7 +1,7 @@
 use crate::common;
 
 use clap::Parser;
-use common::{assert_failure, assert_success, gv_in, json_in};
+use common::{assert_failure, assert_success, create_contained_branch, gv_in, json_in};
 use git2::BranchType;
 use gitvane_cli::commands::branch::{BranchCommand, HygieneCommand};
 use gitvane_cli::{Cli, Command as CliCommand};
@@ -51,22 +51,6 @@ fn fresh_removal_fixture() -> (common::Fixture, std::path::PathBuf, String) {
     })
     .to_string();
     (fixture, worktree_path, request)
-}
-
-fn create_contained_branch(fixture: &common::Fixture, name: &str) {
-    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    let tree = parent.tree().unwrap();
-    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
-    let branch_tip = fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "branch work", &tree, &[&parent])
-        .unwrap();
-    let branch_commit = fixture.repo.find_commit(branch_tip).unwrap();
-    fixture.repo.branch(name, &branch_commit, false).unwrap();
-    fixture
-        .repo
-        .commit(Some("HEAD"), &signature, &signature, "base followup", &tree, &[&branch_commit])
-        .unwrap();
 }
 
 fn fast_forward_fixture() -> (common::Fixture, git2::Oid) {

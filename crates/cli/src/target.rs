@@ -113,6 +113,8 @@ const DIFF_QUERY_OPERATION: &str = "get_diff";
 const DIFF_PROGRESS_LABEL: &str = "Diff progress";
 const HISTORY_INDEX_STATE: &str = "commit index progress";
 const GUI_PROCESS: &str = "the GitVane GUI process";
+const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
+const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
 const JOB_STATE: &str = "live job registry";
 const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
@@ -671,10 +673,7 @@ impl Target {
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         match self {
-            Self::Local(local) => {
-                let host = local_agent_lease_host().await?;
-                host.agent_leases(local.path().to_path_buf()).await.map_err(agent_lease_host_error)
-            }
+            Self::Local(local) => local.repository_leases().await,
             Self::Remote(remote) => {
                 match remote
                     .request(RepositoryOperation::LeaseControl(LeaseControlOperation::List {}))
@@ -686,6 +685,13 @@ impl Target {
                     _ => Err(result_mismatch("agent.lease.list")),
                 }
             }
+        }
+    }
+
+    pub async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        match self {
+            Self::Local(local) => local.repository_leases().await,
+            Self::Remote(remote) => remote.repository_leases().await,
         }
     }
 
@@ -910,11 +916,16 @@ pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnav
 }
 
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {
+    live_agent_lease_host().await?.ok_or_else(agent_lease_registry_unavailable)
+}
+
+async fn live_agent_lease_host() -> Result<Option<HostClient>, Failure> {
     let data_dir = data_dir::app_data_dir()?;
-    HostClient::discover(data_dir)
-        .await
-        .map_err(|_| agent_lease_registry_unavailable())?
-        .ok_or_else(agent_lease_registry_unavailable)
+    HostClient::discover(data_dir).await.map_err(|_| agent_lease_registry_untrusted())
+}
+
+fn agent_lease_registry_untrusted() -> Failure {
+    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: UNTRUSTED_GUI_HOST }.into()
 }
 
 fn agent_lease_registry_unavailable() -> Failure {
@@ -1016,6 +1027,33 @@ pub fn canonicalized_repository_path(
 }
 
 impl Local {
+    async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        let mut leases = Vec::new();
+        if let Some(host) = live_agent_lease_host().await? {
+            leases.extend(
+                host.agent_leases(self.path.clone()).await.map_err(agent_lease_host_error)?,
+            );
+        }
+        let daemon =
+            Remote::discover_for_repository_at(&self.path, self.owner_runtime.as_deref()).await?;
+        match daemon {
+            Some(remote) => {
+                let listed = remote.repository_leases().await;
+                let closed = remote.client.shutdown().await;
+                for lease in Failure::settle(listed, closed)? {
+                    if !leases.iter().any(|known| known.lease_id == lease.lease_id) {
+                        leases.push(lease);
+                    }
+                }
+            }
+            None if self.owner_runtime.is_some() => {
+                return Err(Error::RemoteSessionUnavailable.into());
+            }
+            None => {}
+        }
+        Ok(leases)
+    }
+
     pub fn scheduler(&self) -> &GitScheduler {
         &self.scheduler
     }
@@ -1571,6 +1609,18 @@ pub async fn settle_transport_result(
 }
 
 impl Remote {
+    async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        match self
+            .request(RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {}))
+            .await?
+        {
+            RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                Ok(leases.leases().to_vec())
+            }
+            _ => Err(result_mismatch(REPOSITORY_LEASE_COMMAND)),
+        }
+    }
+
     pub async fn disconnected(&self) {
         self.client.clone_progress_disconnected().await;
     }

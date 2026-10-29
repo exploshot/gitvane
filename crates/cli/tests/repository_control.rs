@@ -423,10 +423,8 @@ fn agent_lease_controls_report_unavailable_local_state() {
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("path");
     let listed = json(data.path(), &["--repo", path, "--json", "agent", "lease", "list"]);
-    assert_eq!(listed["status"], "failure", "{listed}");
-    assert_eq!(listed["code"], "process_state_unavailable");
-    assert_eq!(listed["class"], "unavailable");
-    assert!(listed["message"].as_str().expect("message").contains("GitVane GUI process"));
+    assert_eq!(listed["status"], "success", "{listed}");
+    assert_eq!(listed["result"].as_array().expect("lease list").len(), 0);
     let broken = json(
         data.path(),
         &["--repo", path, "--json", "agent", "lease", "break", "00000000000000000000000000000000"],

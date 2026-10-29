@@ -77,7 +77,7 @@ use store::{
     SqlStore, list_server_activations, matching_tool_approvals,
 };
 
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard};
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 
 use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
@@ -110,7 +110,6 @@ const SUCCESS_PROCESS_EXIT_CODE: u8 = 0;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const QUEUE_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 const QUEUE_IDLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
-const ADMITTED_LAUNCH_REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 const TERMINAL_TRANSITION_RETRIES: usize = 3;
 const TERMINAL_TRANSITION_BACKOFF: std::time::Duration = std::time::Duration::from_millis(100);
 const INBOX_DOORBELL_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -797,7 +796,6 @@ pub struct RunServices {
     queue_notify: Arc<Notify>,
     settlement_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
-    admitted_reply_wait: std::time::Duration,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
     lifecycle: Arc<RunLifecycle>,
@@ -1007,7 +1005,6 @@ impl RunServices {
             queue_notify: Arc::new(Notify::new()),
             settlement_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
-            admitted_reply_wait: ADMITTED_LAUNCH_REPLY_WAIT,
             command_run_ids: None,
             launch,
             lifecycle,
@@ -1156,12 +1153,6 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_launch_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_launch = Some(Arc::new(AsyncMutex::new(Some(gate))));
-        self
-    }
-
-    #[cfg(feature = "test-support")]
-    pub fn with_admitted_reply_wait_for_test(mut self, wait: std::time::Duration) -> Self {
-        self.admitted_reply_wait = wait;
         self
     }
 
@@ -2442,12 +2433,11 @@ impl RunServices {
         request: AgentRunRequest,
         automatic_author_isolation: bool,
     ) -> Result<AgentRun> {
-        let (run, dispatch) =
-            Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
+        let run = Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.spawn_submitted_dispatch(run.run_id, dispatch).await.map_err(|_| persistence())??;
+        self.spawn_submitted_dispatch(run.run_id).await.map_err(|_| persistence())??;
         Ok(self.store.get_agent_run(run.run_id).await?.run)
     }
 
@@ -2457,30 +2447,21 @@ impl RunServices {
                 reason: ConflictAgentRefusal::InvalidBundle,
             });
         }
-        let (run, dispatch) = Box::pin(self.admit_submission(request, false)).await?;
+        let run = Box::pin(self.admit_submission(request, false)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        let launch = self.spawn_submitted_dispatch(run.run_id, dispatch);
-        let reply_deadline = tokio::time::sleep(self.admitted_reply_wait);
-        tokio::select! {
-            biased;
-            joined = launch => {
-                joined.map_err(|_| persistence())??;
-            }
-            () = reply_deadline => {}
-        }
-        Ok(self.store.get_agent_run(run.run_id).await?.run)
+        self.spawn_submitted_dispatch(run.run_id);
+        Ok(run)
     }
 
     fn spawn_submitted_dispatch(
         &self,
         run_id: AgentRunId,
-        dispatch: OwnedMutexGuard<()>,
     ) -> tokio::task::JoinHandle<Result<(bool, bool)>> {
         let services = self.clone();
         tokio::spawn(async move {
-            let _dispatch = dispatch;
+            let _dispatch = services.dispatch_lock.lock().await;
             Box::pin(services.drain_queue_locked(Some(run_id))).await
         })
     }
@@ -2489,7 +2470,7 @@ impl RunServices {
         &self,
         request: AgentRunRequest,
         automatic_author_isolation: bool,
-    ) -> Result<(AgentRun, OwnedMutexGuard<()>)> {
+    ) -> Result<AgentRun> {
         let mut request =
             if automatic_author_isolation { request } else { self.authorize_request(request)? };
         let stored_input = match self.store.get_agent_run(request.run_id).await {
@@ -2569,7 +2550,6 @@ impl RunServices {
         {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
-        let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         self.start_queue_worker();
         let run = self.admit_queued(request).await?;
         if let Some(ids) = &self.command_run_ids {
@@ -2581,7 +2561,7 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        Ok((run, dispatch))
+        Ok(run)
     }
 
     pub async fn submit_external(&self, request: AgentRunRequest) -> Result<AgentRun> {
@@ -7152,9 +7132,11 @@ fn existing_run(
 ) -> Result<Option<AgentRun>> {
     match runtime.block_on(store.get_agent_run(request.run_id)) {
         Ok(record) => {
+            if record.task_ref != request.task_ref {
+                return Err(run_error(AgentRunError::InvalidRequestField { field: "taskRef" }));
+            }
             if record.run.repository_id != repository_id
                 || record.run.kind != request.kind
-                || record.task_ref != request.task_ref
                 || record.run.display_name != request.display_name
                 || record.run.provider != request.provider
                 || record.run.ticket_ref != request.ticket_ref

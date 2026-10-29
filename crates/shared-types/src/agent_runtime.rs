@@ -655,8 +655,13 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if kind == RunKind::UserLayerBuild || !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+        if kind == RunKind::UserLayerBuild {
             return Err(invalid_request());
+        }
+        if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+            return Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: "taskRef" },
+            });
         }
         input.validate()?;
         if kind != RunKind::Conflict && input.conflict_bundle().is_some() {

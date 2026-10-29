@@ -33,7 +33,7 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 30;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 31;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -151,6 +151,10 @@ fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
+        (
+            AgentRunError::InvalidRequestField { field: "taskRef" },
+            IpcErrorCode::AgentRunInvalidRequestField,
+        ),
         (AgentRunError::ModelRequired, IpcErrorCode::AgentRunModelRequired),
         (AgentRunError::NotFound { run_id: "run".into() }, IpcErrorCode::AgentRunNotFound),
         (

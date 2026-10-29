@@ -11103,11 +11103,7 @@ async fn external_start_returns_the_admitted_run_while_its_launch_continues() {
     let run = request(&fixture.path);
     let run_id = run.run_id;
     let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
-    let services = fixture
-        .services
-        .clone()
-        .with_before_launch_for_test(Arc::clone(&gate))
-        .with_admitted_reply_wait_for_test(Duration::ZERO);
+    let services = fixture.services.clone().with_before_launch_for_test(Arc::clone(&gate));
     let admitted =
         tokio::time::timeout(LIVE_STATE_DEADLINE, services.submit_external_admitted(run))
             .await
@@ -11131,6 +11127,58 @@ async fn external_start_returns_the_admitted_run_while_its_launch_continues() {
     .await
     .expect("detached launch deadline");
     assert_eq!(completed.state, RunState::Completed);
+}
+
+#[tokio::test]
+async fn external_start_admits_another_run_during_the_first_launch() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_before_launch_for_test(Arc::clone(&gate));
+    let first_request = request(&fixture.path);
+    let first_id = first_request.run_id;
+    let first = tokio::spawn(async move { services.submit(first_request).await });
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("first launch gate deadline");
+    let second_request = request(&fixture.path);
+    let second_id = second_request.run_id;
+    let second = tokio::time::timeout(
+        LIVE_STATE_DEADLINE,
+        fixture.services.submit_external_admitted(second_request),
+    )
+    .await
+    .expect("second admission deadline")
+    .expect("second admitted run");
+    assert_eq!(second.run_id, second_id);
+    assert_eq!(second.state, RunState::Queued);
+    gate.release.notify_one();
+    first.await.expect("first submit task").expect("first submitted run");
+    wait_for_removed_completion(&fixture.services, first_id).await;
+    wait_for_removed_completion(&fixture.services, second_id).await;
+}
+
+#[tokio::test]
+async fn reused_run_id_names_changed_task_ref() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let original = request(&fixture.path);
+    fixture.services.admit_queued_for_test(original.clone()).await.expect("original admission");
+    let mut changed = original;
+    changed.task_ref = DIFFERENT_TASK_REF.to_owned();
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(changed).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequestField { field: "taskRef" } })
+    ));
+}
+
+#[test]
+fn local_task_ref_registration_names_invalid_field() {
+    let mut launch = RunLaunchConfig::default();
+    assert!(matches!(
+        launch.register_local_task_ref("author:invalid".to_owned()),
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: "localTaskRef" }
+        })
+    ));
 }
 
 #[tokio::test]

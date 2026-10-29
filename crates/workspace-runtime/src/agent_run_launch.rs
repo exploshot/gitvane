@@ -288,7 +288,9 @@ impl RunLaunchConfig {
                 .any(|reserved| prefix.eq_ignore_ascii_case(reserved))
             || !self.local_task_refs.insert(task_ref)
         {
-            return Err(invalid_profile());
+            return Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: "localTaskRef" },
+            });
         }
         Ok(())
     }

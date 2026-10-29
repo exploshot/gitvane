@@ -24,6 +24,8 @@ pub enum AgentRunError {
     EnvironmentOverlayUnavailable,
     #[error("agent run request is invalid")]
     InvalidRequest,
+    #[error("agent run request field {field} is invalid")]
+    InvalidRequestField { field: &'static str },
     #[error("agent run requires a model")]
     ModelRequired,
     #[error("agent run {run_id} was not found")]

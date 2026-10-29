@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason};
 
-const EXPECTED_RUN_ERRORS: usize = 44;
+const EXPECTED_RUN_ERRORS: usize = 45;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -62,6 +62,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Unavailable,
         ),
         (AgentRunError::InvalidRequest, "agent_run_invalid_request", ErrorClass::InvalidInput),
+        (
+            AgentRunError::InvalidRequestField { field: "taskRef" },
+            "agent_run_invalid_request_field",
+            ErrorClass::InvalidInput,
+        ),
         (AgentRunError::ModelRequired, "agent_run_model_required", ErrorClass::InvalidInput),
         (
             AgentRunError::NotFound { run_id: "run".into() },

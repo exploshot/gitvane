@@ -1,7 +1,7 @@
 use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
-use git2::{Index, Repository, Signature};
+use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -40,6 +40,7 @@ const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
 const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
+const GUEST_HIDDEN_FILE: &str = ".guest-hidden-file";
 const BARE_GUEST_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
 const MAX_GIT_DIRECTORY_POINTER_BYTES: u64 = 4096;
 const AUTHOR_NAME: &str = "Test Author";
@@ -196,7 +197,7 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     let mut host_index = host_before.index().expect("host index before boot");
     host_index.add_path(Path::new("pre-staged")).expect("pre-stage file");
     host_index.write().expect("write pre-staged index");
-    let share = fixture.share();
+    let mut share = fixture.share();
     let host_pointer = fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
         .expect("host worktree pointer");
     assert!(host_pointer.starts_with(GIT_DIRECTORY_POINTER_PREFIX));
@@ -215,6 +216,11 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
         .expect("guest initial file");
     fs::write(guest_root.path().join("pre-staged"), b"staged before boot\n")
         .expect("guest staged file");
+    fs::copy(
+        fixture.identity.canonical_path.join(MOUNT_NONCE_FILE),
+        guest_root.path().join(MOUNT_NONCE_FILE),
+    )
+    .expect("guest mount nonce");
     fs::write(
         guest_root.path().join(GIT_DIRECTORY),
         format!("{GIT_DIRECTORY_POINTER_PREFIX}{}\n", guest_gitdir.display()),
@@ -235,11 +241,18 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     let initial = guest.head().expect("guest head").target().expect("guest base");
     fs::write(guest_root.path().join("guest-change"), b"committed in guest\n")
         .expect("guest change");
+    fs::write(guest_root.path().join(GUEST_HIDDEN_FILE), b"unignored hidden file\n")
+        .expect("guest hidden file");
     let mut index = guest.index().expect("guest index");
-    index.add_path(Path::new("guest-change")).expect("stage guest change");
+    index.add_all(["*"], IndexAddOption::DEFAULT, None).expect("stage all guest paths");
+    assert!(index.get_path(Path::new("guest-change"), 0).is_some());
+    assert!(index.get_path(Path::new(GUEST_HIDDEN_FILE), 0).is_some());
+    assert!(index.get_path(Path::new(MOUNT_NONCE_FILE), 0).is_none());
+    index.remove_path(Path::new(GUEST_HIDDEN_FILE)).expect("unstage hidden control");
     index.write().expect("write guest index");
     let tree_id = index.write_tree().expect("guest tree id");
     let tree = guest.find_tree(tree_id).expect("guest tree");
+    assert!(tree.get_name(MOUNT_NONCE_FILE).is_none());
     let parent = guest.find_commit(initial).expect("guest parent");
     let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("guest author");
     let committed = guest
@@ -263,6 +276,13 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
         host_pointer
     );
     share.revalidate().expect("host share remains valid");
+    share.clear_mount_identity().expect("clear host mount nonce");
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect reconciled worktree");
+    assert!(!inspection.dirty);
 }
 
 fn advance_staged_guest(staged: &Path) {

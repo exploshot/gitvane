@@ -15,7 +15,7 @@ const NIX_CONFIG = [
   'require-sigs = false',
 ].join('\n')
 const CLOSURE_TOP_COUNT = 20
-const EXPECTED_BASE_PACKAGES = 9
+const EXPECTED_BASE_PACKAGES = 10
 const EXPECTED_LAYERS = 4
 
 export async function guestImage(source: Directory, requestedArch: string, rebuild: boolean): Promise<Directory> {

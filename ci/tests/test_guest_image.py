@@ -139,7 +139,8 @@ class GuestImageDefinitionTests(unittest.TestCase):
         steps = re.findall(r'^    step ([a-z-]+)$', init, re.MULTILINE)
         self.assertEqual(steps, [
             'devtmpfs', 'proc', 'root-read-only', 'sysfs', 'cgroup', 'loopback',
-            'run-tmpfs', 'tmp-tmpfs', 'runtime-directory', 'worktree-virtiofs', 'services',
+            'run-tmpfs', 'tmp-tmpfs', 'runtime-directory', 'egress-certificate', 'worktree-virtiofs',
+            'services',
         ])
         runtime = image.split('runtimeMount = pkgs.writeScript "gitvane-runtime-mount"', 1)[1].split("  '';", 1)[0]
         runtime_steps = re.findall(r'^\s+step ([a-z-]+)$', runtime, re.MULTILINE)
@@ -296,12 +297,12 @@ class GuestImageDefinitionTests(unittest.TestCase):
         base_names = re.findall(r'name = "([a-z0-9-]+)";', base)
         layer_names = re.findall(r'name = "([a-z0-9-]+)";', layers)
         self.assertGreater(len(base_names), 0)
-        self.assertEqual(set(base_names), {'busybox', 'e2fsprogs', 'git', 'nodejs', 'npm',
+        self.assertEqual(set(base_names), {'busybox', 'e2fsprogs', 'git', 'openssl', 'nodejs', 'npm',
                                            'python3', 'gitvane-mcp-relay',
                                            'gitvane-task-service', 'gitvane-egress'})
         self.assertGreater(len(layer_names), 0)
         self.assertEqual(set(layer_names), {'codex', 'claude-code', 'rust-toolchain', 'nix-builder'})
-        self.assertIn('const EXPECTED_BASE_PACKAGES = 9', DAGGER.read_text())
+        self.assertIn('const EXPECTED_BASE_PACKAGES = 10', DAGGER.read_text())
         self.assertIn('const EXPECTED_LAYERS = 4', DAGGER.read_text())
         self.assertIn("manifest['layers']", source)
         self.assertIn("manifest['rootfsSha256']", source)
@@ -512,7 +513,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertIn('--rebuild="$(GUEST_IMAGE_REBUILD)"', makefile)
         publish = workflow.split('\n  publish:', 1)[1]
         publish_conditions = re.findall(r'^    if: (.+)$', publish, re.MULTILINE)
-        build_steps = re.findall(r'^          PATH="\$GITHUB_WORKSPACE/\.guest-ci-tools:\$PATH" make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
+        build_steps = re.findall(r'^          make -f Makefile -f "\$RUNNER_TEMP/guest-image\.override\.mk" guest-image (.+)$', workflow, re.MULTILINE)
         self.assertEqual(len(publish_conditions), 1)
         self.assertEqual(len(build_steps), 1)
         self.assertIn('GUEST_IMAGE_REBUILD="${{ ' + publish_conditions[0] + ' }}"', build_steps[0])
@@ -525,7 +526,7 @@ class GuestImageDefinitionTests(unittest.TestCase):
         self.assertTrue(override_lines[0].endswith('> "$RUNNER_TEMP/guest-image.override.mk"'))
         self.assertIn('override MAKE := make', makefile)
         self.assertIn("'$(MAKE) --no-print-directory $(MAKECMDGOALS)'", makefile)
-        make_lines = [line for line in workflow.splitlines() if line.startswith('          PATH=') and ' make -f Makefile ' in line]
+        make_lines = [line for line in workflow.splitlines() if line.startswith('          make -f Makefile ')]
         self.assertEqual(len(make_lines), 1)
         self.assertTrue(all("DAGGER_RUN='dagger --mod ci call --progress plain'" in line for line in make_lines))
 

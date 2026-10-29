@@ -84,6 +84,49 @@ const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
 const MCP_CANCELLED_READ_DELAY: Duration = Duration::from_millis(5);
 const MCP_CANCELLED_READ_DEADLINE: Duration = Duration::from_millis(25);
 const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
+const MCP_PARTIAL_FRAME_BYTES: usize = MCP_TEST_HELLO.len() / 2;
+
+struct DroppedMcpFrameStream {
+    frame: Cursor<Vec<u8>>,
+    started: Option<std::sync::mpsc::Sender<()>>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for DroppedMcpFrameStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(started) = self.started.take() {
+            let prefix_len = MCP_PARTIAL_FRAME_BYTES.min(bytes.len());
+            let prefix = self.frame.read(&mut bytes[..prefix_len])?;
+            started.send(()).expect("signal pending MCP frame read");
+            self.release
+                .recv_timeout(MCP_CANCELLED_RELEASE_DEADLINE)
+                .expect("release pending MCP frame read");
+            let suffix = self.frame.read(&mut bytes[prefix..])?;
+            return Ok(prefix + suffix);
+        }
+        self.frame.read(bytes)
+    }
+}
+
+impl Write for DroppedMcpFrameStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for DroppedMcpFrameStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
 
 struct TimeoutThenHelloStream {
     timeouts: Arc<AtomicUsize>,
@@ -184,6 +227,47 @@ async fn mcp_host_channel_dropped_read_releases_stream_before_stop() {
     .await;
     stopping.store(true, Ordering::Release);
     released_before_stop.expect("cancelled MCP read releases stream");
+}
+
+#[tokio::test]
+async fn mcp_host_channel_retains_partial_frame_from_dropped_read() {
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let stream = DroppedMcpFrameStream {
+        frame: Cursor::new(MCP_TEST_HELLO.to_vec()),
+        started: Some(started_sender),
+        release: release_receiver,
+    };
+    let channel = Arc::new(
+        McpHostChannel::for_test_stream(
+            AgentRunId::from_bytes(RUN_BYTES),
+            Box::new(stream),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("MCP channel"),
+    );
+    let first_reader = Arc::clone(&channel);
+    let dropped_read = tokio::spawn(async move { first_reader.read(MCP_TEST_HELLO.len()).await });
+    tokio::time::timeout(
+        MCP_CANCELLED_RELEASE_DEADLINE,
+        tokio::task::spawn_blocking(move || {
+            started_receiver.recv_timeout(MCP_CANCELLED_RELEASE_DEADLINE)
+        }),
+    )
+    .await
+    .expect("pending read entered")
+    .expect("pending read signal task")
+    .expect("pending read signal");
+    dropped_read.abort();
+    assert!(dropped_read.await.expect_err("read cancelled").is_cancelled());
+    release_sender.send(()).expect("release pending read");
+
+    let frame =
+        tokio::time::timeout(MCP_CANCELLED_RELEASE_DEADLINE, channel.read(MCP_TEST_HELLO.len()))
+            .await
+            .expect("retained frame deadline")
+            .expect("retained frame");
+    assert_eq!(frame.as_slice(), MCP_TEST_HELLO);
 }
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;

@@ -15,6 +15,7 @@ import type { AgentRunDetail, FlowDefinition, FlowExecution, FlowRecord, FlowSim
 import { agentRun } from '@/tests/support/agentRunFixtures'
 import { AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY, FLOW_RECENT_EXECUTION_LIMIT, FLOW_TABS, FLOW_VALIDATION_COPY } from '@/constants/flows'
+import { SANDBOX_FALLBACK_REASONS } from '@/constants/settings'
 import { useIssueFlowDraftStore } from '@/stores/issueFlowDraft'
 import { REPOSITORY_ISSUES_COPY } from '@/constants/repositoryIssues'
 import { useShellStore } from '@/stores/shell'
@@ -264,6 +265,31 @@ describe('GcFlowsView', () => {
     expect(trackerIpc.getRepositorySettings).toHaveBeenCalledWith('/tmp/not-allowed')
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-ui="flow.isolation-unavailable"]').text()).toContain(FLOW_COPY.osSandboxOptInRequired)
+  })
+
+  it('names the recorded microVM refusal reason in the message centre', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockRejectedValue(new FlowApiError({
+      code: 'agent_run_isolation_unavailable',
+      message: 'required agent run isolation MicroVm is unavailable: guest image unavailable',
+      refusal: { kind: 'agentRun', reason: 'isolationUnavailable', microVmRefusal: 'missingGuestImage' },
+    }))
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    const expected = `${FLOW_COPY.isolationUnavailable} ${SANDBOX_FALLBACK_REASONS.missingGuestImage}`
+    const failures = useMessagesStore().items.filter(item => item.text === expected)
+    expect(useMessagesStore().items.length).toBeGreaterThan(0)
+    expect(failures).toHaveLength(1)
   })
 
   it('routes a late isolation refusal to the message centre in plain language', async () => {

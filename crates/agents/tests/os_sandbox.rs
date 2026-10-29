@@ -206,12 +206,12 @@ fn os_sandbox_missing_worktree_is_typed_unavailable() {
     let result = os_sandbox::command(&worktree, &executable, &[]);
     assert!(matches!(
         result,
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required } })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required, .. } })
             if required == OS_SANDBOX_ISOLATION
     ));
     assert!(matches!(
         os_sandbox::probe(&worktree),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required } })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required, .. } })
             if required == OS_SANDBOX_ISOLATION
     ));
 }
@@ -224,7 +224,7 @@ fn os_sandbox_symlinked_worktree_is_typed_unavailable() {
     let executable = std::env::current_exe().expect("test executable");
     assert!(matches!(
         os_sandbox::command(&linked, &executable, &[]),
-        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required } })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { required, .. } })
             if required == OS_SANDBOX_ISOLATION
     ));
 }

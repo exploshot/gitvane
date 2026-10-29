@@ -12,6 +12,7 @@ pub enum IpcRefusal {
     },
     AgentRun {
         reason: IpcAgentRunRefusal,
+        micro_vm_refusal: Option<shared_errors::MicroVmRefusal>,
     },
     AgentTooling {
         reason: IpcAgentToolingRefusal,
@@ -81,7 +82,7 @@ impl IpcRefusal {
         match self {
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
-            Self::AgentRun { reason } => code == reason.code(),
+            Self::AgentRun { reason, .. } => code == reason.code(),
             Self::AgentTooling { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",
@@ -1437,6 +1438,17 @@ impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRe
     }
 }
 
+fn agent_run_micro_vm_refusal(
+    reason: &shared_errors::AgentRunError,
+) -> Option<shared_errors::MicroVmRefusal> {
+    match reason {
+        shared_errors::AgentRunError::IsolationUnavailable { micro_vm_refusal, .. } => {
+            *micro_vm_refusal
+        }
+        _ => None,
+    }
+}
+
 pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::ConflictAgentRefused { reason } => {
@@ -1445,9 +1457,10 @@ pub fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::AgentBus { reason } => {
             Some(IpcRefusal::AgentBus { reason: reason.into() })
         }
-        shared_errors::Error::AgentRun { reason } => {
-            Some(IpcRefusal::AgentRun { reason: reason.into() })
-        }
+        shared_errors::Error::AgentRun { reason } => Some(IpcRefusal::AgentRun {
+            reason: reason.into(),
+            micro_vm_refusal: agent_run_micro_vm_refusal(reason),
+        }),
         shared_errors::Error::AgentTooling { reason } => {
             Some(IpcRefusal::AgentTooling { reason: reason.into() })
         }

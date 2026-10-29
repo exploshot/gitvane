@@ -9,7 +9,7 @@ import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_ID_PREFIX, FLOW_MAX_YAML_BYTES,
   FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY,
-  FLOW_WORKSPACE_FAILURE_KEY, flowValidationErrorText } from '@/constants/flows'
+  FLOW_WORKSPACE_FAILURE_KEY, flowIpcErrorText } from '@/constants/flows'
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowExecutionsStore } from '@/stores/flowExecutions'
@@ -19,7 +19,7 @@ import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId
 import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 function flowFailureText(reason: unknown): string {
-  if (reason instanceof FlowApiError) return flowValidationErrorText(reason.ipcError.code)
+  if (reason instanceof FlowApiError) return flowIpcErrorText(reason.ipcError)
   return FLOW_COPY.operationFailed
 }
 

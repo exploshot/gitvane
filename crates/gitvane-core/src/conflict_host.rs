@@ -480,6 +480,9 @@ async fn write_message<T: Serialize>(stream: &mut UnixStream, message: &T) -> Re
 
 fn unavailable() -> Error {
     Error::AgentRun {
-        reason: AgentRunError::IsolationUnavailable { required: HOST_REQUIRED.to_owned() },
+        reason: AgentRunError::IsolationUnavailable {
+            required: HOST_REQUIRED.to_owned(),
+            micro_vm_refusal: None,
+        },
     }
 }

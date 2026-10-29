@@ -2261,6 +2261,7 @@ impl RunServices {
         if !self.runner_configured || !self.runner.supports_isolation(isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{isolation:?}"),
+                micro_vm_refusal: self.recorded_refusal_for(isolation),
             }));
         }
         #[cfg(feature = "test-support")]
@@ -2275,6 +2276,17 @@ impl RunServices {
 
     pub fn set_micro_vm_refusal(&mut self, reason: Option<MicroVmRefusal>) {
         self.micro_vm_refusal = reason;
+    }
+
+    pub fn recorded_micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        self.micro_vm_refusal
+    }
+
+    fn recorded_refusal_for(&self, isolation: IsolationClass) -> Option<MicroVmRefusal> {
+        match isolation {
+            IsolationClass::MicroVm => self.micro_vm_refusal,
+            IsolationClass::DirectProcess | IsolationClass::OsSandbox => None,
+        }
     }
 
     pub fn micro_vm_refusal_for(
@@ -7155,6 +7167,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
+        micro_vm_refusal: None,
     })
 }
 

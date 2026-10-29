@@ -1007,6 +1007,7 @@ pub(crate) fn host_unavailable() -> Failure {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable {
             required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+            micro_vm_refusal: None,
         },
     }
     .into()
@@ -1029,6 +1030,7 @@ fn remote_unavailable() -> Failure {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable {
             required: AGENT_REMOTE_UNAVAILABLE.to_owned(),
+            micro_vm_refusal: None,
         },
     }
     .into()

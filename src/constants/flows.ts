@@ -1,4 +1,5 @@
-import type { FlowNodeType } from '@/types/generated/bindings'
+import { sandboxFallbackReason } from '@/constants/settings'
+import type { FlowNodeType, IpcError } from '@/types/generated/bindings'
 
 export const FLOW_WORKSPACE_FAILURE_IDENTITY = {
   operation: 'operation',
@@ -337,4 +338,10 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
 
 export function flowValidationErrorText(code: string): string {
   return Object.hasOwn(FLOW_VALIDATION_COPY, code) ? FLOW_VALIDATION_COPY[code] : FLOW_COPY.operationFailed
+}
+
+export function flowIpcErrorText(error: IpcError): string {
+  const text = flowValidationErrorText(error.code)
+  const refusal = error.refusal?.kind === 'agentRun' ? sandboxFallbackReason(error.refusal.microVmRefusal) : null
+  return refusal === null ? text : `${text} ${refusal}`
 }

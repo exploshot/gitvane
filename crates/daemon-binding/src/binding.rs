@@ -2821,6 +2821,7 @@ impl ReadHandler for DaemonReadBinding {
                         Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
                                 required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                                micro_vm_refusal: None,
                             },
                         })?)
                     }
@@ -2843,6 +2844,7 @@ impl ReadHandler for DaemonReadBinding {
                             self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {
                                 reason: AgentRunError::IsolationUnavailable {
                                     required: PERSISTENT_CONFLICT_HOST.to_owned(),
+                                    micro_vm_refusal: None,
                                 },
                             })?;
                         (Arc::clone(services), Arc::clone(store))

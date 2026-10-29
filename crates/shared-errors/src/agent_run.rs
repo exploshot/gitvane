@@ -1,3 +1,9 @@
+use std::fmt;
+
+use crate::MicroVmRefusal;
+
+const ISOLATION_REASON_SEPARATOR: &str = ": ";
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentRunError {
     #[error("agent environment configuration is invalid")]
@@ -48,8 +54,11 @@ pub enum AgentRunError {
     SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
     LimitAttemptsExhausted { run_id: String, attempts: u64 },
-    #[error("required agent run isolation {required} is unavailable")]
-    IsolationUnavailable { required: String },
+    #[error(
+        "required agent run isolation {required} is unavailable{}",
+        IsolationRefusalReason(.micro_vm_refusal)
+    )]
+    IsolationUnavailable { required: String, micro_vm_refusal: Option<MicroVmRefusal> },
     #[error("agent worktree requires filter {driver} for {path_count} paths")]
     FilteredWorktreeUnavailable { driver: String, path_count: usize },
     #[error("agent run {run_id} has no recorded microVM session")]
@@ -82,4 +91,15 @@ pub enum AgentRunError {
     Persistence,
     #[error("secure agent run identifier generation failed")]
     RandomUnavailable,
+}
+
+struct IsolationRefusalReason<'a>(&'a Option<MicroVmRefusal>);
+
+impl fmt::Display for IsolationRefusalReason<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(refusal) => write!(formatter, "{ISOLATION_REASON_SEPARATOR}{refusal}"),
+            None => Ok(()),
+        }
+    }
 }

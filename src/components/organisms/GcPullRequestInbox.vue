@@ -95,7 +95,7 @@ function openLocal(id: string, title: string): void {
   workspace.openLocalReviewTab({ repoPath: path, localPullRequestId: id }, title)
   shell.navigate({ view: 'review', surface: shell.repositorySurface })
 }
-useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value,
+useBackgroundStatusTask({ kind: 'component-progress', active: () => loading.value || store.initialLoadPending,
   subject: () => copy.loading })
 
 const titleText = ref('')
@@ -266,8 +266,7 @@ async function saveFilter(): Promise<void> {
       </div>
     </template>
     <template v-else>
-    <p v-if="rows.length === 0 && (store.initialLoadPending || (accounts.length === 0 && providerStore.unavailable.length === 0 && !providerStore.accountsLoaded))" role="status">{{ copy.loading }}</p>
-    <GcEmptyState v-else-if="rows.length === 0 && accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded && !credentialStoreWaiting" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
+    <GcEmptyState v-if="rows.length === 0 && accounts.length === 0 && providerStore.unavailable.length === 0 && providerStore.accountsLoaded && !store.initialLoadPending && !credentialStoreWaiting" data-ui="provider.no-accounts" icon="pullRequests" :line="copy.noAccounts" />
     <template v-else-if="accounts.length > 0 || providerStore.unavailable.length > 0 || rows.length > 0 || credentialStoreWaiting">
 
     <p v-for="status in teamStatuses.filter(entry => entry.teamMembership?.kind === 'current' || entry.teamMembership?.kind === 'refreshed')" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>

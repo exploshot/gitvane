@@ -848,6 +848,10 @@ pub struct RunServices {
     state_notify: Arc<Notify>,
     #[cfg(feature = "test-support")]
     author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
+    #[cfg(feature = "test-support")]
+    author_transition_count: Arc<AtomicUsize>,
+    #[cfg(feature = "test-support")]
+    after_author_transition: Option<(usize, Arc<RunGate>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1049,6 +1053,10 @@ impl RunServices {
             state_notify: Arc::new(Notify::new()),
             #[cfg(feature = "test-support")]
             author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
+            #[cfg(feature = "test-support")]
+            author_transition_count: Arc::new(AtomicUsize::new(0)),
+            #[cfg(feature = "test-support")]
+            after_author_transition: None,
         })
     }
 
@@ -1150,6 +1158,16 @@ impl RunServices {
         &self,
     ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
         self.author_settlement_waits.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_after_author_transition_for_test(
+        mut self,
+        ordinal: usize,
+        gate: Arc<RunGate>,
+    ) -> Self {
+        self.after_author_transition = Some((ordinal, gate));
+        self
     }
 
     #[cfg(feature = "test-support")]
@@ -4040,6 +4058,18 @@ impl RunServices {
                                 return;
                             }
                             entry.account_lease = None;
+                            #[cfg(feature = "test-support")]
+                            if settled.run.kind == RunKind::Author {
+                                let ordinal =
+                                    services.author_transition_count.fetch_add(1, Ordering::SeqCst)
+                                        + 1;
+                                if let Some((target, gate)) = &services.after_author_transition
+                                    && ordinal == *target
+                                {
+                                    gate.reached.notify_one();
+                                    gate.release.notified().await;
+                                }
+                            }
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
                                 Ok(_) => {
                                     if settled.run.kind == RunKind::Author

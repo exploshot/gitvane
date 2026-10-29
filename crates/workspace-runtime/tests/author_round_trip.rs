@@ -162,6 +162,7 @@ struct FailingConcurrentAuthorRunner {
     starts: Arc<AtomicUsize>,
     all_started: watch::Sender<bool>,
     release_failure: Arc<Notify>,
+    cancellation_gate: Arc<RunGate>,
     complete_second: bool,
     run_ids: Arc<Mutex<Vec<AgentRunId>>>,
     stops: Arc<AtomicUsize>,
@@ -176,6 +177,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
         let starts = Arc::clone(&self.starts);
         let all_started = self.all_started.clone();
         let release_failure = Arc::clone(&self.release_failure);
+        let cancellation_gate = Arc::clone(&self.cancellation_gate);
         let complete_second = self.complete_second;
         let run_ids = Arc::clone(&self.run_ids);
         let stops = Arc::clone(&self.stops);
@@ -260,6 +262,8 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                         _sender: sender,
                         entered: Arc::new(Notify::new()),
                         stops,
+                        stop_gate: (ordinal == FLOW_FAILURE_AUTHOR_COUNT)
+                            .then_some(cancellation_gate),
                     }),
                 )
             }
@@ -296,6 +300,32 @@ struct CompletedGuest {
     events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
 }
 
+impl CompletedGuest {
+    fn stop_after(&self, gate: Option<Arc<RunGate>>) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id.clone();
+        let status = self.status.clone();
+        if gate.is_none() {
+            self.status.send_replace(RunnerLiveness::Fenced);
+        }
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+                status.send_replace(RunnerLiveness::Fenced);
+            }
+            Ok(TeardownReport {
+                session_id,
+                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+}
+
 impl MicroVmBackendHandle for CompletedGuest {
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         Box::pin(async { Ok(true) })
@@ -324,19 +354,7 @@ impl MicroVmBackendHandle for CompletedGuest {
     fn cancel(&self) {}
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
-        let session_id = self.session_id.clone();
-        self.status.send_replace(RunnerLiveness::Fenced);
-        Box::pin(async move {
-            Ok(TeardownReport {
-                session_id,
-                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
-                guest_stopped: true,
-                sidecars_reaped: true,
-                mounts_released: true,
-                overlay_removed: true,
-                residue: Vec::new(),
-            })
-        })
+        self.stop_after(None)
     }
 }
 
@@ -584,6 +602,7 @@ struct SuspendedGuest {
     _sender: mpsc::Sender<SessionEvent>,
     entered: Arc<Notify>,
     stops: Arc<AtomicUsize>,
+    stop_gate: Option<Arc<RunGate>>,
 }
 
 impl MicroVmBackendHandle for SuspendedGuest {
@@ -615,7 +634,7 @@ impl MicroVmBackendHandle for SuspendedGuest {
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         self.stops.fetch_add(1, Ordering::SeqCst);
-        self.inner.stop()
+        self.inner.stop_after(self.stop_gate.clone())
     }
 }
 
@@ -641,6 +660,7 @@ impl AgentRunner for SuspendedAgentRunner {
                 _sender: sender,
                 entered,
                 stops,
+                stop_gate: None,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
@@ -1898,11 +1918,13 @@ async fn failed_author_cancels_concurrent_authors_inner(
     let run_ids = Arc::new(Mutex::new(Vec::new()));
     let stops = Arc::new(AtomicUsize::new(0));
     let release_failure = Arc::new(Notify::new());
+    let cancellation_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     let (all_started, mut started) = watch::channel(false);
     let test_runner = Arc::new(FailingConcurrentAuthorRunner {
         starts: Arc::new(AtomicUsize::new(0)),
         all_started,
         release_failure: Arc::clone(&release_failure),
+        cancellation_gate: Arc::clone(&cancellation_gate),
         complete_second,
         run_ids: Arc::clone(&run_ids),
         stops: Arc::clone(&stops),
@@ -1950,37 +1972,53 @@ async fn failed_author_cancels_concurrent_authors_inner(
         .expect("author execution")
         .attempts = FLOW_AUTHOR_ATTEMPT;
     let (outcome, completed_path) = tokio::time::timeout(FLOW_DEADLINE, async {
-        tokio::join!(runner.execute(&node, &mut execution, &UncancelledFlowProgress), async {
-            if !complete_second {
-                return None;
-            }
+        let flow = runner.execute(&node, &mut execution, &UncancelledFlowProgress);
+        tokio::pin!(flow);
+        let coordinate = async {
             while !*started.borrow_and_update() {
                 started.changed().await.expect("all authors started");
             }
             let ids = run_ids.lock().expect("run IDs").clone();
             assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
-            let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
-            let changes = services.state_notifications_for_test();
-            let completed_path = loop {
-                let notified = changes.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                let run = services.get(completed_id).await.expect("completed author state");
-                if run.state == RunState::Completed
-                    && run.disposition != WorktreeDisposition::Active
-                {
-                    assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
-                    break run.worktree_path.expect("completed author worktree");
+            let completed_path = if complete_second {
+                let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
+                let changes = services.state_notifications_for_test();
+                let completed_path = loop {
+                    let notified = changes.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let run = services.get(completed_id).await.expect("completed author state");
+                    if run.state == RunState::Completed
+                        && run.disposition != WorktreeDisposition::Active
+                    {
+                        assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
+                        break run.worktree_path.expect("completed author worktree");
+                    }
+                    notified.await;
+                };
+                if dirty_completed {
+                    std::fs::write(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE), "dirty")
+                        .expect("dirty completed author worktree");
                 }
-                notified.await;
+                release_failure.notify_one();
+                Some(completed_path)
+            } else {
+                None
             };
-            if dirty_completed {
-                std::fs::write(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE), "dirty")
-                    .expect("dirty completed author worktree");
-            }
-            release_failure.notify_one();
-            Some(completed_path)
-        })
+            cancellation_gate.reached.notified().await;
+            let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
+            let cancelling = services.get(cancelling_id).await.expect("cancelling author state");
+            assert_eq!(cancelling.state, RunState::Cancelling);
+            cancellation_gate.release.notify_one();
+            completed_path
+        };
+        tokio::pin!(coordinate);
+        let completed_path = tokio::select! {
+            biased;
+            _ = &mut flow => panic!("flow returned before concurrent author cancellation"),
+            completed_path = &mut coordinate => completed_path,
+        };
+        (flow.await, completed_path)
     })
     .await
     .expect("flow author deadline");

@@ -91,22 +91,28 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
+type StackRetryMode = 'read' | 'lease' | 'none'
+
+function retryableStackError(reason: unknown, mode: StackRetryMode): boolean {
+  if (mode === 'none') return false
+  if (mode === 'lease') return isWorktreeLeaseBusy(reason)
+  return isRepositoryChangeCode(ipcErrorCode(reason)) || isTransientBusy(reason)
+}
+
 async function retryStackRequest<T>(read: () => Promise<Result<T, IpcError>>,
-  current: () => boolean, retryTransient = true): Promise<Result<T, IpcError> | null> {
+  current: () => boolean, mode: StackRetryMode = 'read'): Promise<Result<T, IpcError> | null> {
   let identityAttempts = 0
   for (;;) {
     if (!current()) return null
     try {
       const result = await read()
       if (!current()) return null
-      if (result.status !== 'error' || !retryTransient
-        || !(isRepositoryChangeCode(result.error.code) || isTransientBusy(result.error))) return result
+      if (result.status !== 'error' || !retryableStackError(result.error, mode)) return result
       if (isRepositoryChangeCode(result.error.code)
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
       if (!current()) return null
-      if (!retryTransient
-        || !(isRepositoryChangeCode(ipcErrorCode(reason)) || isTransientBusy(reason))) throw reason
+      if (!retryableStackError(reason, mode)) throw reason
       if (isRepositoryChangeCode(ipcErrorCode(reason))
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }
@@ -342,11 +348,13 @@ function isSubmissionReceipt(value: unknown): value is StackSubmissionReceipt {
     outcome.delivery.unattemptedActions.every(isSubmissionAction)
 }
 
-function publishSubmissionFailure(repoPath: string, stackId: string, message: string, detail?: string): void {
+function publishSubmissionFailure(repoPath: string, stackId: string, message: string, detail?: string,
+  code?: string): void {
+  if (isNonFailureOperation({ code }) || isRetryableTransient({ code })) return
   const subject = JSON.stringify([repoPath, stackId])
   const identity = { kind: STACK_MESSAGE_KIND.submission, subject }
   useMessagesStore().add({ key: `stack-submission:${subject}`,
-    identity, failure: { kind: identity.kind, repository: repoPath }, severity: 'error',
+    identity, failure: { kind: identity.kind, code, repository: repoPath }, severity: 'error',
     source: STACK_COPY.submissionConfirm, text: message, detail })
 }
 
@@ -768,7 +776,7 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const result = await retryStackRequest(() => commands.createStack(repoPath,
           { displayName, trunkBranch, initialBranch }),
-        () => state.createBusy && state.repositoryLoadGeneration === repositoryLoadGeneration, false)
+        () => state.createBusy && state.repositoryLoadGeneration === repositoryLoadGeneration, 'none')
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result === null) return false
         if (result.status === 'error') {
@@ -832,7 +840,7 @@ export const useStacksStore = defineStore('stacks', {
       const repositoryLoadGeneration = state.repositoryLoadGeneration
       try {
         const result = await retryStackRequest(() => commands.updateStack(repoPath, stack, name),
-          () => state.renameBusy && state.repositoryLoadGeneration === repositoryLoadGeneration, false)
+          () => state.renameBusy && state.repositoryLoadGeneration === repositoryLoadGeneration, 'none')
         if (state.repositoryLoadGeneration !== repositoryLoadGeneration) return false
         if (result === null) return false
         if (result.status === 'error') throw result.error
@@ -924,7 +932,7 @@ export const useStacksStore = defineStore('stacks', {
         const changed: Stack = { ...stack, nodes: stack.nodes.map((candidate) =>
           candidate.branchName === branchName ? { ...candidate, tipOid: observedTip } : candidate) }
         const result = await retryStackRequest(() => commands.updateStack(repoPath, changed, null),
-          () => state.branchActionBusy === branchName && state.selectedStackId === stack.id, false)
+          () => state.branchActionBusy === branchName && state.selectedStackId === stack.id, 'none')
         if (result === null) return false
         if (result.status === 'error') throw result.error
         if (!isStack(result.data) || result.data.id !== stack.id ||
@@ -1026,7 +1034,7 @@ export const useStacksStore = defineStore('stacks', {
       const observedGeneration = this.generations[repoPath]
       try {
         const result = await retryStackRequest(() => commands.adoptStackCandidate(repoPath, candidateId, intoStackId),
-          () => state.adoptionBusy && this.generations[repoPath] === observedGeneration, false)
+          () => state.adoptionBusy && this.generations[repoPath] === observedGeneration, 'none')
         if (this.generations[repoPath] !== observedGeneration) return false
         if (result === null) return false
         if (result.status === 'error') {
@@ -1398,10 +1406,10 @@ export const useStacksStore = defineStore('stacks', {
         const result = await retryStackRequest(async () => commands.confirmStackSubmission(
           request,
           await newJobId(STACK_JOB_SUBMISSION_PREFIX),
-        ), () => state.submissionPreview === preview && state.submissionPreviewState === 'ready', false)
+        ), () => state.submissionPreview === preview && state.submissionPreviewState === 'ready', 'none')
         if (result === null) return false
         if (result.status === 'error') {
-          publishSubmissionFailure(repoPath, preview.stackId, result.error.message, result.error.code)
+          publishSubmissionFailure(repoPath, preview.stackId, result.error.message, undefined, result.error.code)
           state.submissionPreview = null
           state.submissionPreviewState = 'idle'
           return false
@@ -1421,7 +1429,8 @@ export const useStacksStore = defineStore('stacks', {
         state.submissionPreviewState = 'idle'
         return true
       } catch (reason: unknown) {
-        publishSubmissionFailure(repoPath, preview.stackId, toIpcError(reason, STACK_COPY.ipcFailed).message)
+        const error = toIpcError(reason, STACK_COPY.ipcFailed)
+        publishSubmissionFailure(repoPath, preview.stackId, error.message, undefined, error.code)
         state.submissionPreview = null
         state.submissionPreviewState = 'idle'
         return false
@@ -1435,7 +1444,7 @@ export const useStacksStore = defineStore('stacks', {
       state.operationBusy = true
       try {
         const result = await retryStackRequest(() => commands.recoverUncertainStackSubmission(repoPath, operationId),
-          () => state.operationBusy, false)
+          () => state.operationBusy, 'lease')
         if (result === null) return false
         if (result.status === 'error') {
           publishSubmissionRecoveryFailure(repoPath, operationId, result.error)
@@ -1466,7 +1475,7 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const result = await retryStackRequest(async () => commands.applyStackRestack(repoPath, stack, preview,
           await newJobId(STACK_JOB_RESTACK_PREFIX)),
-          () => state.applyBusy, false)
+          () => state.applyBusy, 'lease')
         if (result === null) return false
         if (result.status === 'error') {
           publishStackFailure(repoPath, 'apply', STACK_COPY.operationHistory, result.error)
@@ -1517,7 +1526,7 @@ export const useStacksStore = defineStore('stacks', {
       state.restoreAttemptOperationId = operationId
       try {
         const result = await retryStackRequest(async () => commands.restoreStackBackup(repoPath, operationId,
-          await newJobId(STACK_JOB_RESTORE_PREFIX)), () => state.restoreBusy, false)
+          await newJobId(STACK_JOB_RESTORE_PREFIX)), () => state.restoreBusy, 'none')
         if (result === null) return false
         if (result.status === 'error') {
           state.restoreError = result.error
@@ -1565,7 +1574,7 @@ export const useStacksStore = defineStore('stacks', {
       state.checkoutRefreshBusy = true
       try {
         const result = await retryStackRequest(async () => commands.refreshStackRestoreCheckouts(repoPath,
-          operationId, await newJobId(STACK_JOB_RESTORE_PREFIX)), () => state.checkoutRefreshBusy, false)
+          operationId, await newJobId(STACK_JOB_RESTORE_PREFIX)), () => state.checkoutRefreshBusy, 'none')
         if (result === null) return false
         if (result.status === 'error') {
           publishStackFailure(repoPath, `checkout-refresh:${operationId}`, STACK_COPY.refreshCheckout, result.error)
@@ -1603,7 +1612,7 @@ export const useStacksStore = defineStore('stacks', {
       if (state.operationBusy) return false
       state.operationBusy = true
       try {
-        const result = await retryStackRequest(call, () => state.operationBusy, false)
+        const result = await retryStackRequest(call, () => state.operationBusy, 'none')
         if (result === null) return false
         if (result.status === 'error') {
           publishStackFailure(repoPath, 'operation', STACK_COPY.operationHistory, result.error)
@@ -1894,7 +1903,7 @@ export const useStacksStore = defineStore('stacks', {
       try {
         const result = await retryStackRequest(() => commands.reparentStackOntoMergedUpstream(
           repoPath, stack.id, banner.edge, banner.newBaseBranch, banner.parentTipOid, banner.detection,
-        ), () => state.upstreamMergeReparentBusy && state.upstreamMergeBanner === banner, false)
+        ), () => state.upstreamMergeReparentBusy && state.upstreamMergeBanner === banner, 'none')
         if (result === null) return false
         if (result.status === 'error') {
           publishUpstreamMergeReparentFailure(repoPath, stack.id, result.error)
@@ -2052,7 +2061,7 @@ export const useStacksStore = defineStore('stacks', {
       const taskId = tasks.begin({ kind: 'component-progress', repoPath, subject: STACK_COPY.importConfirmationProgress })
       try {
         const result = await retryStackRequest(() => commands.confirmStackImport(repoPath, tool, preview, [...choices]),
-          () => state.importBusy, false)
+          () => state.importBusy, 'none')
         if (result === null) return false
         if (result.status === 'error') {
           publishStackFailure(repoPath, 'import', STACK_COPY.importPreviewHeading, result.error, undefined, importIdentity)

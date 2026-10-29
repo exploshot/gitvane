@@ -95,7 +95,6 @@ function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
 }
 
 const mockCommands = vi.hoisted(() => ({
-  issueJobSequence: vi.fn(),
   listStacksForRepository: vi.fn(),
   stackRevision: vi.fn(),
   adoptStackCandidate: vi.fn(),
@@ -196,8 +195,6 @@ beforeEach(() => {
   tauri.isTauri.mockReturnValue(false)
   tauri.listen.mockReset()
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
-  let jobSequence = 0
-  mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({
     generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
   }))
@@ -920,14 +917,15 @@ describe('useStacksStore', () => {
       mockCommands.confirmStackSubmission.mockResolvedValueOnce({ status: 'error', error: {
         code: 'scheduler_saturated', message: 'Scheduler busy',
       } }).mockResolvedValue(err('A second submission was issued'))
-      await store.previewSubmission(repoPath, stack)
+      expect(await store.previewSubmission(repoPath, stack)).toBe(true)
       const preview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
 
       const submitted = store.confirmSubmission(repoPath, preview)
       await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
       expect(await submitted).toBe(false)
       expect(mockCommands.confirmStackSubmission).toHaveBeenCalledOnce()
-      expect(mockCommands.issueJobSequence).toHaveBeenCalledOnce()
+      expect(mockCommands.confirmStackSubmission.mock.calls[0]?.[1]).toMatchObject({ sequence: 1 })
+      expect(useMessagesStore().items).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 
@@ -993,7 +991,8 @@ describe('useStacksStore', () => {
       await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
       expect(await applied).toBe(false)
       expect(mockCommands.applyStackRestack).toHaveBeenCalledOnce()
-      expect(mockCommands.issueJobSequence).toHaveBeenCalledOnce()
+      expect(mockCommands.applyStackRestack.mock.calls[0]?.[3]).toMatchObject({ sequence: 1 })
+      expect(useMessagesStore().items).toHaveLength(0)
     } finally { vi.useRealTimers() }
   })
 

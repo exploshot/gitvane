@@ -883,7 +883,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           record.pageRecoveries = {}
           syncFailure(record)
           delete this.failureScopes[key]
-        } }, { exhaustedTransient: kind === REVIEW_FAILURE_SOURCE.page })
+        } })
       if (kind === REVIEW_FAILURE_SOURCE.analysis) useBackgroundTasksStore().recordFailure({
         kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`, identityKey: key,
       }, failure.message, { available: canRetry, run: () => { void update.retry() } }, false, failure.code, false, key)
@@ -1286,7 +1286,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
         const page = await getReviewAnalysisPage(review, ordinal, value => {
           if (current()) tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
-        })
+        }, current)
         if (!current()) { cancelled = true; return }
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
@@ -1299,7 +1299,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
-        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
+        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal, current)
         if (!current()) { cancelled = true; return }
         const pageFileIds = new Set(page.stack.fileIds)
         if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))
@@ -1366,7 +1366,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
               if (this.active.manifest !== null && this.active.manifest.scope.headOid === manifest.scope.headOid
                 && useMessagesStore().items.some(item => item.key === pageOwnerKey)) await this.requestPage(ordinal, true, true)
             })() },
-          } : null, false, record.pageErrorCodes[ordinal], false, pageOwnerKey, true)
+          } : null, false, record.pageErrorCodes[ordinal], false, pageOwnerKey)
         }
       } finally {
         if (record.pageTaskIds[ordinal] === taskId) {

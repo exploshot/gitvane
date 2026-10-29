@@ -2,7 +2,7 @@
 import GcFormField from '@/components/molecules/GcFormField.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
@@ -56,6 +56,10 @@ const heatValues = shallowRef(new Map<number, number>())
 const dateMapAttempt = ref(0)
 let insightsGeneration = 0
 let brushTimer: ReturnType<typeof setTimeout> | null = null
+onScopeDispose(() => {
+  insightsGeneration += 1
+  if (brushTimer !== null) clearTimeout(brushTimer)
+})
 
 function resetInsightRows(): void {
   emit('resetRows')
@@ -110,7 +114,8 @@ watch([insightsEnabled, () => props.snapshot, () => props.indexComplete, () => p
   }
   const task = backgroundTasks.begin({ ...start, job })
   try {
-    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner)
+    const outcome = await graphInsightsIpc.dateMap(repository, snapshot, job, graphReadOwner,
+      () => !cancelled && generation === insightsGeneration && retry.available())
     if (!cancelled && generation === insightsGeneration && outcome.status === 'ready') backgroundTasks.submitted(task, job,
       () => { if (retry.available()) retry.run() })
     if (cancelled || generation !== insightsGeneration) return
@@ -168,7 +173,8 @@ async function applyDateBrush(): Promise<void> {
   }
   const task = backgroundTasks.begin({ ...start, job })
   try {
-    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner)
+    const outcome = await graphInsightsIpc.dateSelection(repository, snapshot, bounds[0], bounds[1], job, graphReadOwner,
+      () => generation === insightsGeneration && retry.available())
     if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
       && outcome.status === 'ready') backgroundTasks.submitted(task, job,
       () => { if (retry.available()) retry.run() })
@@ -262,7 +268,8 @@ watch([() => props.visibleStart, () => props.visibleCount, heatMetric, heatValue
     }
     const task = backgroundTasks.begin({ ...startIdentity, job })
     try {
-      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner)
+      const outcome = await graphInsightsIpc.heatRange(repository, snapshot, start, count, metric, job, graphReadOwner,
+        () => generation === insightsGeneration && insightsState.value === 'ready' && retry.available())
       if (generation === insightsGeneration && repository === props.repositoryKey && snapshot === props.snapshot
         && metric === heatMetric.value && outcome.status === 'ready') backgroundTasks.submitted(task, job,
         () => { if (retry.available()) retry.run() })

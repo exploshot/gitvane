@@ -39,16 +39,16 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
 }
 
 export const graphInsightsIpc = {
-  dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object): Promise<GraphDateMapOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job))
+  dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object, wait: () => boolean): Promise<GraphDateMapOutcome | Superseded> => {
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job), { wait })
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object): Promise<GraphDateSelectionOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job))
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object, wait: () => boolean): Promise<GraphDateSelectionOutcome | Superseded> => {
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job), { wait })
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object): Promise<GraphHeatRangeOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job))
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object, wait: () => boolean): Promise<GraphHeatRangeOutcome | Superseded> => {
+    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job), { wait })
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
 }

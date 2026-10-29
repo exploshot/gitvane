@@ -1404,13 +1404,15 @@ export const useRepositoryStore = defineStore('repository', {
     async getWorktreeWipDiff(worktreePath: string, target: string,
       current: () => boolean = () => true): Promise<Result<DiffFile[], IpcError>> {
       const tasks = useBackgroundTasksStore()
-      const job = await ephemeralJobId(WORKTREE_WIP_DIFF_JOB_PREFIX, [worktreePath, target])
       const task = tasks.begin({ kind: 'diff', repoPath: worktreePath,
-        subject: WORKTREE_COPY.compareLoading, identityKey: worktreePath, job })
+        subject: WORKTREE_COPY.compareLoading, identityKey: worktreePath })
       try {
-        const pending = commands.getWorktreeWipDiff(worktreePath, target, job)
-        tasks.submitted(task, job, () => { void this.getWorktreeWipDiff(worktreePath, target, current) })
-        const result = await pending
+        const result = await retryTransientRead(async () => {
+          const job = await ephemeralJobId(WORKTREE_WIP_DIFF_JOB_PREFIX, [worktreePath, target])
+          const pending = commands.getWorktreeWipDiff(worktreePath, target, job)
+          tasks.submitted(task, job, () => { void this.getWorktreeWipDiff(worktreePath, target, current) })
+          return pending
+        }, { wait: current })
         if (!current()) tasks.abandon(task)
         else if (result.status === 'error') tasks.fail(task, result.error.message, null, true, result.error.code)
         else if (!await validateDiffFiles(result.data, current)) {

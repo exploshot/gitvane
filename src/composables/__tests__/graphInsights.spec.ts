@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { graphDateBounds, graphDateWindow, graphInsightsIpc } from '@/composables/graphInsights'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 
 const commands = vi.hoisted(() => ({
   getGraphDateMap: vi.fn(), getGraphDateSelection: vi.fn(), getGraphHeatRange: vi.fn(),
@@ -11,11 +12,11 @@ beforeEach(() => vi.resetAllMocks())
 
 const graphReadStages = ['dateMap', 'dateSelection', 'heatRange'] as const
 
-function graphRead(stage: typeof graphReadStages[number]) {
+function graphRead(stage: typeof graphReadStages[number], wait: () => boolean = () => true) {
   const job = { queryKey: 'graph-insight-test', sequence: 1 }
-  if (stage === 'dateMap') return graphInsightsIpc.dateMap('/repo', 'snapshot', job, {})
-  if (stage === 'dateSelection') return graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {})
-  return graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {})
+  if (stage === 'dateMap') return graphInsightsIpc.dateMap('/repo', 'snapshot', job, {}, wait)
+  if (stage === 'dateSelection') return graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {}, wait)
+  return graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {}, wait)
 }
 
 function graphCommand(stage: typeof graphReadStages[number]) {
@@ -43,20 +44,44 @@ it.each(graphReadStages.flatMap(stage => (['returned', 'rejected'] as const).map
     } finally { vi.useRealTimers() }
   })
 
-it.each(graphReadStages)('exposes a busy %s failure only after the read retry bound', async stage => {
+it.each(graphReadStages)('keeps a busy %s read queued past the retry bound until recovery', async stage => {
   vi.useFakeTimers({ toFake: ['setTimeout'] })
   try {
     const command = graphCommand(stage)
     const busy = { code: 'scheduler_saturated', message: 'Workers busy' }
-    command.mockResolvedValue({ status: 'error', error: busy })
+    const ready = { status: 'ready', data: { snapshot: 'snapshot' } }
+    let attempts = 0
+    command.mockImplementation(async () => attempts++ < TRANSIENT_READ_RETRY.attempts + 1
+      ? { status: 'error', error: busy } : { status: 'ok', data: ready })
     const read = graphRead(stage)
-    const failure = expect(read).rejects.toMatchObject({ ipcError: busy })
+    let resolved = false
+    void read.then(() => { resolved = true })
     for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
     }
-    await failure
+    expect(resolved).toBe(false)
     expect(command).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(TRANSIENT_READ_RETRY.attempts)
+      + transientRetryDelayMs(TRANSIENT_READ_RETRY.attempts + 1))
+    await expect(read).resolves.toEqual(ready)
+    expect(command).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 2)
+  } finally { vi.useRealTimers() }
+})
+
+it.each(graphReadStages)('abandons a busy %s read when its view expires', async stage => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const command = graphCommand(stage)
+    command.mockResolvedValue({ status: 'error', error: { code: 'scheduler_saturated', message: 'Workers busy' } })
+    let current = true
+    const read = graphRead(stage, () => current)
+    await Promise.resolve()
+    expect(command).toHaveBeenCalledTimes(1)
+    current = false
+    const failure = expect(read).rejects.toMatchObject({ ipcError: { code: 'job_superseded' } })
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    await failure
+    expect(command).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
 })
 
@@ -66,9 +91,9 @@ it('routes graph insight reads through typed IPC requests and propagates unavail
   commands.getGraphDateMap.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: map } })
   commands.getGraphDateSelection.mockResolvedValueOnce({ status: 'ok', data: { status: 'ready', data: { snapshot: 'snapshot' } } })
   commands.getGraphHeatRange.mockResolvedValueOnce({ status: 'error', error: { code: 'ipc', message: 'unavailable' } })
-  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot', job, {})).toEqual({ status: 'ready', data: map })
-  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {})).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
-  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {})).rejects.toMatchObject({
+  expect(await graphInsightsIpc.dateMap('/repo', 'snapshot', job, {}, () => true)).toEqual({ status: 'ready', data: map })
+  expect(await graphInsightsIpc.dateSelection('/repo', 'snapshot', 1, 2, job, {}, () => true)).toEqual({ status: 'ready', data: { snapshot: 'snapshot' } })
+  await expect(graphInsightsIpc.heatRange('/repo', 'snapshot', 0, 1, 'churn', job, {}, () => true)).rejects.toMatchObject({
     ipcError: { code: 'ipc', message: 'unavailable' },
   })
   expect(commands.getGraphDateMap).toHaveBeenCalledWith('/repo', 'snapshot', job)

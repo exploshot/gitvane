@@ -2,7 +2,8 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
+import { credentialCauseForCode } from '@/utils/credentialCauses';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
 import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
 import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
@@ -16,7 +17,7 @@ import { issueWorkBranchName, parseBranchIssueReferences, referenceMatchesReposi
 import { isRepositoryAuthorizationError, isUnavailableRemoteSessionError, isUnavailableRepositoryError, trackerFailureDetail } from '@/composables/issueErrors';
 import { classifyProviderRepositoryError } from '@/composables/providerRepositoryErrors';
 import { REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN } from '@/constants/reviewTabs';
-import { errorMessage, ipcErrorCode, isTransientBusy } from '@/utils/ipcError';
+import { ipcErrorCode, isTransientBusy } from '@/utils/ipcError';
 import { ISSUE_WORK_START_POINT, ISSUE_WORK_SLUG_MAX_LENGTH, ISSUE_WORK_EMPTY_SLUG } from '@/constants/repositoryIssues';
 import type { ProviderIssue, ProviderRepository, RepositoryTrackerBinding, TrackerIssuePreview, TrackerIssueListFailure } from '@/types/generated/bindings';
 import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueIntake';
@@ -214,8 +215,8 @@ function create(context: IssueIntakeRequestsContext) {
   function failure(path: string, automatic = false, reason?: unknown,
     operation: 'provider' | 'branches' | 'lookup' = 'provider', subject = '', tracked = false): void {
     const code = ipcErrorCode(reason)
-    const message = code === CREDENTIAL_STORE_DENIED_CODE || code === CREDENTIAL_STORE_LOCKED_CODE
-      ? errorMessage(reason, copy.loadFailed) : copy.loadFailed
+    const cause = credentialCauseForCode(code)
+    const message = cause?.text ?? copy.loadFailed
     if (automatic) loadError.value = message
     if (!tracked) background.recordFailure({ kind: 'issues', repoPath: path,
       subject: operation === 'provider' ? copy.title : operation === 'branches' ? copy.branches : copy.linkedIssues,
@@ -230,8 +231,8 @@ function create(context: IssueIntakeRequestsContext) {
     if (!automatic) messages.add({ key: operation === 'provider' ? `repository-issues:${path}` : `repository-issues:${operation}:${path}:${subject}`,
       failure: { kind: 'issues', repository: path, code },
       severity: 'error', source: copy.title, text: message,
-      detail: code === CREDENTIAL_STORE_DENIED_CODE || code === CREDENTIAL_STORE_LOCKED_CODE ? undefined : providerFailureDetail(reason),
-      action: { label: BACKGROUND_TASK_COPY.retry,
+      detail: cause !== null ? undefined : providerFailureDetail(reason),
+      action: { label: cause?.label ?? BACKGROUND_TASK_COPY.retry,
         identity: operation === 'provider' ? `repository-issues:${path}` : `repository-issues:${operation}:${path}:${subject}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
         run: async () => {

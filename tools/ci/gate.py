@@ -46,6 +46,10 @@ GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
 GATE_MODULE = 'ci'
+LINUX_PROC = Path('/proc')
+LINUX_PROC_STATE_FIELD = 0
+LINUX_PROC_GROUP_FIELD = 2
+DEAD_PROCESS_STATES = {b'Z', b'X', b'x'}
 MODULE_FLAGS = ('-m', '--mod')
 SOURCE_ARGUMENT = '--source=.'
 FAST_GATE_LOG = '.gate.fast.log'
@@ -562,6 +566,31 @@ def group_alive(pgid):
         return False
     except PermissionError:
         return True
+    if sys.platform == 'linux':
+        found = False
+        try:
+            for entry in LINUX_PROC.iterdir():
+                if not entry.name.isdecimal():
+                    continue
+                try:
+                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                except FileNotFoundError:
+                    continue
+                if len(fields) <= LINUX_PROC_GROUP_FIELD:
+                    return True
+                if int(fields[LINUX_PROC_GROUP_FIELD]) != pgid:
+                    continue
+                found = True
+                if fields[LINUX_PROC_STATE_FIELD] not in DEAD_PROCESS_STATES:
+                    return True
+        except (OSError, ValueError):
+            return True
+        if found:
+            return False
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
     return True
 
 

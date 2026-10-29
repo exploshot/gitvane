@@ -1357,7 +1357,16 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, |_| {})
+}
+
+pub(crate) fn remove_named_worktree(
+    repo_path: &str,
+    worktree_path: &str,
+    name: &str,
+    force: u8,
+) -> Result<WorktreeState, Error> {
+    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), |_| {})
 }
 
 pub fn remove_worktree_with(
@@ -1366,21 +1375,21 @@ pub fn remove_worktree_with(
     force: u8,
     before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, before_staged_deletion)
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, before_staged_deletion)
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, |_| {})
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, false, None, |_| {})
 }
 
 fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
@@ -1518,17 +1527,35 @@ fn remove_worktree_internal(
     worktree_path: &str,
     force: u8,
     registration_only: bool,
+    known_name: Option<&str>,
     before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
     let _lease = crate::checkout_reservations::lock(repo_path)?;
     #[cfg(unix)]
     crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
-        .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
-    let worktree =
-        require_linked_worktree(&repo, &target_path, REMOVE_OPERATION, MAIN_WORKTREE_NOT_REMOVABLE)
-            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+    let worktree = match known_name {
+        Some(name) => {
+            let worktree =
+                repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
+            let target_path = PathBuf::from(worktree_path);
+            if worktree.path() != target_path.as_path() {
+                return Err(invalid_worktree(REMOVE_OPERATION, NO_MATCHING_WORKTREE));
+            }
+            worktree
+        }
+        None => {
+            let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
+                .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
+            require_linked_worktree(
+                &repo,
+                &target_path,
+                REMOVE_OPERATION,
+                MAIN_WORKTREE_NOT_REMOVABLE,
+            )
+            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?
+        }
+    };
     let record = worktree_record(&repo, &worktree)?;
     if registration_only
         && record.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)

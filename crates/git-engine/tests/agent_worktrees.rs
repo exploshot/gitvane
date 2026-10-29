@@ -504,6 +504,27 @@ fn locked_agent_worktree_is_retained() {
 
 #[cfg(unix)]
 #[test]
+fn clean_agent_removal_ignores_unrelated_invalid_registration() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = Fixture::new();
+    let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())
+        .expect("agent worktree must be created");
+    let unrelated = fixture
+        .repo_path
+        .join(GIT_DIRECTORY)
+        .join(ADMIN_WORKTREES_DIRECTORY)
+        .join(OsStr::from_bytes(b"\xff"));
+    std::fs::create_dir(&unrelated).expect("incomplete registration must exist");
+    git_engine::remove_clean_agent_worktree(fixture.repo(), &identity)
+        .expect("unrelated registration must not block cleanup");
+    assert!(!identity.canonical_path.exists());
+    assert!(unrelated.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
 fn vanished_agent_worktree_is_typed_unavailable() {
     let fixture = Fixture::new();
     let identity = git_engine::create_agent_worktree(fixture.repo(), run_id(), first_worktree_id())

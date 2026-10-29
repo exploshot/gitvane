@@ -155,3 +155,41 @@ fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
     release_old.send(()).expect("release old worker");
     release_new.send(()).expect("release new worker");
 }
+
+const SERVICE_MISSING_ACCOUNT: &str = "service-missing-account";
+const UNRECOGNISED_ACCOUNT: &str = "unrecognised-account";
+const LOCKED_ACCOUNT: &str = "locked-account";
+const SERVICE_MISSING_MESSAGE: &str = "org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.secrets was not provided by any .service files";
+
+fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreUnavailableReason {
+    match result {
+        Err(Error::CredentialStoreUnavailable { reason }) => reason,
+        other => panic!("expected a credential store failure: {other:?}"),
+    }
+}
+
+#[test]
+fn missing_secret_service_is_named_service_missing() {
+    let failure = std::io::Error::other(SERVICE_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SERVICE_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn unrecognised_keyring_error_is_not_reported_as_locked() {
+    let reason = reason_of(read_with(SERVICE, UNRECOGNISED_ACCOUNT, || {
+        Err(keyring::Error::Invalid("attribute".to_owned(), "reason".to_owned()))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Unrecognised);
+}
+
+#[test]
+fn inaccessible_storage_is_named_locked() {
+    let failure = std::io::Error::other("locked");
+    let reason = reason_of(read_with(SERVICE, LOCKED_ACCOUNT, move || {
+        Err(keyring::Error::NoStorageAccess(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Locked);
+}

@@ -10,6 +10,8 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
+const SERVICE_MISSING_MARKERS: [&str; 4] =
+    ["serviceunknown", "not provided by any .service", "namehasnoowner", "noserver"];
 #[cfg(feature = "test-support")]
 const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
 #[cfg(feature = "test-support")]
@@ -111,7 +113,9 @@ fn key(service: &str, account: &str) -> String {
 
 fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     let message = error.to_string().to_ascii_lowercase();
-    if message.contains("cancel")
+    if SERVICE_MISSING_MARKERS.iter().any(|marker| message.contains(marker)) {
+        CredentialStoreUnavailableReason::ServiceMissing
+    } else if message.contains("cancel")
         || message.contains("denied")
         || message.contains(MACOS_USER_CANCELED_STATUS)
     {
@@ -124,13 +128,13 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     } else if message.contains("interaction") || message.contains("approval") {
         CredentialStoreUnavailableReason::PromptPending
     } else {
-        CredentialStoreUnavailableReason::Locked
+        CredentialStoreUnavailableReason::Unrecognised
     }
 }
 
 pub fn retry_all() -> Result<()> {
     let mut state =
-        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
+        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
     let now = Instant::now();
     for gate in state.values_mut() {
         gate.retry_at = now;
@@ -219,8 +223,9 @@ where
     let account_key = key(service, account);
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     {
-        let mut state =
-            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
+        let mut state = gates()
+            .lock()
+            .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
         let workers = if let Some(gate) = state.get_mut(&account_key) {
             if kind == AccessKind::Mutation {
                 gate.cached = None;
@@ -265,7 +270,7 @@ where
             None
         };
         let state =
-            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked));
+            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised));
         match state {
             Ok(mut state) => {
                 if let Some(gate) = state.get_mut(&worker_key) {
@@ -282,21 +287,22 @@ where
         }
     });
     if worker.is_err() {
-        let mut state =
-            gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
+        let mut state = gates()
+            .lock()
+            .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
         if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation)
         {
             gate.workers -= 1;
             gate.pending = false;
             gate.retry_at = Instant::now();
         }
-        return Err(unavailable(CredentialStoreUnavailableReason::Locked));
+        return Err(unavailable(CredentialStoreUnavailableReason::Unrecognised));
     }
     let result = match receiver.recv_timeout(CREDENTIAL_STORE_DEADLINE) {
         Ok(Ok(bytes)) => {
             let mut state = gates()
                 .lock()
-                .map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
+                .map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
             if let Some(gate) =
                 state.get_mut(&account_key).filter(|gate| gate.generation == generation)
             {
@@ -314,7 +320,7 @@ where
         }
     };
     let mut state =
-        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Locked))?;
+        gates().lock().map_err(|_| unavailable(CredentialStoreUnavailableReason::Unrecognised))?;
     if let Some(gate) = state.get_mut(&account_key).filter(|gate| gate.generation == generation) {
         gate.reason = result;
         gate.retry_at = Instant::now() + CREDENTIAL_STORE_COOLDOWN;

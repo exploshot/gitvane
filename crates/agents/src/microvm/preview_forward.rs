@@ -122,6 +122,7 @@ impl PreviewForwarder {
             Arc::new(Mutex::new(BTreeMap::new()));
         let thread_stop = Arc::clone(&stopping);
         let thread_connections = Arc::clone(&connections);
+        let thread_admission = Arc::new(Mutex::new(()));
         let thread_capability = Arc::clone(&capability);
         let thread_backend = Arc::clone(&backend);
         let thread = thread::Builder::new()
@@ -166,6 +167,7 @@ impl PreviewForwarder {
                             let connection_backend = Arc::clone(&thread_backend);
                             let connection_stop = Arc::clone(&thread_stop);
                             let connection_capability = Arc::clone(&thread_capability);
+                            let connection_admission = Arc::clone(&thread_admission);
                             let active = Arc::clone(&thread_connections);
                             if thread::Builder::new()
                                 .name("gitvane-preview-connection".to_owned())
@@ -178,6 +180,7 @@ impl PreviewForwarder {
                                             &connection_capability,
                                             &connection_stop,
                                             &active,
+                                            &connection_admission,
                                             id,
                                         );
                                     }
@@ -791,6 +794,7 @@ fn forward(
     capability: &Capability,
     stopping: &AtomicBool,
     connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    admission: &Mutex<()>,
     id: usize,
 ) -> Result<()> {
     let request_head = match read_head(&mut client, |stream, remaining| {
@@ -929,6 +933,9 @@ fn forward(
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;
             }
+            let _admission = admission.lock().map_err(|_| failure())?;
+            client.write_all(response.as_bytes()).map_err(|_| failure())?;
+            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
             match admit_authenticated_connection(connections, id, &client)? {
                 AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
                 AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {
@@ -939,7 +946,6 @@ fn forward(
                     return Err(failure());
                 }
             }
-            client.write_all(response.as_bytes()).map_err(|_| failure())?;
             break;
         }
         set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;

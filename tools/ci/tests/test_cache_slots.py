@@ -10,11 +10,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'
 CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
+STRUCTURE_PATH = ROOT / 'tools/ci/tests/cargo_cache_structure.py'
 MIN_CARGO_TARGET_NAMES = 9
 EXPECTED_WATCH_MODULE_CALLS = 2
 EXPECTED_CARGO_TARGET_MOUNTS = 1
@@ -25,6 +25,9 @@ INVALID_SLOTS = ('A', '123456789', 'a-b', 'a/b')
 SPEC = importlib.util.spec_from_file_location('cache_slot_gate_test', GATE_PATH)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
+STRUCTURE_SPEC = importlib.util.spec_from_file_location('cargo_cache_structure', STRUCTURE_PATH)
+structure = importlib.util.module_from_spec(STRUCTURE_SPEC)
+STRUCTURE_SPEC.loader.exec_module(structure)
 
 
 class CacheSlotTests(unittest.TestCase):
@@ -32,6 +35,8 @@ class CacheSlotTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.repository = Path(temporary.name)
+
+    def initialize_repository(self):
         subprocess.run(['git', 'init', '-q', str(self.repository)], check=True)
 
     def lock_path(self, slot=None):
@@ -43,6 +48,7 @@ class CacheSlotTests(unittest.TestCase):
                               check=False)
 
     def test_empty_slot_preserves_legacy_lock_path(self):
+        self.initialize_repository()
         common = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=self.repository,
                                 capture_output=True, text=True, check=True)
         key = hashlib.sha256(f'{ENGINE}\0{DOCKER_HOST}'.encode()).hexdigest()
@@ -56,6 +62,7 @@ class CacheSlotTests(unittest.TestCase):
         self.assertEqual(empty_flag.stdout, without_flag.stdout)
 
     def test_slots_select_distinct_lock_paths(self):
+        self.initialize_repository()
         empty = self.lock_path()
         paths = [self.lock_path(slot) for slot in VALID_SLOTS]
         self.assertEqual(empty.returncode, 0, empty.stderr)
@@ -67,6 +74,7 @@ class CacheSlotTests(unittest.TestCase):
                          len(paths) + 1)
 
     def test_invalid_slot_is_typed_refusal_before_git_or_dagger(self):
+        self.initialize_repository()
         self.assertGreaterEqual(len(INVALID_SLOTS), 4)
         for slot in INVALID_SLOTS:
             with self.subTest(slot=slot):
@@ -113,15 +121,24 @@ class CacheSlotTests(unittest.TestCase):
 
     def test_cargo_target_names_all_use_slot_helper(self):
         source = CARGO_SOURCE_PATH.read_text()
-        templates = re.findall(r'`[^`\n]*\$\{CARGO_CACHE_PREFIX\}[^`\n]*`', source)
+        templates, target_mounts = structure.cargo_volume_templates(source)
         self.assertGreaterEqual(len(templates), MIN_CARGO_TARGET_NAMES)
         self.assertEqual(len(templates), len(set(templates)))
-        target_mounts = re.findall(r'\.withMountedCache\(\s*CARGO_TARGET_PATH\b', source)
-        self.assertEqual(len(target_mounts), EXPECTED_CARGO_TARGET_MOUNTS)
+        self.assertEqual(target_mounts, EXPECTED_CARGO_TARGET_MOUNTS)
         self.assertIn('dag.cacheVolume(this.cargoTargetVolume(cacheVolume))', source)
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn(".withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])",
                       source)
+
+    def test_unused_template_does_not_count_as_mounted_volume(self):
+        source = CARGO_SOURCE_PATH.read_text()
+        templates, mounts = structure.cargo_volume_templates(source)
+        unused = source + '\nconst UNUSED_VOLUME = `${CARGO_CACHE_PREFIX}-unused`\n'
+        self.assertEqual(structure.cargo_volume_templates(unused), (templates, mounts))
+        disconnected = source.replace('this.withCargoTargetCache(container, cacheVolume)',
+                                      'container', 1)
+        with self.assertRaisesRegex(ValueError, 'must reach the cargo target mount'):
+            structure.cargo_volume_templates(disconnected)
 
     def test_makefile_forwards_slot_at_every_dagger_entry_point(self):
         source = MAKE_PATH.read_text()
@@ -137,8 +154,7 @@ class CacheSlotTests(unittest.TestCase):
         self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
         baseline_call = next(call for call in watch_calls if '-m "$$baseline_source/ci"' in call)
         current_call = next(call for call in watch_calls if '-m "$$workspace/ci"' in call)
-        self.assertIn('" generate-types ', baseline_call)
-        self.assertNotIn('$(DAGGER_CACHE_SLOT_ARG)', baseline_call)
+        self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) generate-types ', baseline_call)
         self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract ', current_call)
 
 

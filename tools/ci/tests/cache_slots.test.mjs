@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const SOURCE = readFileSync(new URL('../../../ci/src/index.ts', import.meta.url), 'utf8')
 const MIN_CARGO_TARGET_NAMES = 9
 const METHOD_START = '  private cargoTargetVolume(name: string): string {'
 const METHOD_END = '\n  }\n'
 const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
-const CARGO_VOLUME_TEMPLATE = /`[^`\n]*\$\{CARGO_CACHE_PREFIX\}[^`\n]*`/g
+const STRUCTURE = fileURLToPath(new URL('./cargo_cache_structure.py', import.meta.url))
 const SHARED_VOLUMES = ['CARGO_REGISTRY_VOLUME', 'CARGO_GIT_VOLUME', 'PNPM_CACHE_VOLUME', 'CARGO_DENY_HOME_VOLUME']
 const SLOTS = ['a', 'b']
 const CARGO_CACHE_PREFIX = 'ngg-cargo-target-rust-1.98.0'
@@ -27,7 +29,7 @@ const EXPECTED_DEFAULT_NAMES = [
 const EXPECTED_TARGET_MOUNTS = 1
 
 test('all cargo target names retain their default and isolate each slot', () => {
-  const templates = [...SOURCE.matchAll(CARGO_VOLUME_TEMPLATE)].map(match => match[0])
+  const [templates, mountedTargets] = JSON.parse(execFileSync('python3', [STRUCTURE], { encoding: 'utf8' }))
   assert.ok(templates.length >= MIN_CARGO_TARGET_NAMES)
   assert.equal(new Set(templates).size, templates.length)
   assert.ok(SOURCE.includes("const RUST_TOOLCHAIN = '1.98.0'"))
@@ -40,8 +42,7 @@ test('all cargo target names retain their default and isolate each slot', () => 
   assert.ok(end > bodyStart)
   const volumeName = new Function('name', SOURCE.slice(bodyStart, end))
   assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+constructor\(cacheSlot: string = ''\) \{\s+this\.cacheSlot = cacheSlot\s+\}/)
-  const targetMounts = [...SOURCE.matchAll(/\.withMountedCache\(\s*CARGO_TARGET_PATH\b/g)]
-  assert.equal(targetMounts.length, EXPECTED_TARGET_MOUNTS)
+  assert.equal(mountedTargets, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 
   const names = templates.map(template =>

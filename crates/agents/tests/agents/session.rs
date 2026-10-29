@@ -2576,6 +2576,36 @@ struct PendingGateway {
     started: Arc<Notify>,
 }
 
+struct RefreshFailureGateway;
+
+impl SessionGateway for RefreshFailureGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"refresh capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async {
+            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        })
+    }
+}
+
 impl SessionGateway for PendingGateway {
     fn issue(
         &self,
@@ -6710,6 +6740,42 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .expect("exit deadline")
         .expect("exit event");
     assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"refresh capability",
+        "account_id": "101",
+        "url": "https://auth.openai.com/oauth/token",
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(RefreshFailureGateway),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

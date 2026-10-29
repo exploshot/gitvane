@@ -393,6 +393,10 @@ impl SessionGateway for ProviderSessionGateway {
             } else {
                 None
             };
+            let outbound_body = match &pending_refresh {
+                Some((_, pending)) => pending.outbound_body().to_vec(),
+                None => request.body,
+            };
             let exchange = egress
                 .service
                 .execute(
@@ -403,15 +407,24 @@ impl SessionGateway for ProviderSessionGateway {
                         account_id: request.account_id,
                         headers: request.headers,
                     },
-                    &request.body,
+                    &outbound_body,
                     self.resolver.as_ref(),
                     self.transport.as_ref(),
                     egress.credentials.as_ref(),
                 )
-                .await?;
+                .await;
+            let exchange = match exchange {
+                Ok(exchange) => exchange,
+                Err(_) if pending_refresh.is_some() => {
+                    return Err(Error::AgentRun {
+                        reason: AgentRunError::SubscriptionRefreshFailed,
+                    });
+                }
+                Err(error) => return Err(error),
+            };
             let EgressExchange { decisions, response } = exchange;
             let response = match (pending_refresh, response) {
-                (Some((directory, pending)), Ok(response)) => {
+                (Some((directory, pending)), Ok(mut response)) => {
                     let settled = match &response.body {
                         EgressBody::Complete(body) => {
                             let root = self.profile_root.as_ref().ok_or_else(denied)?;
@@ -427,9 +440,15 @@ impl SessionGateway for ProviderSessionGateway {
                             reason: AgentRunError::SubscriptionRefreshFailed,
                         }),
                     };
-                    settled.map(|()| response)
+                    settled.map(|body| {
+                        response.body = EgressBody::Complete(body);
+                        response
+                    })
                 }
-                (_, response) => response,
+                (Some(_), Err(_)) => {
+                    Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+                }
+                (None, response) => response,
             };
             let decisions = decisions
                 .into_iter()

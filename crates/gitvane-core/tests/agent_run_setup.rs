@@ -348,9 +348,8 @@ async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh
     assert_eq!(stored["tokens"]["refresh_token"], "rotated-refresh");
     assert_eq!(success.requests.lock().expect("requests").len(), 1);
 
-    assert_eq!(std::fs::read(&path).expect("base credential"), credential);
-    std::fs::remove_file(selected_path.join(".gitvane-auth.json"))
-        .expect("remove refreshed credential");
+    assert_ne!(std::fs::read(&path).expect("base credential"), credential);
+    std::fs::write(&path, &credential).expect("restore expired credential");
     let failed = Arc::new(SelectionRefreshTransport {
         status: StatusCode::UNAUTHORIZED,
         requests: Mutex::new(Vec::new()),

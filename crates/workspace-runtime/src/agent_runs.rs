@@ -184,9 +184,10 @@ async fn mcp_host_resolution(
     }
     if matches!(
         handle.inspect_micro_vm().await?,
-        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-            code: SUCCESS_GUEST_EXIT_CODE
-        }))
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                | GuestExit::SubscriptionRefreshFailed
+        ))
     ) {
         return Ok(Some(DoorbellOutcome::RunEnded));
     }
@@ -352,6 +353,16 @@ async fn relay_bind_deadline_outcome(
 ) -> Result<DoorbellOutcome> {
     let outcome =
         expired_doorbell_outcome(handle, signal, RunFailure::InboxRelayUnavailable).await?;
+    if matches!(&outcome, DoorbellOutcome::RunEnded)
+        && matches!(
+            handle.inspect_micro_vm().await?,
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                GuestExit::SubscriptionRefreshFailed
+            ))
+        )
+    {
+        return Ok(DoorbellOutcome::RunEnded);
+    }
     Ok(match outcome {
         DoorbellOutcome::Failed(RunFailure::InboxRelayExited) => {
             DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
@@ -368,9 +379,10 @@ async fn terminal_doorbell_outcome(
         let liveness = handle.inspect_micro_vm().await?;
         if matches!(
             liveness,
-            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
-                code: SUCCESS_GUEST_EXIT_CODE
-            }))
+            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                    | GuestExit::SubscriptionRefreshFailed
+            ))
         ) {
             return Ok(DoorbellOutcome::RunEnded);
         }

@@ -3,8 +3,10 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{SecondsFormat, Utc};
 use reqwest::{Method, Request, StatusCode, Url, header::CONTENT_TYPE};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::account_registry::AccountToolKind;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -23,7 +25,11 @@ const MILLISECONDS_PER_SECOND: u64 = 1_000;
 const MAX_REFRESH_RESPONSE_BYTES: usize = 64 * 1024;
 const JSON_CONTENT_TYPE: &str = "application/json";
 const REFRESH_REASON: &str = "proactive_expiry";
+const GUEST_REFRESH_HANDLE_PREFIX: &str = "gitvane-refresh-";
+const REFRESH_HANDLE_KEY_BYTES: usize = 32;
 static REFRESH_LOCK: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
+static REFRESH_HANDLE_KEY: OnceLock<std::result::Result<[u8; REFRESH_HANDLE_KEY_BYTES], ()>> =
+    OnceLock::new();
 
 fn refresh_lock() -> Arc<Mutex<()>> {
     Arc::clone(REFRESH_LOCK.get_or_init(|| Arc::new(Mutex::new(()))))
@@ -33,7 +39,15 @@ pub struct GuestCodexRefresh {
     original: Vec<u8>,
     account_id: String,
     refresh_token: String,
+    outbound_body: Vec<u8>,
+    guest_handle: String,
     _guard: OwnedMutexGuard<()>,
+}
+
+impl GuestCodexRefresh {
+    pub fn outbound_body(&self) -> &[u8] {
+        &self.outbound_body
+    }
 }
 
 fn refresh_failed() -> Error {
@@ -49,6 +63,22 @@ fn now_seconds() -> Result<u64> {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .map_err(|_| refresh_failed())
+}
+
+fn guest_refresh_handle(directory: &Path, account_id: &str) -> Result<String> {
+    let key = REFRESH_HANDLE_KEY.get_or_init(|| {
+        let mut key = [0_u8; REFRESH_HANDLE_KEY_BYTES];
+        getrandom::fill(&mut key).map(|()| key).map_err(|_| ())
+    });
+    let key = key.as_ref().map_err(|_| refresh_failed())?;
+    let mut digest = Sha256::new();
+    let directory_bytes = directory.as_os_str().as_bytes();
+    digest.update(directory_bytes.len().to_le_bytes());
+    digest.update(directory_bytes);
+    digest.update(account_id.len().to_le_bytes());
+    digest.update(account_id.as_bytes());
+    digest.update(key);
+    Ok(format!("{GUEST_REFRESH_HANDLE_PREFIX}{}", URL_SAFE_NO_PAD.encode(digest.finalize())))
 }
 
 fn access_claims(token: &str) -> Result<(u64, String)> {
@@ -221,16 +251,28 @@ pub async fn begin_guest_codex_refresh(
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .ok_or_else(refresh_failed)?;
+    let guest_handle = guest_refresh_handle(directory, &account_id)?;
+    if guest_handle == refresh_token {
+        return Err(refresh_failed());
+    }
     if request.get("grant_type").and_then(Value::as_str) != Some(OAUTH_REFRESH_GRANT_TYPE)
         || request.get("client_id").and_then(Value::as_str) != Some(codex_client_id(tokens)?)
-        || request.get("refresh_token").and_then(Value::as_str) != Some(refresh_token)
+        || request.get("refresh_token").and_then(Value::as_str) != Some(guest_handle.as_str())
     {
         return Err(refresh_failed());
     }
+    let outbound_body = serde_json::to_vec(&json!({
+        "grant_type": OAUTH_REFRESH_GRANT_TYPE,
+        "client_id": codex_client_id(tokens)?,
+        "refresh_token": refresh_token,
+    }))
+    .map_err(|_| refresh_failed())?;
     Ok(GuestCodexRefresh {
         original,
         account_id,
         refresh_token: refresh_token.to_owned(),
+        outbound_body,
+        guest_handle,
         _guard: guard,
     })
 }
@@ -241,7 +283,7 @@ pub fn settle_guest_codex_refresh(
     pending: GuestCodexRefresh,
     status: u16,
     response_body: &[u8],
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     if status != StatusCode::OK.as_u16() || response_body.len() > MAX_REFRESH_RESPONSE_BYTES {
         return Err(refresh_failed());
     }
@@ -257,7 +299,15 @@ pub fn settle_guest_codex_refresh(
         &pending.original,
         &persisted,
     )
-    .map_err(|_| refresh_failed())
+    .map_err(|_| refresh_failed())?;
+    let mut guest_response = json!({
+        "access_token": response.get("access_token").ok_or_else(refresh_failed)?,
+        "refresh_token": pending.guest_handle,
+    });
+    if let Some(id_token) = response.get("id_token") {
+        guest_response["id_token"] = id_token.clone();
+    }
+    serde_json::to_vec(&guest_response).map_err(|_| refresh_failed())
 }
 
 pub async fn prepare_guest_subscription_credential(
@@ -309,6 +359,13 @@ pub async fn prepare_guest_subscription_credential(
         credential["last_refresh"] =
             Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
     }
+    let handle = guest_refresh_handle(directory, &account_id)?;
+    let tokens =
+        credential.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(refresh_failed)?;
+    if tokens.get("refresh_token").and_then(Value::as_str) == Some(handle.as_str()) {
+        return Err(refresh_failed());
+    }
+    tokens.insert("refresh_token".to_owned(), Value::String(handle));
     serde_json::to_vec(&credential).map_err(|_| refresh_failed())
 }
 

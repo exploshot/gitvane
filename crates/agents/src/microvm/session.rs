@@ -3206,11 +3206,16 @@ async fn monitor(inner: Arc<SessionInner>) {
         Some(Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }) => {
             GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
         }
+        Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            GuestExit::SubscriptionRefreshFailed
+        }
         _ => GuestExit::Lost,
     };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
         let missing = slot.is_none();
-        if missing || matches!(terminal, GuestExit::Refused { .. }) {
+        if missing
+            || matches!(terminal, GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed)
+        {
             *slot = Some(terminal);
         }
         missing
@@ -3384,6 +3389,9 @@ async fn send_egress_response(
             stage: MicroVmStage::Egress,
             reason: MicroVmRefusal::EgressDnsTimedOut,
         }) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
+        Err(error @ Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            return Err(error);
+        }
         Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
     match body {
@@ -3580,7 +3588,10 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     if frame.channel() == GuestChannel::Control {
         let exit: GuestExit = serde_json::from_slice(frame.payload())
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
-        if matches!(exit, GuestExit::Lost | GuestExit::Refused { .. }) {
+        if matches!(
+            exit,
+            GuestExit::Lost | GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed
+        ) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let mut recorded = lock(&inner.exit, &inner.description.session_id)?;

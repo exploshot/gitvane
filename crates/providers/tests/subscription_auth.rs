@@ -92,7 +92,10 @@ async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
     let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
     let disk: Value = serde_json::from_slice(&disk).expect("stored JSON");
     assert_eq!(guest["tokens"]["access_token"], FRESH_ACCESS);
-    assert_eq!(guest["tokens"]["refresh_token"], NEW_REFRESH);
+    let guest_handle = guest["tokens"]["refresh_token"].as_str().expect("guest handle");
+    assert!(guest_handle.starts_with("gitvane-refresh-"));
+    assert_ne!(guest_handle, NEW_REFRESH);
+    assert_ne!(guest_handle, OLD_REFRESH);
     assert_eq!(disk["tokens"]["access_token"], FRESH_ACCESS);
     assert_eq!(disk["tokens"]["refresh_token"], NEW_REFRESH);
     let refreshed_at = disk["last_refresh"].as_str().expect("last refresh");
@@ -100,12 +103,14 @@ async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
     assert_eq!(guest["last_refresh"], refreshed_at);
     assert!(chrono::DateTime::parse_from_rfc3339(refreshed_at).is_ok());
     assert_ne!(serde_json::to_vec(&disk).expect("disk JSON"), original);
-    assert_eq!(std::fs::read(directory.join("auth.json")).expect("base credential"), original);
+    let direct: Value = serde_json::from_slice(
+        &std::fs::read(directory.join("auth.json")).expect("base credential"),
+    )
+    .expect("direct auth JSON");
+    assert_eq!(direct, disk);
+    assert_ne!(serde_json::to_vec(&direct).expect("direct JSON"), original);
     assert_eq!(
-        std::fs::metadata(directory.join(".gitvane-auth.json"))
-            .expect("metadata")
-            .permissions()
-            .mode()
+        std::fs::metadata(directory.join("auth.json")).expect("metadata").permissions().mode()
             & 0o777,
         PRIVATE_FILE_MODE
     );
@@ -173,23 +178,26 @@ async fn guest_codex_renewal_rotates_the_host_refresh_token() {
     .await
     .expect("guest credential");
     let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
-    assert_eq!(guest["tokens"]["refresh_token"], OLD_REFRESH);
+    let guest_handle = guest["tokens"]["refresh_token"].as_str().expect("guest handle");
+    assert_ne!(guest_handle, OLD_REFRESH);
     assert_eq!(std::fs::read(directory.join("auth.json")).expect("stored credential"), current);
     let request = serde_json::to_vec(&json!({
         "grant_type": "refresh_token",
         "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
-        "refresh_token": OLD_REFRESH,
+        "refresh_token": guest_handle,
     }))
     .expect("renewal request");
     let pending = begin_guest_codex_refresh(&profile_root, &directory, &request)
         .await
         .expect("pending renewal");
+    let outbound: Value = serde_json::from_slice(pending.outbound_body()).expect("outbound JSON");
+    assert_eq!(outbound["refresh_token"], OLD_REFRESH);
     let response = serde_json::to_vec(&json!({
         "access_token": FRESH_ACCESS,
         "refresh_token": NEW_REFRESH,
     }))
     .expect("renewal response");
-    settle_guest_codex_refresh(
+    let guest_response = settle_guest_codex_refresh(
         &profile_root,
         &directory,
         pending,
@@ -197,12 +205,19 @@ async fn guest_codex_renewal_rotates_the_host_refresh_token() {
         &response,
     )
     .expect("settled renewal");
+    let guest_response: Value = serde_json::from_slice(&guest_response).expect("guest response");
+    assert_eq!(guest_response["refresh_token"], guest_handle);
     let host = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
         .expect("host credential");
     let host: Value = serde_json::from_slice(&host).expect("host JSON");
     assert_eq!(host["tokens"]["refresh_token"], NEW_REFRESH);
-    assert_eq!(std::fs::read(directory.join("auth.json")).expect("base credential"), current);
+    assert_ne!(std::fs::read(directory.join("auth.json")).expect("base credential"), current);
     assert_eq!(mock.requests.lock().expect("requests").len(), 0);
+    let pending = begin_guest_codex_refresh(&profile_root, &directory, &request)
+        .await
+        .expect("second guest renewal");
+    let outbound: Value = serde_json::from_slice(pending.outbound_body()).expect("outbound JSON");
+    assert_eq!(outbound["refresh_token"], NEW_REFRESH);
 }
 
 #[tokio::test]
@@ -336,7 +351,7 @@ async fn refreshed_id_token_without_optional_claims_is_accepted() {
     .expect("refreshed guest credential");
     let guest: Value = serde_json::from_slice(&guest).expect("guest JSON");
     assert_eq!(guest["tokens"]["id_token"], "e30.e30.c2ln");
-    assert_eq!(guest["tokens"]["refresh_token"], NEW_REFRESH);
+    assert_ne!(guest["tokens"]["refresh_token"], NEW_REFRESH);
     assert_eq!(mock.requests.lock().expect("requests").len(), 1);
 }
 

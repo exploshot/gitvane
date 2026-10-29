@@ -43,7 +43,8 @@ export function isTransientBusy(reason: unknown): boolean {
   return code !== undefined && IPC_BUSY_ERROR_CODES.has(code)
 }
 
-export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>): Promise<Result<T, IpcError>> {
+export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcError>>,
+  onRetry?: () => void): Promise<Result<T, IpcError>> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       const result = await read()
@@ -52,6 +53,7 @@ export async function retryTransientRead<T>(read: () => Promise<Result<T, IpcErr
     } catch (reason: unknown) {
       if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
     }
+    onRetry?.()
     await new Promise<void>(resolve => setTimeout(resolve,
       TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
   }

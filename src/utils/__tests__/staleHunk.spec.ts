@@ -37,6 +37,23 @@ describe('resolveRefreshedHunk', () => {
     })
   })
 
+  it('preserves a selected line when an unselected line is added to the hunk', () => {
+    const added = { ...mixedHunk.lines[2]!, content: 'another change\n', rawContent: [110] }
+    const next = hunkWith('new-id', { lines: [...mixedHunk.lines.slice(0, 2), added, ...mixedHunk.lines.slice(2)] })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'lines', lineIndices: [3] } },
+    })
+  })
+
+  it('reports an ambiguous selected line when it appears twice in the refreshed hunk', () => {
+    const next = hunkWith('new-id', { lines: [...mixedHunk.lines.slice(0, 3), mixedHunk.lines[2]!, mixedHunk.lines[3]!] })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.ambiguous,
+    })
+  })
+
   it('reports the file as gone when the refreshed diff lacks it', () => {
     expect(resolveRefreshedHunk([], source)).toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.fileGone })
   })

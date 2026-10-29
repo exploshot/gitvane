@@ -1,10 +1,12 @@
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
+import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toRaw } from 'vue'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { STAGING_COPY, STALE_HUNK_COPY, STALE_HUNK_ERROR_CODE, STALE_HUNK_REASON, stagingKey } from '@/constants/staging'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -436,6 +438,22 @@ describe('NGG-2057 stale hunk refresh', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('retries the selected line after another line changes in the same hunk', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
+    const refreshed = editedFile(FRESH_ID)
+    const hunk = refreshed.hunks[0]!
+    const addition = { ...hunk.lines[2]!, content: 'another change\n', rawContent: [110] }
+    hunk.lines = [...hunk.lines.slice(0, 2), addition, ...hunk.lines.slice(2)]
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [refreshed] })
+
+    await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: [2] })
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(2)
+    expect(commands.stageHunk).toHaveBeenLastCalledWith('/repo', { id: FRESH_ID, lines: { kind: 'lines', lineIndices: [3] } })
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('retries a stale discard against the refreshed hunk', async () => {
     const store = readyStore()
     commands.discardHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
@@ -490,7 +508,13 @@ describe('NGG-2057 busy repository lease', () => {
     const store = readyStore()
     commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: BUSY_ERROR })
 
-    await store.mutateHunk('opaque-selection', 'stage')
+    const pending = store.mutateHunk('opaque-selection', 'stage')
+    await flushPromises()
+    const waiting = useBackgroundTasksStore().running
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]?.detail).toBe(STAGING_COPY.waitingForLease)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await pending
 
     expect(commands.stageHunk).toHaveBeenCalledTimes(2)
     expect(store.stagingError).toBeNull()
@@ -498,14 +522,16 @@ describe('NGG-2057 busy repository lease', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('keeps a persistently busy lease out of the staging error and the message centre', async () => {
+  it('reports an exhausted busy lease once in the message centre', async () => {
     const store = readyStore()
     commands.stageFile.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
 
     expect(await store.mutateFile('after.ts', 'stage')).toBe(false)
 
-    expect(store.stagingError).toBeNull()
-    expect(useMessagesStore().items).toHaveLength(0)
+    expect(commands.stageFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.stagingError).toEqual({ code: BUSY_ERROR.code, message: STAGING_COPY.leaseBusy })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.text).toBe(STAGING_COPY.leaseBusy)
     const failures = useBackgroundTasksStore().failures
     expect(failures).toHaveLength(1)
     expect(failures[0]?.message).toBe(STAGING_COPY.leaseBusy)

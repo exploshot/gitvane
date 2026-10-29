@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { errorMessage, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
@@ -1743,21 +1743,20 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.stagingPending[key] = true
       tab.state.stagingError = null
-      const deferBusy = (error: IpcError): false => {
-        const tasks = useBackgroundTasksStore()
-        const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
-          subject: STAGING_COPY.staging, identityKey: messageOperation })
-        tasks.fail(task, STAGING_COPY.leaseBusy, retryAlways(() => {
-          void this.mutateStaging(key, operation, scope, waitForRefresh, publishFailure, messageOperation)
-        }), false, error.code)
-        return false
-      }
+      const tasks = useBackgroundTasksStore()
+      const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
+        subject: STAGING_COPY.staging, identityKey: messageOperation })
       try {
-        const result = await retryTransientRead(operation)
+        const result = await retryTransientRead(operation, () => {
+          tasks.describe(task, STAGING_COPY.waitingForLease)
+          tasks.reveal(task)
+        })
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (result.status === 'error' && isTransientBusy(result.error) && !isSchedulerSaturated(result.error)) {
-          return deferBusy(result.error)
+          live.state.stagingError = { code: result.error.code, message: STAGING_COPY.leaseBusy }
+          if (publishFailure) publishStagingFailure(repoPath, messageOperation, live.state.stagingError)
+          return false
         }
         if (result.status === 'error') {
           live.state.stagingError = result.error
@@ -1781,7 +1780,11 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (isTransientBusy(reason) && !isSchedulerSaturated(reason)) {
-          return deferBusy(toIpcError(reason, STAGING_COPY.failed))
+          const code = ipcErrorCode(reason)
+          if (code === undefined) throw reason
+          live.state.stagingError = { code, message: STAGING_COPY.leaseBusy }
+          if (publishFailure) publishStagingFailure(repoPath, messageOperation, live.state.stagingError)
+          return false
         }
         if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
           && typeof reason.message === 'string') {
@@ -1792,6 +1795,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (publishFailure) publishStagingFailure(repoPath, messageOperation, live.state.stagingError)
         return false
       } finally {
+        tasks.abandon(task)
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
           delete live.state.stagingPending[key]

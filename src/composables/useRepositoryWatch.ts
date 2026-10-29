@@ -32,8 +32,7 @@ function invalidation(value: unknown): value is Invalidation {
         && Object.hasOwn(REPOSITORY_UNAVAILABLE_REASON_COPY, value.unavailableReason)))
 }
 
-// NGG-240: built outside setup(), so there's no onBeforeUnmount hook; the
-// owner must call the returned stop() explicitly to release the watcher.
+// NGG-240
 export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, revision: Ref<number>, onInvalidation: () => void) {
   const store = useRepositoryStore()
   const settings = useSettingsStore()
@@ -43,6 +42,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let lastSequence = 0
   let stopListening: (() => void) | undefined
   let reportedFallback = false
+  let reportedPath = repoPath.value
   let invalidationTimer: ReturnType<typeof setTimeout> | undefined
 
   function setStatus(status: RepositoryWatchStatus): void {
@@ -122,7 +122,6 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
         throw new Error(REPOSITORY_WATCH_COPY.mismatchedSubscription)
       }
       current = result.data
-      reportedFallback = false
       setStatus({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     } catch (reason: unknown) { if (active && requestEpoch === epoch) unavailable(reason) }
   }
@@ -160,7 +159,13 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     }).catch((reason: unknown) => { if (active) unavailable(reason) })
   }
 
-  const stopWatchingInputs = watch([repoPath, revision], () => { void restart() })
+  const stopWatchingInputs = watch([repoPath, revision], ([path]) => {
+    if (path !== reportedPath) {
+      reportedPath = path
+      reportedFallback = false
+    }
+    void restart()
+  })
 
   function stop(): void {
     if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)

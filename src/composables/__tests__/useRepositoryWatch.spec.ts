@@ -217,4 +217,15 @@ describe('NGG-2057 polling fallback report', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0]?.severity).toBe('warning')
   })
+
+  it('does not report again after native watching briefly recovers in the same repository session', async () => {
+    setup()
+    await flushPromises()
+    event({ error: 'inotify limit reached' })
+    handle?.rebuild()
+    await flushPromises()
+    event({ subscription: 2, error: 'another watcher failure' })
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+  })
 })

@@ -30,6 +30,29 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
+    def test_linux_group_alive_requires_a_live_member(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            zombie = root / '42'
+            live = root / '43'
+            other = root / '44'
+            zombie.mkdir()
+            live.mkdir()
+            other.mkdir()
+            (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+            (live / 'stat').write_bytes(b'43 (fixture) S 1 1234 0\n')
+            (other / 'stat').write_bytes(b'44 (fixture) S 1 5678 0\n')
+            self.assertEqual(len(list(root.iterdir())), 3)
+            with mock.patch.object(gate.sys, 'platform', 'linux'):
+                with mock.patch.object(gate, 'LINUX_PROC', root):
+                    with mock.patch.object(gate.os, 'killpg'):
+                        self.assertTrue(gate.group_alive(1234))
+                        (live / 'stat').write_bytes(b'43 (fixture) Z 1 1234 0\n')
+                        self.assertFalse(gate.group_alive(1234))
+                with mock.patch.object(gate, 'LINUX_PROC', root / 'missing'):
+                    with mock.patch.object(gate.os, 'killpg'):
+                        self.assertTrue(gate.group_alive(1234))
+
     def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

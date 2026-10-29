@@ -21,7 +21,7 @@ use crate::repository::{
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
-    remove_worktree, with_rollback, worktree_state,
+    remove_named_worktree, with_rollback, worktree_state,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";
@@ -519,7 +519,8 @@ pub fn remove_clean_agent_worktree(
     root.check_run(run_id)?;
     #[cfg(unix)]
     root.check_run_pin(run_id, &run_handle)?;
-    let result = remove_worktree(repo_path, path_text, CLEAN_REMOVAL_FORCE);
+    let result =
+        remove_named_worktree(repo_path, path_text, &identity.admin_identity, CLEAN_REMOVAL_FORCE);
     result.map_err(|error| match error {
         Error::WorktreeRemoveDirty { .. }
         | Error::WorktreeRemoveDirtyCounts { .. }

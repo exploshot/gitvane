@@ -849,6 +849,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
     #[cfg(feature = "test-support")]
+    control_requests: tokio::sync::watch::Sender<Vec<AgentRunId>>,
+    #[cfg(feature = "test-support")]
     author_transition_count: Arc<AtomicUsize>,
     #[cfg(feature = "test-support")]
     after_author_transition: Option<(usize, Arc<RunGate>)>,
@@ -1054,6 +1056,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
             #[cfg(feature = "test-support")]
+            control_requests: tokio::sync::watch::channel(Vec::new()).0,
+            #[cfg(feature = "test-support")]
             author_transition_count: Arc::new(AtomicUsize::new(0)),
             #[cfg(feature = "test-support")]
             after_author_transition: None,
@@ -1158,6 +1162,11 @@ impl RunServices {
         &self,
     ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
         self.author_settlement_waits.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn control_requests_for_test(&self) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
+        self.control_requests.subscribe()
     }
 
     #[cfg(feature = "test-support")]
@@ -6209,6 +6218,8 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
+        #[cfg(feature = "test-support")]
+        self.control_requests.send_modify(|requests| requests.push(run_id));
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;

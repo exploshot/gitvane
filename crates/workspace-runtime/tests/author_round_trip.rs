@@ -163,6 +163,7 @@ struct FailingConcurrentAuthorRunner {
     all_started: watch::Sender<bool>,
     release_failure: Arc<Notify>,
     cancellation_gate: Arc<RunGate>,
+    release_third_start: Arc<Notify>,
     complete_second: bool,
     run_ids: Arc<Mutex<Vec<AgentRunId>>>,
     stops: Arc<AtomicUsize>,
@@ -178,6 +179,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
         let all_started = self.all_started.clone();
         let release_failure = Arc::clone(&self.release_failure);
         let cancellation_gate = Arc::clone(&self.cancellation_gate);
+        let release_third_start = Arc::clone(&self.release_third_start);
         let complete_second = self.complete_second;
         let run_ids = Arc::clone(&self.run_ids);
         let stops = Arc::clone(&self.stops);
@@ -190,6 +192,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
             let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
             if ordinal == FLOW_FAILURE_AUTHOR_COUNT {
                 all_started.send_replace(true);
+                release_third_start.notified().await;
             }
             if ordinal == FIRST_FLOW_AUTHOR_ORDINAL {
                 let failed_status = status.clone();
@@ -1919,12 +1922,14 @@ async fn failed_author_cancels_concurrent_authors_inner(
     let stops = Arc::new(AtomicUsize::new(0));
     let release_failure = Arc::new(Notify::new());
     let cancellation_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let release_third_start = Arc::new(Notify::new());
     let (all_started, mut started) = watch::channel(false);
     let test_runner = Arc::new(FailingConcurrentAuthorRunner {
         starts: Arc::new(AtomicUsize::new(0)),
         all_started,
         release_failure: Arc::clone(&release_failure),
         cancellation_gate: Arc::clone(&cancellation_gate),
+        release_third_start: Arc::clone(&release_third_start),
         complete_second,
         run_ids: Arc::clone(&run_ids),
         stops: Arc::clone(&stops),
@@ -1942,6 +1947,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
         .with_runner_for_test(test_runner),
     );
     services.reconcile().await.expect("flow startup reconciliation");
+    let mut control_requests = services.control_requests_for_test();
     let runner = LiveFlowRunner::new(Arc::clone(&services), store, None);
     let mut execution = flow_execution::start(
         AgentRunId::generate().expect("flow ID").to_hex(),
@@ -2005,8 +2011,15 @@ async fn failed_author_cancels_concurrent_authors_inner(
             } else {
                 None
             };
-            cancellation_gate.reached.notified().await;
             let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
+            let pending = services.get(cancelling_id).await.expect("starting author state");
+            assert_eq!(pending.state, RunState::Preparing);
+            control_requests
+                .wait_for(|requests| requests.contains(&cancelling_id))
+                .await
+                .expect("stale author cancellation");
+            release_third_start.notify_one();
+            cancellation_gate.reached.notified().await;
             let cancelling = services.get(cancelling_id).await.expect("cancelling author state");
             assert_eq!(cancelling.state, RunState::Cancelling);
             cancellation_gate.release.notify_one();

@@ -194,6 +194,28 @@ describe('GcPullRequestInbox', () => {
       .toEqual([PR_INBOX_EMPTY_STATES.noPullRequests.line, PR_INBOX_EMPTY_STATES.noPullRequests.detail])
     expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
   })
+  it('waits for saved filter restoration before showing an empty inbox result', async () => {
+    const restoredFilter = prInboxFilterFromFields({ title: 'restored', repository: '' }, true)
+    let releaseRestore!: (value: unknown) => void
+    mockCommands.getPrInboxLastUsedFilter.mockImplementationOnce(() => new Promise(resolve => { releaseRestore = resolve }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+
+    const wrapper = mount(GcPullRequestInbox)
+    await nextTick()
+
+    expect(useProvidersStore().accounts.length).toBeGreaterThan(0)
+    expect(usePullRequestInboxStore().initialLoadPending).toBe(true)
+    expect(usePullRequestInboxStore().loading).toBe(false)
+    expect(mockCommands.listPullRequestInbox).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="pr-inbox.empty"]').exists()).toBe(false)
+
+    releaseRestore(ok({ bucket: 'authored', filter: restoredFilter, savedFilterId: null, updatedAt: 0 }))
+    await flushPromises()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({ filter: restoredFilter }))
+    expect(usePullRequestInboxStore().initialLoadPending).toBe(false)
+    expect(wrapper.get('[data-ui="pr-inbox.empty"]').text()).toContain(PR_INBOX_EMPTY_STATES.noPullRequests.line)
+  })
   it('keeps inbox retry available when one account is pending and another is available', async () => {
     const providers = useProvidersStore()
     providers.accounts = [account]

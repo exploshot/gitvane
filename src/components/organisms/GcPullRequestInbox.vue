@@ -143,7 +143,7 @@ const hasUnavailableResults = computed(() =>
 const inboxEmptyKind = computed<PrInboxEmptyKind | null>(() => {
   if (rows.value.length > 0) return null
   if (credentialStoreWaiting.value) return 'credentialPending'
-  if (loading.value || error.value !== null || hasUnavailableResults.value) return null
+  if (loading.value || store.initialLoadPending || error.value !== null || hasUnavailableResults.value) return null
   return 'noPullRequests'
 })
 const inboxEmptyState = computed(() => inboxEmptyKind.value === null ? null : PR_INBOX_EMPTY_STATES[inboxEmptyKind.value])
@@ -286,7 +286,7 @@ async function saveFilter(): Promise<void> {
     </div>
 
     <GcEmptyState v-if="inboxEmptyState !== null" :data-ui="inboxEmptyState.dataUi" layout="stage" :icon="inboxEmptyState.icon" :line="inboxEmptyState.line" :detail="inboxEmptyState.detail" />
-    <div v-else-if="rows.length === 0 && loading" />
+    <div v-else-if="rows.length === 0 && (loading || store.initialLoadPending)" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">

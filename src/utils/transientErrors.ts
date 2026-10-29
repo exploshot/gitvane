@@ -26,6 +26,7 @@ export const TRANSIENT_BUSY_CODES: ReadonlySet<string> = new Set([
   'agent_bus_rate_limited',
   'agent_bus_gui_owner_busy',
   'history_index_retry',
+  TRANSIENT_ERROR_CODE.historyIndexReferencesChanged,
   TRANSIENT_ERROR_CODE.providerLeaseBusy,
   TRANSIENT_ERROR_CODE.repositoryScopeBusy,
   'repository_checkout_coordination_busy',
@@ -46,7 +47,6 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   ...TRANSIENT_BUSY_CODES,
   TRANSIENT_ERROR_CODE.repositoryIdentityChanged,
   TRANSIENT_ERROR_CODE.repositoryMetadataChanged,
-  TRANSIENT_ERROR_CODE.historyIndexReferencesChanged,
   TRANSIENT_ERROR_CODE.credentialStorePending,
 ])
 

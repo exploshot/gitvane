@@ -517,6 +517,73 @@ else:
                     with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
+    def test_linux_process_scan_does_not_read_zombie_environment(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            stat = owned / 'stat'
+            stat.write_bytes(b'99999991 (owned) ' + b' '.join([b'Z', *([b'0'] * 18), b'123']))
+            original_read = Path.read_bytes
+            visited = []
+
+            def read_bytes(path):
+                visited.append(path)
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+            self.assertEqual(visited, [stat])
+
+    def test_linux_process_scan_rechecks_state_after_environment_denial(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            stat = owned / 'stat'
+            environment = owned / 'environ'
+            states = iter((b'S', b'Z'))
+            visited = []
+
+            def read_bytes(path):
+                visited.append(path)
+                if path == environment:
+                    raise PermissionError(str(path))
+                return b'99999991 (owned) ' + b' '.join([next(states), *([b'0'] * 18), b'123'])
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+            self.assertEqual(visited, [stat, environment, stat])
+
+    def test_linux_process_scan_rejects_denied_live_environment(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            stat = owned / 'stat'
+            environment = owned / 'environ'
+            visited = []
+
+            def read_bytes(path):
+                visited.append(path)
+                if path == environment:
+                    raise PermissionError(str(path))
+                return b'99999991 (owned) ' + b' '.join([b'S', *([b'0'] * 18), b'123'])
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        with self.assertRaises(PermissionError):
+                            app_runner.scan_runner_processes(token)
+            self.assertEqual(visited, [stat, environment, stat])
+
     def test_host_audit_terminates_detached_child_and_still_fails(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'started', 'helper')

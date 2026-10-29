@@ -7,8 +7,8 @@ use std::time::Duration;
 
 #[cfg(unix)]
 use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, mkdirat, open, openat, renameat, statat,
-    unlinkat,
+    AtFlags, Dir, FileType, Mode, OFlags, Stat, fchmod, fstat, mkdirat, open, openat, renameat,
+    statat, unlinkat,
 };
 #[cfg(unix)]
 use rustix::io::Errno;
@@ -262,6 +262,49 @@ fn validate_snapshot_kind(kind: SnapshotKind, file_type: FileType) -> io::Result
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn restore_owner_access(directory: &OwnedFd, metadata: &Stat) -> io::Result<()> {
+    if metadata.st_uid != rustix::process::geteuid().as_raw() {
+        return Ok(());
+    }
+    let mode = Mode::from_raw_mode(metadata.st_mode);
+    if mode.contains(Mode::RWXU) {
+        return Ok(());
+    }
+    fchmod(directory, mode | Mode::RWXU).map_err(io::Error::from)
+}
+
+#[cfg(unix)]
+fn restore_parent_owner_access(parent: &OwnedFd) -> io::Result<()> {
+    let metadata = fstat(parent).map_err(io::Error::from)?;
+    restore_owner_access(parent, &metadata)
+}
+
+#[cfg(unix)]
+fn restore_entry_owner_access(
+    parent: &OwnedFd,
+    name: &OsStr,
+    entry: &Stat,
+    kind: SnapshotKind,
+) -> io::Result<()> {
+    restore_parent_owner_access(parent)?;
+    if !matches!(kind, SnapshotKind::Directory) {
+        return Ok(());
+    }
+    let directory = openat(
+        parent,
+        name,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    let opened = fstat(&directory).map_err(io::Error::from)?;
+    if opened.st_dev != entry.st_dev || opened.st_ino != entry.st_ino {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    restore_owner_access(&directory, &opened)
 }
 
 #[cfg(unix)]
@@ -552,6 +595,7 @@ fn remove_snapshot_directory_bound_with_record(
     }
     after_phase(SnapshotRemovalPhase::Recorded, &quarantine_path)?;
     let removal = (|| -> io::Result<()> {
+        restore_owner_access(&root_directory, &root_identity)?;
         let mut retained_name = None;
         let order = (0..entries.len())
             .rev()
@@ -581,6 +625,7 @@ fn remove_snapshot_directory_bound_with_record(
                 if SnapshotMetadata::try_from(&metadata)? != *recorded {
                     return Err(io::ErrorKind::InvalidData.into());
                 }
+                restore_entry_owner_access(&parent, name, &metadata, entry.kind)?;
                 before_move(&root.join(&entry.relative))?;
                 let quarantine_name = index.to_string();
                 renameat(&parent, name, &quarantine_directory, &quarantine_name)
@@ -2026,6 +2071,7 @@ fn remove_bound_tree(parent: &OwnedFd, name: &OsStr, expected: (u64, u64)) -> io
     if stat_identity(&metadata)? != expected {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    restore_owner_access(&directory, &metadata)?;
     for entry in Dir::read_from(&directory).map_err(io::Error::from)? {
         let entry = entry.map_err(io::Error::from)?;
         let child_name = OsStr::from_bytes(entry.file_name().to_bytes());

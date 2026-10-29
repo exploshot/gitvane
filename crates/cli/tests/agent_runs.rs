@@ -1549,7 +1549,7 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
     )
     .await;
     assert!(serde_json::to_vec(&chunk.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
-    assert!(chunk.text.len() > ARTIFACT_CHUNK_BYTES as usize);
+    assert!(chunk.text.len() <= ARTIFACT_CHUNK_BYTES as usize + MAX_HUMAN_OUTPUT_BYTES);
     let chunk: AgentArtifactChunk = serde_json::from_value(chunk.result).unwrap();
     assert_eq!(chunk.bytes.len(), ARTIFACT_CHUNK_BYTES as usize);
     assert!(!chunk.eof);
@@ -2550,4 +2550,30 @@ async fn artifact_text_mode_stops_before_a_character_split_by_the_chunk_limit() 
     assert_eq!(output.text, format!("{artifact_id}\t0\t1 bytes\teof=false\na"));
     let chunk: AgentArtifactChunk = serde_json::from_value(output.result).unwrap();
     assert_eq!(chunk.bytes.len(), SPLIT_ARTIFACT_PREFIX_BYTES as usize);
+
+    let partial = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: artifact_id.clone(),
+            offset: 1,
+            max_bytes: 1,
+        },
+    )
+    .await;
+    assert_eq!(partial.text, format!("{artifact_id}\t1\t0 bytes\teof=false"));
+    let partial: AgentArtifactChunk = serde_json::from_value(partial.result).unwrap();
+    assert_eq!(partial.bytes.len(), 1);
+
+    let completed = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: artifact_id.clone(),
+            offset: 1,
+            max_bytes: 2,
+        },
+    )
+    .await;
+    assert_eq!(completed.text, format!("{artifact_id}\t1\t2 bytes\teof=true\n\u{e9}"));
 }

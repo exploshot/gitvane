@@ -1193,7 +1193,7 @@ fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
 fn artifact_text(chunk: &AgentArtifactChunk) -> Result<&str, Failure> {
     match std::str::from_utf8(&chunk.bytes) {
         Ok(text) => Ok(text),
-        Err(error) if error.error_len().is_none() && !chunk.eof && error.valid_up_to() > 0 => {
+        Err(error) if error.error_len().is_none() && !chunk.eof => {
             let prefix = &chunk.bytes[..error.valid_up_to()];
             std::str::from_utf8(prefix).map_err(|_| artifact_not_utf8(chunk, 0))
         }

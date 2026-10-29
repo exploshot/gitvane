@@ -48,3 +48,7 @@ tempfile = { workspace = true }
 [[test]]
 name = "workspace_runtime_integration"
 path = "tests/workspace-runtime/main.rs"
+
+[[test]]
+name = "guest_layers"
+path = "tests/guest_layers.rs"

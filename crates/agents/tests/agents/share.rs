@@ -1,12 +1,23 @@
 use agents::RepositoryLeaseFence;
+use agents::conflict_delivery::{
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE, describe_conflict_bundle, guest_stdin_bytes,
+    stage_conflict_bundle, stage_for_launch,
+};
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
+use agents::microvm::task_protocol::MAX_INPUT_BYTES;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
-use shared_types::{AgentRunId, WorktreeId};
+use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_types::{
+    AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
+    ConflictAgentStages, ConflictBlob, StackId, StackOperationId, WorktreeId,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
@@ -1469,4 +1480,108 @@ fn verify_transfer_output(root: &Path, manifest: &TransferManifest) -> io::Resul
     }
     assert!(verified > 0);
     Ok(())
+}
+
+const STAGED_BUNDLE_MODE: u32 = 0o444;
+const STAGED_BLOB_MULTIPLE: usize = 4;
+const STAGED_BLOB_FILL: u8 = 0xA5;
+const STAGED_PATH: &str = "src/lib.rs";
+const STAGED_INSTRUCTIONS: &str = "Resolve the conflict";
+const TAMPERED_DIGEST_CHARACTER: char = '0';
+
+fn staged_blob() -> Vec<u8> {
+    vec![STAGED_BLOB_FILL; MAX_INPUT_BYTES * STAGED_BLOB_MULTIPLE]
+}
+
+fn staged_input() -> AgentRunInput {
+    let bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("stack-2074".to_owned()),
+            operation_id: StackOperationId::new("operation-2074".to_owned()),
+            branch_name: "feature/conflict".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: STAGED_PATH.to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: "ancestor".to_owned(),
+                    mode: 0o100644,
+                    content: staged_blob(),
+                }),
+                ours: None,
+                theirs: None,
+            },
+        }],
+    )
+    .expect("sealed bundle");
+    AgentRunInput::new(BoundedText::new(STAGED_INSTRUCTIONS.to_owned()).expect("text"), vec![])
+        .expect("input")
+        .with_conflict_bundle(bundle)
+}
+
+#[test]
+fn staged_conflict_bundle_above_the_stdin_limit_is_read_only_digest_verified_and_removed() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    assert!(stdin.len() < MAX_INPUT_BYTES);
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let bytes = fs::read(&staged).expect("staged bytes");
+    assert!(bytes.len() > MAX_INPUT_BYTES);
+    assert_eq!(
+        fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777,
+        STAGED_BUNDLE_MODE
+    );
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))
+        .expect("described bundle");
+    assert_eq!(bytes.len(), reference.bytes);
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), reference.sha256);
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes).expect("staged json");
+    assert_eq!(
+        parsed["paths"][0]["stages"]["ancestor"]["content"],
+        STANDARD.encode(staged_blob()).as_str()
+    );
+    assert_eq!(parsed["paths"][0]["path"], STAGED_PATH);
+    drop(share);
+    assert!(!staged.exists());
+}
+
+#[test]
+fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let bundle = input.conflict_bundle().expect("bundle");
+    let mut reference: ConflictBundleFile = describe_conflict_bundle(bundle).expect("reference");
+    let tampered = if reference.sha256.starts_with(TAMPERED_DIGEST_CHARACTER) { "1" } else { "0" };
+    reference.sha256.replace_range(..1, tampered);
+    assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
+    assert!(!fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE).exists());
+}
+
+#[test]
+fn restaging_a_conflict_bundle_replaces_the_previous_staged_file() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("first staging");
+    stage_for_launch(&mut share, &input, &stdin).expect("second staging");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    assert!(staged.is_file());
+    share.revalidate().expect("share still valid");
+}
+
+#[test]
+fn launch_without_a_conflict_bundle_stages_nothing() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input =
+        AgentRunInput::new(BoundedText::new(STAGED_INSTRUCTIONS.to_owned()).expect("text"), vec![])
+            .expect("input");
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("no-op staging");
+    assert!(!fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE).exists());
 }

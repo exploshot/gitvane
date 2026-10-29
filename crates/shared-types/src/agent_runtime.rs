@@ -543,6 +543,35 @@ impl AgentRunInput {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestAgentRunInput<'a, F: Serialize> {
+    instructions: &'a BoundedText,
+    context_refs: &'a [AgentContextRef],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict_bundle_file: Option<&'a F>,
+    provider_model: Option<&'a crate::agent_tooling::ModelField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_cli: Option<crate::AgentCli>,
+    account_pin: Option<&'a AccountId>,
+}
+
+impl AgentRunInput {
+    pub fn guest_view<'a, F: Serialize>(
+        &'a self,
+        conflict_bundle_file: Option<&'a F>,
+    ) -> GuestAgentRunInput<'a, F> {
+        GuestAgentRunInput {
+            instructions: &self.instructions,
+            context_refs: &self.context_refs,
+            conflict_bundle_file,
+            provider_model: self.provider_model.as_ref(),
+            selected_cli: self.selected_cli,
+            account_pin: self.account_pin.as_ref(),
+        }
+    }
+}
+
 impl TryFrom<WireAgentRunInput> for AgentRunInput {
     type Error = Error;
 

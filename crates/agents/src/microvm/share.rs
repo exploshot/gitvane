@@ -31,6 +31,7 @@ const FILE_FLAGS: OFlags =
 const CHALLENGE_FILE_PREFIX: &str = ".gitvane-share-";
 const MOUNT_NONCE_FILE: &str = ".gitvane-mount-nonce";
 const MOUNT_NONCE_MODE: RawMode = 0o600;
+const STAGED_READ_BUFFER_BYTES: usize = 64 * 1024;
 
 pub struct ShareChallenge {
     directory: File,
@@ -69,6 +70,7 @@ pub struct WorktreeShare {
     owner: u32,
     directories: BTreeMap<PathBuf, (u64, u64)>,
     mount_nonce: Option<[u8; HOST_NONCE_BYTES]>,
+    staged_files: Vec<String>,
 }
 
 pub struct AnchoredReader<'a> {
@@ -115,6 +117,7 @@ impl WorktreeShare {
             owner: metadata.uid(),
             directories,
             mount_nonce: None,
+            staged_files: Vec::new(),
         };
         if let Err(error) = share.create_mount_nonce() {
             return Err(match share.clear_mount_identity() {
@@ -160,7 +163,7 @@ impl WorktreeShare {
             .and_then(|()| {
                 discard_unstarted_microvm_worktree_gitdir(&self.identity.canonical_path)
             });
-        let nonce = self.clear_mount_identity();
+        let nonce = self.clear_mount_identity().and(self.remove_staged_files());
         match (staged, nonce) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
@@ -221,6 +224,86 @@ impl WorktreeShare {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
         Ok(MountIdentity { sha256: format!("{:x}", Sha256::digest(nonce)) })
+    }
+
+    pub fn stage_file(
+        &mut self,
+        name: &str,
+        mode: RawMode,
+        write: impl FnOnce(&mut File) -> std::io::Result<()>,
+    ) -> Result<()> {
+        self.revalidate()?;
+        self.remove_staged_file(name)?;
+        let mut file = File::from(
+            openat(
+                &self.directory,
+                name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::from_raw_mode(MOUNT_NONCE_MODE),
+            )
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+        );
+        if !self.staged_files.iter().any(|staged| staged == name) {
+            self.staged_files.push(name.to_owned());
+        }
+        let written = write(&mut file)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+            .and_then(|()| {
+                fchmod(&file, Mode::from_raw_mode(mode))
+                    .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+            });
+        if let Err(error) = written {
+            return Err(match self.remove_staged_files() {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn staged_file_digest(&self, name: &str) -> Result<(String, usize)> {
+        self.revalidate()?;
+        let mut file = File::from(
+            openat(&self.directory, name, FILE_FLAGS, Mode::empty())
+                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+        );
+        if !file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?.is_file() {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
+        let mut digest = Sha256::new();
+        let mut buffer = vec![0_u8; STAGED_READ_BUFFER_BYTES];
+        let mut bytes = 0_usize;
+        loop {
+            let read = file.read(&mut buffer).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+            if read == 0 {
+                break;
+            }
+            digest.update(&buffer[..read]);
+            bytes = bytes.saturating_add(read);
+        }
+        Ok((format!("{:x}", digest.finalize()), bytes))
+    }
+
+    pub fn remove_staged_files(&mut self) -> Result<()> {
+        let names = std::mem::take(&mut self.staged_files);
+        let mut failure = None;
+        for name in &names {
+            if let Err(error) = self.remove_staged_file(name) {
+                failure = Some(match failure.take() {
+                    Some(first) => first.with_cleanup(error),
+                    None => error,
+                });
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    fn remove_staged_file(&self, name: &str) -> Result<()> {
+        match unlinkat(&self.directory, name, AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+            Err(_) => Err(unsafe_worktree(MicroVmStage::Mount)),
+        }
     }
 
     pub fn clear_mount_identity(&mut self) -> Result<()> {
@@ -314,6 +397,7 @@ impl Drop for WorktreeShare {
         if self.mount_nonce.is_some() {
             let _ = unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty());
         }
+        let _ = self.remove_staged_files();
     }
 }
 

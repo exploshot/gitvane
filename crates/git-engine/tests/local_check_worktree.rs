@@ -118,7 +118,7 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
         .expect("removing commondir");
     let listed = repository.worktrees().expect("list worktrees");
     assert_eq!(listed.len(), 1, "half-removed worktree population");
-    assert_eq!(listed.get(0), Some(REMOVING_WORKTREE));
+    assert_eq!(listed.get(0).expect("listed worktree name"), Some(REMOVING_WORKTREE));
     assert!(repository.find_worktree(REMOVING_WORKTREE).is_err(), "half-removed lookup fails");
 
     let path = directory.path().to_str().expect("fixture path").to_owned();

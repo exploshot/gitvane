@@ -168,7 +168,9 @@ SERIAL_BUDGET_TESTS = {
         'review_analysis_commands::review_analysis_commands_tests::measures_ipc_card_read_budget_with_ticket_sized_analysis',
     ),
     'agents/agents_integration': (
+        'backend::preview_forwarding_gracefully_closed_replacement_does_not_evict_established_streams',
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
+        'backend::preview_forwarding_reset_replacement_does_not_evict_established_streams',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
     ),

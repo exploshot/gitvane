@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
@@ -19,6 +20,8 @@ use shared_types::{
     LocalPullRequestRevisionOid, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
     RunLocalChecksOutcome, RunLocalChecksRequest,
 };
+
+use tokio::sync::watch;
 
 use crate::agent_author::AuthorArtifact as RuntimeAuthorArtifact;
 use crate::agent_runs::RunServices;
@@ -86,6 +89,11 @@ enum LiveCancellation {
     Agent(AgentRunId),
     Author(AgentRunId),
     Finish,
+}
+
+struct AuthorSubmission {
+    run_id: AgentRunId,
+    submitted: watch::Receiver<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -290,39 +298,42 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn cancel_authors(&self, run_ids: &[AgentRunId]) {
-        for run_id in run_ids {
-            match self.runs.get(*run_id).await {
-                Ok(run) if author_terminal(run.state) => {}
-                Ok(run) => match self.runs.cancel(*run_id, run.revision).await {
-                    Ok(_) => {}
-                    Err(Error::AgentRun {
-                        reason:
-                            AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
-                    }) => {}
-                    Err(error) => eprintln!("flow author cancellation failed: {error}"),
-                },
-                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
-                Err(error) => eprintln!("flow author cancellation failed: {error}"),
-            }
-        }
-        for run_id in run_ids {
-            if let Err(error) = self.wait_for_author_terminal(*run_id).await {
-                eprintln!("flow author cancellation failed: {error}");
-            }
-        }
-        if let Err(error) = self.runs.abandon_author_worktrees(run_ids).await {
+    async fn cancel_authors(&self, submissions: &[AuthorSubmission]) -> Result<()> {
+        let settled = join_all(submissions.iter().map(|submission| {
+            self.wait_for_author_terminal(submission.run_id, submission.submitted.clone())
+        }))
+        .await;
+        let mut failure = None;
+        for error in settled.into_iter().filter_map(Result::err) {
             eprintln!("flow author cancellation failed: {error}");
+            if failure.is_none() {
+                failure = Some(error);
+            }
         }
+        let run_ids = submissions.iter().map(|submission| submission.run_id).collect::<Vec<_>>();
+        let cleanup = self.runs.abandon_author_worktrees(&run_ids).await;
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        cleanup
     }
 
-    async fn wait_for_author_terminal(&self, run_id: AgentRunId) -> Result<()> {
+    async fn wait_for_author_terminal(
+        &self,
+        run_id: AgentRunId,
+        mut submitted: watch::Receiver<bool>,
+    ) -> Result<()> {
         tokio::time::timeout(RUN_CANCEL_WAIT, async {
             loop {
                 let run = match self.runs.get(run_id).await {
                     Ok(run) => run,
                     Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {
+                        let in_flight = !*submitted.borrow();
+                        let settled =
+                            in_flight && submitted.wait_for(|settled| *settled).await.is_ok();
+                        if settled {
+                            continue;
+                        }
                         return Ok(());
                     }
                     Err(error) => return Err(error),
@@ -331,6 +342,9 @@ impl LiveFlowRunner {
                     && !(run.state == RunState::Completed
                         && run.disposition == WorktreeDisposition::Active)
                 {
+                    if run.state == RunState::Completed {
+                        self.runs.wait_for_author_settlement(run_id).await?;
+                    }
                     return Ok(());
                 }
                 if run.state == RunState::Completed {
@@ -343,13 +357,17 @@ impl LiveFlowRunner {
                             && !(settled.state == RunState::Completed
                                 && settled.disposition == WorktreeDisposition::Active) =>
                     {
+                        if settled.state == RunState::Completed {
+                            self.runs.wait_for_author_settlement(run_id).await?;
+                        }
                         return Ok(());
                     }
                     Ok(_)
                     | Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
+                            | AgentRunError::AlreadyAdmitted { .. }
+                            | AgentRunError::LeaseOccupied { .. },
                     }) => {}
                     Err(error) => return Err(error),
                 }
@@ -380,6 +398,7 @@ impl LiveFlowRunner {
                     RunState::Completed
                         if run.disposition == WorktreeDisposition::CleanRemovable =>
                     {
+                        self.runs.wait_for_author_settlement(run_id).await?;
                         return Ok(());
                     }
                     RunState::Completed if run.disposition != WorktreeDisposition::Active => {
@@ -571,6 +590,7 @@ impl LiveFlowRunner {
             .and_then(|entry| entry.review_verdicts.last())
             .cloned();
         let mut requests = Vec::new();
+        let mut submissions = Vec::new();
         for index in completed..execution.plan.len() {
             progress.ensure_active()?;
             let task = execution.plan.get(index).ok_or_else(unavailable)?;
@@ -588,13 +608,14 @@ impl LiveFlowRunner {
                 flow_author_prompt(&execution.package.brief, role, task, feedback.as_deref());
             let request =
                 self.run_request(execution, RunKind::Author, task_ref, prompt, provider)?;
-            requests.push((request.run_id, request));
+            let (submitted, submission) = watch::channel(false);
+            submissions.push(AuthorSubmission { run_id: request.run_id, submitted: submission });
+            requests.push((request.run_id, request, submitted));
         }
-        let run_ids = requests.iter().map(|(id, _)| *id).collect::<Vec<_>>();
         let snapshot = execution.clone();
         let mut work = stream::iter(requests)
-            .map(|(run_id, request)| {
-                Box::pin(self.run_author(&snapshot, progress, run_id, request))
+            .map(|(run_id, request, submitted)| {
+                Box::pin(self.run_author(&snapshot, progress, run_id, request, submitted))
             })
             .buffered(usize::try_from(concurrency).map_err(|_| unavailable())?);
         while let Some(result) = work.next().await {
@@ -602,7 +623,9 @@ impl LiveFlowRunner {
                 Ok(result) => result,
                 Err(error) => {
                     drop(work);
-                    self.cancel_authors(&run_ids).await;
+                    if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
+                        eprintln!("flow author cleanup failed: {cleanup_error}");
+                    }
                     return Err(error);
                 }
             };
@@ -615,7 +638,9 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                self.cancel_authors(&run_ids).await;
+                if let Err(cleanup_error) = self.cancel_authors(&submissions).await {
+                    eprintln!("flow author cleanup failed: {cleanup_error}");
+                }
                 return Err(error);
             }
         }
@@ -628,10 +653,17 @@ impl LiveFlowRunner {
         progress: &dyn FlowProgress,
         run_id: AgentRunId,
         request: AgentRunRequest,
+        submitted: watch::Sender<bool>,
     ) -> Result<(AgentRunId, String)> {
+        let runs = Arc::clone(&self.runs);
+        let submission = tokio::spawn(async move {
+            let admitted = Box::pin(runs.submit_external(request)).await;
+            submitted.send_replace(true);
+            admitted
+        });
         Box::pin(self.await_live(
             progress,
-            self.runs.submit_external(request),
+            async { submission.await.map_err(|_| unavailable())? },
             LiveCancellation::Author(run_id),
         ))
         .await?;

@@ -38,10 +38,10 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Barrier, Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunGate, RunServices};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
@@ -92,8 +92,6 @@ const FLOW_CHECK_PROGRAM: &str = "sh";
 const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
-const FLOW_EXPECTED_OVERLAP: usize = 2;
-const FLOW_AUTHOR_HOLD: Duration = Duration::from_millis(250);
 const FLOW_FAILURE_CODE: i32 = 1;
 const FLOW_FAILURE_AUTHOR_COUNT: usize = 3;
 const FIRST_FLOW_AUTHOR_ORDINAL: usize = 1;
@@ -162,8 +160,10 @@ impl FlowProgress for UncancelledFlowProgress {
 
 struct FailingConcurrentAuthorRunner {
     starts: Arc<AtomicUsize>,
-    all_started: Arc<Notify>,
+    all_started: watch::Sender<bool>,
     release_failure: Arc<Notify>,
+    cancellation_gate: Arc<RunGate>,
+    release_third_start: Arc<Notify>,
     complete_second: bool,
     run_ids: Arc<Mutex<Vec<AgentRunId>>>,
     stops: Arc<AtomicUsize>,
@@ -176,8 +176,10 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let starts = Arc::clone(&self.starts);
-        let all_started = Arc::clone(&self.all_started);
+        let all_started = self.all_started.clone();
         let release_failure = Arc::clone(&self.release_failure);
+        let cancellation_gate = Arc::clone(&self.cancellation_gate);
+        let release_third_start = Arc::clone(&self.release_third_start);
         let complete_second = self.complete_second;
         let run_ids = Arc::clone(&self.run_ids);
         let stops = Arc::clone(&self.stops);
@@ -189,12 +191,16 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
             if ordinal == FLOW_FAILURE_AUTHOR_COUNT {
-                all_started.notify_one();
+                all_started.send_replace(true);
+                release_third_start.notified().await;
             }
             if ordinal == FIRST_FLOW_AUTHOR_ORDINAL {
                 let failed_status = status.clone();
                 tokio::spawn(async move {
-                    all_started.notified().await;
+                    let mut started = all_started.subscribe();
+                    while !*started.borrow_and_update() {
+                        started.changed().await.expect("all authors started");
+                    }
                     if complete_second {
                         release_failure.notified().await;
                     }
@@ -222,8 +228,9 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                 commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
                 let completed_status = status.clone();
                 tokio::spawn(async move {
-                    while starts.load(Ordering::SeqCst) < FLOW_FAILURE_AUTHOR_COUNT {
-                        tokio::time::sleep(STATE_POLL).await;
+                    let mut started = all_started.subscribe();
+                    while !*started.borrow_and_update() {
+                        started.changed().await.expect("all authors started");
                     }
                     sender
                         .send(SessionEvent::Exited {
@@ -258,6 +265,8 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                         _sender: sender,
                         entered: Arc::new(Notify::new()),
                         stops,
+                        stop_gate: (ordinal == FLOW_FAILURE_AUTHOR_COUNT)
+                            .then_some(cancellation_gate),
                     }),
                 )
             }
@@ -294,6 +303,32 @@ struct CompletedGuest {
     events: Mutex<Option<mpsc::Receiver<SessionEvent>>>,
 }
 
+impl CompletedGuest {
+    fn stop_after(&self, gate: Option<Arc<RunGate>>) -> AgentRunFuture<TeardownReport> {
+        let session_id = self.session_id.clone();
+        let status = self.status.clone();
+        if gate.is_none() {
+            self.status.send_replace(RunnerLiveness::Fenced);
+        }
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.reached.notify_one();
+                gate.release.notified().await;
+                status.send_replace(RunnerLiveness::Fenced);
+            }
+            Ok(TeardownReport {
+                session_id,
+                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
+                guest_stopped: true,
+                sidecars_reaped: true,
+                mounts_released: true,
+                overlay_removed: true,
+                residue: Vec::new(),
+            })
+        })
+    }
+}
+
 impl MicroVmBackendHandle for CompletedGuest {
     fn probe_liveness(&self) -> AgentRunFuture<bool> {
         Box::pin(async { Ok(true) })
@@ -322,19 +357,7 @@ impl MicroVmBackendHandle for CompletedGuest {
     fn cancel(&self) {}
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
-        let session_id = self.session_id.clone();
-        self.status.send_replace(RunnerLiveness::Fenced);
-        Box::pin(async move {
-            Ok(TeardownReport {
-                session_id,
-                scratch_usage: shared_types::microvm::ScratchUsage::NotMeasured,
-                guest_stopped: true,
-                sidecars_reaped: true,
-                mounts_released: true,
-                overlay_removed: true,
-                residue: Vec::new(),
-            })
-        })
+        self.stop_after(None)
     }
 }
 
@@ -448,6 +471,7 @@ fn commit_in_worktree(path: &Path, content: &str) {
 struct FlowAuthorRunner {
     active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
+    authors_started: Option<Arc<Barrier>>,
     retry_review: bool,
     reviews: Arc<AtomicUsize>,
 }
@@ -460,6 +484,7 @@ impl AgentRunner for FlowAuthorRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let active = Arc::clone(&self.active);
         let peak = Arc::clone(&self.peak);
+        let authors_started = self.authors_started.clone();
         let retry_review = self.retry_review;
         let reviews = Arc::clone(&self.reviews);
         Box::pin(async move {
@@ -519,7 +544,9 @@ impl AgentRunner for FlowAuthorRunner {
             };
             tokio::spawn(async move {
                 if !reviewer {
-                    tokio::time::sleep(FLOW_AUTHOR_HOLD).await;
+                    if let Some(authors_started) = authors_started {
+                        authors_started.wait().await;
+                    }
                     active.fetch_sub(1, Ordering::SeqCst);
                 }
                 if reviewer {
@@ -578,6 +605,7 @@ struct SuspendedGuest {
     _sender: mpsc::Sender<SessionEvent>,
     entered: Arc<Notify>,
     stops: Arc<AtomicUsize>,
+    stop_gate: Option<Arc<RunGate>>,
 }
 
 impl MicroVmBackendHandle for SuspendedGuest {
@@ -609,7 +637,7 @@ impl MicroVmBackendHandle for SuspendedGuest {
 
     fn stop(&self) -> AgentRunFuture<TeardownReport> {
         self.stops.fetch_add(1, Ordering::SeqCst);
-        self.inner.stop()
+        self.inner.stop_after(self.stop_gate.clone())
     }
 }
 
@@ -635,6 +663,7 @@ impl AgentRunner for SuspendedAgentRunner {
                 _sender: sender,
                 entered,
                 stops,
+                stop_gate: None,
             };
             RunHandle::micro_vm(context.run_id, context.attempt, Box::new(guest))
         })
@@ -1546,6 +1575,7 @@ async fn retry_review_feedback_and_deliver() {
         )
         .expect("guest profile");
     let reviews = Arc::new(AtomicUsize::new(0));
+    let author_cleanup_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     let services = Arc::new(
         RunServices::new(
             scope,
@@ -1556,9 +1586,14 @@ async fn retry_review_feedback_and_deliver() {
             launch,
         )
         .expect("flow run services")
+        .with_after_author_transition_for_test(
+            FLOW_RETRY_AUTHOR_COUNT,
+            Arc::clone(&author_cleanup_gate),
+        )
         .with_runner_for_test(Arc::new(FlowAuthorRunner {
             active: Arc::new(AtomicUsize::new(0)),
             peak: Arc::new(AtomicUsize::new(0)),
+            authors_started: None,
             retry_review: true,
             reviews: Arc::clone(&reviews),
         })),
@@ -1589,13 +1624,29 @@ async fn retry_review_feedback_and_deliver() {
         target_branch: "refs/heads/main".to_owned(),
         plan: Some(vec![FLOW_RETRY_TASK.to_owned()]),
     };
-    let review = tokio::time::timeout(
-        FLOW_DEADLINE,
-        service.start(built_in_definition().id, FLOW_DEFINITION_VERSION, package),
-    )
+    let mut settlement_waits = services.author_settlement_waits_for_test();
+    let (review, ()) = tokio::time::timeout(FLOW_DEADLINE, async {
+        tokio::join!(
+            service.start(built_in_definition().id, FLOW_DEFINITION_VERSION, package),
+            async {
+                author_cleanup_gate.reached.notified().await;
+                while settlement_waits.borrow_and_update().len() < FLOW_RETRY_AUTHOR_COUNT {
+                    settlement_waits.changed().await.expect("author settlement wait");
+                }
+                let waits = settlement_waits.borrow().clone();
+                assert_eq!(waits.len(), FLOW_RETRY_AUTHOR_COUNT);
+                let revision_run_id = waits.last().copied().expect("revision author wait");
+                let revision = services.get(revision_run_id).await.expect("revision author state");
+                assert_eq!(revision.state, RunState::Completed);
+                assert_eq!(revision.disposition, WorktreeDisposition::CleanRemovable);
+                assert!(Path::new(&revision.worktree_path.expect("revision author path")).exists());
+                author_cleanup_gate.release.notify_one();
+            }
+        )
+    })
     .await
-    .expect("review deadline")
-    .expect("start retry flow");
+    .expect("review deadline");
+    let review = review.expect("start retry flow");
     assert_waiting_review(&review, store.as_ref()).await;
     assert_eq!(reviews.load(Ordering::SeqCst), FLOW_RETRY_REVIEW_COUNT);
     let authors = review.nodes.iter().find(|entry| entry.node_id == "implement").expect("authors");
@@ -1690,12 +1741,15 @@ async fn retry_review_feedback_and_deliver() {
 
 #[test]
 fn failed_author_cancels_concurrent_authors_and_preserves_flow_failure() {
-    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false));
+    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false, false));
 }
 
 #[test]
 fn failed_author_cleans_author_completed_before_cancellation() {
-    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(true));
+    run_live_flow_test(|| async {
+        failed_author_cancels_concurrent_authors_inner(true, false).await;
+        failed_author_cancels_concurrent_authors_inner(true, true).await;
+    });
 }
 
 #[test]
@@ -1818,7 +1872,10 @@ fn abandoned_author_cleanup_attempts_later_runs_after_failure() {
     });
 }
 
-async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
+async fn failed_author_cancels_concurrent_authors_inner(
+    complete_second: bool,
+    dirty_completed: bool,
+) {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");
     let repository = Repository::init(&path).expect("flow repository");
@@ -1864,10 +1921,15 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     let run_ids = Arc::new(Mutex::new(Vec::new()));
     let stops = Arc::new(AtomicUsize::new(0));
     let release_failure = Arc::new(Notify::new());
+    let cancellation_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    let release_third_start = Arc::new(Notify::new());
+    let (all_started, mut started) = watch::channel(false);
     let test_runner = Arc::new(FailingConcurrentAuthorRunner {
         starts: Arc::new(AtomicUsize::new(0)),
-        all_started: Arc::new(Notify::new()),
+        all_started,
         release_failure: Arc::clone(&release_failure),
+        cancellation_gate: Arc::clone(&cancellation_gate),
+        release_third_start: Arc::clone(&release_third_start),
         complete_second,
         run_ids: Arc::clone(&run_ids),
         stops: Arc::clone(&stops),
@@ -1885,6 +1947,7 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
         .with_runner_for_test(test_runner),
     );
     services.reconcile().await.expect("flow startup reconciliation");
+    let mut control_requests = services.control_requests_for_test();
     let runner = LiveFlowRunner::new(Arc::clone(&services), store, None);
     let mut execution = flow_execution::start(
         AgentRunId::generate().expect("flow ID").to_hex(),
@@ -1915,30 +1978,60 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
         .expect("author execution")
         .attempts = FLOW_AUTHOR_ATTEMPT;
     let (outcome, completed_path) = tokio::time::timeout(FLOW_DEADLINE, async {
-        tokio::join!(runner.execute(&node, &mut execution, &UncancelledFlowProgress), async {
-            if !complete_second {
-                return None;
+        let flow = runner.execute(&node, &mut execution, &UncancelledFlowProgress);
+        tokio::pin!(flow);
+        let coordinate = async {
+            while !*started.borrow_and_update() {
+                started.changed().await.expect("all authors started");
             }
-            let completed_id = loop {
-                let ids = run_ids.lock().expect("run IDs").clone();
-                if ids.len() == FLOW_FAILURE_AUTHOR_COUNT {
-                    break ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
+            let ids = run_ids.lock().expect("run IDs").clone();
+            assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+            let completed_path = if complete_second {
+                let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
+                let changes = services.state_notifications_for_test();
+                let completed_path = loop {
+                    let notified = changes.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let run = services.get(completed_id).await.expect("completed author state");
+                    if run.state == RunState::Completed
+                        && run.disposition != WorktreeDisposition::Active
+                    {
+                        assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
+                        break run.worktree_path.expect("completed author worktree");
+                    }
+                    notified.await;
+                };
+                if dirty_completed {
+                    std::fs::write(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE), "dirty")
+                        .expect("dirty completed author worktree");
                 }
-                tokio::time::sleep(STATE_POLL).await;
+                release_failure.notify_one();
+                Some(completed_path)
+            } else {
+                None
             };
-            let completed_path = loop {
-                let run = services.get(completed_id).await.expect("completed author state");
-                if run.state == RunState::Completed
-                    && run.disposition != WorktreeDisposition::Active
-                {
-                    assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
-                    break run.worktree_path.expect("completed author worktree");
-                }
-                tokio::time::sleep(STATE_POLL).await;
-            };
-            release_failure.notify_one();
-            Some(completed_path)
-        })
+            let cancelling_id = ids[FLOW_FAILURE_AUTHOR_COUNT - FIRST_FLOW_AUTHOR_ORDINAL];
+            let pending = services.get(cancelling_id).await.expect("starting author state");
+            assert_eq!(pending.state, RunState::Preparing);
+            control_requests
+                .wait_for(|requests| requests.contains(&cancelling_id))
+                .await
+                .expect("stale author cancellation");
+            release_third_start.notify_one();
+            cancellation_gate.reached.notified().await;
+            let cancelling = services.get(cancelling_id).await.expect("cancelling author state");
+            assert_eq!(cancelling.state, RunState::Cancelling);
+            cancellation_gate.release.notify_one();
+            completed_path
+        };
+        tokio::pin!(coordinate);
+        let completed_path = tokio::select! {
+            biased;
+            _ = &mut flow => panic!("flow returned before concurrent author cancellation"),
+            completed_path = &mut coordinate => completed_path,
+        };
+        (flow.await, completed_path)
     })
     .await
     .expect("flow author deadline");
@@ -1955,6 +2048,7 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     );
     let ids = run_ids.lock().expect("run IDs").clone();
     assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+    let completed_run_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
     let mut failed = 0;
     let mut cancelled = 0;
     let mut completed = 0;
@@ -1965,7 +2059,14 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
             RunState::Cancelled => cancelled += 1,
             RunState::Completed => {
                 completed += 1;
-                assert_eq!(run.disposition, WorktreeDisposition::Removed);
+                assert_eq!(
+                    run.disposition,
+                    if dirty_completed {
+                        WorktreeDisposition::CleanRemovable
+                    } else {
+                        WorktreeDisposition::Removed
+                    }
+                );
             }
             state => panic!("unexpected author state: {state:?}"),
         }
@@ -1975,6 +2076,19 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     assert_eq!(cancelled, FLOW_FAILURE_AUTHOR_COUNT - failed - completed);
     assert_eq!(stops.load(Ordering::SeqCst), cancelled);
     if let Some(completed_path) = completed_path {
+        if dirty_completed {
+            assert!(Path::new(&completed_path).exists());
+            std::fs::remove_file(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE))
+                .expect("remove dirty file");
+            services
+                .abandon_author_worktrees(&[completed_run_id])
+                .await
+                .expect("remove completed author after failure");
+            assert_eq!(
+                services.get(completed_run_id).await.expect("removed author").disposition,
+                WorktreeDisposition::Removed
+            );
+        }
         assert!(!Path::new(&completed_path).exists());
     }
 }
@@ -2043,6 +2157,7 @@ async fn deliver_three_independent_author_pull_requests() {
         .with_runner_for_test(Arc::new(FlowAuthorRunner {
             active,
             peak: Arc::clone(&peak),
+            authors_started: Some(Arc::new(Barrier::new(FLOW_TASKS.len()))),
             retry_review: false,
             reviews: Arc::new(AtomicUsize::new(0)),
         })),
@@ -2069,7 +2184,7 @@ async fn deliver_three_independent_author_pull_requests() {
     assert!(!review.plan.is_empty());
     assert_eq!(authors.agent_run_ids.len(), review.plan.len());
     assert_eq!(authors.local_pull_request_ids.len(), review.plan.len());
-    assert!(peak.load(Ordering::SeqCst) >= FLOW_EXPECTED_OVERLAP);
+    assert_eq!(peak.load(Ordering::SeqCst), FLOW_TASKS.len());
     let unique = authors.local_pull_request_ids.iter().collect::<BTreeSet<_>>();
     assert_eq!(unique.len(), authors.local_pull_request_ids.len());
     let common = git_engine::repository_identity(&repository_path).expect("repository identity");

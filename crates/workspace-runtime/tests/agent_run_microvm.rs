@@ -39,6 +39,10 @@ use workspace_runtime::agent_run_microvm::probe_linux_guest_task;
 
 const KERNEL_BYTES: &[u8] = b"fixture-kernel";
 const NIXPKGS_REVISION: &str = "11707dc2f618dd54ca8739b309ec4fc024de578b";
+#[cfg(target_os = "linux")]
+const BASE_VIEW_LOCK_PATH: &str = "guest-layers/.guest-base-view.lock";
+#[cfg(target_os = "linux")]
+const BASE_VIEW_RELEASE_DEADLINE: Duration = Duration::from_secs(5);
 
 #[test]
 fn builder_tempdir_clone_coerces_to_session_artifact_lease() {
@@ -429,6 +433,7 @@ fn located_bundle_refuses_base_removal_until_released() {
     let app_data = resource.join("app-data");
     let guest = fixture(&resource, &app_data);
     let bundle = locate_fixture(&resource, &app_data).expect("bundle");
+    let retained_bundle = locate_fixture(&resource, &app_data).expect("retained bundle");
     let cache = GuestLayerCache::new(&app_data).expect("cache");
     for removal in [cache.remove("base"), cache.remove_all()] {
         assert!(matches!(
@@ -442,6 +447,37 @@ fn located_bundle_refuses_base_removal_until_released() {
         assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("rootfs"), DISK_BYTES);
     }
     drop(bundle);
+    for removal in [cache.remove("base"), cache.remove_all()] {
+        assert!(matches!(
+            removal,
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Artifact,
+                reason: MicroVmRefusal::GuestBaseViewInUse,
+            })
+        ));
+        assert_eq!(fs::read(guest.join("kernel")).expect("kernel"), KERNEL_BYTES);
+        assert_eq!(fs::read(guest.join("rootfs.squashfs")).expect("rootfs"), DISK_BYTES);
+    }
+    let lock_path = app_data.join(BASE_VIEW_LOCK_PATH);
+    let (contended_tx, contended_rx) = std::sync::mpsc::channel();
+    let (released_tx, released_rx) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let lock =
+            fs::OpenOptions::new().read(true).write(true).open(lock_path).expect("base view lock");
+        assert_eq!(
+            rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+            Err(rustix::io::Errno::AGAIN)
+        );
+        contended_tx.send(()).expect("base view contention signal");
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+            .expect("base view release");
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::Unlock).expect("release probe lock");
+        released_tx.send(()).expect("base view release signal");
+    });
+    contended_rx.recv_timeout(BASE_VIEW_RELEASE_DEADLINE).expect("base view contention deadline");
+    drop(retained_bundle);
+    released_rx.recv_timeout(BASE_VIEW_RELEASE_DEADLINE).expect("base view release deadline");
+    release.join().expect("base view release worker");
     assert_eq!(cache.remove_all().expect("remove after release"), 1);
     assert!(!guest.exists());
 }

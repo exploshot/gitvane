@@ -782,6 +782,7 @@ pub struct RunServices {
     dispatch_lock: Arc<AsyncMutex<()>>,
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
+    settlement_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
@@ -845,6 +846,14 @@ pub struct RunServices {
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
+    #[cfg(feature = "test-support")]
+    author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
+    #[cfg(feature = "test-support")]
+    control_requests: tokio::sync::watch::Sender<Vec<AgentRunId>>,
+    #[cfg(feature = "test-support")]
+    author_transition_count: Arc<AtomicUsize>,
+    #[cfg(feature = "test-support")]
+    after_author_transition: Option<(usize, Arc<RunGate>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -980,6 +989,7 @@ impl RunServices {
             dispatch_lock: Arc::new(AsyncMutex::new(())),
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
+            settlement_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
             command_run_ids: None,
             launch,
@@ -1043,6 +1053,14 @@ impl RunServices {
             before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
+            #[cfg(feature = "test-support")]
+            author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
+            #[cfg(feature = "test-support")]
+            control_requests: tokio::sync::watch::channel(Vec::new()).0,
+            #[cfg(feature = "test-support")]
+            author_transition_count: Arc::new(AtomicUsize::new(0)),
+            #[cfg(feature = "test-support")]
+            after_author_transition: None,
         })
     }
 
@@ -1137,6 +1155,28 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn state_notifications_for_test(&self) -> Arc<Notify> {
         Arc::clone(&self.state_notify)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn author_settlement_waits_for_test(
+        &self,
+    ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
+        self.author_settlement_waits.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn control_requests_for_test(&self) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
+        self.control_requests.subscribe()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_after_author_transition_for_test(
+        mut self,
+        ordinal: usize,
+        gate: Arc<RunGate>,
+    ) -> Self {
+        self.after_author_transition = Some((ordinal, gate));
+        self
     }
 
     #[cfg(feature = "test-support")]
@@ -1508,6 +1548,7 @@ impl RunServices {
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
+                self.settlement_notify.notify_waiters();
                 #[cfg(feature = "test-support")]
                 self.state_notify.notify_waiters();
                 self.queue_notify.notify_one();
@@ -1555,6 +1596,7 @@ impl RunServices {
             Entry::Occupied(_) => {}
         }
         drop(pending);
+        self.settlement_notify.notify_waiters();
         self.queue_notify.notify_one();
     }
 
@@ -4026,7 +4068,27 @@ impl RunServices {
                             }
                             entry.account_lease = None;
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
-                                Ok(_) => {
+                                Ok(cleaned) => {
+                                    #[cfg(not(feature = "test-support"))]
+                                    let _ = cleaned;
+                                    #[cfg(feature = "test-support")]
+                                    if cleaned.run.kind == RunKind::Author
+                                        && cleaned.run.state == RunState::Completed
+                                        && cleaned.run.disposition
+                                            == WorktreeDisposition::CleanRemovable
+                                    {
+                                        let ordinal = services
+                                            .author_transition_count
+                                            .fetch_add(1, Ordering::SeqCst)
+                                            + 1;
+                                        if let Some((target, gate)) =
+                                            &services.after_author_transition
+                                            && ordinal == *target
+                                        {
+                                            gate.reached.notify_one();
+                                            gate.release.notified().await;
+                                        }
+                                    }
                                     if settled.run.kind == RunKind::Author
                                         && let Err(error) =
                                             services.cleanup_abandoned_author(run_id).await
@@ -4034,6 +4096,7 @@ impl RunServices {
                                         eprintln!("abandoned author cleanup failed: {error}");
                                     }
                                     entries.remove(&run_id);
+                                    services.settlement_notify.notify_waiters();
                                     #[cfg(feature = "test-support")]
                                     services.state_notify.notify_waiters();
                                     queue_notify.notify_one();
@@ -4460,6 +4523,23 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        self.author_settlement_waits.send_modify(|waits| waits.push(run_id));
+        loop {
+            let notified = self.settlement_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.live.lock().await.contains_key(&run_id) {
+                return Ok(());
+            }
+            if self.terminal_recovery.lock().await.contains_key(&run_id) {
+                return Err(run_error(AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() }));
+            }
+            notified.await;
+        }
     }
 
     pub async fn detail(
@@ -6138,6 +6218,8 @@ impl RunServices {
         revision: u64,
         action: Control,
     ) -> Result<AgentRun> {
+        #[cfg(feature = "test-support")]
+        self.control_requests.send_modify(|requests| requests.push(run_id));
         let _dispatch = self.dispatch_lock.lock().await;
         let record = self.store.get_agent_run(run_id).await?;
         self.scope.require_granted_common_directory(Path::new(&record.run.repository_id))?;

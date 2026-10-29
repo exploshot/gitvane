@@ -71,28 +71,58 @@ class GateSupervisorTests(unittest.TestCase):
             (member / 'stat').write_bytes(b'42 (a) b (c) d) S 1 1234 0\n')
             self.assertTrue(self.linux_group_alive(root, 1234))
 
-    def test_linux_group_alive_skips_vanished_unreadable_and_malformed_entries(self):
+    def test_linux_group_alive_skips_a_pid_that_vanishes_during_scan(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             vanished = root / '41'
             vanished.mkdir()
-            unreadable = root / '42'
-            unreadable.mkdir()
-            (unreadable / 'stat').mkdir()
-            truncated = root / '43'
-            truncated.mkdir()
-            (truncated / 'stat').write_bytes(b'43 (fixture) Z 1\n')
-            garbled = root / '44'
-            garbled.mkdir()
-            (garbled / 'stat').write_bytes(b'44 (fixture) Z 1 notanumber 0\n')
-            zombie = root / '45'
+            zombie = root / '42'
             zombie.mkdir()
-            (zombie / 'stat').write_bytes(b'45 (fixture) Z 1 1234 0\n')
-            (root / 'self').mkdir()
-            self.assertEqual(len([entry for entry in root.iterdir() if entry.name.isdecimal()]), 5)
-            for entry in (vanished, unreadable, truncated, garbled):
-                self.assertIsNone(gate.linux_member(entry))
-            self.assertFalse(self.linux_group_alive(root, 1234))
+            (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+            self.assertEqual(len([entry for entry in root.iterdir() if entry.name.isdecimal()]), 2)
+            read_bytes = Path.read_bytes
+
+            def read_and_vanish(path):
+                if path == vanished / 'stat':
+                    vanished.rmdir()
+                    raise ProcessLookupError()
+                return read_bytes(path)
+
+            with mock.patch.object(Path, 'read_bytes', autospec=True,
+                                   side_effect=read_and_vanish):
+                self.assertFalse(self.linux_group_alive(root, 1234))
+            self.assertFalse(vanished.exists())
+
+    def test_linux_group_alive_keeps_lock_for_unreadable_or_malformed_stat(self):
+        for stat in (None, b'43 (fixture) Z 1\n',
+                     b'43 (fixture) Z 1 notanumber 0\n'):
+            with self.subTest(stat=stat), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                proc = root / 'proc'
+                proc.mkdir()
+                zombie = proc / '42'
+                zombie.mkdir()
+                (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+                unknown = proc / '43'
+                unknown.mkdir()
+                if stat is None:
+                    (unknown / 'stat').mkdir()
+                else:
+                    (unknown / 'stat').write_bytes(stat)
+                self.assertEqual(len([entry for entry in proc.iterdir()
+                                      if entry.name.isdecimal()]), 2)
+                self.assertIs(gate.linux_member(unknown), gate.UNKNOWN_LINUX_MEMBER)
+                self.assertTrue(self.linux_group_alive(proc, 1234))
+                lock = root / 'gate.lock'
+                lock.mkdir()
+                gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+                gate.record_group(lock, 'first', 1234)
+                with mock.patch.object(gate, 'alive', return_value=False):
+                    with mock.patch.object(gate.sys, 'platform', 'linux'):
+                        with mock.patch.object(gate, 'LINUX_PROC', proc):
+                            with mock.patch.object(gate.os, 'killpg'):
+                                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                self.assertTrue(lock.exists())
 
     def test_linux_group_alive_with_no_listed_member_defers_to_the_probe(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -50,6 +50,7 @@ LINUX_PROC = Path('/proc')
 LINUX_PROC_STATE_FIELD = 0
 LINUX_PROC_GROUP_FIELD = 2
 DEAD_PROCESS_STATES = {b'Z', b'X', b'x'}
+UNKNOWN_LINUX_MEMBER = object()
 MODULE_FLAGS = ('-m', '--mod')
 SOURCE_ARGUMENT = '--source=.'
 FAST_GATE_LOG = '.gate.fast.log'
@@ -576,6 +577,8 @@ def group_alive(pgid):
             if not entry.name.isdecimal():
                 continue
             member = linux_member(entry)
+            if member is UNKNOWN_LINUX_MEMBER:
+                return True
             if member is None or member[0] != pgid:
                 continue
             found = True
@@ -594,14 +597,24 @@ def linux_member(entry):
     try:
         raw = (entry / 'stat').read_bytes()
     except OSError:
-        return None
+        return linux_unknown_or_gone(entry)
     fields = raw.rpartition(b') ')[2].split()
     if len(fields) <= LINUX_PROC_GROUP_FIELD:
-        return None
+        return linux_unknown_or_gone(entry)
     try:
         return int(fields[LINUX_PROC_GROUP_FIELD]), fields[LINUX_PROC_STATE_FIELD]
     except ValueError:
+        return linux_unknown_or_gone(entry)
+
+
+def linux_unknown_or_gone(entry):
+    try:
+        entry.stat()
+    except (FileNotFoundError, ProcessLookupError):
         return None
+    except OSError:
+        return UNKNOWN_LINUX_MEMBER
+    return UNKNOWN_LINUX_MEMBER
 
 
 def record_group(lock, token, pgid):

@@ -10,7 +10,7 @@ import { commands } from '@/api/ipcCommands'
 import { useMessagesStore } from '@/stores/messages'
 import { WORKSPACE_COPY } from '@/constants/dashboard'
 import { isRecord } from '@/composables/validation'
-import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, retryTransientRead } from '@/utils/ipcError'
 import { isOpaqueRemoteRepositoryUri, parseRemoteRecentRepositoryUri, remoteRecentRepositoryKey,
   remoteRecentRepositoryUri } from '@/constants/remoteConnect'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
@@ -161,7 +161,8 @@ export const useRecentRepositories = defineStore('recentRepositories', () => {
         repositories.value = pending.reduce(applyMutation, persisted)
         messages.dismissKey(failureKey(profile, 'load'))
         try {
-          const grants = await commands.listRepositoryGrants()
+          const grants = await retryTransientRead(() => commands.listRepositoryGrants(),
+            { wait: () => !loaded })
           if (grants.status === 'error' || !isRecord(grants.data) || !Array.isArray(grants.data.grants)) {
             storageUnavailable.value = true
             reportFailure(profile, 'grant-list', grants.status === 'error' ? grants.error

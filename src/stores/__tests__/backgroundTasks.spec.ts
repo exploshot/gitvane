@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -490,7 +490,7 @@ describe('background tasks store', () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'guest-layer-fetch', sequence: 1 }
     getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'job_not_found', message: 'Job is not registered',
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
     } }).mockResolvedValue({ status: 'ok', data: {
       job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
     } })
@@ -506,6 +506,45 @@ describe('background tasks store', () => {
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     resolve('done')
     await tracked
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it.each(['fetch', 'pull', 'push'] as const)('retries %s after admission is saturated without publishing a missing job', async kind => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: `${kind}-admission`, sequence: 1 }
+    const retryRun = vi.fn()
+    let available = false
+    const retry = { available: () => available, run: retryRun }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    let resolve!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    const pending = new Promise<{ status: 'error'; error: { code: string; message: string } }>(done => { resolve = done })
+    const tracked = tasks.track({ kind, repoPath: REPO, job }, () => pending,
+      { pollDuringRun: true, retryJob: retryRun, retry,
+        outcome: result => taskFailed(result.error.message, result.error.code) })
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    resolve({ status: 'error', error: { code: TRANSIENT_ERROR_CODE.schedulerSaturated,
+      message: 'Scheduler is busy' } })
+    await tracked
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'queued', job: null })
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(retryRun).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(1)
+    available = true
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(retryRun).toHaveBeenCalledOnce()
     expect(tasks.tasks).toHaveLength(0)
   })
 

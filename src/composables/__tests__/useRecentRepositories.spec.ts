@@ -8,6 +8,7 @@ import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
 import { remoteRecentRepositoryUri, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 
 const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -34,6 +35,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   delete window.__GITVANE_E2E_PROFILE__
@@ -187,13 +189,34 @@ describe('useRecentRepositories', () => {
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
   })
-  it('suppresses a transient failed grant-list response', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'error', error: {
+  it('retries a transient grant-list response until the cold-start load succeeds', async () => {
+    vi.useFakeTimers()
+    const saved = [{ path: '/saved/repository', openedAt: 1 }]
+    expect(saved.length).toBeGreaterThan(0)
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: saved })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'error', error: {
       code: 'repository_identity_changed', message: 'Grant list failed',
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'scheduler_saturated', message: 'Grant list is busy',
     } })
     const recent = useRecentRepositories()
-    await recent.load()
-    expect(recent.storageUnavailable).toBe(true)
+    const loading = recent.load()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listRepositoryGrants).toHaveBeenCalledOnce()
+    expect(recent.initialLoadPending).toBe(true)
+    expect(recent.storageUnavailable).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(2)
+    expect(recent.initialLoadPending).toBe(true)
+    expect(recent.storageUnavailable).toBe(false)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(2))
+    await loading
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(3)
+    expect(recent.initialLoadPending).toBe(false)
+    expect(recent.storageUnavailable).toBe(false)
+    expect(recent.repositories).toEqual(saved)
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
   })

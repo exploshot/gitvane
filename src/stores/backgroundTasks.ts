@@ -4,8 +4,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { isRetryableTransient } from '@/utils/transientErrors'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -352,6 +352,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       try {
         result = await commands.getJobProgress(job)
       } catch (reason: unknown) {
+        if (ipcErrorCode(reason) === BACKGROUND_TASK_JOB_NOT_FOUND_CODE && trackedOwners.has(id)
+          && find(id)?.progress === null) return
         if (!busyJobPoll(id, sequence, job, reason)) failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
         return
       }
@@ -359,9 +361,11 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (current === undefined) return
       if (result.status === 'error') {
         if (busyJobPoll(id, sequence, job, result.error)) return
+        if (result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE && trackedOwners.has(id)
+          && current.progress === null) return
         if ((current.kind === 'diff' || current.kind === 'review-file-diff'
           || current.kind === 'component-progress' || current.kind === 'guest-layer')
-          && result.error.code === 'job_not_found') return
+          && result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE) return
         failJobPoll(id, sequence, job, result.error, result.error.code)
         return
       }
@@ -942,6 +946,13 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const task = find(id)
     if (task === undefined) return null
     if ((isTransientBusy({ code }) || retryTransient && isRetryableTransient({ code })) && !exhaustedTransient) {
+      if (isSchedulerSaturated({ code })) {
+        const jobTimer = jobTimers.get(id)
+        if (jobTimer !== undefined) clearInterval(jobTimer)
+        jobTimers.delete(id)
+        busyPolls.delete(id)
+        task.job = null
+      }
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null

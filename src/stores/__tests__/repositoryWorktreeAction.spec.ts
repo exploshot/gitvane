@@ -22,6 +22,43 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers())
 
+it.each(['result', 'rejection'] as const)('retries a busy worktree open from a %s until navigation succeeds', async kind => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const busyResponses = TRANSIENT_READ_RETRY.attempts * 2
+  const open = vi.fn().mockImplementation(async () => {
+    if (open.mock.calls.length > busyResponses) return null
+    if (kind === 'rejection') throw LEASE_BUSY
+    return LEASE_BUSY
+  })
+  const pending = useRepositoryStore().openWorktreeWithNavigation(REPO_PATH, LEASE_IDENTITY, open)
+  await flushPromises()
+  expect(open).toHaveBeenCalledOnce()
+  expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+  for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+    expect(open).toHaveBeenCalledTimes(attempt + 1)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(attempt < busyResponses ? 1 : 0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  }
+  expect(await pending).toBeNull()
+})
+
+it('abandons a queued worktree open when its repository scope changes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const open = vi.fn().mockResolvedValue(LEASE_BUSY)
+  const store = useRepositoryStore()
+  const pending = store.openWorktreeWithNavigation(REPO_PATH, LEASE_IDENTITY, open)
+  await flushPromises()
+  store.repoPath = '/another-repo'
+  await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+  expect(await pending).toBeNull()
+  expect(open).toHaveBeenCalledOnce()
+  expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  expect(useBackgroundTasksStore().failures).toHaveLength(0)
+  expect(useMessagesStore().items).toHaveLength(0)
+})
+
 it('keeps a worktree lease refusal queued until the action succeeds', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const operation = vi.fn().mockResolvedValueOnce({ status: 'error', error: LEASE_BUSY })

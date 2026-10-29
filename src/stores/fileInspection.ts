@@ -1,10 +1,9 @@
 import { defineStore } from 'pinia'
 
 import { commands, commandsForOwner } from '@/api/ipcCommands'
-import { FILE_INSPECTION_BUSY_MAX_ATTEMPTS, FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
-import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { FILE_INSPECTION_COPY as COPY } from '@/constants/fileInspection'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
-import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, transientRetryDelayMs } from '@/utils/ipcError'
 import { isSuperseded } from '@/utils/superseded'
 import type { DiffFile, DiffTarget, FileBlame, FileHistoryEntry, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { issueJobId } from '@/utils/jobId'
@@ -62,17 +61,19 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
       } }
     const invoke = async (): Promise<CommandResult<T>> => {
       for (let attempt = 1; ; attempt++) {
+        if (cancelled) return { status: 'superseded' }
+        tasks.setPhase(id, 'running')
         try {
           const response = await operation(repoPath, path, revision, submitJob)
           activeJob = null
-          if (cancelled || response.status !== 'error' || !isTransientBusy(response.error)
-            || attempt >= FILE_INSPECTION_BUSY_MAX_ATTEMPTS) return response
+          if (cancelled || response.status !== 'error' || !isTransientBusy(response.error)) return response
+          tasks.fail(id, response.error.message, null, true, ipcErrorCode(response.error))
         } catch (reason: unknown) {
           activeJob = null
-          if (cancelled || !isTransientBusy(reason) || attempt >= FILE_INSPECTION_BUSY_MAX_ATTEMPTS) throw reason
+          if (cancelled || !isTransientBusy(reason)) throw reason
+          tasks.fail(id, errorMessage(reason, COPY.unavailable), null, true, ipcErrorCode(reason))
         }
-        await new Promise<void>(resolve => setTimeout(resolve,
-          TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+        await new Promise<void>(resolve => setTimeout(resolve, transientRetryDelayMs(attempt)))
       }
     }
     const result = (async (): Promise<ReadResult<T>> => {

@@ -3291,11 +3291,23 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'component-progress', repoPath,
         subject: WORKTREE_COPY.heading, identityKey: `${WORKTREE_COPY.open}:${worktreePath}` })
       try {
-        const failure = await open()
-        if (!current()) tasks.abandon(task)
-        else if (failure === null) tasks.settle(task)
-        else tasks.fail(task, failure.message, null, true, failure.code)
-        return failure
+        const result = await retryTransientRead(async () => {
+          tasks.setPhase(task, 'running')
+          try {
+            const failure = await open()
+            if (failure !== null && isTransientBusy(failure)) tasks.fail(task, failure.message, null, true, failure.code)
+            return failure === null ? { status: 'ok' as const, data: null }
+              : { status: 'error' as const, error: failure }
+          } catch (reason: unknown) {
+            if (isTransientBusy(reason)) tasks.fail(task, errorMessage(reason, WORKTREE_COPY.failed), null,
+              true, ipcErrorCode(reason))
+            throw reason
+          }
+        }, { retryRepositoryChange: false, wait: current })
+        if (!current()) { tasks.abandon(task); return null }
+        if (result.status === 'ok') { tasks.settle(task); return null }
+        tasks.fail(task, result.error.message, null, true, result.error.code)
+        return result.error
       } catch (reason: unknown) {
         const error = repositoryIpcError(reason, WORKTREE_COPY.failed)
         if (current()) tasks.fail(task, error.message, null, true, error.code)

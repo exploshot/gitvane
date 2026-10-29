@@ -2861,6 +2861,16 @@ impl MicroVmSession {
             crate::MAX_WORKER_OUTPUT_UPDATES,
             environment_overlay,
         )?;
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_mut()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
+            .and_then(|share| {
+                crate::conflict_delivery::verify_staged_for_launch(
+                    share,
+                    &command.input,
+                    &command.stdin,
+                )
+            })?;
         self.launch_guest_request(request, command.stdin_mode).await
     }
 

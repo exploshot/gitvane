@@ -1,7 +1,7 @@
 use agents::RepositoryLeaseFence;
 use agents::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE, describe_conflict_bundle, guest_stdin_bytes,
-    stage_conflict_bundle, stage_for_launch,
+    stage_conflict_bundle, stage_for_launch, verify_staged_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
@@ -12,7 +12,7 @@ use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::{
     AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
@@ -1488,6 +1488,41 @@ const STAGED_BLOB_FILL: u8 = 0xA5;
 const STAGED_PATH: &str = "src/lib.rs";
 const STAGED_INSTRUCTIONS: &str = "Resolve the conflict";
 const TAMPERED_DIGEST_CHARACTER: char = '0';
+const ALTERED_BUNDLE_MODE: u32 = 0o644;
+const ALTERED_BYTE: u8 = b'A';
+const ALTERED_REPLACEMENT_BYTE: u8 = b'B';
+
+fn assert_staged_mismatch(
+    result: shared_errors::Result<()>,
+    reference: &ConflictBundleFile,
+    actual: &str,
+    actual_len: usize,
+) {
+    let error = result.expect_err("staged bundle mismatch refused");
+    let message = error.to_string();
+    let Error::ConflictAgentRefused {
+        reason:
+            ConflictAgentRefusal::StagedBundleMismatch {
+                path,
+                expected_sha256,
+                actual_sha256,
+                expected_bytes,
+                actual_bytes,
+            },
+    } = &error
+    else {
+        panic!("expected a staged bundle mismatch, got {error:?}");
+    };
+    assert_eq!(path, &reference.path);
+    assert_eq!(expected_sha256, &reference.sha256);
+    assert_eq!(actual_sha256, actual);
+    assert_eq!(*expected_bytes, reference.bytes);
+    assert_eq!(*actual_bytes, actual_len);
+    assert_ne!(expected_sha256, actual_sha256);
+    assert!(message.contains(&reference.path));
+    assert!(message.contains(&reference.sha256));
+    assert!(message.contains(actual));
+}
 
 fn staged_blob() -> Vec<u8> {
     vec![STAGED_BLOB_FILL; MAX_INPUT_BYTES * STAGED_BLOB_MULTIPLE]
@@ -1557,8 +1592,43 @@ fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
     let mut reference: ConflictBundleFile = describe_conflict_bundle(bundle).expect("reference");
     let tampered = if reference.sha256.starts_with(TAMPERED_DIGEST_CHARACTER) { "1" } else { "0" };
     reference.sha256.replace_range(..1, tampered);
-    assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
+    let produced = describe_conflict_bundle(bundle).expect("produced");
+    assert_staged_mismatch(
+        stage_conflict_bundle(&mut share, bundle, &reference),
+        &reference,
+        &produced.sha256,
+        produced.bytes,
+    );
     assert!(!fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE).exists());
+}
+
+#[test]
+fn staged_conflict_bundle_altered_after_staging_is_refused_naming_path_and_both_digests() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("unaltered bundle verifies");
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))
+        .expect("described bundle");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let mut altered = fs::read(&staged).expect("staged bytes");
+    let middle = altered.len() / 2;
+    altered[middle] =
+        if altered[middle] == ALTERED_BYTE { ALTERED_REPLACEMENT_BYTE } else { ALTERED_BYTE };
+    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
+        .expect("writable staged bundle");
+    fs::write(&staged, &altered).expect("altered staged bundle");
+    let altered_sha256 = format!("{:x}", Sha256::digest(&altered));
+    assert_eq!(altered.len(), reference.bytes);
+    assert_staged_mismatch(
+        verify_staged_for_launch(&mut share, &input, &stdin),
+        &reference,
+        &altered_sha256,
+        altered.len(),
+    );
+    assert!(!staged.exists());
 }
 
 #[test]

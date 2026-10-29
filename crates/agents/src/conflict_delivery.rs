@@ -4,7 +4,9 @@ use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::conflict_agent::{MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS};
 use shared_types::{
@@ -156,8 +158,26 @@ fn protocol_rejected() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected }
 }
 
-fn digest_mismatch() -> Error {
-    Error::MicroVmRefused { stage: MicroVmStage::Mount, reason: MicroVmRefusal::UnsafeWorktree }
+fn matches_descriptor(descriptor: &ConflictBundleFile, sha256: String, bytes: usize) -> Result<()> {
+    if sha256 == descriptor.sha256 && bytes == descriptor.bytes {
+        return Ok(());
+    }
+    Err(Error::ConflictAgentRefused {
+        reason: ConflictAgentRefusal::StagedBundleMismatch {
+            path: descriptor.path.clone(),
+            expected_sha256: descriptor.sha256.clone(),
+            actual_sha256: sha256,
+            expected_bytes: descriptor.bytes,
+            actual_bytes: bytes,
+        },
+    })
+}
+
+fn discard_staged_on_error(share: &mut WorktreeShare, outcome: Result<()>) -> Result<()> {
+    outcome.map_err(|error| match share.remove_staged_files() {
+        Ok(()) => error,
+        Err(cleanup) => error.with_cleanup(cleanup),
+    })
 }
 
 fn serialize_guest_bundle<W: Write>(bundle: &ConflictAgentBundle, writer: W) -> io::Result<()> {
@@ -209,7 +229,7 @@ pub fn stage_conflict_bundle(
     expected: &ConflictBundleFile,
 ) -> Result<()> {
     if expected.path != guest_path() {
-        return Err(digest_mismatch());
+        return Err(protocol_rejected());
     }
     let mut produced = None;
     share.stage_file(STAGED_CONFLICT_BUNDLE_FILE, STAGED_CONFLICT_BUNDLE_MODE, |file| {
@@ -219,26 +239,29 @@ pub fn stage_conflict_bundle(
         produced = Some(writer.finish()?);
         Ok(())
     })?;
-    let verified = match produced {
-        Some((sha256, bytes)) if sha256 == expected.sha256 && bytes == expected.bytes => {
-            share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)
-        }
-        _ => Err(digest_mismatch()),
+    let verified = produced
+        .ok_or_else(protocol_rejected)
+        .and_then(|(sha256, bytes)| matches_descriptor(expected, sha256, bytes))
+        .and_then(|()| read_staged_conflict_bundle(share, expected));
+    discard_staged_on_error(share, verified)
+}
+
+pub fn read_staged_conflict_bundle(
+    share: &WorktreeShare,
+    descriptor: &ConflictBundleFile,
+) -> Result<()> {
+    if descriptor.path != guest_path() {
+        return Err(protocol_rejected());
     }
-    .and_then(|(sha256, bytes)| {
-        if sha256 == expected.sha256 && bytes == expected.bytes {
-            Ok(())
-        } else {
-            Err(digest_mismatch())
-        }
-    });
-    if let Err(error) = verified {
-        return Err(match share.remove_staged_files() {
-            Ok(()) => error,
-            Err(cleanup) => error.with_cleanup(cleanup),
-        });
-    }
-    Ok(())
+    let (sha256, bytes) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)?;
+    matches_descriptor(descriptor, sha256, bytes)
+}
+
+fn stdin_descriptor(stdin: &[u8]) -> Result<ConflictBundleFile> {
+    serde_json::from_slice::<StdinReference>(stdin)
+        .map_err(|_| protocol_rejected())?
+        .conflict_bundle_file
+        .ok_or_else(protocol_rejected)
 }
 
 pub fn stage_for_launch(
@@ -249,9 +272,18 @@ pub fn stage_for_launch(
     let Some(bundle) = input.conflict_bundle() else {
         return Ok(());
     };
-    let reference = serde_json::from_slice::<StdinReference>(stdin)
-        .map_err(|_| protocol_rejected())?
-        .conflict_bundle_file
-        .ok_or_else(protocol_rejected)?;
-    stage_conflict_bundle(share, bundle, &reference)
+    stage_conflict_bundle(share, bundle, &stdin_descriptor(stdin)?)
+}
+
+pub fn verify_staged_for_launch(
+    share: &mut WorktreeShare,
+    input: &AgentRunInput,
+    stdin: &[u8],
+) -> Result<()> {
+    if input.conflict_bundle().is_none() {
+        return Ok(());
+    }
+    let descriptor = stdin_descriptor(stdin)?;
+    let verified = read_staged_conflict_bundle(share, &descriptor);
+    discard_staged_on_error(share, verified)
 }

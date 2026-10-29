@@ -121,6 +121,7 @@ pub enum IpcConflictAgentRefusal {
     AcceptanceRequired,
     NodeMismatch,
     Unavailable,
+    StagedBundleMismatch,
 }
 
 impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
@@ -132,6 +133,9 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,
             shared_errors::ConflictAgentRefusal::NodeMismatch => Self::NodeMismatch,
             shared_errors::ConflictAgentRefusal::Unavailable => Self::Unavailable,
+            shared_errors::ConflictAgentRefusal::StagedBundleMismatch { .. } => {
+                Self::StagedBundleMismatch
+            }
         }
     }
 }

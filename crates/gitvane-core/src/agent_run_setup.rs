@@ -16,6 +16,7 @@ use workspace_runtime::agent_run_accounts::initialize_model_pool;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{RunMcpHost, RunServices};
+use workspace_runtime::isolation_backend::MicroVmDetection;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -258,6 +259,66 @@ fn runner_for_bundle(
     Ok(Arc::new(runner.with_selected_cli_profile(profile_loader).with_limits_loader(limits_loader)))
 }
 
+struct MicroVmDetector {
+    resource_dir: PathBuf,
+    app_data_dir: PathBuf,
+    store: Arc<SqlStore>,
+    gateway: Arc<ProviderSessionGateway>,
+    scheduler: GitScheduler,
+    profile_loader: Arc<SelectedCliProfileLoader>,
+    isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
+}
+
+impl MicroVmDetector {
+    fn detect(&self) -> MicroVmDetection {
+        if let Some(refusal) = virtualization_refusal(self.isolation_probe.as_ref()) {
+            return MicroVmDetection::Refused(refusal);
+        }
+        let located = match self.isolation_probe.as_ref() {
+            Some(probe) => probe.locate_bundle(&self.resource_dir, &self.app_data_dir),
+            None => locate_installed_bundle(&self.resource_dir, &self.app_data_dir),
+        };
+        let runner = located.and_then(|bundle| {
+            bundle
+                .map(|bundle| {
+                    runner_for_bundle(
+                        bundle,
+                        Arc::clone(&self.store),
+                        Arc::clone(&self.gateway),
+                        self.scheduler.clone(),
+                        Arc::clone(&self.profile_loader),
+                    )
+                })
+                .transpose()
+        });
+        match runner {
+            Ok(Some(runner)) => MicroVmDetection::Available(runner),
+            Ok(None) => MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage),
+            Err(error) => MicroVmDetection::Refused(refusal_for(error)),
+        }
+    }
+}
+
+fn virtualization_refusal(
+    isolation_probe: Option<&Arc<dyn RunServiceIsolationProbe>>,
+) -> Option<MicroVmRefusal> {
+    let virtualization = match isolation_probe {
+        Some(probe) => probe.virtualization_available(),
+        None => agents::microvm::session::native_virtualization_available(),
+    };
+    virtualization.err().map(refusal_for)
+}
+
+fn refusal_for(error: Error) -> MicroVmRefusal {
+    match error {
+        Error::MicroVmRefused { reason, .. } => reason,
+        other => {
+            eprintln!("{ISOLATION_UNAVAILABLE}: {other}");
+            MicroVmRefusal::RunnerUnavailable
+        }
+    }
+}
+
 pub fn initialize_run_services(
     store: Arc<SqlStore>,
     app_data_dir: &Path,
@@ -323,60 +384,39 @@ pub fn initialize_run_services(
             selected_cli_profile_for_account(&registry, &data_dir, &account_id, &transport).await
         })
     });
-    let resource_dir = resource_dir.map_err(|error| match error {
-        error @ Error::MicroVmRefused { .. } => error,
-        other => {
-            eprintln!("{ISOLATION_UNAVAILABLE}: {other}");
-            Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::RunnerUnavailable,
-            }
-        }
-    });
-    let isolated = resource_dir
-        .and_then(|directory| {
-            let directory = directory.ok_or(Error::MicroVmRefused {
-                stage: MicroVmStage::Artifact,
-                reason: MicroVmRefusal::RunnerUnavailable,
-            })?;
-            match isolation_probe.as_ref() {
-                Some(probe) => probe.locate_bundle(&directory, app_data_dir),
-                None => locate_installed_bundle(&directory, app_data_dir),
-            }
-        })
-        .and_then(|bundle| {
-            bundle
-                .map(|bundle| {
-                    runner_for_bundle(
-                        bundle,
-                        Arc::clone(&store),
-                        Arc::clone(&gateway),
-                        scheduler.clone(),
-                        Arc::clone(&profile_loader),
-                    )
-                })
-                .transpose()
-        });
-    let mut local_check_vm = None;
-    let virtualization = match isolation_probe.as_ref() {
-        Some(probe) => probe.virtualization_available(),
-        None => agents::microvm::session::native_virtualization_available(),
+    let detector = match resource_dir {
+        Ok(Some(directory)) => Ok(Arc::new(MicroVmDetector {
+            resource_dir: directory,
+            app_data_dir: app_data_dir.to_path_buf(),
+            store: Arc::clone(&store),
+            gateway: Arc::clone(&gateway),
+            scheduler: scheduler.clone(),
+            profile_loader: Arc::clone(&profile_loader),
+            isolation_probe: isolation_probe.clone(),
+        })),
+        Ok(None) => Err(MicroVmRefusal::RunnerUnavailable),
+        Err(error) => Err(refusal_for(error)),
     };
-    let refusal = match (virtualization, isolated) {
-        (Ok(()), Ok(Some(runner))) => {
+    let mut local_check_vm = None;
+    let detection = match &detector {
+        Ok(detector) => detector.detect(),
+        Err(unresolved) => match virtualization_refusal(isolation_probe.as_ref()) {
+            Some(refusal) => MicroVmDetection::Refused(refusal),
+            None => MicroVmDetection::Refused(*unresolved),
+        },
+    };
+    match detection {
+        MicroVmDetection::Available(runner) => {
             services = services.with_micro_vm_runner(Arc::clone(&runner));
             local_check_vm = Some(runner);
-            None
         }
-        (Err(Error::MicroVmRefused { reason, .. }), _) => Some(reason),
-        (Ok(()), Ok(None)) => Some(MicroVmRefusal::MissingGuestImage),
-        (Ok(()), Err(Error::MicroVmRefused { reason, .. })) => Some(reason),
-        (Ok(()), Err(error)) | (Err(error), _) => {
-            eprintln!("{ISOLATION_UNAVAILABLE}: {error}");
-            Some(MicroVmRefusal::RunnerUnavailable)
+        MicroVmDetection::Refused(refusal) => {
+            services.set_micro_vm_refusal(Some(refusal));
+            if let Ok(detector) = detector {
+                services = services.with_micro_vm_redetector(Arc::new(move || detector.detect()));
+            }
         }
-    };
-    services.set_micro_vm_refusal(refusal);
+    }
     if local_check_vm.is_none()
         && agents::os_sandbox::available()
         && services.select_runner(IsolationClass::DirectProcess).is_err()

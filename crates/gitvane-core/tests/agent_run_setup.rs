@@ -598,7 +598,7 @@ impl RunServiceIsolationProbe for TestIsolationProbe {
 }
 
 #[test]
-fn desktop_setup_requires_restart_after_image_installation() {
+fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let resources = directory.path().join("resources");
     std::fs::create_dir(&resources).expect("resource directory");
@@ -629,33 +629,17 @@ fn desktop_setup_requires_restart_after_image_installation() {
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
-    assert_eq!(
-        services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("status before restart"),
-        Some(MicroVmRefusal::MissingGuestImage)
-    );
-    let (restarted, runner) = initialize_run_services(
-        store,
-        directory.path(),
-        Ok(Some(resources)),
-        Arc::new(RepositoryScope::default()),
-        GitScheduler::new(Default::default()).expect("scheduler"),
-        Arc::new(
-            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
-        ),
-        RunServiceIntegrations {
-            mcp_host: Arc::new(TestMcpHost),
-            bus: None,
-            isolation_probe: Some(Arc::new(AvailableIsolationProbe)),
-        },
-    )
-    .expect("restarted run services");
-    assert!(runner.is_none());
-    let refusal = restarted
+    let refusal = services
         .micro_vm_refusal_for(RunKind::Reviewer, None)
-        .expect("status after restart")
+        .expect("status after install")
         .expect("invalid guest image refusal");
     assert_ne!(refusal, MicroVmRefusal::MissingGuestImage);
+    assert!(services.select_runner(IsolationClass::MicroVm).is_err());
+    std::fs::remove_dir_all(directory.path().join("guest-image")).expect("remove guest image");
+    assert_eq!(
+        services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("status after removal"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
 }
 
 impl RunMcpHost for TestMcpHost {

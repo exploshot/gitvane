@@ -287,7 +287,7 @@ impl WorktreeShare {
 
     pub fn remove_staged_files(&mut self) -> Result<()> {
         let names = std::mem::take(&mut self.staged_files);
-        let mut failure = None;
+        let mut failure: Option<Error> = None;
         for name in &names {
             if let Err(error) = self.remove_staged_file(name) {
                 failure = Some(match failure.take() {

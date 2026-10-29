@@ -336,15 +336,6 @@ fn admit_authenticated_connection(
     id: usize,
     client: &TcpStream,
 ) -> Result<AdmissionOutcome> {
-    if connections.lock().map_err(|_| failure())?.len() > MAX_CONNECTIONS {
-        let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
-        while Instant::now() < deadline {
-            if client_socket_state(client)? == ClientState::Closed {
-                return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
-            }
-            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
-        }
-    }
     let mut connections = connections.lock().map_err(|_| failure())?;
     let state = client_socket_state(client)?;
     if state == ClientState::Closed {
@@ -369,6 +360,29 @@ fn admit_authenticated_connection(
     slot.last_activity = Instant::now();
     slot.established = true;
     Ok(outcome)
+}
+
+fn write_admission_response(
+    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
+    client: &mut TcpStream,
+    response: &str,
+) -> Result<()> {
+    if connections.lock().map_err(|_| failure())?.len() > MAX_CONNECTIONS {
+        let head = response.strip_suffix("\r\n").ok_or_else(failure)?;
+        client.write_all(head.as_bytes()).map_err(|_| failure())?;
+        let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
+        while Instant::now() < deadline {
+            if client_socket_state(client)? == ClientState::Closed {
+                return Err(failure());
+            }
+            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+        }
+        client.write_all(b"\r\n").map_err(|_| failure())?;
+    } else {
+        client.write_all(response.as_bytes()).map_err(|_| failure())?;
+    }
+    thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+    Ok(())
 }
 
 fn set_guest_read_timeout(stream: &dyn VmStream, timeout: Option<Duration>) -> Result<()> {
@@ -941,8 +955,7 @@ fn forward(
                 continue;
             }
             let _admission = admission.serial.lock().map_err(|_| failure())?;
-            client.write_all(response.as_bytes()).map_err(|_| failure())?;
-            thread::sleep(ADMISSION_DISCONNECT_SETTLE);
+            write_admission_response(connections, &mut client, &response)?;
             match admit_authenticated_connection(connections, id, &client)? {
                 AdmissionOutcome::Accepted | AdmissionOutcome::Evicted => {}
                 AdmissionOutcome::Rejected(AdmissionRejection::Disconnected) => {

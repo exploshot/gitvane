@@ -1547,14 +1547,13 @@ fn remove_worktree_internal(
         None => {
             let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
                 .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
-            let worktree = require_linked_worktree(
+            require_linked_worktree(
                 &repo,
                 &target_path,
                 REMOVE_OPERATION,
                 MAIN_WORKTREE_NOT_REMOVABLE,
             )
-            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
-            worktree
+            .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?
         }
     };
     let record = worktree_record(&repo, &worktree)?;

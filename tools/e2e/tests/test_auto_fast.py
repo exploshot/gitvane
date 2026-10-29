@@ -547,8 +547,12 @@ else:
                         self.assertEqual(app_runner.scan_runner_processes(token),
                                          [app_runner.ProcessIdentity(int(owned.name), '123')])
                         unreadable.add(owned / 'environ')
-                        with self.assertRaises(PermissionError):
-                            app_runner.scan_runner_processes(token)
+                        with patch.object(app_runner.time, 'monotonic',
+                                          side_effect=[0, 0, app_runner.SHUTDOWN_SECONDS]):
+                            with patch.object(app_runner.time, 'sleep') as slept:
+                                with self.assertRaises(PermissionError):
+                                    app_runner.scan_runner_processes(token)
+                        slept.assert_called_once_with(app_runner.POLL_SECONDS)
 
     def test_linux_process_scan_skips_child_that_exits_during_environment_read(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
@@ -575,6 +579,35 @@ else:
                 with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
                     with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
+
+    def test_linux_process_scan_waits_for_unreadable_child_to_exit(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '99999991'
+            child.mkdir()
+            stat = child / 'stat'
+            environment = child / 'environ'
+
+            def write_stat(state):
+                stat.write_bytes(b'99999991 (child) ' + b' '.join([
+                    state, str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+                ]))
+
+            write_stat(b'S')
+            original_read = Path.read_bytes
+
+            def read_bytes(path):
+                if path == environment:
+                    raise PermissionError(path)
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        with patch.object(app_runner.time, 'sleep', side_effect=lambda _: write_stat(b'Z')) as slept:
+                            self.assertEqual(app_runner.scan_runner_processes(token), [])
+            slept.assert_called_once_with(app_runner.POLL_SECONDS)
 
     def test_host_audit_terminates_detached_child_and_still_fails(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)

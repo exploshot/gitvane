@@ -649,6 +649,78 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('keeps a pending job phase queued until its operation is resubmitted', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-approval', sequence: 1 }
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Waiting for approval', code: CREDENTIAL_STORE_PENDING_CODE }
+        : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    const retry = vi.fn(() => tasks.submitted(id, retriedJob, vi.fn()))
+    tasks.submitted(id, job, retry)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(retry).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(retriedJob)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps polling a pending progress read until approval clears', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'pending-progress', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for approval',
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 1, totalUnits: 1,
+    } })
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    tasks.submitted(id, job, vi.fn())
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(getJobProgress).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a pending job queued when replay still needs approval', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'replay-approval', sequence: 1 }
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Waiting for approval', code: CREDENTIAL_STORE_PENDING_CODE }
+        : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    const retry = vi.fn().mockImplementationOnce(() => {
+      throw { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for approval' }
+    }).mockImplementationOnce(() => tasks.submitted(id, retriedJob, vi.fn()))
+    tasks.submitted(id, job, retry)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 3)
+    expect(retry).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 7)
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
   it('keeps a busy observed job through replay and until its request settles', async () => {
     const tasks = useBackgroundTasksStore()
     const job = ref({ queryKey: 'terminal-observed-busy', sequence: 1 })

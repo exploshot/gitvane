@@ -6,7 +6,7 @@ import { commands } from '@/api/ipcCommands';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
 import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
-import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore, type BackgroundTaskId } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
 import { useMessagesStore } from '@/stores/messages';
@@ -204,6 +204,12 @@ function create(context: IssueIntakeRequestsContext) {
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, clearSyncTimer, scheduleSync } = context
+  let pendingTrackerTask: BackgroundTaskId | null = null
+  function abandonPendingTracker(): void {
+    if (pendingTrackerTask === null) return
+    background.abandon(pendingTrackerTask)
+    pendingTrackerTask = null
+  }
   const stopTrackerNotice = watch(() => props.repoPath !== null && state.value.kind === 'ready'
     && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
     && trackerListReady.value && trackerBindings.value.length === 0
@@ -269,6 +275,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   function unavailableRepository(error?: unknown, stateOverride?: IssueIntakeState): void {
+    abandonPendingTracker()
     if (props.repoPath !== null) {
       background.abandonOwner(props.repoPath, ['issues'])
     }
@@ -316,6 +323,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   async function resolve(path: string | null): Promise<void> {
+    abandonPendingTracker()
     const owner = ++generation.value
     providerRequest.value += 1
     context.setRepository(null)
@@ -572,6 +580,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   async function loadTrackers(path: string, owner: number, more = false, refresh = false, automatic = false): Promise<void> {
+    abandonPendingTracker()
     const requestId = ++trackerRequest.value
     if (isRemoteRepository(path)) {
       trackerBindings.value = []
@@ -735,8 +744,10 @@ function create(context: IssueIntakeRequestsContext) {
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
       }
     } finally {
-      if (owner !== generation.value || requestId !== trackerRequest.value || unavailable) background.abandon(taskId)
-      else if (credentialUnavailable) background.fail(taskId, CREDENTIAL_STORE_COPY.unavailable, null, false, CREDENTIAL_STORE_PENDING_CODE)
+      if (credentialUnavailable && !unavailable && path === props.repoPath && requestId === trackerRequest.value) {
+        background.wait(taskId)
+        pendingTrackerTask = taskId
+      } else if (owner !== generation.value || requestId !== trackerRequest.value || unavailable) background.abandon(taskId)
       else if (failed && automatic) background.abandon(taskId)
       else if (failed) background.fail(taskId, copy.trackerFailed, {
         available: () => owner === generation.value && path === props.repoPath,
@@ -866,7 +877,7 @@ function create(context: IssueIntakeRequestsContext) {
     }
   }
 
-  return { resolve, unavailableRepository, failure, stopTrackerNotice,
+  return { resolve, unavailableRepository, failure, stopTrackerNotice, abandonPendingTracker,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage }
 }
 return { create, trackerDetail, createWorkBranch, openProviderIssue, openTrackerIssue }

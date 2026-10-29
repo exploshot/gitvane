@@ -4,7 +4,7 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
+import { isCredentialPending, isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
 import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
@@ -372,7 +372,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
       if (result.data.phase.kind === 'failed') {
         const code = ipcErrorCode(result.data.phase)
-        if (isTransientBusy({ code })) {
+        if (isTransientBusy({ code }) || isCredentialPending({ code })) {
           busyJobPoll(id, sequence, job, { code })
           current.phase = 'queued'
           current.progress = null
@@ -388,6 +388,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
               try {
                 retry()
               } catch (reason: unknown) {
+                if (isCredentialPending(reason)) return
                 fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
               }
             }, delay))
@@ -421,11 +422,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function busyJobPoll(id: BackgroundTaskId, sequence: number, job: JobId, reason: unknown): boolean {
-    if (!isTransientBusy(reason)) return false
+    if (!isTransientBusy(reason) && !isCredentialPending(reason)) return false
     const task = currentPoll(id, sequence, job)
     if (task === undefined) return true
     const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
     task.appliedPollSequence = sequence
+    if (isCredentialPending(reason)) {
+      task.phase = 'queued'
+      task.progress = null
+    }
     busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
     return true
   }
@@ -482,6 +487,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.startedAt = Date.now()
       task.queuedWaitMs = task.startedAt - task.queuedAt
     }
+  }
+
+  function wait(id: BackgroundTaskId): void {
+    const task = find(id)
+    if (task === undefined) return
+    task.phase = 'queued'
+    task.queuedAt = Date.now()
+    task.queuedWaitMs = null
+    task.progress = null
   }
 
   function observeStatus(source: BackgroundStatusSource): () => void {
@@ -1082,5 +1096,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, wait, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

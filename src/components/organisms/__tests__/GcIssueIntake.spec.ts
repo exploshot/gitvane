@@ -388,6 +388,7 @@ it('waits for keychain approval before publishing simultaneous tracker results',
 
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
   expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toHaveLength(1)
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
   expect(ipc.resolveRepositoryProviderLink).toHaveBeenCalledTimes(1)
   resolveLink({ status: 'ok', data: {
@@ -396,6 +397,7 @@ it('waits for keychain approval before publishing simultaneous tracker results',
   await flushPromises()
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
   expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toHaveLength(1)
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
 })
 
@@ -412,8 +414,34 @@ it.each(['connections', 'bindings'] as const)('keeps a simultaneous %s failure p
   expect(ipc.getIssueTrackerBindings).toHaveBeenCalledOnce()
   expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
   expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'credential-approval')).toHaveLength(1)
+  expect(useBackgroundTasksStore().queued.filter(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toHaveLength(1)
   expect(useMessagesStore().items.filter(item => item.text === copy.trackerFailed)).toHaveLength(0)
   expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'issues')).toHaveLength(0)
+})
+
+it('keeps a standalone pending tracker read queued until focus retry succeeds', async () => {
+  const path = '/repos/next-git-gui'
+  const pending = { status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable } }
+  ipc.listIssueTrackerConnections.mockResolvedValueOnce(pending)
+  vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async active => {
+    await Promise.all(active().map(reload => reload()))
+  })
+  const wrapper = mount(GcIssueIntake, { props: { repoPath: path } })
+  await flushPromises()
+
+  const tasks = useBackgroundTasksStore()
+  expect(wrapper.attributes('data-issues-state')).toBe('credentialStoreUnavailable')
+  expect(tasks.queued.filter(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toHaveLength(1)
+  expect(tasks.failures.filter(task => task.kind === 'issues')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(0)
+
+  window.dispatchEvent(new Event('focus'))
+  await vi.waitFor(() => expect(ipc.listIssueTrackerConnections).toHaveBeenCalledTimes(2))
+  await flushPromises()
+  expect(wrapper.attributes('data-issues-state')).toBe('ready')
+  expect(tasks.tasks.filter(task => task.kind === 'issues' && task.subject === copy.trackerLoading)).toHaveLength(0)
+  expect(tasks.failures.filter(task => task.kind === 'issues')).toHaveLength(0)
+  expect(useMessagesStore().items.filter(item => item.failure?.kind === 'issues')).toHaveLength(0)
 })
 it('reports a locked keychain in Messages without a waiting job', async () => {
   ipc.resolveRepositoryProviderLink.mockResolvedValueOnce({ status: 'error', error: {

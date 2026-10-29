@@ -201,7 +201,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   }
 
   const requests = useIssueIntakeRequestsStore()
-  const { resolve, unavailableRepository, stopTrackerNotice,
+  const { resolve, unavailableRepository, stopTrackerNotice, abandonPendingTracker,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage } = requests.create({
     props, state, issues, trackerIssues, mentionedProviderIssues, mentionedTrackerIssues,
     lookupFailures, trackerBindings, trackerLoading, trackerError, trackerOffsets, trackerPages,
@@ -348,6 +348,7 @@ export function useIssueIntake(props: Readonly<{ repoPath: string | null }>) {
   onBeforeUnmount(() => {
     active = false
     stopTrackerNotice()
+    abandonPendingTracker()
     detailRequest.value += 1
     generation.value += 1
     trackerRequest.value += 1

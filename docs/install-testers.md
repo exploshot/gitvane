@@ -44,7 +44,7 @@ Targets: x86_64 and aarch64. Use the `.deb` on Debian or Ubuntu; use the `.AppIm
 sudo apt install ./<file>.deb
 ```
 
-The package installs `/usr/bin/ngg` (the desktop app, also in the application menu as GitVane), `/usr/bin/gv` (the CLI), the `cloud-hypervisor` and `virtiofsd` sidecars, and the musl `gitvane-daemon` bundles for both architectures under the application resource directory. It also installs the AppArmor profile `/etc/apparmor.d/gitvane`, and its post-install script loads it when AppArmor is enabled. The AppImage does not install the profile.
+The package installs `/usr/bin/ngg` (the desktop app, also in the application menu as GitVane), `/usr/bin/gv` (the CLI), the `cloud-hypervisor` and `virtiofsd` sidecars, and the musl `gitvane-daemon` bundles for both architectures under the application resource directory. It also installs the AppArmor profile `/etc/apparmor.d/gitvane`. Its post-install script attempts to load it when AppArmor is enabled and `apparmor_parser` is available. A load failure does not abort installation. The AppImage does not install the profile.
 
 ### Run the AppImage
 

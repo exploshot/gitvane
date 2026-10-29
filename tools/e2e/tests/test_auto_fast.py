@@ -515,9 +515,9 @@ else:
                     raise PermissionError(13, 'Permission denied', str(path))
                 return original_read(path)
 
-            def write_stat(parent):
+            def write_stat(parent, state=b'S'):
                 process_stat.write_bytes(b'99999992 (unreadable) ' + b' '.join([
-                    b'S', str(parent).encode(), *([b'0'] * 17), b'456',
+                    state, str(parent).encode(), *([b'0'] * 17), b'456',
                 ]))
 
             with patch.object(app_runner.sys, 'platform', 'linux'):
@@ -529,6 +529,9 @@ else:
                         write_stat(os.getpid())
                         with self.assertRaises(PermissionError):
                             app_runner.scan_runner_processes(token)
+                        write_stat(os.getpid(), b'Z')
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(99999991, '123')])
 
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
@@ -540,17 +543,19 @@ else:
             stat = owned / 'stat'
             stat.write_text('99999991 (owned) ' + ' '.join(['S', *(['0'] * 18), '123']))
             original_read = Path.read_bytes
-            start_times = iter((b'123', b'456'))
+            observations = iter(((b'S', b'123'), (b'S', b'456')))
 
             def read_bytes(path):
                 if path == stat:
-                    started = next(start_times)
-                    return b'99999991 (owned) ' + b' '.join([b'S', *([b'0'] * 18), started])
+                    state, started = next(observations)
+                    return b'99999991 (owned) ' + b' '.join([state, *([b'0'] * 18), started])
                 return original_read(path)
 
             with patch.object(app_runner.sys, 'platform', 'linux'):
                 with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
                     with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+                        observations = iter(((b'S', b'123'), (b'Z', b'123')))
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
     def test_host_audit_terminates_detached_child_and_still_fails(self):

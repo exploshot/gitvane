@@ -185,6 +185,8 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                    continue
                 try:
                     environment = (entry / 'environ').read_bytes()
                 except PermissionError:
@@ -193,7 +195,8 @@ def scan_runner_processes(token):
                     continue
                 if assignment in environment.split(b'\0'):
                     after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                    if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
+                    if (before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]
+                            and after[LINUX_PROC_STATE_FIELD].decode() not in DEAD_PROCESS_STATES):
                         offenders.append(ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode()))
             except (FileNotFoundError, ProcessLookupError):
                 continue

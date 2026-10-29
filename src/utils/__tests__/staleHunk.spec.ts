@@ -1,0 +1,95 @@
+import { describe, expect, it, vi } from 'vitest'
+
+import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
+import { STALE_HUNK_COPY, STALE_HUNK_ERROR_CODE, STALE_HUNK_REASON } from '@/constants/staging'
+import { applyWithStaleRefresh, resolveRefreshedHunk } from '@/utils/staleHunk'
+import type { RefreshedHunk, StaleHunkSource } from '@/utils/staleHunk'
+import type { DiffFile, DiffHunk } from '@/types/generated/bindings'
+
+const PATH = 'after.ts'
+const SHIFTED_START = 40
+const source: StaleHunkSource = {
+  path: PATH, hunk: mixedHunk, selection: { id: 'old-id', lines: { kind: 'wholeHunk' } },
+}
+
+function hunkWith(id: string | null, overrides: Partial<DiffHunk> = {}): DiffHunk {
+  return { ...mixedHunk, selection: id === null ? null : { id, lines: { kind: 'wholeHunk' } }, ...overrides }
+}
+
+function fileWith(...hunks: DiffHunk[]): DiffFile {
+  return { ...diffFile, hunks }
+}
+
+describe('resolveRefreshedHunk', () => {
+  it('finds the same change at a shifted position', () => {
+    const shifted = hunkWith('new-id', { oldStart: SHIFTED_START, newStart: SHIFTED_START })
+    expect(resolveRefreshedHunk([fileWith(shifted)], source)).toEqual({
+      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'wholeHunk' } },
+    })
+  })
+
+  it('remaps selected line indexes by changed-line ordinal when context differs', () => {
+    const leadingContext = { ...mixedHunk.lines[0]! }
+    const next = hunkWith('new-id', { lines: [leadingContext, leadingContext, ...mixedHunk.lines.slice(1)] })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'lines', lineIndices: [3] } },
+    })
+  })
+
+  it('reports the file as gone when the refreshed diff lacks it', () => {
+    expect(resolveRefreshedHunk([], source)).toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.fileGone })
+  })
+
+  it('reports an edited hunk as changed', () => {
+    const edited = hunkWith('new-id', { lines: mixedHunk.lines.map(line => line.origin === 'deletion' ? { ...line, content: 'other\n' } : line) })
+    expect(resolveRefreshedHunk([fileWith(edited)], source)).toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged })
+  })
+
+  it('refuses to guess between identical hunks', () => {
+    expect(resolveRefreshedHunk([fileWith(hunkWith('a'), hunkWith('b'))], source))
+      .toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.ambiguous })
+  })
+
+  it('reports a matching hunk without a selection', () => {
+    expect(resolveRefreshedHunk([fileWith(hunkWith(null))], source))
+      .toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.unselectable })
+  })
+})
+
+describe('applyWithStaleRefresh', () => {
+  const stale = { status: 'error', error: { code: STALE_HUNK_ERROR_CODE, message: 'stale' } } as const
+  const resolved: RefreshedHunk = { kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'wholeHunk' } } }
+
+  it('applies once and never refreshes when the first attempt succeeds', async () => {
+    const apply = vi.fn().mockResolvedValue({ status: 'ok', data: null })
+    const refresh = vi.fn()
+    await applyWithStaleRefresh(source, apply, refresh)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('refreshes after a stale refusal and retries once with the new selection', async () => {
+    const apply = vi.fn().mockResolvedValueOnce(stale).mockResolvedValueOnce({ status: 'ok', data: null })
+    const result = await applyWithStaleRefresh(source, apply, async () => resolved)
+    expect(result).toEqual({ status: 'ok', data: null })
+    expect(apply).toHaveBeenNthCalledWith(2, resolved.kind === 'resolved' ? resolved.selection : null)
+  })
+
+  it('returns the specific unresolved reason without a second attempt', async () => {
+    const apply = vi.fn().mockResolvedValue(stale)
+    const result = await applyWithStaleRefresh(source, apply,
+      async () => ({ kind: 'unresolved', reason: STALE_HUNK_REASON.fileGone }))
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ status: 'error', error: { code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.fileGone](PATH) } })
+  })
+
+  it('stops after one retry when the new selection is also stale', async () => {
+    const apply = vi.fn().mockResolvedValue(stale)
+    const result = await applyWithStaleRefresh(source, apply, async () => resolved)
+    expect(apply).toHaveBeenCalledTimes(2)
+    expect(result).toEqual({ status: 'error', error: { code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.persistent](PATH) } })
+  })
+})

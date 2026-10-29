@@ -175,10 +175,9 @@ impl Fixture {
         let error = operation(self.path(), selection).expect_err("selection must be refused");
         assert!(matches!(
             error,
-            shared_errors::Error::Staging {
-                operation: "validate_selection" | "unsupported_partial",
-                ..
-            } | shared_errors::Error::Validation { .. }
+            shared_errors::Error::StaleHunkSelection
+                | shared_errors::Error::Staging { operation: "unsupported_partial", .. }
+                | shared_errors::Error::Validation { .. }
         ));
         assert_eq!(self.repository_files(), repository_files);
         assert_eq!(self.worktree(), files);

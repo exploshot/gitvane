@@ -7,6 +7,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useSettingsStore } from '@/stores/settings'
 import type { RepositoryWatchStatus } from '@/stores/repository'
 import type { TabId } from '@/stores/workspace'
@@ -41,6 +42,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let current: Subscription | null = null
   let lastSequence = 0
   let stopListening: (() => void) | undefined
+  let reportedFallback = false
   let invalidationTimer: ReturnType<typeof setTimeout> | undefined
 
   function setStatus(status: RepositoryWatchStatus): void {
@@ -51,10 +53,18 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     return repositoryPollingMessage(settings.settings.performance.refreshIntervalMs)
   }
 
-  function unavailable(reason: unknown): void {
+  function unavailable(reason: unknown, report = true): void {
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
     setStatus({ kind: 'polling', message: `${pollingMessage()} ${detail}` })
+    if (report) reportFallbackOnce(detail)
+  }
+
+  function reportFallbackOnce(detail: string): void {
+    if (reportedFallback) return
+    reportedFallback = true
+    useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath: repoPath.value,
+      subject: REPOSITORY_WATCH_COPY.subject, identityKey: tabId, detail }, pollingMessage())
   }
 
   function markRepositoryUnavailable(reason: UnavailableReason | null = null, detail: string | null = null): void {
@@ -64,7 +74,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       tab.state.refreshError = { code: 'repository_path_unavailable', message }
       tab.state.refreshState = 'error'
     }
-    unavailable(new Error(message))
+    unavailable(new Error(message), false)
   }
 
   async function remove(value: Subscription | null, requestEpoch: number): Promise<void> {
@@ -112,6 +122,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
         throw new Error(REPOSITORY_WATCH_COPY.mismatchedSubscription)
       }
       current = result.data
+      reportedFallback = false
       setStatus({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
     } catch (reason: unknown) { if (active && requestEpoch === epoch) unavailable(reason) }
   }

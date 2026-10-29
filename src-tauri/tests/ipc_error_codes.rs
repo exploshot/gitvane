@@ -482,3 +482,13 @@ fn advisory_corpus_sync_busy_keeps_distinct_ipc_code() {
     assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
     assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
 }
+
+#[test]
+fn stale_hunk_selection_keeps_a_distinct_ipc_code_and_conflict_class() {
+    let error = Error::StaleHunkSelection;
+    let ipc = IpcError::from(&error);
+    assert_eq!(ipc.code, IpcErrorCode::StaleHunkSelection);
+    assert_eq!(serde_json::to_value(ipc.code).unwrap().as_str(), Some(error.code()));
+    assert_eq!(error.code(), "stale_hunk_selection");
+    assert_eq!(error.class(), shared_errors::ErrorClass::Conflict);
+}

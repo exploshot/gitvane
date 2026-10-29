@@ -6,6 +6,7 @@ use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
 use shared_types::DiffTarget;
+use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -18,6 +19,8 @@ pub const FORCE_HELP: &str = "Stage the path even if ignored by .gitignore";
 pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
+const STALE_SELECTION_CODE: &str = "stale_hunk_selection";
+const STALE_SELECTION_RETRIES: usize = 1;
 const EMBEDDED_REPOSITORY_WARNING: &str = "adding embedded git repository";
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -131,24 +134,50 @@ async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result
 async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output, Failure> {
     let parsed = parse_hunk_id(&id)?;
     let path = parsed.path.to_owned();
+    retry_stale_selection(|| resolve_and_apply_hunk(&id, &path, target, staged)).await?;
+    let paths = vec![path];
+    let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
+    let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
+    Output::new(command, &StageOutcome { paths }, text)
+}
+
+async fn resolve_and_apply_hunk(
+    id: &str,
+    path: &str,
+    target: &Target,
+    staged: bool,
+) -> Result<(), Failure> {
     let diff_target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
     let result =
-        target.read(ReadOperation::DiffFile { target: diff_target, path: path.clone() }).await?;
+        target.read(ReadOperation::DiffFile { target: diff_target, path: path.to_owned() }).await?;
     let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
     let ReadResult::DiffFile(file) = result else {
         return Err(crate::reply::result_mismatch(command));
     };
-    let selection = resolve_selection(&id, &file)?;
+    let selection = resolve_selection(id, &file)?;
     let operation = if staged {
         MutationOperation::UnstageHunk { selection }
     } else {
         MutationOperation::StageHunk { selection }
     };
     let result = target.mutate(operation).await?;
-    validate_hunk_result(&result, staged)?;
-    let paths = vec![path];
-    let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
-    Output::new(command, &StageOutcome { paths }, text)
+    validate_hunk_result(&result, staged)
+}
+
+pub async fn retry_stale_selection<T, Attempt, Pending>(mut attempt: Attempt) -> Result<T, Failure>
+where
+    Attempt: FnMut() -> Pending,
+    Pending: Future<Output = Result<T, Failure>>,
+{
+    let mut remaining = STALE_SELECTION_RETRIES;
+    loop {
+        match attempt().await {
+            Err(failure) if remaining > 0 && failure.code() == STALE_SELECTION_CODE => {
+                remaining -= 1;
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 pub fn validate_hunk_result(result: &MutationResult, staged: bool) -> Result<(), Failure> {

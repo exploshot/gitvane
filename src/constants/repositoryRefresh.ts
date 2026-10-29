@@ -26,6 +26,7 @@ export const REPOSITORY_WATCH_COPY = {
   mismatchedSubscription: 'Native watcher subscription does not match the repository.',
   invalidEvent: 'Invalid native watcher event.',
   unavailable: 'The repository path can no longer be opened.',
+  subject: 'Change notifications',
 } as const
 
 export function repositoryPollingMessage(intervalMs: number): string {

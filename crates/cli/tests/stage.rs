@@ -1,7 +1,9 @@
 use crate::common;
 
 use common::{TRACKED, gv_in, json_in, repository};
+use gitvane_cli::commands::stage::retry_stale_selection;
 use serde_json::Value;
+use shared_errors::Error;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -1301,4 +1303,40 @@ fn escaped_trailing_space_pathspec_matches_the_file_without_double_escaping() {
     let git_staged = indexed_paths(&git_fixture.repo);
     assert_eq!(gv_staged, git_staged);
     assert!(gv_staged.iter().any(|path| path == "a "), "{gv_staged:?}");
+}
+
+#[tokio::test]
+async fn stale_selection_is_retried_once_against_a_fresh_resolution() {
+    let mut attempts = 0_usize;
+    let outcome = retry_stale_selection(|| {
+        attempts += 1;
+        let stale = attempts == 1;
+        async move { if stale { Err(Error::StaleHunkSelection.into()) } else { Ok(attempts) } }
+    })
+    .await;
+    assert_eq!(outcome.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn persistently_stale_selection_is_surfaced_after_one_retry() {
+    let mut attempts = 0_usize;
+    let outcome: Result<(), _> = retry_stale_selection(|| {
+        attempts += 1;
+        async { Err(Error::StaleHunkSelection.into()) }
+    })
+    .await;
+    assert_eq!(outcome.unwrap_err().code(), "stale_hunk_selection");
+    assert_eq!(attempts, 2);
+}
+
+#[tokio::test]
+async fn non_stale_failures_are_not_retried() {
+    let mut attempts = 0_usize;
+    let outcome: Result<(), _> = retry_stale_selection(|| {
+        attempts += 1;
+        async { Err(Error::HunkIdInvalid.into()) }
+    })
+    .await;
+    assert_eq!(outcome.unwrap_err().code(), Error::HunkIdInvalid.code());
+    assert_eq!(attempts, 1);
 }

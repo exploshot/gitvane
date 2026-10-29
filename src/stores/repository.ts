@@ -13,9 +13,11 @@ import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTarge
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { isWorkingFileSave } from '@/composables/useWorkingFileEditor'
-import { emptyFileStagingBatch, STAGING_COPY, stagingKey } from '@/constants/staging'
+import { emptyFileStagingBatch, STAGING_COPY, STALE_HUNK_REASON, stagingKey } from '@/constants/staging'
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
+import { applyWithStaleRefresh, resolveRefreshedHunk } from '@/utils/staleHunk'
+import type { RefreshedHunk, StaleHunkSource } from '@/utils/staleHunk'
 import type { DiscardConfirmation, FileStagingBatch, StagingVerb } from '@/constants/staging'
 import { commands, commandsForOwner, setIpcFailureObserver } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
@@ -1741,10 +1743,22 @@ export const useRepositoryStore = defineStore('repository', {
       }
       tab.state.stagingPending[key] = true
       tab.state.stagingError = null
+      const deferBusy = (error: IpcError): false => {
+        const tasks = useBackgroundTasksStore()
+        const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
+          subject: STAGING_COPY.staging, identityKey: messageOperation })
+        tasks.fail(task, STAGING_COPY.leaseBusy, retryAlways(() => {
+          void this.mutateStaging(key, operation, scope, waitForRefresh, publishFailure, messageOperation)
+        }), false, error.code)
+        return false
+      }
       try {
-        const result = await operation()
+        const result = await retryTransientRead(operation)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
+        if (result.status === 'error' && isTransientBusy(result.error) && !isSchedulerSaturated(result.error)) {
+          return deferBusy(result.error)
+        }
         if (result.status === 'error') {
           live.state.stagingError = result.error
           if (publishFailure) publishStagingFailure(repoPath, messageOperation, result.error)
@@ -1766,6 +1780,9 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
+        if (isTransientBusy(reason) && !isSchedulerSaturated(reason)) {
+          return deferBusy(toIpcError(reason, STAGING_COPY.failed))
+        }
         if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
           && typeof reason.message === 'string') {
           live.state.stagingError = { code: reason.code, message: reason.message }
@@ -1968,17 +1985,35 @@ export const useRepositoryStore = defineStore('repository', {
       if (tab === null) return
       const repoPath = tab.state.repoPath
       const target = verb === 'stage' ? 'workdirToIndex' : 'indexToHead'
-      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== target
-        || !tab.state.diffFiles.some((file) => !file.binary && file.hunks.some((hunk) => hunk.selection?.id === id && validHunkLines(hunk, lines)))) {
+      const source = this.staleHunkSource(tab, id, lines)
+      if (repoPath === null || tab.state.diffLoadState !== 'ready' || tab.state.diffTarget.kind !== target || source === null) {
         tab.state.stagingError = { code: 'validation', message: STAGING_COPY.invalid }
         publishStagingFailure(repoPath, JSON.stringify([verb, stagingKey('hunk', id)]), tab.state.stagingError)
         return
       }
-      const selection = { id, lines: copyHunkLines(lines) }
       const key = stagingKey('hunk', id)
-      await this.mutateStaging(key, () => verb === 'stage'
-        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection), scope, false, true,
+      await this.mutateStaging(key, () => applyWithStaleRefresh(source, selection => verb === 'stage'
+        ? commands.stageHunk(repoPath, selection) : commands.unstageHunk(repoPath, selection),
+      () => this.refreshStaleHunk(scope, source)), scope, false, true,
       JSON.stringify([verb, key]))
+    },
+    staleHunkSource(tab: RepositoryTabSlice, id: string, lines: HunkLineSelection): StaleHunkSource | null {
+      for (const file of tab.state.diffFiles) {
+        if (file.binary) continue
+        const hunk = file.hunks.find(item => item.selection?.id === id)
+        if (hunk !== undefined && validHunkLines(hunk, lines)) {
+          return { path: diffFilePath(file), hunk: structuredClone(toRaw(hunk)), selection: { id, lines: copyHunkLines(lines) } }
+        }
+      }
+      return null
+    },
+    async refreshStaleHunk(scope: TabId | null, source: StaleHunkSource): Promise<RefreshedHunk> {
+      await this.loadDiff(true, scope, source.path)
+      const live = this.resolveTab(scope)
+      if (live === null || live.state.diffLoadState !== 'ready') {
+        return { kind: 'unresolved', reason: STALE_HUNK_REASON.refreshFailed }
+      }
+      return resolveRefreshedHunk(live.state.diffFiles, source)
     },
     requestDiscard(id: string, tabId: TabId | null = null, lines: HunkLineSelection = { kind: 'wholeHunk' }): void {
       const tab = this.resolveTab(tabId ?? this.activeTabId)
@@ -1995,7 +2030,8 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       if (tab.state.stagingPending[stagingKey('hunk', id)]) return
-      tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration, lines: copyHunkLines(lines) }
+      tab.state.discardConfirmation = { id, path, header: hunk.header, repoPath, generation: tab.handles.diffGeneration,
+        lines: copyHunkLines(lines), hunk: structuredClone(toRaw(hunk)) }
       useBackgroundTasksStore().warn({ kind: 'component-progress', repoPath,
         subject: STAGING_COPY.discard, identityKey: id }, STAGING_COPY.warning)
     },
@@ -2017,8 +2053,11 @@ export const useRepositoryStore = defineStore('repository', {
         return
       }
       const key = stagingKey('hunk', confirmation.id)
+      const source: StaleHunkSource = { path: confirmation.path, hunk: confirmation.hunk,
+        selection: { id: confirmation.id, lines: copyHunkLines(confirmation.lines) } }
       const completed = await this.mutateStaging(key,
-        () => commands.discardHunk(confirmation.repoPath, { id: confirmation.id, lines: copyHunkLines(confirmation.lines) }),
+        () => applyWithStaleRefresh(source, selection => commands.discardHunk(confirmation.repoPath, selection),
+          () => this.refreshStaleHunk(scope, source)),
         scope, false, true, JSON.stringify([STAGING_COPY.discard, key]))
       if (completed) useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: confirmation.repoPath,
         subject: STAGING_COPY.discard, identityKey: confirmation.id })

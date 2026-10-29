@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toRaw } from 'vue'
 
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { STAGING_COPY, stagingKey } from '@/constants/staging'
+import { STAGING_COPY, STALE_HUNK_COPY, STALE_HUNK_ERROR_CODE, STALE_HUNK_REASON, stagingKey } from '@/constants/staging'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
@@ -399,5 +399,115 @@ describe('NGG-80 staging', () => {
     store.setDiffTarget({ kind: 'indexToHead' })
     await store.confirmDiscard()
     expect(commands.discardHunk).not.toHaveBeenCalled()
+  })
+})
+
+const STALE_ERROR = { code: STALE_HUNK_ERROR_CODE, message: 'stale' }
+const BUSY_ERROR = { code: 'repository_lease_busy', message: 'busy' }
+const FRESH_ID = 'fresh-selection'
+
+function editedFile(id: string, changedContent = '<script>unsafe()</script>�\n') {
+  return {
+    ...diffFile,
+    hunks: [{
+      ...mixedHunk,
+      selection: { id, lines: { kind: 'wholeHunk' as const } },
+      header: '@@ -9,3 +9,3 @@',
+      lines: mixedHunk.lines.map(line => line.origin === 'addition' ? { ...line, content: changedContent } : line),
+    }],
+  }
+}
+
+describe('NGG-2057 stale hunk refresh', () => {
+  it.each(['stage', 'unstage'] as const)('refreshes the diff and retries %s once against the new snapshot', async verb => {
+    const store = readyStore()
+    if (verb === 'unstage') store.diffTarget = { kind: 'indexToHead' }
+    const apply = commands[verb === 'stage' ? 'stageHunk' : 'unstageHunk']
+    apply.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [editedFile(FRESH_ID)] })
+
+    await store.mutateHunk('opaque-selection', verb)
+
+    expect(apply).toHaveBeenCalledTimes(2)
+    expect(apply).toHaveBeenNthCalledWith(1, '/repo', { id: 'opaque-selection', lines: { kind: 'wholeHunk' } })
+    expect(apply).toHaveBeenNthCalledWith(2, '/repo', { id: FRESH_ID, lines: { kind: 'wholeHunk' } })
+    expect(store.stagingError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a stale discard against the refreshed hunk', async () => {
+    const store = readyStore()
+    commands.discardHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [editedFile(FRESH_ID)] })
+    store.requestDiscard('opaque-selection')
+
+    await store.confirmDiscard()
+
+    expect(commands.discardHunk).toHaveBeenCalledTimes(2)
+    expect(commands.discardHunk).toHaveBeenLastCalledWith('/repo', { id: FRESH_ID, lines: { kind: 'wholeHunk' } })
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('reports a specific reason when the hunk itself was edited', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValue({ status: 'error', error: STALE_ERROR })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [editedFile(FRESH_ID, 'rewritten\n')] })
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(store.stagingError).toEqual({ code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.hunkChanged](diffFile.newPath ?? '') })
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
+  it('surfaces a selection that stays stale after the one retry', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValue({ status: 'error', error: STALE_ERROR })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [editedFile(FRESH_ID)] })
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(2)
+    expect(store.stagingError?.message).toBe(STALE_HUNK_COPY[STALE_HUNK_REASON.persistent](diffFile.newPath ?? ''))
+  })
+
+  it('does not retry an unrelated staging error', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValue({ status: 'error', error: { code: 'staging', message: 'index locked' } })
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(commands.listDiffFiles).not.toHaveBeenCalled()
+  })
+})
+
+describe('NGG-2057 busy repository lease', () => {
+  it('retries a busy lease and succeeds without any failure', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: BUSY_ERROR })
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(2)
+    expect(store.stagingError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a persistently busy lease out of the staging error and the message centre', async () => {
+    const store = readyStore()
+    commands.stageFile.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
+
+    expect(await store.mutateFile('after.ts', 'stage')).toBe(false)
+
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    const failures = useBackgroundTasksStore().failures
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(STAGING_COPY.leaseBusy)
   })
 })

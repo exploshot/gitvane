@@ -386,6 +386,9 @@ pub enum Error {
     #[error("staging operation '{operation}' failed: {detail}")]
     Staging { operation: &'static str, detail: String },
 
+    #[error("the hunk selection is stale: the diff changed after it was loaded")]
+    StaleHunkSelection,
+
     #[error("rebase step '{step}' failed: {detail}")]
     Rebase { step: String, detail: String },
 

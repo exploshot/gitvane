@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -13,7 +14,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'
-NODE_TEST_PATH = ROOT / 'tools/ci/tests/cache_slots.test.mjs'
+CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
+MIN_CARGO_TARGET_NAMES = 9
 EXPECTED_WATCH_MODULE_CALLS = 2
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
@@ -25,19 +27,26 @@ SPEC.loader.exec_module(gate)
 
 
 class CacheSlotTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repository = Path(temporary.name)
+        subprocess.run(['git', 'init', '-q', str(self.repository)], check=True)
+
     def lock_path(self, slot=None):
         command = [sys.executable, str(GATE_PATH), 'lock-path', '--engine', ENGINE,
                    '--docker-host', DOCKER_HOST]
         if slot is not None:
             command.extend(('--cache-slot', slot))
-        return subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+        return subprocess.run(command, cwd=self.repository, capture_output=True, text=True,
                               check=False)
 
     def test_empty_slot_preserves_legacy_lock_path(self):
-        common = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=ROOT,
+        common = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=self.repository,
                                 capture_output=True, text=True, check=True)
         key = hashlib.sha256(f'{ENGINE}\0{DOCKER_HOST}'.encode()).hexdigest()
-        expected = str(Path(common.stdout.strip()).resolve() / f'gate.{key}.lock')
+        expected = str((self.repository / common.stdout.strip()).resolve()
+                       / f'gate.{key}.lock')
         without_flag = self.lock_path()
         empty_flag = self.lock_path('')
         self.assertEqual(without_flag.returncode, 0, without_flag.stderr)
@@ -102,24 +111,29 @@ class CacheSlotTests(unittest.TestCase):
             gate.canonical_verify_command(invalid)
 
     def test_cargo_target_names_all_use_slot_helper(self):
-        result = subprocess.run(['node', '--test', str(NODE_TEST_PATH)], cwd=ROOT,
-                                capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        source = CARGO_SOURCE_PATH.read_text()
+        templates = re.findall(r'`[^`\n]*\$\{CARGO_CACHE_PREFIX\}[^`\n]*`', source)
+        self.assertGreaterEqual(len(templates), MIN_CARGO_TARGET_NAMES)
+        self.assertEqual(len(templates), len(set(templates)))
+        self.assertIn('dag.cacheVolume(this.cargoTargetVolume(cacheVolume))', source)
+        self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
+        self.assertIn(".withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])",
+                      source)
 
     def test_makefile_forwards_slot_at_every_dagger_entry_point(self):
         source = MAKE_PATH.read_text()
         self.assertIn('DAGGER_CACHE_SLOT ?=', source)
         self.assertIn('--cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT))', source)
         self.assertIn('override DAGGER_CACHE_SLOT_ARG = $(if $(DAGGER_CACHE_SLOT),'
-                      '--cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)', source)
+                      ' --cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)', source)
         for variable in ('DAGGER_RUN', 'GATE_DAGGER_RUN'):
             definition = re.search(rf'^override {variable} := (.*)$', source, re.MULTILINE)
             self.assertIsNotNone(definition)
-            self.assertIn('-m ci $(DAGGER_CACHE_SLOT_ARG)', definition.group(1))
+            self.assertIn('-m ci$(DAGGER_CACHE_SLOT_ARG)', definition.group(1))
         watch_calls = re.findall(r'\$\(WATCH_DAGGER_CALL\) -m "\$\$[^\n]+', source)
         self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
         for call in watch_calls:
-            self.assertIn('" $(DAGGER_CACHE_SLOT_ARG) ', call)
+            self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ', call)
 
 
 if __name__ == '__main__':

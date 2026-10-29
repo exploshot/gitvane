@@ -5,6 +5,7 @@ use git2::{ErrorCode, Oid, WorktreeAddOptions, WorktreePruneOptions};
 use shared_errors::Error;
 use tempfile::{Builder, TempDir};
 
+use crate::checkout_reservations::lock_common;
 use crate::repository::{git_err, open_repository, open_repository_directory};
 
 pub const LOCAL_CHECK_WORKTREE_ROOT_PREFIX: &str = "gitvane-local-checks-v1";
@@ -43,12 +44,14 @@ impl LocalCheckWorktree {
 
     pub fn remove(self) -> Result<(), Error> {
         let repository = open_repository_directory(&self.common_repository_path, REMOVE_OPERATION)?;
+        let reservation = lock_common(&self.common_repository_path)?;
         let worktree = repository
             .find_worktree(&self.name)
             .map_err(|error| git_err(REMOVE_OPERATION, error))?;
         let mut options = WorktreePruneOptions::new();
         options.valid(true).working_tree(false);
         worktree.prune(Some(&mut options)).map_err(|error| git_err(REMOVE_OPERATION, error))?;
+        drop(reservation);
         self.directory.close().map_err(|error| Error::Repo {
             operation: REMOVE_OPERATION,
             path: Some(self.path),
@@ -91,6 +94,7 @@ pub fn recover_local_check_worktree(
         }
     }
     let repository = open_repository_directory(common_repository_path, RECOVER_OPERATION)?;
+    let _reservation = lock_common(common_repository_path)?;
     match repository.find_worktree(name) {
         Ok(worktree) => {
             if worktree.path() != path {
@@ -204,6 +208,7 @@ pub fn create_local_check_worktree(
         path: Some(path.clone()),
         detail: error.to_string(),
     })?;
+    let _reservation = lock_common(&common_repository_path)?;
     let reference = repository
         .reference(&reference_name, oid, true, REFLOG_MESSAGE)
         .map_err(|error| git_err(CREATE_OPERATION, error))?;

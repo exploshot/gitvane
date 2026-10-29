@@ -494,6 +494,47 @@ else:
                     with patch.object(auto_fast_full.os, 'getuid', return_value=os.getuid() + 1):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
+    def test_linux_process_scan_handles_protected_environments(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            protected = root / '99999992'
+            owned.mkdir()
+            protected.mkdir()
+
+            def process_stat(pid, parent):
+                fields = [b'0'] * (app_runner.LINUX_PROC_START_FIELD + 1)
+                fields[app_runner.LINUX_PROC_STATE_FIELD] = b'S'
+                fields[app_runner.LINUX_PROC_PARENT_FIELD] = str(parent).encode()
+                fields[app_runner.LINUX_PROC_START_FIELD] = b'123'
+                return f'{pid} (fixture) '.encode() + b' '.join(fields)
+
+            (owned / 'stat').write_bytes(process_stat(owned.name, 1))
+            (owned / 'environ').write_bytes(f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode())
+            (protected / 'stat').write_bytes(process_stat(protected.name, 1))
+            (protected / 'environ').touch()
+            self.assertEqual(len(list(root.iterdir())), 2)
+            read_bytes = Path.read_bytes
+
+            def protected_read(path):
+                if path == protected / 'environ':
+                    raise PermissionError('protected environment')
+                return read_bytes(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path',
+                                  side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True,
+                                      side_effect=protected_read):
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(int(owned.name), '123')])
+                        (protected / 'stat').write_bytes(
+                            process_stat(protected.name, os.getpid()))
+                        with self.assertRaisesRegex(RuntimeError,
+                                                    f'Cannot audit E2E child PID {protected.name}'):
+                            app_runner.scan_runner_processes(token)
+
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         with tempfile.TemporaryDirectory() as directory:

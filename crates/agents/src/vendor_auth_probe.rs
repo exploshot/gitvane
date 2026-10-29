@@ -1,9 +1,10 @@
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path};
 
 const ROOT_DIRECTORY: &str = "/";
@@ -14,6 +15,14 @@ const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
 const CREDENTIAL_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::NONBLOCK).union(OFlags::CLOEXEC);
+const CREATE_FLAGS: OFlags = OFlags::WRONLY
+    .union(OFlags::CREATE)
+    .union(OFlags::EXCL)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const TEMPORARY_NAME_BYTES: usize = 16;
+const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
@@ -58,12 +67,15 @@ fn read_credential(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    let mut credential =
-        match openat(&directory, credential_name(tool), CREDENTIAL_FLAGS, Mode::empty()) {
-            Ok(credential) => File::from(credential),
-            Err(rustix::io::Errno::NOENT) => return Ok(None),
-            Err(_) => return Err(unavailable()),
-        };
+    read_credential_in_directory(&directory, credential_name(tool))
+}
+
+fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option<Vec<u8>>> {
+    let mut credential = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
+        Ok(credential) => File::from(credential),
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(unavailable()),
+    };
     let metadata = credential.metadata().map_err(|_| unavailable())?;
     if !metadata.is_file() {
         return Err(unavailable());
@@ -72,8 +84,7 @@ fn read_credential(
         return Err(unavailable());
     }
     let mut bytes = Vec::new();
-    credential
-        .by_ref()
+    Read::by_ref(&mut credential)
         .take(CREDENTIAL_BYTE_CAP + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| unavailable())?;
@@ -89,6 +100,103 @@ fn read_credential(
     Ok(Some(bytes))
 }
 
+pub fn replace_selected_cli_credential_if_unchanged(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+) -> Result<()> {
+    replace_selected_cli_credential_with_pre_publish(
+        tool,
+        profile_root,
+        profile,
+        expected,
+        bytes,
+        || {},
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub fn replace_selected_cli_credential_with_pre_publish_for_test(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+    before_publish: impl FnOnce(),
+) -> Result<()> {
+    replace_selected_cli_credential_with_pre_publish(
+        tool,
+        profile_root,
+        profile,
+        expected,
+        bytes,
+        before_publish,
+    )
+}
+
+fn replace_selected_cli_credential_with_pre_publish(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+    before_publish: impl FnOnce(),
+) -> Result<()> {
+    if tool != AccountToolKind::Codex
+        || profile.parent() != Some(profile_root)
+        || bytes.len() > CREDENTIAL_BYTE_CAP as usize
+    {
+        return Err(unavailable());
+    }
+    let valid = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map(|value| value.is_object())
+        .map_err(|_| unavailable())?;
+    if !valid {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    let current = read_credential_in_directory(&directory, credential_name(tool))?;
+    if !matches!(current, Some(ref current) if current == expected) {
+        return Err(unavailable());
+    }
+    let mut random = [0_u8; TEMPORARY_NAME_BYTES];
+    getrandom::fill(&mut random).map_err(|_| unavailable())?;
+    let name = format!(
+        "{TEMPORARY_CREDENTIAL_PREFIX}{}",
+        random.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+    );
+    let mode = Mode::RUSR.union(Mode::WUSR);
+    let mut pending = File::from(
+        openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
+    );
+    let written = pending
+        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+        .and_then(|()| pending.write_all(bytes))
+        .and_then(|()| pending.sync_all());
+    if written.is_err() {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    before_publish();
+    let current = read_credential_in_directory(&directory, credential_name(tool));
+    if !matches!(current, Ok(Some(ref current)) if current == expected) {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    if renameat(&directory, name.as_str(), &directory, credential_name(tool)).is_err() {
+        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    directory.sync_all().map_err(|_| unavailable())?;
+    let current = read_credential_in_directory(&directory, credential_name(tool))?;
+    if !matches!(current, Some(ref current) if current == bytes) {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
 pub fn vendor_auth_probe(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -102,5 +210,9 @@ pub fn read_selected_cli_credential(
     profile_root: &Path,
     profile: &Path,
 ) -> Result<Vec<u8>> {
-    read_credential(tool, profile_root, profile)?.ok_or_else(unavailable)
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
 }

@@ -84,6 +84,49 @@ const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
 const MCP_CANCELLED_READ_DELAY: Duration = Duration::from_millis(5);
 const MCP_CANCELLED_READ_DEADLINE: Duration = Duration::from_millis(25);
 const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
+const MCP_PARTIAL_FRAME_BYTES: usize = MCP_TEST_HELLO.len() / 2;
+
+struct DroppedMcpFrameStream {
+    frame: Cursor<Vec<u8>>,
+    started: Option<std::sync::mpsc::Sender<()>>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for DroppedMcpFrameStream {
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(started) = self.started.take() {
+            let prefix_len = MCP_PARTIAL_FRAME_BYTES.min(bytes.len());
+            let prefix = self.frame.read(&mut bytes[..prefix_len])?;
+            started.send(()).expect("signal pending MCP frame read");
+            self.release
+                .recv_timeout(MCP_CANCELLED_RELEASE_DEADLINE)
+                .expect("release pending MCP frame read");
+            let suffix = self.frame.read(&mut bytes[prefix..])?;
+            return Ok(prefix + suffix);
+        }
+        self.frame.read(bytes)
+    }
+}
+
+impl Write for DroppedMcpFrameStream {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl VmStream for DroppedMcpFrameStream {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn try_clone_stream(&self) -> std::io::Result<Box<dyn VmStream>> {
+        Ok(Box::new(Cursor::new(Vec::new())))
+    }
+}
 
 struct TimeoutThenHelloStream {
     timeouts: Arc<AtomicUsize>,
@@ -184,6 +227,47 @@ async fn mcp_host_channel_dropped_read_releases_stream_before_stop() {
     .await;
     stopping.store(true, Ordering::Release);
     released_before_stop.expect("cancelled MCP read releases stream");
+}
+
+#[tokio::test]
+async fn mcp_host_channel_retains_partial_frame_from_dropped_read() {
+    let (started_sender, started_receiver) = std::sync::mpsc::channel();
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let stream = DroppedMcpFrameStream {
+        frame: Cursor::new(MCP_TEST_HELLO.to_vec()),
+        started: Some(started_sender),
+        release: release_receiver,
+    };
+    let channel = Arc::new(
+        McpHostChannel::for_test_stream(
+            AgentRunId::from_bytes(RUN_BYTES),
+            Box::new(stream),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .expect("MCP channel"),
+    );
+    let first_reader = Arc::clone(&channel);
+    let dropped_read = tokio::spawn(async move { first_reader.read(MCP_TEST_HELLO.len()).await });
+    tokio::time::timeout(
+        MCP_CANCELLED_RELEASE_DEADLINE,
+        tokio::task::spawn_blocking(move || {
+            started_receiver.recv_timeout(MCP_CANCELLED_RELEASE_DEADLINE)
+        }),
+    )
+    .await
+    .expect("pending read entered")
+    .expect("pending read signal task")
+    .expect("pending read signal");
+    dropped_read.abort();
+    assert!(dropped_read.await.expect_err("read cancelled").is_cancelled());
+    release_sender.send(()).expect("release pending read");
+
+    let frame =
+        tokio::time::timeout(MCP_CANCELLED_RELEASE_DEADLINE, channel.read(MCP_TEST_HELLO.len()))
+            .await
+            .expect("retained frame deadline")
+            .expect("retained frame");
+    assert_eq!(frame.as_slice(), MCP_TEST_HELLO);
 }
 
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
@@ -2574,6 +2658,36 @@ const SETUP_ALLOWED_HOST: &str = "registry.npmjs.org";
 
 struct PendingGateway {
     started: Arc<Notify>,
+}
+
+struct RefreshFailureGateway;
+
+impl SessionGateway for RefreshFailureGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"refresh capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async {
+            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        })
+    }
 }
 
 impl SessionGateway for PendingGateway {
@@ -5152,9 +5266,29 @@ fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
         guest.environment,
         vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                "http://127.0.0.1:43175/codex-auth/00000000-0000-0000-0000-000000000075/oauth/token"
+                    .to_owned(),
+            ),
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
         ]
     );
+}
+
+#[test]
+fn codex_subscription_refuses_invalid_refresh_account() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[("CODEX_HOME", "/host/codex"), ("GITVANE_EGRESS_ACCOUNT_ID", "../other-account")],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
 }
 
 #[test]
@@ -5303,6 +5437,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                format!(
+                    "http://127.0.0.1:43175/codex-auth/{}/oauth/token",
+                    selected_account.as_str()
+                ),
+            ),
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
@@ -5412,8 +5553,9 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     )
     .expect("runner")
     .with_selected_cli_profile(Arc::new(move |account_id| {
-        assert_eq!(account_id, &selected_account);
-        SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
+        assert_eq!(account_id, selected_account);
+        let bytes = credential.to_vec();
+        Box::pin(async move { SelectedCliProfile::new("codex".to_owned(), bytes) })
     }))
     .with_layer_loader(Arc::new(move |selector| {
         assert_eq!(selector, expected_digest);
@@ -6861,6 +7003,42 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .expect("exit deadline")
         .expect("exit event");
     assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"refresh capability",
+        "account_id": "101",
+        "url": "https://auth.openai.com/oauth/token",
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(RefreshFailureGateway),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

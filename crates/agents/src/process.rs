@@ -899,7 +899,9 @@ fn contained_outcome(exit: GuestExit) -> WorkerResult<WorkerOutcome> {
             signal: WorkerSignal::try_from(u8::try_from(signal).map_err(|_| protocol_refusal())?)
                 .map_err(|_| protocol_refusal())?,
         }),
-        GuestExit::Lost | GuestExit::Refused { .. } => Err(protocol_refusal()),
+        GuestExit::Lost | GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed => {
+            Err(protocol_refusal())
+        }
     }
 }
 

@@ -274,6 +274,7 @@ pub enum WorktreeDisposition {
 pub enum RunFailure {
     Admission,
     ModelRequired,
+    SubscriptionRefreshFailed,
     ModelUnavailable,
     ModelRejected,
     ToolDenied,

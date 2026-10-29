@@ -45,6 +45,8 @@ const MODEL_CHATGPT_HOST: &str = "chatgpt.com";
 const MODEL_CHATGPT_GOV_HOST: &str = "gov.chatgpt.com";
 const MODEL_CHATGPT_WORKSPACE_HOSTS: [&str; 2] = [MODEL_CHATGPT_HOST, MODEL_CHATGPT_GOV_HOST];
 const MODEL_CHATGPT_PATH: &str = "/backend-api/codex/";
+const CODEX_AUTH_HOST: &str = "auth.openai.com";
+const CODEX_AUTH_PATH: &str = "/oauth/token";
 const MODEL_CHATGPT_ROUTING_PATH: &str = "/backend-api/wham/accounts/check";
 const MODEL_CHATGPT_BUNDLE_PATH: &str = "/backend-api/wham/config/bundle";
 const ANTHROPIC_KEY_HEADER: &str = "x-api-key";
@@ -559,6 +561,16 @@ impl ProfileCredentials {
                     handle: handle.clone(),
                 });
             }
+            if account.tool == AccountToolKind::Codex
+                && matches!(&account.credential, AccountCredentialReference::SubscriptionProfile)
+            {
+                policy.hosts.push(AllowedHost::new(CODEX_AUTH_HOST, vec![EgressMethod::Post])?);
+                credentials.model_entries.push(ModelCredential {
+                    host: CODEX_AUTH_HOST,
+                    account_id: account.id.as_str().to_owned(),
+                    handle: None,
+                });
+            }
         }
         Ok((policy, credentials))
     }
@@ -778,11 +790,18 @@ impl EgressService {
             })
             || (header_host.as_deref() == Some(PACKAGE_NIX_CACHE_HOST)
                 && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
+            || (header_host.as_deref() == Some(CODEX_AUTH_HOST)
+                && request.headers.iter().any(|(name, _)| name != ACCEPT_HEADER))
             || (!request.headers.is_empty()
                 && !chatgpt_host
                 && !matches!(
                     header_host.as_deref(),
-                    Some(MODEL_OPENAI_HOST | MODEL_ANTHROPIC_HOST | PACKAGE_NIX_CACHE_HOST)
+                    Some(
+                        MODEL_OPENAI_HOST
+                            | MODEL_ANTHROPIC_HOST
+                            | CODEX_AUTH_HOST
+                            | PACKAGE_NIX_CACHE_HOST
+                    )
                 ))
         {
             proxy.record(
@@ -1048,6 +1067,13 @@ impl EgressProxy {
                 && request.method == EgressMethod::Get
                 && request.url.strip_prefix("https://").and_then(|value| value.strip_prefix(host))
                     == Some(url.path()))
+        {
+            return Err(EgressRefusal::HostNotAllowed);
+        }
+        if host == CODEX_AUTH_HOST
+            && (url.path() != CODEX_AUTH_PATH
+                || url.query().is_some()
+                || request.method != EgressMethod::Post)
         {
             return Err(EgressRefusal::HostNotAllowed);
         }

@@ -15,7 +15,7 @@ EXPECTED_MODULES = {
     'crates/git-engine': ('git-engine', 162),
     'crates/store': ('store', 120),
     'src-tauri': ('ngg', 92),
-    'crates/providers': ('providers', 56),
+    'crates/providers': ('providers', 57),
     'crates/shared-types': ('shared-types', 64),
     'crates/workspace-runtime': ('workspace-runtime', 87),
     'crates/cli': ('cli', 81),

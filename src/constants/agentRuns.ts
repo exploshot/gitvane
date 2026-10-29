@@ -246,6 +246,7 @@ export const AGENT_RUN_COPY = {
   worktreeUnavailable: 'Worktree unavailable',
   runFailed: 'Agent run failed',
   modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
+  subscriptionRefreshFailed: 'The model account session expired. Sign in to this account again.',
   modelUnavailable: 'The selected model is unavailable for this agent CLI.',
   modelRejected: 'The selected model was rejected by the agent CLI.',
   toolDenied: 'The agent tool call was denied.',
@@ -364,6 +365,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
   if (failure === null) return null
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
+    case 'subscriptionRefreshFailed': return AGENT_RUN_COPY.subscriptionRefreshFailed
     case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable
     case 'modelRejected': return AGENT_RUN_COPY.modelRejected
     case 'toolDenied': return AGENT_RUN_COPY.toolDenied

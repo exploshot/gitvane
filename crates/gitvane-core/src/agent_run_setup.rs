@@ -1,7 +1,8 @@
 use crate::agent_run_egress::ProviderSessionGateway;
 use crate::model_providers::model_provider_profile_root;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
-use agents::{ContainedWorkerBackend, LeaseService, read_selected_cli_credential};
+use agents::{ContainedWorkerBackend, LeaseService};
+use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
@@ -199,10 +200,11 @@ pub trait RunServiceIsolationProbe: Send + Sync {
     fn launch_search_paths(&self) -> Option<Vec<PathBuf>>;
 }
 
-pub fn selected_cli_profile_for_account(
+pub async fn selected_cli_profile_for_account(
     registry: &AccountRegistry,
     app_data_dir: &Path,
     account_id: &AccountId,
+    transport: &Arc<dyn HttpTransport>,
 ) -> Result<SelectedCliProfile> {
     let profile = registry
         .accounts()
@@ -219,8 +221,13 @@ pub fn selected_cli_profile_for_account(
     };
     let profile_root = model_provider_profile_root(app_data_dir);
     let directory = profile_root.join(profile.directory_name());
-    let bytes = read_selected_cli_credential(profile.tool, &profile_root, &directory)
-        .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
+    let bytes = providers::subscription_auth::prepare_guest_subscription_credential(
+        profile.tool,
+        &profile_root,
+        &directory,
+        transport,
+    )
+    .await?;
     SelectedCliProfile::new(cli.to_owned(), bytes)
         .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
 }
@@ -294,17 +301,27 @@ pub fn initialize_run_services(
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     } else {
-        services = services.with_durable_account_lanes(profile_root);
+        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
-    let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
+    let gateway = Arc::new(
+        ProviderSessionGateway::configured(Arc::clone(&store)).with_profile_root(profile_root),
+    );
+    let refresh_transport: Arc<dyn HttpTransport> =
+        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
     let selected_profile_store = Arc::clone(&store);
     let selected_profile_data_dir = app_data_dir.to_path_buf();
     let profile_loader: Arc<SelectedCliProfileLoader> = Arc::new(move |account_id| {
-        let (registry, _) = selected_profile_store
-            .load_configured_account_registry_revision()
-            .map_err(|_| Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })?;
-        selected_cli_profile_for_account(&registry, &selected_profile_data_dir, account_id)
+        let store = Arc::clone(&selected_profile_store);
+        let data_dir = selected_profile_data_dir.clone();
+        let transport = Arc::clone(&refresh_transport);
+        Box::pin(async move {
+            let (registry, _) =
+                store.load_configured_account_registry_revision().map_err(|_| {
+                    Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+                })?;
+            selected_cli_profile_for_account(&registry, &data_dir, &account_id, &transport).await
+        })
     });
     let resource_dir = resource_dir.map_err(|error| match error {
         error @ Error::MicroVmRefused { .. } => error,

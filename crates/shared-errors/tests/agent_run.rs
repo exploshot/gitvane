@@ -1,6 +1,6 @@
 use shared_errors::{AgentRunError, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason};
 
-const EXPECTED_RUN_ERRORS: usize = 43;
+const EXPECTED_RUN_ERRORS: usize = 44;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -95,6 +95,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::AccountCredentialUnavailable,
             "agent_run_account_credential_unavailable",
             ErrorClass::Refused,
+        ),
+        (
+            AgentRunError::SubscriptionRefreshFailed,
+            "agent_run_subscription_refresh_failed",
+            ErrorClass::Credential,
         ),
         (
             AgentRunError::LimitAttemptsExhausted {

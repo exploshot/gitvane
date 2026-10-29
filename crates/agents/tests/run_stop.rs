@@ -536,6 +536,14 @@ async fn socket_stalled_vm_exit_persists_typed_run_failure() {
 }
 
 #[tokio::test]
+async fn subscription_refresh_vm_exit_persists_typed_run_failure() {
+    assert_eq!(
+        settle_vm_exit_failure(GuestExit::SubscriptionRefreshFailed).await,
+        RunFailure::SubscriptionRefreshFailed
+    );
+}
+
+#[tokio::test]
 async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));

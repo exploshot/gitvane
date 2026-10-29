@@ -33,7 +33,7 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 29;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 30;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -241,6 +241,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             AgentRunError::AccountCredentialUnavailable,
             IpcErrorCode::AgentRunAccountCredentialUnavailable,
         ),
+        (AgentRunError::SubscriptionRefreshFailed, IpcErrorCode::AgentRunSubscriptionRefreshFailed),
     ];
     let mapped =
         shared_errors::ERROR_CODES.iter().filter(|code| code.starts_with("agent_run_")).count();

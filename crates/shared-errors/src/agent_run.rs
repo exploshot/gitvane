@@ -44,6 +44,8 @@ pub enum AgentRunError {
     PoolNoAccounts,
     #[error("model account credential is unavailable")]
     AccountCredentialUnavailable,
+    #[error("subscription credential refresh failed; sign in to the model account again")]
+    SubscriptionRefreshFailed,
     #[error("agent run {run_id} exhausted its limit attempts after {attempts} starts")]
     LimitAttemptsExhausted { run_id: String, attempts: u64 },
     #[error("required agent run isolation {required} is unavailable")]

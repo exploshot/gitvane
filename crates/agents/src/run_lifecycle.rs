@@ -121,6 +121,13 @@ impl RunnerOutputStream {
                     })) => {
                         return Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, reason });
                     }
+                    RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                        GuestExit::SubscriptionRefreshFailed,
+                    )) => {
+                        return Err(Error::AgentRun {
+                            reason: AgentRunError::SubscriptionRefreshFailed,
+                        });
+                    }
                     RunnerLiveness::Exited(exit) => {
                         break RunnerOutputFrame::Terminal(RunnerLiveness::Exited(exit));
                     }
@@ -188,6 +195,9 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
         SessionEvent::Exited { outcome, .. } => {
             if let GuestExit::Refused { reason } = outcome {
                 return Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, reason });
+            }
+            if outcome == GuestExit::SubscriptionRefreshFailed {
+                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }
             if outcome == GuestExit::Lost {
                 return Err(Error::MicroVmRefused {
@@ -2791,6 +2801,32 @@ impl RunLifecycle {
                         run_id,
                         revision,
                         RunTransition::Failed(RunFailure::EgressSocketStalled),
+                        now_ms,
+                        failure_artifacts,
+                    )
+                    .await?;
+                if failed.run.worktree_id.is_some() {
+                    self.transition(
+                        run_id,
+                        failed.run.revision,
+                        RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                        now_ms,
+                    )
+                    .await
+                } else {
+                    Ok(failed)
+                }
+            }
+            Ok(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+                GuestExit::SubscriptionRefreshFailed,
+            ))) => {
+                self.wait_publication(&current, handle).await?;
+                self.validate_permit(&current, permit)?;
+                let failed = self
+                    .transition_with_failure_artifacts(
+                        run_id,
+                        revision,
+                        RunTransition::Failed(RunFailure::SubscriptionRefreshFailed),
                         now_ms,
                         failure_artifacts,
                     )

@@ -480,6 +480,7 @@ fn add_worktree_with_placement_internal(
     validate_branch_name(branch_name)?;
 
     let repo = open_repository(repo_path)?;
+    let reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     let target_path = resolve_add_worktree_path(&repo, worktree_path, placement)?;
     ensure_worktree_name_available(&repo, name)?;
     let admin_root_existed =
@@ -557,6 +558,7 @@ fn add_worktree_with_placement_internal(
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
     if run_hook {
+        drop(reservation);
         run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;
     }
     match worktree_state(&repo, &worktree) {
@@ -690,6 +692,7 @@ pub(crate) fn prune_agent_worktree_registration(
     name: &str,
     path: &Path,
 ) -> Result<(), Error> {
+    let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     let worktree = match repo.find_worktree(name) {
         Ok(worktree) => worktree,
         Err(error) if error.code() == ErrorCode::NotFound => return Ok(()),

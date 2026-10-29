@@ -1718,12 +1718,15 @@ async fn retry_review_feedback_and_deliver() {
 
 #[test]
 fn failed_author_cancels_concurrent_authors_and_preserves_flow_failure() {
-    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false));
+    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(false, false));
 }
 
 #[test]
 fn failed_author_cleans_author_completed_before_cancellation() {
-    run_live_flow_test(|| failed_author_cancels_concurrent_authors_inner(true));
+    run_live_flow_test(|| async {
+        failed_author_cancels_concurrent_authors_inner(true, false).await;
+        failed_author_cancels_concurrent_authors_inner(true, true).await;
+    });
 }
 
 #[test]
@@ -1846,7 +1849,10 @@ fn abandoned_author_cleanup_attempts_later_runs_after_failure() {
     });
 }
 
-async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
+async fn failed_author_cancels_concurrent_authors_inner(
+    complete_second: bool,
+    dirty_completed: bool,
+) {
     let scratch = tempfile::tempdir().expect("flow scratch");
     let path = scratch.path().join("repository");
     let repository = Repository::init(&path).expect("flow repository");
@@ -1968,8 +1974,10 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
                 }
                 notified.await;
             };
-            std::fs::write(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE), "dirty")
-                .expect("dirty completed author worktree");
+            if dirty_completed {
+                std::fs::write(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE), "dirty")
+                    .expect("dirty completed author worktree");
+            }
             release_failure.notify_one();
             Some(completed_path)
         })
@@ -2000,7 +2008,14 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
             RunState::Cancelled => cancelled += 1,
             RunState::Completed => {
                 completed += 1;
-                assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
+                assert_eq!(
+                    run.disposition,
+                    if dirty_completed {
+                        WorktreeDisposition::CleanRemovable
+                    } else {
+                        WorktreeDisposition::Removed
+                    }
+                );
             }
             state => panic!("unexpected author state: {state:?}"),
         }
@@ -2010,17 +2025,19 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     assert_eq!(cancelled, FLOW_FAILURE_AUTHOR_COUNT - failed - completed);
     assert_eq!(stops.load(Ordering::SeqCst), cancelled);
     if let Some(completed_path) = completed_path {
-        assert!(Path::new(&completed_path).exists());
-        std::fs::remove_file(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE))
-            .expect("remove dirty file");
-        services
-            .abandon_author_worktrees(&[completed_run_id])
-            .await
-            .expect("remove completed author after failure");
-        assert_eq!(
-            services.get(completed_run_id).await.expect("removed author").disposition,
-            WorktreeDisposition::Removed
-        );
+        if dirty_completed {
+            assert!(Path::new(&completed_path).exists());
+            std::fs::remove_file(Path::new(&completed_path).join(DIRTY_WORKTREE_FILE))
+                .expect("remove dirty file");
+            services
+                .abandon_author_worktrees(&[completed_run_id])
+                .await
+                .expect("remove completed author after failure");
+            assert_eq!(
+                services.get(completed_run_id).await.expect("removed author").disposition,
+                WorktreeDisposition::Removed
+            );
+        }
         assert!(!Path::new(&completed_path).exists());
     }
 }

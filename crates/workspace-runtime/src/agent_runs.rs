@@ -4058,20 +4058,28 @@ impl RunServices {
                                 return;
                             }
                             entry.account_lease = None;
-                            #[cfg(feature = "test-support")]
-                            if settled.run.kind == RunKind::Author {
-                                let ordinal =
-                                    services.author_transition_count.fetch_add(1, Ordering::SeqCst)
-                                        + 1;
-                                if let Some((target, gate)) = &services.after_author_transition
-                                    && ordinal == *target
-                                {
-                                    gate.reached.notify_one();
-                                    gate.release.notified().await;
-                                }
-                            }
                             match cleanup_live(lifecycle.as_ref(), entry, &settled).await {
-                                Ok(_) => {
+                                Ok(cleaned) => {
+                                    #[cfg(not(feature = "test-support"))]
+                                    let _ = cleaned;
+                                    #[cfg(feature = "test-support")]
+                                    if cleaned.run.kind == RunKind::Author
+                                        && cleaned.run.state == RunState::Completed
+                                        && cleaned.run.disposition
+                                            == WorktreeDisposition::CleanRemovable
+                                    {
+                                        let ordinal = services
+                                            .author_transition_count
+                                            .fetch_add(1, Ordering::SeqCst)
+                                            + 1;
+                                        if let Some((target, gate)) =
+                                            &services.after_author_transition
+                                            && ordinal == *target
+                                        {
+                                            gate.reached.notify_one();
+                                            gate.release.notified().await;
+                                        }
+                                    }
                                     if settled.run.kind == RunKind::Author
                                         && let Err(error) =
                                             services.cleanup_abandoned_author(run_id).await

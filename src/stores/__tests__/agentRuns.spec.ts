@@ -161,6 +161,18 @@ describe('agent runs store', () => {
     expect(store.runs[agentRun().runId].failure).toBe('sessionUnavailable')
   })
 
+  it('refetches the run when a state transition can change its worktree path', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    expect(store.runs[agentRun().runId].worktreePath).toBeNull()
+    const worktreePath = `${AGENT_TEST_REPOSITORY}/.worktrees/run`
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'paused', revision: 5, worktreePath }) })
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ sequence: 1, state: 'paused', revision: 5 }))
+    await flushPromises()
+    expect(store.runs[agentRun().runId].worktreePath).toBe(worktreePath)
+  })
+
   it('checks an idle inbox through the resume IPC', async () => {
     mocks.listAgentRuns.mockResolvedValueOnce({ rows: [agentRun({ state: 'idle' })], nextCursor: null })
     mocks.resumeAgentRun.mockResolvedValueOnce(agentRun({ state: 'queued', revision: 5 }))
@@ -269,6 +281,7 @@ describe('agent runs store', () => {
     const receive = subscription[2] as (event: ReturnType<typeof agentEvent>) => void
     const action = store.act(agentRun(), 'pause')
     expect(mocks.pauseAgentRun).toHaveBeenCalledWith(agentRun().runId, 4)
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'paused', revision: 6 }) })
     receive(agentEvent({ state: 'paused', revision: 6, sequence: 1 }))
     await flushPromises()
     expect(store.runs[agentRun().runId].revision).toBe(6)

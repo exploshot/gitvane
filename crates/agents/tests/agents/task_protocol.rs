@@ -26,6 +26,7 @@ const OVERLAY_FAILED_REPLY: &[u8] = b"\0\0\0\x04MNT1";
 const DISPATCH_FAILED_REPLY: &[u8] = b"\0\0\0\x04LCH1";
 const TASK_BUSY_REPLY: &[u8] = b"\0\0\0\x04BUS1";
 const AGENT_OVERLAY_FLAG: u8 = 3;
+const AGENT_GIT_FLAG: u8 = 4;
 
 #[test]
 fn unavailable_guest_layer_has_typed_refusal() {
@@ -109,6 +110,13 @@ fn agent_environment_request_requires_overlay_mode() {
     )
     .expect("overlay agent request");
     assert_eq!(agent[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_OVERLAY_FLAG);
+    let cli_without_setup = encode_cli_request(&command, TEST_RUNTIME, TEST_OUTPUT_UPDATES, false)
+        .expect("git-enabled CLI request");
+    assert_eq!(cli_without_setup[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_GIT_FLAG);
+    let builder =
+        encode_request(&task("/bin/true", TEST_RUNTIME, TEST_OUTPUT_UPDATES).for_agent_git())
+            .expect("git-enabled builder request");
+    assert_eq!(builder[REQUEST_PREFIX_BYTES + PREVIEW_FLAG_OFFSET], AGENT_GIT_FLAG);
 }
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
@@ -211,7 +219,7 @@ fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() 
         u16::from_be_bytes(body[PROCESS_CAP_OFFSET..PREVIEW_FLAG_OFFSET].try_into().expect("cap")),
         DEFAULT_PROCESS_CAP
     );
-    assert_eq!(body[PREVIEW_FLAG_OFFSET], 0);
+    assert_eq!(body[PREVIEW_FLAG_OFFSET], AGENT_GIT_FLAG);
     assert_eq!(
         usize::from(u16::from_be_bytes(
             body[REQUEST_HEADER_BYTES..CLI_REQUEST_HEADER_BYTES].try_into().expect("resume length")

@@ -14,7 +14,7 @@ const DIRECT_OPEN_BOUNDARIES: [(&str, usize); 8] = [
     ("managed_review.rs", 1),
     ("stack_push.rs", 1),
     ("local_pull_request_merge.rs", 2),
-    ("agent_snapshot.rs", 2),
+    ("agent_snapshot.rs", 3),
 ];
 
 #[derive(Default)]

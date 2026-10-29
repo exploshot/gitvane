@@ -1,28 +1,63 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
+#[cfg(unix)]
+use std::io::Read;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use git2::{
-    Config, ObjectType, Oid, Reference, Repository, RepositoryInitOptions, RepositoryOpenFlags,
+    Config, Index, ObjectType, Oid, Reference, Repository, RepositoryInitOptions,
+    RepositoryOpenFlags,
 };
+use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentRunId;
 
+use crate::repository::{open_admitted_linked_worktree, open_admitted_linked_worktree_for_write};
+
 const SNAPSHOT_DIRECTORY: &str = "snapshot.git";
 const GUEST_DIRECTORY: &str = "guest.git";
+pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
+const MICROVM_WORKTREE_PATH: &str = "/worktree";
+const MICROVM_WORKTREE_GIT_FILE: &str = ".git";
+const MICROVM_WORKTREE_EXCLUDE: &str = ".gitvane-guest-git/\n.gitvane-mount-nonce\n";
 const OBJECTS_DIRECTORY: &str = "objects";
 const ALTERNATES_FILE: &str = "objects/info/alternates";
 const CONFIG_FILE: &str = "config";
+const HEAD_FILE: &str = "HEAD";
+const INDEX_FILE: &str = "index";
+pub(crate) const RECONCILE_JOURNAL_DIRECTORY: &str = "gitvane-microvm-reconcile";
+const RECONCILE_JOURNAL_PREFIX: &str = "gitvane-microvm-reconcile-pending-";
+const RECONCILE_RETIRED_PREFIX: &str = "gitvane-microvm-reconcile-retired-";
+const RECONCILE_HEAD_BACKUP: &str = "head";
+const RECONCILE_INDEX_BACKUP: &str = "index";
+const RECONCILE_COMPLETE_FILE: &str = "complete";
+const RECONCILE_COMPLETE_BYTES: &[u8] = b"complete\n";
+const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
+const STAGE_PENDING_PREFIX: &str = ".gitvane-microvm-stage-";
+const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
+const STAGE_PENDING_BYTES: &[u8] = b"pending\n";
 const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
 const AGENT_REF_PREFIX: &str = "refs/gitvane/agents/";
 const NEUTRAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
+const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = /worktree\n[user]\n\tname = GitVane Agent\n\temail = gitvane-agent@localhost\n";
+const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
+const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;
 const MAX_GUEST_ENTRIES: usize = 1_000_000;
 const MAX_ALTERNATE_BYTES: u64 = 4_096;
+
+enum PendingMarker {
+    Missing,
+    Incomplete,
+    Complete,
+}
 
 #[derive(Debug, Clone)]
 pub struct AgentSnapshotSession {
@@ -57,6 +92,570 @@ impl ObjectSnapshot {
     pub fn object_count(&self) -> usize {
         self.object_count
     }
+}
+
+pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
+    let guest_path = PathBuf::from(MICROVM_WORKTREE_PATH).join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let mut source = open_admitted_linked_worktree(worktree, STAGE_WORKTREE_OPERATION)
+        .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+    match fs::symlink_metadata(source.path().join(RECONCILE_JOURNAL_DIRECTORY)) {
+        Ok(_) => {
+            drop(source);
+            reconcile_microvm_worktree_gitdir(worktree)?;
+            source = open_admitted_linked_worktree(worktree, STAGE_WORKTREE_OPERATION)
+                .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused)),
+    }
+    drop(source);
+    let (source, _guard) =
+        open_admitted_linked_worktree_for_write(worktree, STAGE_WORKTREE_OPERATION)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+    let head = source
+        .head()
+        .and_then(|reference| reference.peel_to_commit())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&source, &directory)?;
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) => {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree));
+            }
+            verify_unstarted_gitdir(&source, &directory, head.id())?;
+            return Ok(guest_path);
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+    }
+    let pending = tempfile::Builder::new()
+        .prefix(STAGE_PENDING_PREFIX)
+        .tempdir_in(worktree)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::write(pending.path().join(STAGE_PENDING_MARKER), STAGE_PENDING_BYTES)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::File::open(pending.path().join(STAGE_PENDING_MARKER))
+        .and_then(|file| file.sync_all())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(pending.path())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    let staged_path = pending.path().join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let mut options = RepositoryInitOptions::new();
+    options.bare(true).no_reinit(true).external_template(false);
+    let guest = Repository::init_opts(&staged_path, &options)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::write(staged_path.join(CONFIG_FILE), NEUTRAL_CONFIG)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    match fs::remove_dir_all(staged_path.join(HOOKS_DIRECTORY)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused)),
+    }
+    copy_graph(&source, &guest, head.id(), MicroVmStage::Artifact)?;
+    guest
+        .set_head_detached(head.id())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    let index_baseline = stage_index_digest(&source, MicroVmStage::Artifact)?;
+    copy_index(&source, &guest, MicroVmStage::Artifact)?;
+    let host_index = source
+        .index()
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    let guest_index = guest
+        .index()
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    if !indexes_match(&host_index, &guest_index)
+        || stage_index_digest(&source, MicroVmStage::Artifact)? != index_baseline
+    {
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused));
+    }
+    fs::write(staged_path.join("info/exclude"), MICROVM_WORKTREE_EXCLUDE)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::write(staged_path.join(CONFIG_FILE), MICROVM_WORKTREE_CONFIG)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    write_stage_index_baseline(&source, &index_baseline)?;
+    if fs::rename(&staged_path, &directory).is_err() {
+        remove_stage_index_baseline(&source, MicroVmStage::Artifact)?;
+        return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused));
+    }
+    Ok(guest_path)
+}
+
+pub fn discard_unstarted_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    let (source, _guard) =
+        open_admitted_linked_worktree_for_write(worktree, STAGE_WORKTREE_OPERATION)
+            .map_err(|_| refused(MicroVmStage::Preflight, MicroVmRefusal::UnsafeWorktree))?;
+    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&source, &directory)?;
+    if !guest_directory_present(&directory)? {
+        return Ok(());
+    }
+    let head = source
+        .head()
+        .and_then(|reference| reference.peel_to_commit())
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    verify_unstarted_gitdir(&source, &directory, head.id())?;
+    fs::rename(source.path().join(STAGE_INDEX_BASELINE), source.path().join(STAGE_DISCARD_MARKER))
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(source.path()).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    remove_unstarted_guest_directory(&directory)?;
+    remove_host_file(&source, STAGE_DISCARD_MARKER, stage)
+}
+
+fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    let worktree =
+        directory.parent().ok_or_else(|| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    for entry in
+        fs::read_dir(worktree).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?
+    {
+        let entry = entry.map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+        if !entry.file_name().to_string_lossy().starts_with(STAGE_PENDING_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        let marker = path.join(STAGE_PENDING_MARKER);
+        let marker_state = read_pending_marker(&marker)?;
+        let mut marker_entry = false;
+        let mut guest_entry = false;
+        for child in
+            fs::read_dir(&path).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?
+        {
+            let child = child.map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+            if child.file_name().as_os_str() == std::ffi::OsStr::new(STAGE_PENDING_MARKER) {
+                marker_entry = true;
+            } else if child.file_name().as_os_str()
+                == std::ffi::OsStr::new(MICROVM_WORKTREE_GIT_DIRECTORY)
+            {
+                let guest = fs::symlink_metadata(child.path())
+                    .map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+                if !guest.is_dir() || guest.file_type().is_symlink() {
+                    return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+                }
+                guest_entry = true;
+            } else {
+                return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+            }
+        }
+        if !matches!(
+            (marker_state, marker_entry, guest_entry),
+            (PendingMarker::Missing, false, false)
+                | (PendingMarker::Incomplete, true, false)
+                | (PendingMarker::Complete, true, _)
+        ) {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        fs::remove_dir_all(&path).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    }
+    sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let baseline = host_regular_file(host, STAGE_INDEX_BASELINE)?;
+    if host_regular_file(host, STAGE_DISCARD_MARKER)?.is_some() {
+        if baseline.is_some() {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        remove_unstarted_guest_directory(directory)?;
+        return remove_host_file(host, STAGE_DISCARD_MARKER, stage);
+    }
+    let Some(baseline) = baseline else {
+        return Ok(());
+    };
+    if guest_directory_present(directory)? {
+        return Ok(());
+    }
+    if usize::try_from(baseline.len()).ok() != Some(<Sha256 as Digest>::output_size()) {
+        return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+    }
+    remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+#[cfg(unix)]
+fn read_pending_marker(path: &Path) -> Result<PendingMarker> {
+    let stage = MicroVmStage::Artifact;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(PendingMarker::Missing),
+        Err(_) => return Err(refused(stage, MicroVmRefusal::UnsafeWorktree)),
+    };
+    let metadata = file.metadata().map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.len() > STAGE_PENDING_BYTES.len() as u64
+    {
+        return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+    }
+    let mut bytes = Vec::new();
+    let mut bounded = file.take(STAGE_PENDING_BYTES.len() as u64 + 1);
+    bounded.read_to_end(&mut bytes).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    if bytes == STAGE_PENDING_BYTES {
+        Ok(PendingMarker::Complete)
+    } else {
+        Ok(PendingMarker::Incomplete)
+    }
+}
+
+#[cfg(not(unix))]
+fn read_pending_marker(_path: &Path) -> Result<PendingMarker> {
+    Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))
+}
+
+fn host_regular_file(host: &Repository, name: &str) -> Result<Option<fs::Metadata>> {
+    match fs::symlink_metadata(host.path().join(name)) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(Some(metadata)),
+        Ok(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+    }
+}
+
+fn guest_directory_present(directory: &Path) -> Result<bool> {
+    match fs::symlink_metadata(directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
+        Ok(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
+    }
+}
+
+fn remove_unstarted_guest_directory(directory: &Path) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    if guest_directory_present(directory)? {
+        fs::remove_dir_all(directory)
+            .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    }
+    let worktree =
+        directory.parent().ok_or_else(|| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn verify_unstarted_gitdir(source: &Repository, directory: &Path, head: Oid) -> Result<()> {
+    let invalid = || refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree);
+    inspect_guest_tree(directory).map_err(|_| invalid())?;
+    reject_guest_repository_redirects(directory).map_err(|_| invalid())?;
+    match fs::symlink_metadata(directory.join(HOOKS_DIRECTORY)) {
+        Ok(_) => return Err(invalid()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(invalid()),
+    }
+    if fs::read(directory.join(CONFIG_FILE)).map_err(|_| invalid())?
+        != MICROVM_WORKTREE_CONFIG.as_bytes()
+        || fs::read(directory.join(HEAD_FILE)).map_err(|_| invalid())?
+            != format!("{head}\n").as_bytes()
+    {
+        return Err(invalid());
+    }
+    let host_index = source.index().map_err(|_| invalid())?;
+    let guest_index = Index::open(&directory.join(INDEX_FILE)).map_err(|_| invalid())?;
+    if !indexes_match(&host_index, &guest_index) {
+        return Err(invalid());
+    }
+    verify_stage_index_baseline(source).map_err(|_| invalid())?;
+    Ok(())
+}
+
+pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
+    let (host, _guard) =
+        open_admitted_linked_worktree_for_write(worktree, RECONCILE_WORKTREE_OPERATION)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&host, &directory)?;
+    if recover_reconcile_journal(&host, &directory)? {
+        return Ok(());
+    }
+    inspect_guest_tree(&directory)?;
+    reject_guest_repository_redirects(&directory)?;
+    let alternate = directory.join(ALTERNATES_FILE);
+    match fs::symlink_metadata(&alternate) {
+        Ok(_) => return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused)),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused)),
+    }
+    verify_stage_index_baseline(&host)?;
+    let config_path = directory.join(CONFIG_FILE);
+    create_reconcile_journal(&host)?;
+    let imported = (|| {
+        replace_guest_file(&config_path, NEUTRAL_CONFIG.as_bytes())?;
+        let guest = Repository::open_bare(&directory)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        let guest_head = guest
+            .head()
+            .and_then(|reference| reference.peel_to_commit())
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        let host_head = host
+            .find_reference(HEAD_FILE)
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?
+            .peel_to_commit()
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        if guest_head.id() != host_head.id()
+            && !guest
+                .graph_descendant_of(guest_head.id(), host_head.id())
+                .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?
+        {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
+        }
+        copy_graph(&guest, &host, guest_head.id(), MicroVmStage::Reconcile)?;
+        let mut imported_index = prepare_index(&guest, &host, MicroVmStage::Reconcile)?;
+        host.set_head_detached(guest_head.id())
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        imported_index
+            .write()
+            .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+        sync_reconcile_host(&host)?;
+        replace_guest_file(
+            &host.path().join(RECONCILE_JOURNAL_DIRECTORY).join(RECONCILE_COMPLETE_FILE),
+            RECONCILE_COMPLETE_BYTES,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = imported {
+        recover_reconcile_journal(&host, &directory)?;
+        return Err(error);
+    }
+    fs::remove_dir_all(&directory)
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(worktree)?;
+    remove_stage_index_baseline(&host, MicroVmStage::Reconcile)?;
+    retire_reconcile_journal(&host)
+}
+
+fn stage_index_digest(host: &Repository, stage: MicroVmStage) -> Result<Vec<u8>> {
+    let mut digest = Sha256::new();
+    match fs::read(host.path().join(INDEX_FILE)) {
+        Ok(index) => {
+            digest.update([1]);
+            digest.update(index);
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => digest.update([0]),
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+    Ok(digest.finalize().to_vec())
+}
+
+fn write_stage_index_baseline(host: &Repository, digest: &[u8]) -> Result<()> {
+    let stage = MicroVmStage::Artifact;
+    let path = host.path().join(STAGE_INDEX_BASELINE);
+    let mut pending = tempfile::NamedTempFile::new_in(host.path())
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    pending.write_all(digest).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    pending.as_file().sync_all().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    pending.persist_noclobber(path).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(host.path()).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn verify_stage_index_baseline(host: &Repository) -> Result<()> {
+    let stage = MicroVmStage::Reconcile;
+    let baseline = fs::read(host.path().join(STAGE_INDEX_BASELINE))
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    if baseline != stage_index_digest(host, stage)? {
+        return Err(refused(stage, MicroVmRefusal::HarvestRefused));
+    }
+    Ok(())
+}
+
+fn remove_stage_index_baseline(host: &Repository, stage: MicroVmStage) -> Result<()> {
+    remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+fn remove_host_file(host: &Repository, name: &str, stage: MicroVmStage) -> Result<()> {
+    match fs::remove_file(host.path().join(name)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+    sync_directory(host.path()).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn create_reconcile_journal(host: &Repository) -> Result<()> {
+    let stage = MicroVmStage::Reconcile;
+    let gitdir = host.path();
+    let journal = gitdir.join(RECONCILE_JOURNAL_DIRECTORY);
+    match fs::symlink_metadata(&journal) {
+        Ok(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+    let pending = tempfile::Builder::new()
+        .prefix(RECONCILE_JOURNAL_PREFIX)
+        .tempdir_in(gitdir)
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let head = fs::read(gitdir.join(HEAD_FILE))
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    write_sync_file(&pending.path().join(RECONCILE_HEAD_BACKUP), &head)?;
+    match fs::read(gitdir.join(INDEX_FILE)) {
+        Ok(index) => write_sync_file(&pending.path().join(RECONCILE_INDEX_BACKUP), &index)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+    sync_directory(pending.path())?;
+    fs::rename(pending.path(), &journal)
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(gitdir)
+}
+
+fn recover_reconcile_journal(host: &Repository, guest: &Path) -> Result<bool> {
+    let stage = MicroVmStage::Reconcile;
+    let journal = host.path().join(RECONCILE_JOURNAL_DIRECTORY);
+    match fs::symlink_metadata(&journal) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    }
+    let complete = journal.join(RECONCILE_COMPLETE_FILE);
+    let committed = match fs::read(&complete) {
+        Ok(bytes) if bytes == RECONCILE_COMPLETE_BYTES => true,
+        Ok(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+    };
+    if !committed {
+        let head = fs::read(journal.join(RECONCILE_HEAD_BACKUP))
+            .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+        let index = journal.join(RECONCILE_INDEX_BACKUP);
+        match fs::read(&index) {
+            Ok(bytes) => replace_guest_file(&host.path().join(INDEX_FILE), &bytes)?,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                match fs::remove_file(host.path().join(INDEX_FILE)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::NotFound => {}
+                    Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+                }
+            }
+            Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        }
+        replace_guest_file(&host.path().join(HEAD_FILE), &head)?;
+        sync_directory(host.path())?;
+        match fs::symlink_metadata(guest) {
+            Ok(_) => {
+                inspect_guest_tree(guest)?;
+                replace_guest_file(&guest.join(CONFIG_FILE), MICROVM_WORKTREE_CONFIG.as_bytes())?;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        }
+    } else {
+        match fs::remove_dir_all(guest) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(refused(stage, MicroVmRefusal::HarvestRefused)),
+        }
+        let worktree =
+            guest.parent().ok_or_else(|| refused(stage, MicroVmRefusal::HarvestRefused))?;
+        sync_directory(worktree)?;
+        remove_stage_index_baseline(host, MicroVmStage::Reconcile)?;
+    }
+    retire_reconcile_journal(host)?;
+    Ok(committed)
+}
+
+fn retire_reconcile_journal(host: &Repository) -> Result<()> {
+    let stage = MicroVmStage::Reconcile;
+    let retired = tempfile::Builder::new()
+        .prefix(RECONCILE_RETIRED_PREFIX)
+        .tempdir_in(host.path())
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    fs::rename(
+        host.path().join(RECONCILE_JOURNAL_DIRECTORY),
+        retired.path().join(RECONCILE_JOURNAL_DIRECTORY),
+    )
+    .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(host.path())?;
+    sync_directory(retired.path())?;
+    retired.close().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn write_sync_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let stage = MicroVmStage::Reconcile;
+    let mut file =
+        fs::File::create(path).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    file.write_all(bytes).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    file.sync_all().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    fs::File::open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))
+}
+
+fn sync_reconcile_host(host: &Repository) -> Result<()> {
+    let gitdir = host.path();
+    fs::File::open(gitdir.join(HEAD_FILE))
+        .and_then(|file| file.sync_all())
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    fs::File::open(gitdir.join(INDEX_FILE))
+        .and_then(|file| file.sync_all())
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(gitdir)
+}
+
+fn copy_index(source: &Repository, destination: &Repository, stage: MicroVmStage) -> Result<()> {
+    prepare_index(source, destination, stage)?
+        .write()
+        .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))
+}
+
+fn prepare_index(
+    source: &Repository,
+    destination: &Repository,
+    stage: MicroVmStage,
+) -> Result<Index> {
+    let index = source.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let mut imported =
+        destination.index().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let source_objects =
+        source.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    let destination_objects =
+        destination.odb().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    imported.clear().map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    for entry in index.iter() {
+        let path = Path::new(
+            std::str::from_utf8(&entry.path)
+                .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?,
+        );
+        if path.components().next().is_none()
+            || path.components().any(|part| !matches!(part, std::path::Component::Normal(_)))
+            || path.starts_with(MICROVM_WORKTREE_GIT_FILE)
+            || path.starts_with(MICROVM_WORKTREE_GIT_DIRECTORY)
+        {
+            return Err(refused(stage, MicroVmRefusal::HarvestRefused));
+        }
+        if entry.mode != GITLINK_FILEMODE as u32 {
+            let object = source_objects
+                .read(entry.id)
+                .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+            if object.kind() != ObjectType::Blob
+                || destination_objects
+                    .write(object.kind(), object.data())
+                    .map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?
+                    != entry.id
+            {
+                return Err(refused(stage, MicroVmRefusal::HarvestRefused));
+            }
+        }
+        imported.add(&entry).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    }
+    Ok(imported)
+}
+
+fn indexes_match(host: &Index, guest: &Index) -> bool {
+    host.len() == guest.len()
+        && host.iter().zip(guest.iter()).all(|(host_entry, guest_entry)| {
+            host_entry.path == guest_entry.path
+                && host_entry.id == guest_entry.id
+                && host_entry.mode == guest_entry.mode
+                && host_entry.flags == guest_entry.flags
+                && host_entry.flags_extended == guest_entry.flags_extended
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,6 +881,10 @@ fn inspect_guest_tree(root: &Path) -> Result<()> {
         if metadata.file_type().is_symlink() || (!metadata.is_file() && !metadata.is_dir()) {
             return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
         }
+        #[cfg(unix)]
+        if metadata.is_file() && metadata.nlink() != 1 {
+            return Err(refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused));
+        }
         if metadata.is_dir() {
             let entries = fs::read_dir(&path)
                 .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
@@ -336,9 +939,13 @@ fn replace_guest_file(path: &Path, bytes: &[u8]) -> Result<()> {
         .write_all(bytes)
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
     temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
+    temporary
         .persist(path)
         .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
-    Ok(())
+    sync_directory(parent)
 }
 
 fn neutralize(repo: &Repository) -> Result<()> {

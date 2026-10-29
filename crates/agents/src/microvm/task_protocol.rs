@@ -22,6 +22,7 @@ const WORKSPACE_TASK: u8 = 0;
 const WORKSPACE_PREVIEW: u8 = 1;
 const WORKSPACE_SETUP: u8 = 2;
 const WORKSPACE_AGENT_OVERLAY: u8 = 3;
+const WORKSPACE_AGENT_GIT: u8 = 4;
 const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
@@ -322,6 +323,8 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
             WORKSPACE_PREVIEW
         } else if task.uses_environment_overlay() {
             WORKSPACE_AGENT_OVERLAY
+        } else if task.uses_agent_git() {
+            WORKSPACE_AGENT_GIT
         } else {
             WORKSPACE_TASK
         },
@@ -363,7 +366,7 @@ pub fn encode_cli_request(
         &command.stdin,
         &limits,
         DEFAULT_PROCESS_CAP,
-        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_TASK },
+        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },
         Some(command.resume_session.as_ref()),
     )
 }
@@ -386,7 +389,7 @@ pub fn encode_agent_request(
         input,
         &limits,
         DEFAULT_PROCESS_CAP,
-        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_TASK },
+        if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },
         None,
     )
 }

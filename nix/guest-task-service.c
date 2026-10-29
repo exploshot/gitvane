@@ -94,6 +94,12 @@
 #define SETUP_AGENT_PREFIX SETUP_OUTPUT_DIRECTORY "/" SETUP_AGENT_NAME_PREFIX
 #define SETUP_AGENT_UPPER "upper"
 #define SETUP_AGENT_WORK "work"
+#define SETUP_AGENT_GIT_LOWER "git-lower"
+#define GUEST_GIT_DIRECTORY ".gitvane-guest-git"
+#define GUEST_GIT_FILE "gitdir: /worktree/.gitvane-guest-git\n"
+#define GUEST_GIT_CONFIG_COUNT "1"
+#define GUEST_GIT_SAFE_KEY "safe.directory"
+#define GUEST_GIT_SAFE_VALUE TASK_ROOT
 #define SETUP_COPY_BYTES 65536
 #define SETUP_COPY_STAGE_PREFIX ".gitvane-agent-copy-"
 #define SETUP_MERGE_STAGE_PREFIX ".gitvane-agent-merge-"
@@ -116,6 +122,7 @@
 #define WORKSPACE_PREVIEW 1
 #define WORKSPACE_SETUP 2
 #define WORKSPACE_AGENT_OVERLAY 3
+#define WORKSPACE_AGENT_GIT 4
 #define PREVIEW_ROOT "/scratch"
 #define GUEST_COMMAND_PATH "/bin:/run/gitvane/layers/user/bin"
 #define PREVIEW_MARKER "/run/gitvane/preview-initialized"
@@ -171,6 +178,7 @@ struct task {
     uint8_t preview;
     uint8_t setup;
     uint8_t agent_overlay;
+    uint8_t agent_setup_overlay;
 };
 
 static uint16_t number16(const uint8_t *bytes)
@@ -769,13 +777,15 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
     task->max_processes = number16(bytes + PROCESS_CAP_OFFSET);
     task->preview = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_PREVIEW;
     task->setup = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_SETUP;
-    task->agent_overlay = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_OVERLAY;
+    task->agent_setup_overlay = bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_OVERLAY;
+    task->agent_overlay = task->agent_setup_overlay
+        || bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_GIT;
     if (task->input_length > MAX_INPUT_BYTES
         || task->runtime_ms == 0 || task->runtime_ms > MAX_RUNTIME_MS
         || task->output_updates <= RESERVED_OUTPUT_UPDATES
         || task->output_updates > MAX_OUTPUT_UPDATES
         || task->max_processes == 0 || task->max_processes > MAX_PROCESS_CAP
-        || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_OVERLAY
+        || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_GIT
         || (cli && bytes[PREVIEW_FLAG_OFFSET] != 0 && !task->agent_overlay)) {
         return -1;
     }
@@ -1094,10 +1104,11 @@ static int setup_complete(void)
     return valid && closed == 0 ? 0 : -1;
 }
 
-static int prepare_agent_workspace(void)
+static int prepare_agent_workspace(const struct task *task)
 {
-    if (setup_complete() != 0
-        || valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0
+    if ((task->agent_setup_overlay && setup_complete() != 0)
+        || (task->agent_setup_overlay
+            && valid_setup_overlay_directory(SETUP_OUTPUT_UPPER) != 0)
         || prepare_setup_output_directory(SETUP_OUTPUT_DIRECTORY) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_UPPER) != 0
         || prepare_setup_output_directory(SETUP_OUTPUT_WORK) != 0
@@ -1109,6 +1120,7 @@ static int prepare_agent_workspace(void)
     char directory[SETUP_STAGE_PATH_BYTES];
     char upper[SETUP_STAGE_PATH_BYTES];
     char work[SETUP_STAGE_PATH_BYTES];
+    char git_lower[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(directory, sizeof(directory), SETUP_AGENT_PREFIX "%ld",
         (long)getpid());
     if (length < 0 || (size_t)length >= sizeof(directory)) { return -1; }
@@ -1119,9 +1131,25 @@ static int prepare_agent_workspace(void)
         || mkdir(directory, SETUP_DIRECTORY_MODE) != 0
         || mkdir(upper, SETUP_DIRECTORY_MODE) != 0
         || mkdir(work, SETUP_DIRECTORY_MODE) != 0) { return -1; }
+    length = snprintf(git_lower, sizeof(git_lower), "%s/" SETUP_AGENT_GIT_LOWER,
+        directory);
+    if (length < 0 || (size_t)length >= sizeof(git_lower)
+        || mkdir(git_lower, SETUP_DIRECTORY_MODE) != 0) { return -1; }
+    int lower = open(git_lower, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int pointer = lower >= 0 ? openat(lower, ".git",
+        O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+        SETUP_COPY_STAGE_MODE) : -1;
+    int written = pointer >= 0
+        && write(pointer, GUEST_GIT_FILE, sizeof(GUEST_GIT_FILE) - 1)
+            == (ssize_t)(sizeof(GUEST_GIT_FILE) - 1);
+    if (pointer >= 0 && close(pointer) != 0) { written = 0; }
+    if (lower >= 0 && close(lower) != 0) { written = 0; }
+    if (!written) { return -1; }
     char options[SETUP_OVERLAY_OPTIONS_BYTES];
-    length = snprintf(options, sizeof(options), "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
-        ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off", upper, work);
+    length = snprintf(options, sizeof(options), "lowerdir=%s:%s" TASK_ROOT
+        ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off",
+        git_lower, task->agent_setup_overlay ? SETUP_OUTPUT_UPPER ":" : "",
+        upper, work);
     if (length < 0 || (size_t)length >= sizeof(options)
         || mount("overlay", TASK_ROOT, "overlay",
             MS_NODEV | MS_NOSUID, options) != 0) {
@@ -1259,7 +1287,8 @@ static int sync_overlay_file(int source, int target, int original,
     return 0;
 }
 
-static int sync_overlay_directory(int source, int target, int original)
+static int sync_overlay_directory(int source, int target, int original,
+    int preserve_guest_git)
 {
     int opaque = overlay_directory_opaque(source);
     if (opaque < 0) { return -1; }
@@ -1275,6 +1304,8 @@ static int sync_overlay_directory(int source, int target, int original)
                 break;
             }
             if (strcmp(entry->d_name, ".") != 0 && strcmp(entry->d_name, "..") != 0
+                && !(preserve_guest_git
+                    && strcmp(entry->d_name, GUEST_GIT_DIRECTORY) == 0)
                 && remove_overlay_entry(target, entry->d_name) != 0) {
                 closedir(existing);
                 return -1;
@@ -1343,7 +1374,7 @@ static int sync_overlay_directory(int source, int target, int original)
             int from = openat(source, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int to = openat(target, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             int copied = from >= 0 && to >= 0
-                && sync_overlay_directory(from, to, prior) == 0
+                && sync_overlay_directory(from, to, prior, 0) == 0
                 && fchown(to, owner, group) == 0
                 && fchmod(to, metadata.st_mode & SETUP_PERMISSION_BITS) == 0;
             if (from >= 0) { close(from); }
@@ -1397,7 +1428,8 @@ static void free_overlay_changes(struct overlay_change *changes)
     }
 }
 
-static int collect_overlay_changes(int directory, struct overlay_change **changes)
+static int collect_overlay_changes(int directory, struct overlay_change **changes,
+    int original)
 {
     int descriptor = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (descriptor < 0) { return -1; }
@@ -1413,6 +1445,20 @@ static int collect_overlay_changes(int directory, struct overlay_change **change
         }
         const char *name = entry->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) { continue; }
+        if (strcmp(name, ".git") == 0) {
+            if (original) { continue; }
+            closedir(entries);
+            return -1;
+        }
+        if (original && strcmp(name, GUEST_GIT_DIRECTORY) == 0) { continue; }
+        if (!original && strcmp(name, GUEST_GIT_DIRECTORY) == 0) {
+            struct stat metadata;
+            if (fstatat(directory, name, &metadata, AT_SYMLINK_NOFOLLOW) != 0
+                || !S_ISDIR(metadata.st_mode)) {
+                closedir(entries);
+                return -1;
+            }
+        }
         if (strncmp(name, SETUP_MERGE_STAGE_PREFIX,
                 sizeof(SETUP_MERGE_STAGE_PREFIX) - 1) == 0
             || strncmp(name, SETUP_CLEANUP_STAGE_PREFIX,
@@ -1783,8 +1829,8 @@ static int sync_agent_overlay(pid_t child)
     struct overlay_change *changes = NULL;
     int opaque = upper >= 0 ? overlay_directory_opaque(upper) : -1;
     int prepared = upper >= 0 && worktree >= 0 && opaque >= 0
-        && collect_overlay_changes(upper, &changes) == 0
-        && (!opaque || collect_overlay_changes(worktree, &changes) == 0);
+        && collect_overlay_changes(upper, &changes, 0) == 0
+        && (!opaque || collect_overlay_changes(worktree, &changes, 1) == 0);
     char stage[SETUP_STAGE_PATH_BYTES];
     int stage_created = 0;
     if (prepared) {
@@ -1813,14 +1859,14 @@ static int sync_agent_overlay(pid_t child)
     for (struct overlay_change *change = changes; prepared && change != NULL;
         change = change->next) {
         struct stat metadata;
-        if (opaque) { continue; }
+        if (opaque && strcmp(change->name, GUEST_GIT_DIRECTORY) != 0) { continue; }
         if (fstatat(worktree, change->name, &metadata, AT_SYMLINK_NOFOLLOW) == 0) {
             prepared = copy_overlay_entry(worktree, next, change->name) == 0;
         } else if (errno != ENOENT) {
             prepared = 0;
         }
     }
-    if (prepared) { prepared = sync_overlay_directory(upper, next, worktree) == 0; }
+    if (prepared) { prepared = sync_overlay_directory(upper, next, worktree, 1) == 0; }
     if (prepared) {
         prepared = prepare_overlay_manifest(staging, next, old, worktree, changes) == 0;
     }
@@ -1980,7 +2026,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (!task->agent_overlay) { close(channel); }
         close(input_channel);
         close(input[1]); close(standard[0]); close(error[0]);
-        if (task->agent_overlay && prepare_agent_workspace() != 0) {
+        if (task->agent_overlay && prepare_agent_workspace(task) != 0) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
                 ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
@@ -2052,6 +2098,21 @@ static int execute(int channel, const struct task *task, int input_channel)
             int installed = setenv(entry, separator + 1, 1);
             *separator = '=';
             if (installed != 0) {
+                _exit(126);
+            }
+        }
+        if (task->agent_overlay) {
+            const char *git_redirects[] = {
+                "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+            };
+            for (size_t index = 0;
+                index < sizeof(git_redirects) / sizeof(git_redirects[0]); index++) {
+                if (unsetenv(git_redirects[index]) != 0) { _exit(126); }
+            }
+            if (setenv("GIT_CONFIG_COUNT", GUEST_GIT_CONFIG_COUNT, 1) != 0
+                || setenv("GIT_CONFIG_KEY_0", GUEST_GIT_SAFE_KEY, 1) != 0
+                || setenv("GIT_CONFIG_VALUE_0", GUEST_GIT_SAFE_VALUE, 1) != 0) {
                 _exit(126);
             }
         }

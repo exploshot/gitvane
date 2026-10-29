@@ -21,10 +21,11 @@ const EGRESS_REVISION: u64 = 1;
 const ACCOUNT_ID: &str = "b13f8562-8239-44d1-8140-b2833c69bdb4";
 const PUBLIC_ADDRESS: &str = "8.8.8.8";
 const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
-const CODEX_UPSTREAM_PREFIX: &str = "https://chatgpt.com/backend-api/codex/";
-const AGENT_HOST: &str = "registry.npmjs.org";
-const AGENT_URL: &str = "https://registry.npmjs.org/gitvane";
+const AGENT_HOST: &str = "agent-egress.example.org";
+const AGENT_URL: &str = "https://agent-egress.example.org/gitvane";
 const OUTSIDE_URL: &str = "https://outside.example.org/";
+const AUTHORIZATION_HEADER: &str = "authorization";
+const CHATGPT_ACCOUNT_HEADER: &str = "chatgpt-account-id";
 const GUEST_BEARER: &str = "Bearer guest-subscription-token";
 const GUEST_CHATGPT_ACCOUNT: &str = "acct-subscription";
 const UPSTREAM_OK: u16 = 200;
@@ -84,10 +85,7 @@ fn request(capability: &[u8], url: &str, method: GatewayEgressMethod) -> Gateway
         method,
         account_id: ACCOUNT_ID.to_owned(),
         body: Vec::new(),
-        headers: vec![
-            ("authorization".to_owned(), GUEST_BEARER.to_owned()),
-            ("chatgpt-account-id".to_owned(), GUEST_CHATGPT_ACCOUNT.to_owned()),
-        ],
+        headers: Vec::new(),
     }
 }
 
@@ -113,7 +111,23 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
     let capability =
         gateway.issue(&session, &NONCE, EGRESS_REVISION, Some(&selected)).expect("capability");
     let agent_hosts = vec![AGENT_HOST.to_owned()];
-    assert_eq!(agent_hosts.len(), 1);
+    let before_switch = gateway
+        .request(
+            session.clone(),
+            NONCE,
+            EGRESS_REVISION,
+            request(&capability, AGENT_URL, GatewayEgressMethod::Get),
+        )
+        .await
+        .expect("initial agent host decision");
+    assert!(matches!(
+        before_switch.decisions.as_slice(),
+        [decision] if matches!(
+            &decision.verdict,
+            GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
+        )
+    ));
+    assert!(before_switch.response.is_err());
     let digest = workspace_runtime::agent_environment::agent_host_set_digest(&[], &agent_hosts)
         .expect("digest");
     store::approve_agent_egress_hosts(&store, REPOSITORY_ID, &digest).expect("approve");
@@ -121,24 +135,40 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .switch_policy(&session, REPOSITORY_ID, &[], &agent_hosts, true)
         .expect("agent phase policy");
 
-    let allowed_urls =
-        [(CODEX_RESPONSES_URL, GatewayEgressMethod::Post), (AGENT_URL, GatewayEgressMethod::Get)];
-    assert_eq!(allowed_urls.len(), 2);
-    for (url, method) in allowed_urls {
-        let outcome = gateway
-            .request(session.clone(), NONCE, EGRESS_REVISION, request(&capability, url, method))
-            .await
-            .expect("allowed decision");
-        assert!(matches!(
-            outcome.decisions.as_slice(),
-            [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
-        ));
-        assert_eq!(outcome.response.expect("upstream response").status, UPSTREAM_OK);
-    }
+    let mut model_request = request(&capability, CODEX_RESPONSES_URL, GatewayEgressMethod::Post);
+    model_request.headers = vec![
+        (AUTHORIZATION_HEADER.to_owned(), GUEST_BEARER.to_owned()),
+        (CHATGPT_ACCOUNT_HEADER.to_owned(), GUEST_CHATGPT_ACCOUNT.to_owned()),
+    ];
+    let model = gateway
+        .request(session.clone(), NONCE, EGRESS_REVISION, model_request)
+        .await
+        .expect("model decision");
+    assert!(matches!(
+        model.decisions.as_slice(),
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
+    ));
+    assert_eq!(model.response.expect("model response").status, UPSTREAM_OK);
+
+    let agent = gateway
+        .request(
+            session.clone(),
+            NONCE,
+            EGRESS_REVISION,
+            request(&capability, AGENT_URL, GatewayEgressMethod::Get),
+        )
+        .await
+        .expect("agent decision");
+    assert!(matches!(
+        agent.decisions.as_slice(),
+        [decision] if matches!(
+            &decision.verdict,
+            GatewayEgressVerdict::Denied(EgressDenyReason::CredentialUnavailable)
+        )
+    ));
+    assert!(agent.response.is_err());
     let calls = transport.0.lock().expect("transport calls").clone();
-    assert_eq!(calls.len(), 2);
-    assert!(calls[0].starts_with(CODEX_UPSTREAM_PREFIX));
-    assert_eq!(calls[1], AGENT_URL);
+    assert_eq!(calls, vec![CODEX_RESPONSES_URL.to_owned()]);
 
     let outside = gateway
         .request(
@@ -157,5 +187,5 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         )
     ));
     assert!(outside.response.is_err());
-    assert_eq!(transport.0.lock().expect("transport calls").len(), calls.len());
+    assert_eq!(transport.0.lock().expect("transport calls").as_slice(), calls.as_slice());
 }

@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LANE_PATH = ROOT / 'tools/ci/lane_population.py'
 CI_TARGETS_PATH = ROOT / 'ci/tests/test_consolidated_integration_targets.py'
+LANE_TEST_PATH = ROOT / 'tools/ci/tests/test_lane_population.py'
+AGENTS_MAIN_PATH = ROOT / 'crates/agents/tests/agents/main.rs'
+AARCH64_LINUX_TRIPLE = 'aarch64-unknown-linux-gnu'
+AARCH64_AGENT_COUNT_PIN = 'AARCH64_LINUX_AGENT_TEST_COUNT'
+AARCH64_AGENT_DIGEST_PIN = 'AARCH64_LINUX_AGENT_NAME_DIGEST'
 TOKEN = re.compile(r'\s+|//[^\n]*|/\*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|.', re.S)
 RAW_STRING_START = re.compile(r'(?:br|rb|r)(#*)"')
 ATTRIBUTE_START = ('#', '[')
@@ -500,6 +505,16 @@ def ci_target_pins(source):
     return replace_assignment(source, 'ACCOUNT_POOL_TEST_COUNT', account_pool)
 
 
+def aarch64_agent_pins(source, main_path=None):
+    names = target_tests(main_path or AGENTS_MAIN_PATH, AARCH64_LINUX_TRIPLE)
+    if not names:
+        raise ValueError('agents/aarch64-linux: empty population')
+    if len(set(names)) != len(names):
+        raise ValueError('agents/aarch64-linux: duplicate test names')
+    source = replace_assignment(source, AARCH64_AGENT_COUNT_PIN, len(names))
+    return replace_assignment(source, AARCH64_AGENT_DIGEST_PIN, digest(names, 'agents'))
+
+
 def docs_count(source, expression, label, count):
     pattern = re.compile(expression)
     matches = list(pattern.finditer(source))
@@ -535,6 +550,7 @@ def updated_files(lane):
     return {
         LANE_PATH: source,
         CI_TARGETS_PATH: ci_target_pins(CI_TARGETS_PATH.read_text()),
+        LANE_TEST_PATH: aarch64_agent_pins(LANE_TEST_PATH.read_text()),
         ROOT / 'CLAUDE.md': docs,
     }
 

@@ -2,6 +2,7 @@ use crate::microvm::protocol::SHARE_MOUNT_POINT;
 use crate::microvm::share::WorktreeShare;
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
+use rustix::fs::RawMode;
 use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -16,7 +17,7 @@ use shared_types::{
 use std::io::{self, BufWriter, Write};
 
 pub const STAGED_CONFLICT_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
-const STAGED_CONFLICT_BUNDLE_MODE: u32 = 0o444;
+const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
 const BASE64_ENCODED_BLOCK_BYTES: usize = 4;

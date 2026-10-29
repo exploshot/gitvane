@@ -47,6 +47,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const OS_SANDBOX_WEAKER_LABEL: &str = "\tOS sandbox (weaker isolation)";
@@ -1189,14 +1190,36 @@ fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
     bounded_output(name, run, run_line(run))
 }
 
+fn artifact_text(chunk: &AgentArtifactChunk) -> Result<&str, Failure> {
+    match std::str::from_utf8(&chunk.bytes) {
+        Ok(text) => Ok(text),
+        Err(error) if error.error_len().is_none() && !chunk.eof && error.valid_up_to() > 0 => {
+            let prefix = &chunk.bytes[..error.valid_up_to()];
+            std::str::from_utf8(prefix).map_err(|_| artifact_not_utf8(chunk, 0))
+        }
+        Err(error) => Err(artifact_not_utf8(chunk, error.valid_up_to())),
+    }
+}
+
+fn artifact_not_utf8(chunk: &AgentArtifactChunk, valid_up_to: usize) -> Failure {
+    let position = chunk.offset.saturating_add(valid_up_to as u64);
+    Error::Validation { reason: format!("{ARTIFACT_NOT_UTF8} {position}") }.into()
+}
+
 fn artifact_output(chunk: &AgentArtifactChunk) -> Result<Output, Failure> {
-    let text = format!(
+    let content = artifact_text(chunk)?;
+    let header = format!(
         "{}\t{}\t{} bytes\teof={}",
         field(&chunk.artifact_id),
         chunk.offset,
-        chunk.bytes.len(),
+        content.len(),
         chunk.eof
     );
+    let text = if content.is_empty() {
+        header
+    } else {
+        format!("{header}\n{}", views::sanitize_lines(content))
+    };
     bounded_output(ARTIFACT_COMMAND, chunk, text)
 }
 

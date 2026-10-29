@@ -258,10 +258,13 @@ impl ApiCredentialStore for StalledCredentials {
 }
 
 #[tokio::test]
-async fn locked_and_denied_credentials_keep_typed_failure_and_are_not_pending() {
-    for reason in
-        [CredentialStoreUnavailableReason::Locked, CredentialStoreUnavailableReason::Denied]
-    {
+async fn unavailable_credentials_keep_typed_failure_and_are_not_pending() {
+    for reason in [
+        CredentialStoreUnavailableReason::Locked,
+        CredentialStoreUnavailableReason::Denied,
+        CredentialStoreUnavailableReason::ServiceMissing,
+        CredentialStoreUnavailableReason::Unrecognised,
+    ] {
         let directory = TempDir::new().unwrap();
         let database = sql_store(&directory);
         let account = profile(7);
@@ -287,6 +290,8 @@ async fn locked_and_denied_credentials_keep_typed_failure_and_are_not_pending() 
             CredentialStoreUnavailableReason::Locked => "locked",
             CredentialStoreUnavailableReason::Denied => "denied",
             CredentialStoreUnavailableReason::PromptPending => "promptPending",
+            CredentialStoreUnavailableReason::ServiceMissing => "serviceMissing",
+            CredentialStoreUnavailableReason::Unrecognised => "unrecognised",
         };
         assert_eq!(serialized["credentialStoreReason"], expected_reason);
         assert!(matches!(service.connection(&connection_id).await,

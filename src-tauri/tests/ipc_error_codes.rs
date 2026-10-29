@@ -150,7 +150,12 @@ fn repository_checkout_coordination_busy_keeps_holder_and_distinct_ipc_code() {
 #[test]
 fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
-        (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
+        (
+            AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::LaunchContextMismatch,
+            },
+            IpcErrorCode::AgentRunInvalidRequest,
+        ),
         (AgentRunError::ModelRequired, IpcErrorCode::AgentRunModelRequired),
         (AgentRunError::NotFound { run_id: "run".into() }, IpcErrorCode::AgentRunNotFound),
         (

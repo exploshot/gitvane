@@ -1,3 +1,5 @@
+use crate::InvalidRequestSite;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentRunError {
     #[error("agent environment configuration is invalid")]
@@ -22,8 +24,8 @@ pub enum AgentRunError {
     EnvironmentRestoreUnavailable,
     #[error("agent environment overlay mount is unavailable")]
     EnvironmentOverlayUnavailable,
-    #[error("agent run request is invalid")]
-    InvalidRequest,
+    #[error("agent run request is invalid at {site}")]
+    InvalidRequest { site: InvalidRequestSite },
     #[error("agent run requires a model")]
     ModelRequired,
     #[error("agent run {run_id} was not found")]

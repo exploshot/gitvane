@@ -13,7 +13,9 @@ use rustix::process::{
     Pid, Signal, WaitId, WaitIdOptions, kill_process_group, test_kill_process,
     test_kill_process_group, waitid,
 };
-use shared_errors::{Error, MicroVmSessionId, WorkerError, WorkerResult};
+use shared_errors::{
+    AgentRunError, Error, InvalidRequestSite, MicroVmSessionId, WorkerError, WorkerResult,
+};
 use shared_types::microvm::{GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
     MAX_WORKER_TASK_INPUT_BYTES, WorkerOutcome, WorkerOutputUpdate, WorkerStream, WorkerTaskInput,
@@ -2003,7 +2005,16 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
     let offered = profiles.len();
     let rejected = profiles
         .into_iter()
-        .filter(|profile| matches!(profile, Err(WorkerError::Operation(Error::Validation { .. }))))
+        .filter(|profile| {
+            matches!(
+                profile,
+                Err(WorkerError::Operation(Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::WorkerProfileInvalid
+                    }
+                }))
+            )
+        })
         .count();
     assert_eq!(rejected, offered);
     let refused = [
@@ -2019,7 +2030,16 @@ fn invalid_profile_or_limits_never_acquire_the_lease() {
     let rejected = refused
         .into_iter()
         .map(|limits| fixture.launch(shell("exit 0"), Some(INPUT), limits))
-        .filter(|result| matches!(result, Err(WorkerError::Operation(Error::Validation { .. }))))
+        .filter(|result| {
+            matches!(
+                result,
+                Err(WorkerError::Operation(Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::WorkerLimitsInvalid
+                    }
+                }))
+            )
+        })
         .count();
     assert_eq!(rejected, offered);
     assert!(fixture.service.snapshot().unwrap().is_empty());

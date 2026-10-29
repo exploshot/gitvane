@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use git_engine::AgentWorktreeIdentity;
 use rustix::fs::{Mode, OFlags, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::AgentRunError;
 use shared_errors::microvm::ResidueKind;
+use shared_errors::{AgentRunError, InvalidRequestSite};
 use shared_errors::{
     AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result,
 };
@@ -5036,7 +5036,7 @@ impl AgentRunner for MicroVmRunner {
                 })
                 .collect::<Result<Vec<_>>>()?;
             if context.account_lease.as_ref().is_some_and(|lease| lease.run_id != context.run_id) {
-                return Err(Error::AgentRun { reason: AgentRunError::InvalidRequest });
+                return Err(Error::invalid_agent_run(InvalidRequestSite::AccountLeaseRunMismatch));
             }
             if context.required_isolation != IsolationClass::MicroVm {
                 return Err(refused(

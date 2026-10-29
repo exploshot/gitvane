@@ -330,7 +330,9 @@ pub fn prepare_local_agent_review(
         Err(reason) => return Ok(Err(reason)),
     };
     let diff = serde_json::to_string(&prompt_diff(&files)).map_err(|_| {
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest }
+        shared_errors::Error::invalid_agent_run(
+            shared_errors::InvalidRequestSite::ReviewDiffSerialization,
+        )
     })?;
     if REVIEW_INSTRUCTIONS.len() + diff.len() > MAX_AGENT_RUN_TEXT_BYTES {
         return Ok(Err(LocalAgentReviewAvailability::DiffUnavailable));

@@ -13,7 +13,7 @@ use rustix::process::{
 };
 use serde::{Deserialize, Serialize};
 use shared_errors::microvm::{ResidueKind, TeardownResidue};
-use shared_errors::{Error, WorkerError, WorkerProcessWaitError, WorkerResult};
+use shared_errors::{Error, InvalidRequestSite, WorkerError, WorkerProcessWaitError, WorkerResult};
 use shared_errors::{MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent, TeardownReport};
 use shared_types::remote_workers::{
@@ -69,8 +69,6 @@ const CONTAINED_VM_START_DEADLINE: Duration = Duration::from_secs(30);
 const CONTAINED_ACK_DEADLINE: Duration = Duration::from_secs(10);
 const NUL: u8 = 0;
 const ASSIGNMENT: u8 = b'=';
-const INVALID_PROFILE: &str = "worker process profile is invalid";
-const INVALID_LIMITS: &str = "worker process limits are invalid";
 const OUTPUT_UNRESERVED: &str = "worker output terminal slots are unavailable";
 const OUTPUT_CLOSED: &str = "worker output receiver closed; process group stopped";
 const COUNTER_EXHAUSTED: &str = "worker dropped output counter overflowed";
@@ -949,7 +947,7 @@ impl WorkerProcessProfile {
             || !arguments.iter().all(|argument| bounded(argument))
             || !environment.iter().all(|(name, value)| variable(name) && bounded(value))
         {
-            return Err(invalid(INVALID_PROFILE));
+            return Err(invalid(InvalidRequestSite::WorkerProfileInvalid));
         }
         Ok(Self {
             executable,
@@ -988,7 +986,7 @@ impl WorkerProcessLimits {
             || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES)
                 .contains(&self.output_updates)
         {
-            return Err(invalid(INVALID_LIMITS));
+            return Err(invalid(InvalidRequestSite::WorkerLimitsInvalid));
         }
         Ok(())
     }
@@ -2147,8 +2145,8 @@ fn variable(name: &OsStr) -> bool {
     !name.is_empty() && bounded(name) && !name.as_bytes().contains(&ASSIGNMENT)
 }
 
-fn invalid(reason: &str) -> WorkerError {
-    Error::Validation { reason: reason.to_owned() }.into()
+fn invalid(site: InvalidRequestSite) -> WorkerError {
+    Error::invalid_agent_run(site).into()
 }
 
 fn fault(operation: &'static str, detail: impl std::fmt::Display) -> WorkerError {

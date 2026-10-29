@@ -13,6 +13,8 @@ mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
 pub use agent_run::AgentRunError;
+mod invalid_request_site;
+pub use invalid_request_site::InvalidRequestSite;
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;
@@ -911,6 +913,10 @@ pub enum Error {
 }
 
 impl Error {
+    pub const fn invalid_agent_run(site: InvalidRequestSite) -> Self {
+        Self::AgentRun { reason: AgentRunError::InvalidRequest { site } }
+    }
+
     pub fn with_dispatch_phase(self, phase: DispatchPhase) -> Self {
         match self {
             dispatch @ Self::Dispatch { .. } => dispatch,

@@ -4,7 +4,7 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -508,7 +508,7 @@ pub fn cli_search_paths_without_shell() -> Vec<PathBuf> {
 }
 
 fn invalid_profile() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+    Error::invalid_agent_run(InvalidRequestSite::CliProfileInvalid)
 }
 
 fn local_task_error(reason: MicroVmRefusal) -> Error {

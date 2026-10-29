@@ -251,7 +251,7 @@ fn local_task_profile_derives_from_typed_cli_without_environment() {
             AgentCli::Codex,
             Some(PathBuf::from("relative/codex")),
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     let mut overridden = trusted_profile();
     assert!(overridden.resolve_local_task(AgentCli::Codex).is_ok());
@@ -432,19 +432,19 @@ fn unknown_and_malformed_guest_profiles_refuse() {
             vec![],
             vec![]
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     let mut refused = 0;
     for (name, arguments) in cases {
         if name == UNKNOWN_PROFILE {
             assert!(matches!(
                 config.resolve_guest(name),
-                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
             ));
         } else {
             assert!(matches!(
                 config.insert_guest(name.to_owned(), GUEST_PROGRAM.to_owned(), arguments, vec![]),
-                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
             ));
         }
         refused += 1;
@@ -452,7 +452,7 @@ fn unknown_and_malformed_guest_profiles_refuse() {
     assert_eq!(refused, population);
     assert!(matches!(
         config.resolve_guest(LOCAL_TASK_PROFILE),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
 }
 

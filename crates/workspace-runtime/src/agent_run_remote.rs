@@ -6,7 +6,7 @@ use crate::agent_run_ownership::{
 use crate::agent_runs::RunServices;
 use crate::repository_scope::RepositoryAdmission;
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunOutput, AgentRunPage, AgentRunReplay, AgentRunRequest,
@@ -149,7 +149,7 @@ fn repository_path(admission: &RepositoryAdmission) -> Result<String> {
         .canonical()
         .to_str()
         .map(str::to_owned)
-        .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        .ok_or(Error::invalid_agent_run(InvalidRequestSite::PathNotUtf8))
 }
 
 async fn admitted_run(

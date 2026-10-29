@@ -3,7 +3,7 @@ use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunStep, IsolationClass,
     RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
@@ -166,7 +166,7 @@ fn run_error(reason: AgentRunError) -> Error {
 }
 
 fn invalid_request() -> Error {
-    run_error(AgentRunError::InvalidRequest)
+    Error::invalid_agent_run(InvalidRequestSite::StoredRunRecord)
 }
 
 fn persistence() -> Error {

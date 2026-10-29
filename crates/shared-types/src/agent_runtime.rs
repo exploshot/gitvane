@@ -3,7 +3,7 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -27,7 +27,7 @@ const HOST_CONTEXT_REF_PREFIX: &str = "host:";
 const OID_CONTEXT_REF_PREFIX: &str = "oid:";
 
 fn invalid_request() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+    Error::invalid_agent_run(InvalidRequestSite::AgentRunDtoValidation)
 }
 
 fn valid_text(value: &str, max_bytes: usize) -> bool {
@@ -289,6 +289,7 @@ pub enum RunFailure {
     ToolServerActivationRejected,
     ToolServerLaunchRejected,
     InvalidRequest,
+    InvalidRequestAt(InvalidRequestSite),
     OutputUnread,
     EnvironmentConfigurationInvalid,
     EnvironmentConfigurationVersion,

@@ -362,8 +362,9 @@ fn run_page_and_worktree_owner_reject_unbounded_or_invalid_fields() {
 
 #[test]
 fn run_refusal_uses_typed_ipc_reason() {
-    let error =
-        shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest };
+    let error = shared_errors::Error::invalid_agent_run(
+        shared_errors::InvalidRequestSite::AgentRunDtoValidation,
+    );
     let value = refusal(&error).unwrap();
     assert_eq!(value, IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequest });
     assert!(value.matches_code(error.code()));
@@ -391,7 +392,9 @@ fn agent_run_refusals_preserve_code() {
     use shared_errors::{AgentRunError, RunHostUnavailableReason};
 
     let reasons = [
-        AgentRunError::InvalidRequest,
+        AgentRunError::InvalidRequest {
+            site: shared_errors::InvalidRequestSite::AgentRunDtoValidation,
+        },
         AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },
@@ -463,6 +466,28 @@ fn source_unavailable_failure_round_trips_as_typed_state() {
     assert_eq!(encoded["failure"], json!("sourceUnavailable"));
     let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded failed run");
     assert_eq!(decoded.failure, Some(RunFailure::SourceUnavailable));
+}
+
+#[test]
+fn invalid_request_failure_keeps_its_site_and_legacy_rows_still_decode() {
+    let site = shared_errors::InvalidRequestSite::GuestTaskInputTooLarge;
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::InvalidRequestAt(site));
+    let encoded = serde_json::to_value(&failed).expect("typed invalid request failure");
+    assert_eq!(encoded["failure"], json!({"invalidRequestAt": "guestTaskInputTooLarge"}));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded invalid request");
+    assert_eq!(decoded.failure, Some(RunFailure::InvalidRequestAt(site)));
+    let legacy: RunFailure = serde_json::from_value(json!("invalidRequest")).expect("legacy row");
+    assert_eq!(legacy, RunFailure::InvalidRequest);
+    let every_site = shared_errors::InvalidRequestSite::ALL
+        .iter()
+        .map(|site| {
+            serde_json::to_value(RunFailure::InvalidRequestAt(*site)).expect("site encodes")
+        })
+        .filter(|value| serde_json::from_value::<RunFailure>(value.clone()).is_ok())
+        .count();
+    assert_eq!(every_site, shared_errors::InvalidRequestSite::ALL.len());
 }
 
 #[test]

@@ -2723,7 +2723,7 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
             &same_attempt,
             &resume_step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     let paused_id = AgentRunId::from_bytes([4; 16]);
     let mut pausing = AgentRunRepository::get(&mut connection, paused_id).expect("pause candidate");
@@ -2842,21 +2842,21 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
     invalid.owner_instance_id = Some("x".repeat(OVERSIZE_METADATA_BYTES));
     assert!(matches!(
         AgentRunRepository::insert(&mut connection, &invalid),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     invalid.owner_instance_id = None;
     invalid.run.repository_id = "\n".to_owned();
     assert!(matches!(
         AgentRunRepository::insert(&mut connection, &invalid),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     assert!(matches!(
         AgentRunRepository::list(&mut connection, "\n", None, 1),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     assert!(matches!(
         AgentRunRepository::events_since(&mut connection, "\n", 0, 1),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     assert!(matches!(
         AgentRunRepository::list(
@@ -2865,7 +2865,7 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
             Some(&"x".repeat(OVERSIZE_CURSOR_BYTES)),
             1,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     assert!(matches!(
         AgentRunRepository::list(
@@ -2874,7 +2874,7 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
             Some(&format!("+1:{}", AgentRunId::from_bytes([8; 16]))),
             1,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
 }
 
@@ -2911,7 +2911,7 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
             &wrong_worktree,
             &step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
 
     let (cancelling, stop_step) = advance(&initial, RunState::Cancelling, RunStepKind::Stop, 2);
@@ -2944,7 +2944,7 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
             &changed,
             &cleanup_step,
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
     ));
     let steps = AgentRunRepository::steps_since(&mut connection, initial.run.run_id, Some(0), 10)
         .expect("steps read");

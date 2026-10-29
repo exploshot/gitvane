@@ -347,11 +347,9 @@ impl MicroVmBackendHandle for CompletedGuest {
     }
 
     fn take_events(&self) -> Result<mpsc::Receiver<SessionEvent>> {
-        self.events
-            .lock()
-            .expect("events")
-            .take()
-            .ok_or(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        self.events.lock().expect("events").take().ok_or(Error::invalid_agent_run(
+            shared_errors::InvalidRequestSite::DirectOutputUnavailable,
+        ))
     }
 
     fn cancel(&self) {}

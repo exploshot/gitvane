@@ -4,7 +4,7 @@ use git_engine::{
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, OpenLocalPullRequestOutcome,
 };
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{Error, InvalidRequestSite, Result};
 use shared_types::agent_runtime::{RunKind, RunState, WorktreeDisposition};
 use shared_types::{LocalPullRequestRecord, LocalRepositoryIdentity, LocalReviewProjectionFailure};
 use specta::Type;
@@ -643,5 +643,5 @@ fn validate_oid(value: &str) -> Result<()> {
 }
 
 fn unavailable() -> Error {
-    Error::AgentRun { reason: AgentRunError::InvalidRequest }
+    Error::invalid_agent_run(InvalidRequestSite::AuthorUnavailable)
 }

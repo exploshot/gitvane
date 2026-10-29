@@ -5,6 +5,7 @@ import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { transientRetryDelayMs } from '@/utils/ipcError'
 import { IpcApiError } from '@/api/ipcResult'
 import { issueJobId } from '@/utils/jobId'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import type { JobId } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -92,7 +93,7 @@ it.each(graphReadStages)('keeps a busy %s read queued past the retry bound until
 it.each(graphReadStages.flatMap(stage => (['returned', 'rejected'] as const).map(outcome => ({ stage, outcome }))))(
   'returns a $outcome reference race from $stage for snapshot recapture', async ({ stage, outcome }) => {
     const command = graphCommand(stage)
-    const changed = { code: 'history_index_references_changed', message: 'references changed' }
+    const changed = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'references changed' }
     if (outcome === 'returned') command.mockResolvedValueOnce({ status: 'error', error: changed })
     else command.mockRejectedValueOnce(new IpcApiError(changed))
     await expect(graphRead(stage)).rejects.toMatchObject({ ipcError: changed })

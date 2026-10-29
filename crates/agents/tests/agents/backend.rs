@@ -3375,6 +3375,7 @@ fn preview_forwarding_keeps_streams_when_replacement_guest_fails() {
     }
     assert!(!clients.is_empty());
     assert_eq!(clients.len(), PREVIEW_TEST_MAX_CONNECTIONS);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
     unavailable.store(true, Ordering::Release);
     let failed = preview_request(address, "/replacement", &cookie);
     assert_eq!(attempts.load(Ordering::Acquire), clients.len() + 1);
@@ -3690,6 +3691,7 @@ fn preview_forwarding_closed_replacement_keeps_established_streams(reset_connect
     }
     assert!(!clients.is_empty());
     assert_eq!(clients.len(), PREVIEW_TEST_MAX_CONNECTIONS);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
     let mut replacement = TcpStream::connect(address).expect("replacement client");
     write!(replacement, "GET /replacement HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
         .expect("replacement request");

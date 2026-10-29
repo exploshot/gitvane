@@ -4712,7 +4712,7 @@ fn native_recovery_imports_guest_commit_before_reclaiming_scratch() {
     assert!(scratch_path.is_file());
     let mut forged = record.clone();
     let mut displaced = fixture.worktree.clone();
-    displaced.canonical_path = fixture.checkout.clone();
+    displaced.canonical_path = fixture._root.path().join("checkout");
     forged.worktree_identity = persisted_worktree_identity(&displaced);
     assert!(matches!(
         NativeSessionBackend.recover(&forged, RunAttempt::new(1)),

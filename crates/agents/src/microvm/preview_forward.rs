@@ -179,8 +179,10 @@ impl PreviewForwarder {
                                             ForwardTarget { guest_port, address },
                                             &connection_capability,
                                             &connection_stop,
-                                            &active,
-                                            &connection_admission,
+                                            ConnectionAdmission {
+                                                connections: &active,
+                                                serial: &connection_admission,
+                                            },
                                             id,
                                         );
                                     }
@@ -787,16 +789,21 @@ struct ForwardTarget {
     address: SocketAddrV4,
 }
 
+struct ConnectionAdmission<'a> {
+    connections: &'a Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    serial: &'a Mutex<()>,
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
     target: ForwardTarget,
     capability: &Capability,
     stopping: &AtomicBool,
-    connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
-    admission: &Mutex<()>,
+    admission: ConnectionAdmission<'_>,
     id: usize,
 ) -> Result<()> {
+    let connections = admission.connections;
     let request_head = match read_head(&mut client, |stream, remaining| {
         stream.set_read_timeout(Some(remaining)).map_err(|_| failure())
     }) {
@@ -933,7 +940,7 @@ fn forward(
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;
             }
-            let _admission = admission.lock().map_err(|_| failure())?;
+            let _admission = admission.serial.lock().map_err(|_| failure())?;
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
             thread::sleep(ADMISSION_DISCONNECT_SETTLE);
             match admit_authenticated_connection(connections, id, &client)? {

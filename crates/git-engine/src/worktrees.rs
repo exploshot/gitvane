@@ -557,8 +557,8 @@ fn add_worktree_with_placement_internal(
     {
         return Err(with_rollback(original, rollback_add(&repo, &rollback, false)));
     }
-    drop(reservation);
     if run_hook {
+        drop(reservation);
         run_post_checkout_hook(&target_path, &git_dir, Oid::ZERO_SHA1, new_oid, environment)?;
     }
     match worktree_state(&repo, &worktree) {

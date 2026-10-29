@@ -520,7 +520,7 @@ async fn codex_fedramp_header_is_refused_unless_true_on_a_chatgpt_workspace_host
     ];
     let mut refused_count = 0;
     for (host, path, value) in refused {
-        let result = service
+        let exchange = service
             .execute(
                 session('a'),
                 EgressRequest {
@@ -534,8 +534,14 @@ async fn codex_fedramp_header_is_refused_unless_true_on_a_chatgpt_workspace_host
                 &transport,
                 &NoCredentials,
             )
-            .await;
-        assert_denied(result);
+            .await
+            .expect("egress exchange");
+        assert_eq!(exchange.decisions.len(), 1);
+        assert_eq!(
+            exchange.decisions[0].decision,
+            EgressDecision::Refused(EgressRefusal::InvalidRequest)
+        );
+        assert_denied(exchange.response);
         refused_count += 1;
     }
     assert_eq!(refused_count, 4);

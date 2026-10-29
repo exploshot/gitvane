@@ -1,7 +1,9 @@
 use agents::microvm::session::{
     GatewayEgressMethod, GatewayEgressRequest, GatewayEgressVerdict, SessionGateway,
 };
+use agents::read_selected_cli_credential;
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
+use gitvane_core::model_providers::model_provider_profile_root;
 use providers::egress::{
     EgressBody, EgressRequest, HttpFuture, HttpResponse, HttpTransport, PinnedDestination, Resolver,
 };
@@ -57,6 +59,100 @@ impl HttpTransport for OkTransport {
             Ok(HttpResponse { status: 200, location: None, body: EgressBody::Complete(Vec::new()) })
         })
     }
+}
+
+struct RefreshTransport(Vec<u8>);
+
+impl HttpTransport for RefreshTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            Ok(HttpResponse {
+                status: 200,
+                location: None,
+                body: EgressBody::Complete(self.0.clone()),
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
+    let mut selected = account(ACCOUNT_ID);
+    selected.tool = AccountToolKind::Codex;
+    selected.credential = AccountCredentialReference::SubscriptionProfile;
+    let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
+    store
+        .mutate_configured_account_registry(
+            revision,
+            AccountRegistryMutation::Add(selected.clone()),
+        )
+        .expect("selected account");
+    let profile_root = model_provider_profile_root(root.path());
+    let directory = profile_root.join(selected.directory_name());
+    std::fs::create_dir_all(&directory).expect("profile directory");
+    let access = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
+    let credential = serde_json::to_vec(&serde_json::json!({
+        "auth_mode": "chatgpt",
+        "tokens": {
+            "access_token": access,
+            "refresh_token": "old-refresh",
+            "account_id": "fixture-account",
+        },
+    }))
+    .expect("credential");
+    std::fs::write(directory.join("auth.json"), &credential).expect("profile credential");
+    let response = serde_json::to_vec(&serde_json::json!({
+        "access_token": access,
+        "refresh_token": "new-refresh",
+    }))
+    .expect("response");
+    let gateway = ProviderSessionGateway::configured_with_components(
+        Arc::clone(&store),
+        Arc::new(PublicResolver(Arc::new(AtomicUsize::new(0)))),
+        Arc::new(RefreshTransport(response)),
+    )
+    .with_profile_root(profile_root.clone());
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway
+        .issue(&session, &nonce, EGRESS_REVISION, Some(&selected.id))
+        .expect("guest session");
+    let request_body = serde_json::to_vec(&serde_json::json!({
+        "grant_type": "refresh_token",
+        "client_id": "app_EMoamEEZ73f0CkXaXp7hrann",
+        "refresh_token": "old-refresh",
+    }))
+    .expect("request");
+    let outcome = gateway
+        .request(
+            session,
+            nonce,
+            EGRESS_REVISION,
+            GatewayEgressRequest {
+                capability,
+                url: "https://auth.openai.com/oauth/token".to_owned(),
+                method: GatewayEgressMethod::Post,
+                account_id: selected.id.as_str().to_owned(),
+                body: request_body,
+                headers: Vec::new(),
+            },
+        )
+        .await
+        .expect("renewal exchange");
+    assert_eq!(outcome.response.expect("renewal response").status, 200);
+    let effective = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
+        .expect("host credential");
+    let effective: serde_json::Value = serde_json::from_slice(&effective).expect("host JSON");
+    assert_eq!(effective["tokens"]["refresh_token"], "new-refresh");
+    assert_eq!(std::fs::read(directory.join("auth.json")).expect("base credential"), credential);
 }
 
 fn package_request(capability: &[u8]) -> GatewayEgressRequest {

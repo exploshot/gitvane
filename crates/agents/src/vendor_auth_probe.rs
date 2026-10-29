@@ -1,4 +1,5 @@
 use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
@@ -10,6 +11,8 @@ use std::path::{Component, Path};
 const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
+const CODEX_REFRESHED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const REFRESHED_CREDENTIAL_VERSION: u64 = 1;
 const CREDENTIAL_BYTE_CAP: u64 = 1_048_576;
 const DIRECTORY_FLAGS: OFlags =
     OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
@@ -100,6 +103,47 @@ fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option
     Ok(Some(bytes))
 }
 
+fn credential_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn read_effective_credential_in_directory(
+    tool: AccountToolKind,
+    directory: &File,
+) -> Result<Option<Vec<u8>>> {
+    let Some(base) = read_credential_in_directory(directory, credential_name(tool))? else {
+        return Ok(None);
+    };
+    if tool != AccountToolKind::Codex {
+        return Ok(Some(base));
+    }
+    let Some(overlay) =
+        read_credential_in_directory(directory, OsStr::new(CODEX_REFRESHED_CREDENTIAL_FILE))?
+    else {
+        return Ok(Some(base));
+    };
+    let value: serde_json::Value = serde_json::from_slice(&overlay).map_err(|_| unavailable())?;
+    if value.get("version").and_then(serde_json::Value::as_u64)
+        != Some(REFRESHED_CREDENTIAL_VERSION)
+    {
+        return Err(unavailable());
+    }
+    let base_digest =
+        value.get("base_sha256").and_then(serde_json::Value::as_str).ok_or_else(unavailable)?;
+    if base_digest != credential_digest(&base) {
+        return Ok(Some(base));
+    }
+    let credential = value
+        .get("credential")
+        .filter(|credential| credential.is_object())
+        .ok_or_else(unavailable)?;
+    let bytes = serde_json::to_vec(credential).map_err(|_| unavailable())?;
+    if bytes.len() > CREDENTIAL_BYTE_CAP as usize {
+        return Err(unavailable());
+    }
+    Ok(Some(bytes))
+}
+
 pub fn replace_selected_cli_credential_if_unchanged(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -144,7 +188,10 @@ fn replace_selected_cli_credential_with_pre_publish(
     bytes: &[u8],
     before_publish: impl FnOnce(),
 ) -> Result<()> {
-    if profile.parent() != Some(profile_root) || bytes.len() > CREDENTIAL_BYTE_CAP as usize {
+    if tool != AccountToolKind::Codex
+        || profile.parent() != Some(profile_root)
+        || bytes.len() > CREDENTIAL_BYTE_CAP as usize
+    {
         return Err(unavailable());
     }
     let valid = serde_json::from_slice::<serde_json::Value>(bytes)
@@ -154,6 +201,22 @@ fn replace_selected_cli_credential_with_pre_publish(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
+    let base =
+        read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)?;
+    let current = read_effective_credential_in_directory(tool, &directory)?;
+    if !matches!(current, Some(ref current) if current == expected) {
+        return Err(unavailable());
+    }
+    let credential: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
+    let record = serde_json::json!({
+        "version": REFRESHED_CREDENTIAL_VERSION,
+        "base_sha256": credential_digest(&base),
+        "credential": credential,
+    });
+    let record = serde_json::to_vec(&record).map_err(|_| unavailable())?;
+    if record.len() > CREDENTIAL_BYTE_CAP as usize {
+        return Err(unavailable());
+    }
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
     let name = format!(
@@ -166,28 +229,28 @@ fn replace_selected_cli_credential_with_pre_publish(
     );
     let written = pending
         .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .and_then(|()| pending.write_all(bytes))
+        .and_then(|()| pending.write_all(&record))
         .and_then(|()| pending.sync_all());
     if written.is_err() {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
         return Err(unavailable());
     }
-    let current = read_credential_in_directory(&directory, credential_name(tool));
+    let current = read_effective_credential_in_directory(tool, &directory);
     if !matches!(current, Ok(Some(ref current)) if current == expected) {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
         return Err(unavailable());
     }
     before_publish();
-    let current = read_credential_in_directory(&directory, credential_name(tool));
-    if !matches!(current, Ok(Some(ref current)) if current == expected) {
+    if renameat(&directory, name.as_str(), &directory, CODEX_REFRESHED_CREDENTIAL_FILE).is_err() {
         unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
         return Err(unavailable());
     }
-    if renameat(&directory, name.as_str(), &directory, credential_name(tool)).is_err() {
-        unlinkat(&directory, name.as_str(), AtFlags::empty()).map_err(|_| unavailable())?;
+    directory.sync_all().map_err(|_| unavailable())?;
+    let current = read_effective_credential_in_directory(tool, &directory)?;
+    if !matches!(current, Some(ref current) if current == bytes) {
         return Err(unavailable());
     }
-    directory.sync_all().map_err(|_| unavailable())
+    Ok(())
 }
 
 pub fn vendor_auth_probe(
@@ -203,5 +266,9 @@ pub fn read_selected_cli_credential(
     profile_root: &Path,
     profile: &Path,
 ) -> Result<Vec<u8>> {
-    read_credential(tool, profile_root, profile)?.ok_or_else(unavailable)
+    if profile.parent() != Some(profile_root) {
+        return Err(unavailable());
+    }
+    let directory = open_directory(profile)?;
+    read_effective_credential_in_directory(tool, &directory)?.ok_or_else(unavailable)
 }

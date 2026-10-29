@@ -8,7 +8,7 @@ use shared_types::account_registry::AccountToolKind;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::transport::HttpTransport;
 
@@ -23,6 +23,18 @@ const MILLISECONDS_PER_SECOND: u64 = 1_000;
 const MAX_REFRESH_RESPONSE_BYTES: usize = 64 * 1024;
 const JSON_CONTENT_TYPE: &str = "application/json";
 const REFRESH_REASON: &str = "proactive_expiry";
+static REFRESH_LOCK: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
+
+fn refresh_lock() -> Arc<Mutex<()>> {
+    Arc::clone(REFRESH_LOCK.get_or_init(|| Arc::new(Mutex::new(()))))
+}
+
+pub struct GuestCodexRefresh {
+    original: Vec<u8>,
+    account_id: String,
+    refresh_token: String,
+    _guard: OwnedMutexGuard<()>,
+}
 
 fn refresh_failed() -> Error {
     Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
@@ -141,6 +153,113 @@ async fn refresh_codex_token(
     serde_json::from_slice(&response.body).map_err(|_| refresh_failed())
 }
 
+fn apply_codex_refresh(
+    credential: &mut Value,
+    response: &Value,
+    account_id: &str,
+    refresh_token: &str,
+) -> Result<()> {
+    let next_access = response
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(refresh_failed)?;
+    let (next_expiration, next_account_id) = access_claims(next_access)?;
+    if next_expiration <= now_seconds()?.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
+        || next_account_id != account_id
+    {
+        return Err(refresh_failed());
+    }
+    let next_refresh = match response.get("refresh_token") {
+        None | Some(Value::Null) => refresh_token,
+        Some(value) => {
+            value.as_str().filter(|value| !value.is_empty()).ok_or_else(refresh_failed)?
+        }
+    };
+    let tokens =
+        credential.get_mut("tokens").and_then(Value::as_object_mut).ok_or_else(refresh_failed)?;
+    tokens.insert("access_token".to_owned(), Value::String(next_access.to_owned()));
+    tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
+    if let Some(id_token_value) = response.get("id_token") {
+        let id_token = id_token_value.as_str().ok_or_else(refresh_failed)?;
+        if id_token_account_id(id_token)?.is_some_and(|id| id != account_id) {
+            return Err(refresh_failed());
+        }
+        tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
+    }
+    credential["last_refresh"] =
+        Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
+    Ok(())
+}
+
+pub async fn begin_guest_codex_refresh(
+    profile_root: &Path,
+    directory: &Path,
+    request_body: &[u8],
+) -> Result<GuestCodexRefresh> {
+    let guard = refresh_lock().lock_owned().await;
+    if request_body.len() > MAX_REFRESH_RESPONSE_BYTES {
+        return Err(refresh_failed());
+    }
+    let request: Value = serde_json::from_slice(request_body).map_err(|_| refresh_failed())?;
+    let original = read_selected_cli_credential(AccountToolKind::Codex, profile_root, directory)
+        .map_err(|_| refresh_failed())?;
+    let credential: Value = serde_json::from_slice(&original).map_err(|_| refresh_failed())?;
+    if credential.get("auth_mode").and_then(Value::as_str) != Some(CODEX_AUTH_MODE) {
+        return Err(refresh_failed());
+    }
+    let tokens = codex_tokens(&credential)?;
+    let access = tokens.get("access_token").and_then(Value::as_str).ok_or_else(refresh_failed)?;
+    let (_, account_id) = access_claims(access)?;
+    match tokens.get("account_id") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(stored_account_id)) if stored_account_id == &account_id => {}
+        _ => return Err(refresh_failed()),
+    }
+    let refresh_token = tokens
+        .get("refresh_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(refresh_failed)?;
+    if request.get("grant_type").and_then(Value::as_str) != Some(OAUTH_REFRESH_GRANT_TYPE)
+        || request.get("client_id").and_then(Value::as_str) != Some(codex_client_id(tokens)?)
+        || request.get("refresh_token").and_then(Value::as_str) != Some(refresh_token)
+    {
+        return Err(refresh_failed());
+    }
+    Ok(GuestCodexRefresh {
+        original,
+        account_id,
+        refresh_token: refresh_token.to_owned(),
+        _guard: guard,
+    })
+}
+
+pub fn settle_guest_codex_refresh(
+    profile_root: &Path,
+    directory: &Path,
+    pending: GuestCodexRefresh,
+    status: u16,
+    response_body: &[u8],
+) -> Result<()> {
+    if status != StatusCode::OK.as_u16() || response_body.len() > MAX_REFRESH_RESPONSE_BYTES {
+        return Err(refresh_failed());
+    }
+    let response: Value = serde_json::from_slice(response_body).map_err(|_| refresh_failed())?;
+    let mut credential: Value =
+        serde_json::from_slice(&pending.original).map_err(|_| refresh_failed())?;
+    apply_codex_refresh(&mut credential, &response, &pending.account_id, &pending.refresh_token)?;
+    let persisted = serde_json::to_vec(&credential).map_err(|_| refresh_failed())?;
+    replace_selected_cli_credential_if_unchanged(
+        AccountToolKind::Codex,
+        profile_root,
+        directory,
+        &pending.original,
+        &persisted,
+    )
+    .map_err(|_| refresh_failed())
+}
+
 pub async fn prepare_guest_subscription_credential(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -150,8 +269,7 @@ pub async fn prepare_guest_subscription_credential(
     if tool != AccountToolKind::Codex {
         return prepare_claude_credential(profile_root, directory);
     }
-    static REFRESH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    let _guard = REFRESH_LOCK.get_or_init(|| Mutex::new(())).lock().await;
+    let _guard = refresh_lock().lock_owned().await;
     let bytes =
         read_selected_cli_credential(tool, profile_root, directory).map_err(|_| unavailable())?;
     let mut credential: Value = serde_json::from_slice(&bytes).map_err(|_| refresh_failed())?;
@@ -176,38 +294,7 @@ pub async fn prepare_guest_subscription_credential(
             .to_owned();
         let client_id = codex_client_id(tokens)?;
         let response = refresh_codex_token(transport, &refresh, client_id).await?;
-        let next_access = response
-            .get("access_token")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(refresh_failed)?;
-        let (next_expiration, next_account_id) = access_claims(next_access)?;
-        if next_expiration <= now_seconds()?.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS)
-            || next_account_id != account_id
-        {
-            return Err(refresh_failed());
-        }
-        let next_refresh = match response.get("refresh_token") {
-            None | Some(Value::Null) => refresh.as_str(),
-            Some(value) => {
-                value.as_str().filter(|value| !value.is_empty()).ok_or_else(refresh_failed)?
-            }
-        };
-        let tokens = credential
-            .get_mut("tokens")
-            .and_then(Value::as_object_mut)
-            .ok_or_else(refresh_failed)?;
-        tokens.insert("access_token".to_owned(), Value::String(next_access.to_owned()));
-        tokens.insert("refresh_token".to_owned(), Value::String(next_refresh.to_owned()));
-        if let Some(id_token_value) = response.get("id_token") {
-            let id_token = id_token_value.as_str().ok_or_else(refresh_failed)?;
-            if id_token_account_id(id_token)?.is_some_and(|id| id != account_id) {
-                return Err(refresh_failed());
-            }
-            tokens.insert("id_token".to_owned(), Value::String(id_token.to_owned()));
-        }
-        credential["last_refresh"] =
-            Value::String(Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true));
+        apply_codex_refresh(&mut credential, &response, &account_id, &refresh)?;
         let persisted = serde_json::to_vec(&credential).map_err(|_| refresh_failed())?;
         replace_selected_cli_credential_if_unchanged(
             tool,

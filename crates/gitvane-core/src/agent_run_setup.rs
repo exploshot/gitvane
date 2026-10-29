@@ -301,10 +301,12 @@ pub fn initialize_run_services(
     if let (Some(pool), Some(dispatcher)) = (pool, dispatcher) {
         services = services.with_account_pool(pool).with_lane_dispatcher(dispatcher);
     } else {
-        services = services.with_durable_account_lanes(profile_root);
+        services = services.with_durable_account_lanes(profile_root.clone());
     }
 
-    let gateway = Arc::new(ProviderSessionGateway::configured(Arc::clone(&store)));
+    let gateway = Arc::new(
+        ProviderSessionGateway::configured(Arc::clone(&store)).with_profile_root(profile_root),
+    );
     let refresh_transport: Arc<dyn HttpTransport> =
         Arc::new(ReqwestTransport::new(TransportConfig::default())?);
     let selected_profile_store = Arc::clone(&store);

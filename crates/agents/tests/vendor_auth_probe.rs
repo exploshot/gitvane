@@ -159,4 +159,9 @@ fn concurrent_login_before_publish_keeps_new_credentials() {
     );
     assert!(outcome.is_err());
     assert_eq!(std::fs::read(path).expect("credential"), replacement);
+    assert_eq!(
+        read_selected_cli_credential(AccountToolKind::Codex, &root, &profile)
+            .expect("effective credential"),
+        replacement
+    );
 }

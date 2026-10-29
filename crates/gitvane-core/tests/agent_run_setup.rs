@@ -1,7 +1,7 @@
 use agents::microvm::session::McpHostChannel;
 use agents::{
     AccountPool, AgentLaunchRequest, LaneLaunch, LeaseService, ModelAccount, PoolPackage,
-    SystemAccountPoolClock, SystemLeaseClock,
+    SystemAccountPoolClock, SystemLeaseClock, read_selected_cli_credential,
 };
 #[cfg(target_os = "linux")]
 use gitvane_core::agent_run_setup::packaged_gui_resource_directory;
@@ -335,14 +335,22 @@ async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh
             .await
             .is_ok()
     );
-    let stored: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("stored credential"))
-            .expect("stored json");
+    let stored: serde_json::Value = serde_json::from_slice(
+        &read_selected_cli_credential(
+            AccountToolKind::Codex,
+            &model_provider_profile_root(directory.path()),
+            &selected_path,
+        )
+        .expect("stored credential"),
+    )
+    .expect("stored json");
     assert_eq!(stored["tokens"]["access_token"], VALID_ACCESS_TOKEN);
     assert_eq!(stored["tokens"]["refresh_token"], "rotated-refresh");
     assert_eq!(success.requests.lock().expect("requests").len(), 1);
 
-    std::fs::write(&path, &credential).expect("expired credential");
+    assert_eq!(std::fs::read(&path).expect("base credential"), credential);
+    std::fs::remove_file(selected_path.join(".gitvane-auth.json"))
+        .expect("remove refreshed credential");
     let failed = Arc::new(SelectionRefreshTransport {
         status: StatusCode::UNAUTHORIZED,
         requests: Mutex::new(Vec::new()),

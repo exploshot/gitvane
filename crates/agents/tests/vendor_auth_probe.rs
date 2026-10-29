@@ -1,6 +1,6 @@
 use agents::{
-    read_selected_cli_credential, replace_selected_cli_credential_with_pre_publish_for_test,
-    vendor_auth_probe,
+    CredentialPublication, read_selected_cli_credential,
+    replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
 };
 use shared_types::account_registry::AccountToolKind;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,12 @@ const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CREDENTIAL_BYTES: &[u8] = b"credential";
 const VALID_CREDENTIAL_BYTES: &[u8] = br#"{"session":"present"}"#;
 const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
+const ORIGINAL_SESSION: &[u8] = br#"{"session":"original"}"#;
+const REFRESHED_SESSION: &[u8] = br#"{"session":"refreshed"}"#;
+const HOST_LOGIN: &[u8] = br#"{"session":"host-login"}"#;
+const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
+const STAGED_LOGIN_FILE: &str = "auth.json.login";
+const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -141,27 +147,113 @@ fn noncanonical_profile_is_unavailable() {
     assert!(inspect(AccountToolKind::Codex, &root, &profile.join("child")).is_err());
 }
 
+fn profile_entries(profile: &Path) -> Vec<String> {
+    let mut entries = std::fs::read_dir(profile)
+        .expect("profile entries")
+        .map(|entry| entry.expect("entry").file_name().into_string().expect("utf-8 name"))
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries
+}
+
+fn publish(
+    root: &Path,
+    profile: &Path,
+    before_publish: impl FnOnce(),
+    before_restore: impl FnOnce(),
+) -> shared_errors::Result<CredentialPublication> {
+    replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        root,
+        profile,
+        ORIGINAL_SESSION,
+        REFRESHED_SESSION,
+        before_publish,
+        before_restore,
+    )
+}
+
+fn effective(root: &Path, profile: &Path) -> Vec<u8> {
+    read_selected_cli_credential(AccountToolKind::Codex, root, profile).expect("effective")
+}
+
 #[test]
-fn concurrent_login_before_publish_keeps_new_credentials() {
+fn uncontended_refresh_is_published_without_leftovers() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
-    let original = br#"{"session":"original"}"#;
-    let replacement = br#"{"session":"new-login"}"#;
-    let refreshed = br#"{"session":"refreshed"}"#;
-    std::fs::write(&path, original).expect("original credential");
-    let outcome = replace_selected_cli_credential_with_pre_publish_for_test(
-        AccountToolKind::Codex,
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(&root, &profile, || {}, || {});
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+}
+
+#[test]
+fn in_place_login_between_compare_and_publish_is_restored() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
         &root,
         &profile,
-        original,
-        refreshed,
-        || std::fs::write(&path, replacement).expect("concurrent login"),
+        || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
+        || {},
     );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
+    assert_eq!(effective(&root, &profile), HOST_LOGIN);
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+}
+
+#[test]
+fn renamed_login_between_compare_and_publish_is_restored() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    let staged = profile.join(STAGED_LOGIN_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
+        &root,
+        &profile,
+        || {
+            std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+            std::fs::rename(&staged, &path).expect("concurrent login");
+        },
+        || {},
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
+    assert_eq!(effective(&root, &profile), HOST_LOGIN);
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+}
+
+#[test]
+fn login_during_restore_keeps_the_latest_and_preserves_the_earlier() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
+        &root,
+        &profile,
+        || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
+        || std::fs::write(&path, LATER_HOST_LOGIN).expect("later concurrent login"),
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(effective(&root, &profile), LATER_HOST_LOGIN);
+    let entries = profile_entries(&profile);
+    assert_eq!(entries.len(), 2);
+    let preserved = entries
+        .iter()
+        .find(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
+        .expect("preserved login");
+    assert_eq!(std::fs::read(profile.join(preserved)).expect("preserved bytes"), HOST_LOGIN);
+}
+
+#[test]
+fn removed_credential_before_publish_is_not_recreated() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    let outcome =
+        publish(&root, &profile, || std::fs::remove_file(&path).expect("concurrent logout"), || {});
     assert!(outcome.is_err());
-    assert_eq!(std::fs::read(path).expect("credential"), replacement);
-    assert_eq!(
-        read_selected_cli_credential(AccountToolKind::Codex, &root, &profile)
-            .expect("effective credential"),
-        replacement
-    );
+    assert!(profile_entries(&profile).is_empty());
 }

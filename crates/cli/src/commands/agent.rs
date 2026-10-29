@@ -512,7 +512,7 @@ pub enum RetentionCommand {
     },
 }
 
-pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<Output, Failure> {
     let command = match command {
         AgentCommand::Env { command } => return run_env(command, target).await,
         AgentCommand::Run { command } => command,
@@ -526,7 +526,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     };
     let local = match target {
         Target::Local(local) => local.as_ref(),
-        Target::Remote(_) => return run_remote(command, target).await,
+        Target::Remote(_) => return run_remote(command, target, json).await,
     };
     if matches!(
         &command,
@@ -556,7 +556,9 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             Err(error) => return Err(error),
         };
         match discovered {
-            Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
+            Some(remote) => {
+                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
+            }
             None if matches!(&command, RunCommand::Stats) => {
                 return stats_unavailable();
             }
@@ -643,7 +645,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
-    run_with_services(command, local, store, root, &services).await
+    run_with_services_mode(command, local, store, root, &services, json).await
 }
 
 fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
@@ -654,7 +656,7 @@ fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunReq
     Ok(request)
 }
 
-async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Failure> {
+async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
     let (name, operation) = match command {
         RunCommand::Start { request, model } => {
             (START_COMMAND, AgentRunOperation::Start(Box::new(parse_run_request(&request, model)?)))
@@ -747,6 +749,9 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         AgentRunResult::Stats(stats) => stats_output(&stats),
         AgentRunResult::Replay(replay) => replay_output(&replay),
         AgentRunResult::Artifact(chunk) => {
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
             let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
                 let run_id = artifact_run_id.ok_or_else(artifact_continuation_invalid)?;
                 let operation = AgentRunOperation::Artifact {
@@ -889,6 +894,17 @@ pub async fn run_with_services(
     root: PathBuf,
     services: &RunServices,
 ) -> Result<Output, Failure> {
+    run_with_services_mode(command, local, store, root, services, false).await
+}
+
+async fn run_with_services_mode(
+    command: RunCommand,
+    local: &Local,
+    store: Arc<SqlStore>,
+    root: PathBuf,
+    services: &RunServices,
+    json: bool,
+) -> Result<Output, Failure> {
     let repository = repository_path(local)?;
     let history = AgentHistoryService::new(Arc::clone(&store), root);
     match command {
@@ -939,6 +955,9 @@ pub async fn run_with_services(
             admit_run(local, store.as_ref(), run_id).await?;
             let chunk =
                 services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
             let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
                 Some(
                     services

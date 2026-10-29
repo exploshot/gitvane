@@ -818,7 +818,10 @@ fn temporary_worktree(
     let branch = repo.find_reference(branch_ref).map_err(|error| git_err(OPERATION, error))?;
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(&branch));
-    repo.worktree(&name, &path, Some(&options)).map_err(|error| git_err(OPERATION, error))?;
+    {
+        let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
+        repo.worktree(&name, &path, Some(&options)).map_err(|error| git_err(OPERATION, error))?;
+    }
     let opened = match crate::repository::open_admitted_linked_worktree(&path, OPERATION) {
         Ok(opened) => opened,
         Err(error) => {
@@ -830,6 +833,7 @@ fn temporary_worktree(
 }
 
 fn prune_temporary(repo: &Repository, name: &str) -> Result<(), Error> {
+    let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     let worktree = repo.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
     let mut options = WorktreePruneOptions::new();
     options.valid(true).working_tree(true);

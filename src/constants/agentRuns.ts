@@ -143,6 +143,7 @@ export const AGENT_WORKBENCH_COPY = {
   worktreeOpenFailed: 'The worktree could not be opened.',
   viewFlow: 'View flow execution',
   logUnavailable: 'Recorded log unavailable for this run.',
+  noRecordedLog: 'No log was recorded for this run.',
   logPartial: 'Recorded log is incomplete while more history is available.',
   noRecordedLines: 'No recorded log lines.',
   commandsUnavailable: 'Recorded commands unavailable for this run.',
@@ -266,6 +267,20 @@ export const AGENT_RUN_COPY = {
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
+  admission: 'The run was not admitted.',
+  isolationUnavailable: 'The required isolation is unavailable on this host.',
+  leaseOccupied: 'The worktree is leased by another task.',
+  leaseFenced: 'The run lost its worktree lease.',
+  inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
+  inboxRelayExited: 'The agent inbox relay exited.',
+  userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
+  runnerLost: 'The agent runner was lost.',
+  runnerFailed: 'The agent runner failed.',
+  egressSocketStalled: 'An egress socket stalled.',
+  limitAttemptsExhausted: 'Account limit retries were exhausted.',
+  stopUnconfirmed: 'The agent did not confirm it stopped.',
+  persistence: 'The run state could not be saved.',
+  failureText: (stage: string, cause: string) => `${stage}: ${cause}`,
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
   environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
   environmentRepositoryUnavailable: 'Agent environment repository is unavailable.',
@@ -361,6 +376,45 @@ export const AGENT_RUN_COPY = {
   },
 } as const
 
+export const AGENT_RUN_FAILURE_STAGES = {
+  microVmPreflight: 'microVM refused at preflight',
+  preflight: 'Refused at preflight',
+  running: 'Failed while running',
+  stopping: 'Failed while stopping',
+  saving: 'Failed while saving',
+} as const
+export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
+const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureStage>> = {
+  admission: 'microVmPreflight', isolationUnavailable: 'microVmPreflight',
+  modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
+  invalidRequest: 'preflight', outputUnread: 'preflight',
+  environmentConfigurationInvalid: 'preflight', environmentConfigurationVersion: 'preflight',
+  environmentRepositoryUnavailable: 'preflight', environmentSetupUnsupported: 'preflight',
+  environmentSetupFailed: 'preflight', environmentSetupTimedOut: 'preflight',
+  environmentNetworkUnavailable: 'preflight', environmentLayerUnavailable: 'preflight',
+  environmentRestoreUnavailable: 'preflight', environmentOverlayUnavailable: 'preflight',
+  leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'preflight',
+  sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight',
+  modelRejected: 'running', toolDenied: 'running', toolStaleGrant: 'running', toolTimedOut: 'running',
+  toolCancelled: 'running', toolResultRejected: 'running', toolPathRejected: 'running',
+  toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
+  toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
+  sessionUnavailable: 'running', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
+  inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
+  runnerFailed: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
+  stopUnconfirmed: 'stopping', persistence: 'saving',
+}
+export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
+
+export function agentRunFailureText(failure: AgentRun['failure']): string | null {
+  const cause = agentRunUnavailableReason(failure)
+  if (cause === null) return null
+  const stage = AGENT_RUN_FAILURE_STAGE_BY_CODE[String(failure)]
+  return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
+}
+
+export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty'
+
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   switch (String(failure)) {
@@ -396,6 +450,19 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
     case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed
     case 'inboxProtocolRejected': return AGENT_RUN_COPY.inboxProtocolRejected
+    case 'admission': return AGENT_RUN_COPY.admission
+    case 'isolationUnavailable': return AGENT_RUN_COPY.isolationUnavailable
+    case 'leaseOccupied': return AGENT_RUN_COPY.leaseOccupied
+    case 'leaseFenced': return AGENT_RUN_COPY.leaseFenced
+    case 'inboxRelayUnavailable': return AGENT_RUN_COPY.inboxRelayUnavailable
+    case 'inboxRelayExited': return AGENT_RUN_COPY.inboxRelayExited
+    case 'userLayerBaseIncompatible': return AGENT_RUN_COPY.userLayerBaseIncompatible
+    case 'runnerLost': return AGENT_RUN_COPY.runnerLost
+    case 'runnerFailed': return AGENT_RUN_COPY.runnerFailed
+    case 'egressSocketStalled': return AGENT_RUN_COPY.egressSocketStalled
+    case 'limitAttemptsExhausted': return AGENT_RUN_COPY.limitAttemptsExhausted
+    case 'stopUnconfirmed': return AGENT_RUN_COPY.stopUnconfirmed
+    case 'persistence': return AGENT_RUN_COPY.persistence
     default: return AGENT_RUN_COPY.runFailed
   }
 }

@@ -30,7 +30,7 @@ defineProps<{ busPrincipalId: BusPrincipalId | null }>()
 const {
   repository, agentRuns, agentBus, viewElement, selectedRunId, surface, showFlowRun,
   selectedFlowExecutionId, flowMapUnavailable, mapFlows, detailTab, runQuery, taskModalOpen,
-  ownershipOpen, history, historyPanel, runStats, selectedRun,
+  ownershipOpen, history, historyPanel, runStats, selectedRunProvider, recordRunAccount, selectedRun,
   selectedRunUnavailable, detail, partialHistory, recordedLog, completedSteps, artifactBytes,
   runList, matchingRuns, runningCount, queuedCount, attentionCount, currentStep,
   latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
@@ -150,7 +150,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                       {{ AGENT_WORKBENCH_COPY.provider }}
                     </small>
                     <strong>
-                      {{ selectedRun.provider ?? '' }}
+                      {{ selectedRunProvider }}
                     </strong>
                   </GcSurface>
                   <GcSurface padding="md">
@@ -321,6 +321,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
                   :run-id="selectedRunId"
                   :revision="selectedRun.revision"
                   @state="history = $event"
+                  @account="recordRunAccount"
                 />
               </div>
               <div

@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
+import { MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
@@ -55,6 +56,7 @@ const commands = vi.hoisted(() => ({
   getWorktreeState: vi.fn(),
   getRepositorySettings: vi.fn(),
   getAgentSettingsStatus: vi.fn(),
+  getModelProviderSnapshot: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
@@ -320,6 +322,35 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('.agents-detail-title').text()).toContain(ORIGIN_DISPLAY_NAME)
     expect(wrapper.get('.agents-facts').text()).toContain(ORIGIN_PROVIDER)
     expect(wrapper.get('.agents-ticket').text()).toContain(ORIGIN_TICKET_REF)
+  })
+
+  it.each([
+    ['codex', MODEL_PROVIDER_TOOL_LABELS.codex],
+    ['claude_code', MODEL_PROVIDER_TOOL_LABELS.claude_code],
+  ] as const)('shows the %s CLI in the Provider tile for a run pinned to an account', async (tool, label) => {
+    const run = agentRun({ provider: null })
+    const accountId = 'account-pinned'
+    const binding = { runId: run.runId, accountId, generation: 1, lane: null, vendor: null, model: null,
+      version: null, takenAtMs: 1, releasedAtMs: null, limitSignal: null, limitOutcome: null }
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getModelPoolObservability.mockResolvedValue({ available: { bindings: [binding], accounts: [], capacity: [] } })
+    const accounts = [{ id: accountId, tool, label: 'Pinned', lane: 'subscription', enabled: true,
+      concurrencyCap: 1, modelFamilies: [], running: 0, cooling: null, availability: 'ready', loginCommand: null }]
+    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'r1', accounts,
+      availableCapacity: 1, coolingCapacity: 0, claudeAvailable: true, codexAvailable: true } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(accounts).toHaveLength(1)
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe(label)
+  })
+
+  it('leaves the Provider tile blank when the run has no account binding', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(mocks.getModelPoolObservability).toHaveBeenCalled()
+    expect(commands.getModelProviderSnapshot).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe('')
   })
 
   it('marks missing origin metadata unavailable in Map and inspector', async () => {
@@ -1032,17 +1063,21 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(log)
   })
 
-  it('shows typed log unavailability instead of synthesized steps when no log artifact exists', async () => {
+  it('shows the Output empty state without a message when no log artifact exists', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
       steps: [{ runId: agentRun().runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [], nextStepSequence: null, nextArtifactId: null })
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.findAll('[data-ui="agent-workspace.console.empty"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
+    expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
     await wrapper.get('[data-ui="agent-workspace.console.raw"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
     expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
+    expect(JSON.stringify(useBackgroundTasksStore(pinia).$state)).not.toContain(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(JSON.stringify(useMessagesStore(pinia).items)).not.toContain(AGENT_WORKBENCH_COPY.logUnavailable)
   })
 
   it('shows typed log unavailability when a recorded artifact cannot be read', async () => {
@@ -1052,9 +1087,11 @@ describe('GcAgentsView', () => {
         kind: 'log', sha256Hex: 'b'.repeat(64), sizeBytes: 3, createdAtMs: 1, expiresAtMs: null }],
       nextStepSequence: null, nextArtifactId: null })
     mocks.readAgentArtifactChunk.mockRejectedValueOnce(new Error('artifact unavailable'))
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.find('[data-ui="agent-workspace.console.empty"]').exists()).toBe(false)
+    expect(JSON.stringify(useMessagesStore(pinia).items)).toContain(AGENT_WORKBENCH_COPY.logUnavailable)
   })
 
   it('opens and closes the new task modal without dispatching a run', async () => {

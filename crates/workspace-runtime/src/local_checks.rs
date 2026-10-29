@@ -1073,10 +1073,7 @@ async fn run_one(
     };
     let worktree = match creation {
         Ok(worktree) => worktree,
-        Err(error) => {
-            eprintln!("local check worktree creation failed: {error}");
-            return Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE));
-        }
+        Err(_) => return Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)),
     };
     if let (Some(sources), Some((directory, dependencies))) = (sources, dependencies)
         && let Err(reason) =
@@ -1090,8 +1087,7 @@ async fn run_one(
     }
     let identity = match WorktreeDirectoryIdentity::capture(worktree.path()) {
         Ok(identity) => identity,
-        Err(error) => {
-            eprintln!("local check worktree identity failed: {error}");
+        Err(_) => {
             return finish_local_check(
                 &definition.name,
                 Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)),
@@ -1116,7 +1112,6 @@ fn finish_local_check(
 ) -> Result<LocalCheckResult, Error> {
     match cleanup {
         Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-            eprintln!("local check worktree cleanup failed: {error}");
             Ok(unavailable(name, CHECK_WORKTREE_UNAVAILABLE))
         }
         other => finish_check(result, other),
@@ -1804,7 +1799,6 @@ async fn execute_in_worktree(
             if shared_errors::is_repository_unavailable_code(error.code())
                 || !identity.matches(worktree.path())
             {
-                eprintln!("local check worktree startup failed: {error}");
                 return (Ok(unavailable(&definition.name, CHECK_WORKTREE_UNAVAILABLE)), true);
             }
             return (
@@ -1894,7 +1888,6 @@ pub fn classify_wait(
     let outcome = match waited {
         Ok(outcome) => outcome,
         Err(error) if error.error.repository_unavailable().is_some() => {
-            eprintln!("local check worktree wait failed: {}", error.error);
             return LocalCheckStatus::Unavailable { reason: CHECK_WORKTREE_UNAVAILABLE.to_owned() };
         }
         Err(error) if advisory_release_failure(&error.error) => match error.outcome {

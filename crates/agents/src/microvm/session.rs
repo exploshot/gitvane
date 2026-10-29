@@ -4547,10 +4547,12 @@ fn recover_recorded_worktree(record: &MicroVmRecord, started: bool) -> Result<()
         session_id: id.clone(),
         residue: vec![residue_item(ResidueKind::Overlay, id)],
     };
-    let identity: AgentWorktreeIdentity =
-        serde_json::from_str(&record.worktree_identity).map_err(|_| failure())?;
-    git_engine::recover_agent_worktree_microvm_gitdir(&identity, record.session.run_id, started)
-        .map_err(|_| failure())
+    git_engine::recover_agent_worktree_microvm_gitdir(
+        &record.worktree_identity,
+        record.session.run_id,
+        started,
+    )
+    .map_err(|_| failure())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

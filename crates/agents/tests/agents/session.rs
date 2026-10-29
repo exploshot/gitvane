@@ -3767,9 +3767,15 @@ async fn changed_worktree_refuses_immediately_before_launch() {
     let fixture = Fixture::new(Some(Failure::WorktreeMovedBeforeLaunch));
     let worktree = fixture.worktree.canonical_path.clone();
     let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    assert!(matches!(&result, Err(Error::PrimaryCleanup { .. })));
     assert!(matches!(
         result.as_ref().err().expect("changed worktree").root_cause(),
         Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }
+    ));
+    assert!(matches!(
+        result.as_ref().err().expect("changed worktree").cleanup(),
+        Some(Error::MicroVmTeardown { residue, .. })
+            if residue.iter().any(|item| item.kind == ResidueKind::Overlay)
     ));
     let log = fixture.log.lock().expect("log");
     assert!(!log.contains(&"launch"));
@@ -4490,6 +4496,45 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         oauth_revoked_at_ms: None,
         residue: Vec::new(),
     };
+    assert!(scratch_path.is_file());
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert!(report.residue.is_empty());
+    assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+    drop(scratch);
+}
+
+#[test]
+fn native_recovery_reclaims_legacy_preparing_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let record = MicroVmRecord {
+        session: fixture.spec.description().clone(),
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: format!("session:{id}"),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: fixture.worktree.admin_identity.clone(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(scratch_path.is_file());
+    let mut forged = record.clone();
+    forged.worktree_identity = format!("wrong-{}", fixture.worktree.admin_identity);
+    assert!(matches!(
+        NativeSessionBackend.recover(&forged, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { .. })
+    ));
     assert!(scratch_path.is_file());
     let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
     assert!(report.residue.is_empty());

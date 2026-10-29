@@ -76,11 +76,22 @@ pub struct AgentWorktreeIdentity {
 }
 
 pub fn recover_agent_worktree_microvm_gitdir(
-    identity: &AgentWorktreeIdentity,
+    persisted_identity: &str,
     run_id: AgentRunId,
     started: bool,
 ) -> Result<(), Error> {
-    if identity_run_id(identity)? != run_id {
+    if !persisted_identity.starts_with('{') {
+        let prefix = format!("{WORKTREE_NAME_PREFIX}{run_id}-");
+        let suffix = persisted_identity.strip_prefix(&prefix).ok_or_else(|| changed(run_id))?;
+        let worktree_id = WorktreeId::try_from(suffix.to_owned()).map_err(|_| changed(run_id))?;
+        if worktree_name(run_id, worktree_id) != persisted_identity {
+            return Err(changed(run_id));
+        }
+        return Ok(());
+    }
+    let identity: AgentWorktreeIdentity =
+        serde_json::from_str(persisted_identity).map_err(|_| changed(run_id))?;
+    if identity_run_id(&identity)? != run_id {
         return Err(changed(run_id));
     }
     let path = &identity.canonical_path;
@@ -93,7 +104,7 @@ pub fn recover_agent_worktree_microvm_gitdir(
     {
         return Err(changed(run_id));
     }
-    read_marker(&repo, identity, run_id)?;
+    read_marker(&repo, &identity, run_id)?;
     root.check(run_id)?;
     root.check_run(run_id)?;
     if started {

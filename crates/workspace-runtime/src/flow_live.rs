@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
@@ -299,8 +299,7 @@ impl LiveFlowRunner {
                     Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. }
-                            | AgentRunError::LeaseOccupied { .. },
+                            | AgentRunError::AlreadyAdmitted { .. },
                     }) => {}
                     Err(error) => eprintln!("flow author cancellation failed: {error}"),
                 },
@@ -350,8 +349,7 @@ impl LiveFlowRunner {
                     | Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. }
-                            | AgentRunError::LeaseOccupied { .. },
+                            | AgentRunError::AlreadyAdmitted { .. },
                     }) => {}
                     Err(error) => return Err(error),
                 }
@@ -593,35 +591,13 @@ impl LiveFlowRunner {
             requests.push((request.run_id, request));
         }
         let run_ids = requests.iter().map(|(id, _)| *id).collect::<Vec<_>>();
-        let mut pending = requests.into_iter();
-        let limit = usize::try_from(concurrency).map_err(|_| unavailable())?;
-        if limit == 0 {
-            return Err(unavailable());
-        }
         let snapshot = execution.clone();
-        let mut work = FuturesUnordered::new();
-        loop {
-            while work.len() < limit {
-                let Some((run_id, request)) = pending.next() else {
-                    break;
-                };
-                if let Err(error) = self
-                    .await_live(
-                        progress,
-                        self.runs.submit_external(request),
-                        LiveCancellation::Finish,
-                    )
-                    .await
-                {
-                    drop(work);
-                    self.cancel_authors(&run_ids).await;
-                    return Err(error);
-                }
-                work.push(Box::pin(self.run_author(&snapshot, progress, run_id)));
-            }
-            let Some(result) = work.next().await else {
-                break;
-            };
+        let mut work = stream::iter(requests)
+            .map(|(run_id, request)| {
+                Box::pin(self.run_author(&snapshot, progress, run_id, request))
+            })
+            .buffered(usize::try_from(concurrency).map_err(|_| unavailable())?);
+        while let Some(result) = work.next().await {
             let (run_id, local_pull_request_id) = match result {
                 Ok(result) => result,
                 Err(error) => {
@@ -651,7 +627,14 @@ impl LiveFlowRunner {
         execution: &FlowExecution,
         progress: &dyn FlowProgress,
         run_id: AgentRunId,
+        request: AgentRunRequest,
     ) -> Result<(AgentRunId, String)> {
+        Box::pin(self.await_live(
+            progress,
+            self.runs.submit_external(request),
+            LiveCancellation::Author(run_id),
+        ))
+        .await?;
         let waited = self.wait_for_author(run_id, progress).await;
         self.ensure_author_active(run_id, progress).await?;
         waited?;

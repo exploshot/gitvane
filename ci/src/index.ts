@@ -219,6 +219,8 @@ const DAEMON_OPENSSL_VENDOR_ENABLED = '0'
 const DAEMON_TEST_CACHE = 'rust-1.98-test'
 const CARGO_REAL_ACCEPTANCE = 'tools/ci/acceptance/run_parallel.py'
 const CARGO_REAL_ACCEPTANCE_JOBS = '1'
+const SOAK_SCRIPT = 'tools/ci/soak.py'
+const MAX_SOAK_RUNS = 2_147_483_647
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const REMOTE_BOOTSTRAP_TEST = 'ssh_bootstrap'
 const MICROVM_MEASUREMENT_PACKAGE = 'agents'
@@ -1011,6 +1013,29 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
       .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
       .withExec(packageTestCommand)
+      .stdout()
+  }
+
+  @func()
+  async soak(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    packageName: string,
+    filter: string = '',
+    runs: number = 0,
+    runId: string = '',
+  ): Promise<string> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(packageName)) throw new Error('SOAK_PACKAGE must be a package name')
+    if (!Number.isSafeInteger(runs) || runs < 1 || runs > MAX_SOAK_RUNS) throw new Error('SOAK_RUNS must be a positive 32-bit integer')
+    if (filter.startsWith('-') || /[\u0000-\u001f\u007f]/.test(filter)) throw new Error('SOAK_FILTER must be a test name substring')
+    if (runId.length === 0) throw new Error('soak run ID is required')
+    await this.fetchCargoRegistry(source)
+    const container = this.rustTestContainer(this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source))))
+      .withEnvVariable(LANE_RUN_ID_VARIABLE, runId)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
+      .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
+      .withExec(['python3', SOAK_SCRIPT, 'build', packageName])
+    return container
+      .withExec(['python3', SOAK_SCRIPT, 'run', packageName, String(runs), filter])
       .stdout()
   }
 

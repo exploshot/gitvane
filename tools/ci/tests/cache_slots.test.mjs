@@ -10,14 +10,28 @@ const CARGO_TARGET_MOUNT = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume
 const CARGO_VOLUME_TEMPLATE = /`[^`\n]*\$\{CARGO_CACHE_PREFIX\}[^`\n]*`/g
 const SHARED_VOLUMES = ['CARGO_REGISTRY_VOLUME', 'CARGO_GIT_VOLUME', 'PNPM_CACHE_VOLUME', 'CARGO_DENY_HOME_VOLUME']
 const SLOTS = ['a', 'b']
-const CARGO_CACHE_PREFIX = 'ngg-cargo-target-fixture'
+const CARGO_CACHE_PREFIX = 'ngg-cargo-target-rust-1.98.0'
 const target = 'fixture-target'
 const arch = 'fixture-arch'
+const EXPECTED_DEFAULT_NAMES = [
+  'ngg-cargo-target-rust-1.98.0-default',
+  'ngg-cargo-target-rust-1.98.0-sharded-tests-snapshot-v1',
+  'ngg-cargo-target-rust-1.98.0-generated-types',
+  'ngg-cargo-target-rust-1.98.0-tauri-mcp',
+  'ngg-cargo-target-rust-1.98.0-native-build',
+  'ngg-cargo-target-rust-1.98.0-cli-build',
+  'ngg-cargo-target-rust-1.98.0-macos-build',
+  'ngg-cargo-target-rust-1.98.0-microvm-measurement-fixture-target',
+  'ngg-cargo-target-rust-1.98.0-test-binaries-fixture-arch',
+]
+const EXPECTED_TARGET_MOUNTS = 1
 
 test('all cargo target names retain their default and isolate each slot', () => {
   const templates = [...SOURCE.matchAll(CARGO_VOLUME_TEMPLATE)].map(match => match[0])
   assert.ok(templates.length >= MIN_CARGO_TARGET_NAMES)
   assert.equal(new Set(templates).size, templates.length)
+  assert.ok(SOURCE.includes("const RUST_TOOLCHAIN = '1.98.0'"))
+  assert.ok(SOURCE.includes("const CARGO_CACHE_PREFIX = `ngg-cargo-target-${RUST_IMAGE.split('-')[0].replace(':', '-')}`"))
 
   const start = SOURCE.indexOf(METHOD_START)
   assert.ok(start >= 0)
@@ -26,11 +40,13 @@ test('all cargo target names retain their default and isolate each slot', () => 
   assert.ok(end > bodyStart)
   const volumeName = new Function('name', SOURCE.slice(bodyStart, end))
   assert.match(SOURCE, /@func\(\)\s+cacheSlot: string\s+constructor\(cacheSlot: string = ''\) \{\s+this\.cacheSlot = cacheSlot\s+\}/)
+  const targetMounts = [...SOURCE.matchAll(/\.withMountedCache\(\s*CARGO_TARGET_PATH\b/g)]
+  assert.equal(targetMounts.length, EXPECTED_TARGET_MOUNTS)
   assert.ok(SOURCE.includes(CARGO_TARGET_MOUNT))
 
   const names = templates.map(template =>
     new Function('CARGO_CACHE_PREFIX', 'target', 'arch', `return ${template}`)(CARGO_CACHE_PREFIX, target, arch))
-  assert.equal(new Set(names).size, names.length)
+  assert.deepEqual([...names].sort(), [...EXPECTED_DEFAULT_NAMES].sort())
   for (const name of names) {
     assert.equal(volumeName.call({ cacheSlot: '' }, name), name)
     for (const slot of SLOTS) {

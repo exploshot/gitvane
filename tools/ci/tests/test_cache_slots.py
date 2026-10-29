@@ -17,6 +17,7 @@ MAKE_PATH = ROOT / 'Makefile'
 CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
 MIN_CARGO_TARGET_NAMES = 9
 EXPECTED_WATCH_MODULE_CALLS = 2
+EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
 VALID_SLOTS = ('a', 'b')
@@ -115,6 +116,8 @@ class CacheSlotTests(unittest.TestCase):
         templates = re.findall(r'`[^`\n]*\$\{CARGO_CACHE_PREFIX\}[^`\n]*`', source)
         self.assertGreaterEqual(len(templates), MIN_CARGO_TARGET_NAMES)
         self.assertEqual(len(templates), len(set(templates)))
+        target_mounts = re.findall(r'\.withMountedCache\(\s*CARGO_TARGET_PATH\b', source)
+        self.assertEqual(len(target_mounts), EXPECTED_CARGO_TARGET_MOUNTS)
         self.assertIn('dag.cacheVolume(this.cargoTargetVolume(cacheVolume))', source)
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn(".withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])",
@@ -132,8 +135,11 @@ class CacheSlotTests(unittest.TestCase):
             self.assertIn('-m ci$(DAGGER_CACHE_SLOT_ARG)', definition.group(1))
         watch_calls = re.findall(r'\$\(WATCH_DAGGER_CALL\) -m "\$\$[^\n]+', source)
         self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
-        for call in watch_calls:
-            self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ', call)
+        baseline_call = next(call for call in watch_calls if '-m "$$baseline_source/ci"' in call)
+        current_call = next(call for call in watch_calls if '-m "$$workspace/ci"' in call)
+        self.assertIn('" generate-types ', baseline_call)
+        self.assertNotIn('$(DAGGER_CACHE_SLOT_ARG)', baseline_call)
+        self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract ', current_call)
 
 
 if __name__ == '__main__':

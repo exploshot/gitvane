@@ -16,13 +16,16 @@ const MAX_HEAD_BYTES: usize = 4096;
 const MAX_RESERVATIONS: usize = 4096;
 const INVALID_HEAD: &str = "worktree administrative HEAD is invalid";
 
-#[cfg(unix)]
 pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
+    lock_common(&repository_identity(repo_path)?)
+}
+
+#[cfg(unix)]
+pub(crate) fn lock_common(common: &Path) -> Result<std::fs::File, Error> {
     use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 
-    let common = repository_identity(repo_path)?;
     let directory = open(
-        &common,
+        common,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
     )
@@ -43,7 +46,7 @@ pub(crate) fn lock(repo_path: &str) -> Result<std::fs::File, Error> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn lock(_repo_path: &str) -> Result<std::fs::File, Error> {
+pub(crate) fn lock_common(_common: &Path) -> Result<std::fs::File, Error> {
     Err(refusal("checkout reservation lock is unavailable on this platform"))
 }
 

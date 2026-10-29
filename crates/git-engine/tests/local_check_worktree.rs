@@ -8,6 +8,12 @@ use git2::{Repository, Signature};
 const AUTHOR: &str = "GitVane";
 const EMAIL: &str = "checks@gitvane.invalid";
 const MESSAGE: &str = "fixture";
+const RESERVATION_LOCK_FILE: &str = "gitvane-checkout.lock";
+const ADMIN_DIRECTORY: &str = "worktrees";
+const REMOVING_WORKTREE: &str = "removing-agent-worktree";
+const ROOT_ESCAPING_SEGMENTS: usize = 256;
+const RESERVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const CREATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[test]
 fn local_check_worktree_detaches_at_requested_head_and_removes_temporary_branch() {
@@ -77,4 +83,63 @@ fn interrupted_local_check_worktree_with_independent_directory_name_is_recovered
     assert_eq!(repository.worktrees().expect("registered worktrees").len(), 0);
     assert_eq!(repository.head().expect("active head").target(), Some(head_oid));
     recover_local_check_worktree(&common, &name, &path).expect("idempotent recovery");
+}
+
+#[test]
+fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
+    use rustix::fs::{FlockOperation, flock};
+    use std::sync::mpsc;
+
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let repository = Repository::init(directory.path()).expect("fixture repository");
+    let tree_oid = repository.treebuilder(None).expect("tree builder").write().expect("tree");
+    let tree = repository.find_tree(tree_oid).expect("tree");
+    let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+    let head_oid = repository
+        .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
+        .expect("fixture commit");
+    let common = repository.path().to_path_buf();
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(common.join(RESERVATION_LOCK_FILE))
+        .expect("reservation lock");
+    flock(&lock, FlockOperation::LockExclusive).expect("hold reservation");
+
+    let removing = common.join(ADMIN_DIRECTORY).join(REMOVING_WORKTREE);
+    std::fs::create_dir_all(&removing).expect("removing admin directory");
+    std::fs::write(removing.join("HEAD"), format!("{head_oid}\n")).expect("removing HEAD");
+    std::fs::write(removing.join("gitdir"), directory.path().join(REMOVING_WORKTREE).join(".git"))
+        .expect("removing gitdir");
+    std::fs::write(removing.join("commondir"), "../".repeat(ROOT_ESCAPING_SEGMENTS))
+        .expect("removing commondir");
+    let listed = repository.worktrees().expect("list worktrees");
+    assert_eq!(listed.len(), 1, "half-removed worktree population");
+    assert_eq!(listed.get(0), Some(REMOVING_WORKTREE));
+    assert!(repository.find_worktree(REMOVING_WORKTREE).is_err(), "half-removed lookup fails");
+
+    let path = directory.path().to_str().expect("fixture path").to_owned();
+    let (sender, receiver) = mpsc::channel();
+    let creation = std::thread::spawn(move || {
+        sender
+            .send(create_local_check_worktree(&path, &head_oid.to_string()))
+            .expect("send creation result");
+    });
+
+    let blocked =
+        matches!(receiver.recv_timeout(RESERVATION_WAIT), Err(mpsc::RecvTimeoutError::Timeout));
+    std::fs::remove_dir_all(&removing).expect("finish removal");
+    drop(lock);
+
+    let result = receiver.recv_timeout(CREATION_WAIT).expect("creation result");
+    creation.join().expect("creation thread");
+    assert!(blocked, "creation raced a worktree removal holding the checkout reservation");
+    let worktree = result.expect("local check worktree");
+    let isolated = Repository::open(worktree.path()).expect("isolated repository");
+    assert_eq!(isolated.head().expect("head").target(), Some(head_oid));
+    drop(isolated);
+    worktree.remove().expect("remove worktree");
+    assert_eq!(repository.worktrees().expect("list worktrees").len(), 0);
 }

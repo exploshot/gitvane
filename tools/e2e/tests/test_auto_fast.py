@@ -494,6 +494,42 @@ else:
                     with patch.object(auto_fast_full.os, 'getuid', return_value=os.getuid() + 1):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
+    def test_linux_process_scan_requires_readable_environment_for_own_child(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            owned = root / '99999991'
+            owned.mkdir()
+            (owned / 'environ').write_bytes(f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode())
+            (owned / 'stat').write_bytes(b'99999991 (owned) ' + b' '.join([
+                b'S', b'0', *([b'0'] * 17), b'123',
+            ]))
+            unreadable = root / '99999992'
+            unreadable.mkdir()
+            process_stat = unreadable / 'stat'
+            denied_environment = unreadable / 'environ'
+            original_read = Path.read_bytes
+
+            def read_bytes(path):
+                if path == denied_environment:
+                    raise PermissionError(13, 'Permission denied', str(path))
+                return original_read(path)
+
+            def write_stat(parent):
+                process_stat.write_bytes(b'99999992 (unreadable) ' + b' '.join([
+                    b'S', str(parent).encode(), *([b'0'] * 17), b'456',
+                ]))
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        write_stat(os.getpid() + 1)
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(99999991, '123')])
+                        write_stat(os.getpid())
+                        with self.assertRaises(PermissionError):
+                            app_runner.scan_runner_processes(token)
+
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         with tempfile.TemporaryDirectory() as directory:

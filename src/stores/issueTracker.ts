@@ -48,6 +48,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   let mutation = 0
   let bindingMutation = false
   const waiting = shallowReactive(new Map<string, WaitingMutation>())
+  const deferredCredentialReplay = new Set<string>()
   const credentialWaiting = computed(() => [...waiting.values()].some(entry => entry.wait.kind === 'credential'))
   const message = (failure: IpcError) => `${failure.code}: ${failure.message}`
   function failureScope(operation: IssueTrackerOperation): string | null {
@@ -121,6 +122,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     if (changed && bindingMutation) { mutation += 1; pending.value = false; bindingMutation = false }
     if (changed) for (const [key, entry] of [...waiting]) if (entry.binding) dropWaiting(key)
     notice.value = null; invalidate(); void load()
+    if (changed) drainDeferredCredentialReplay()
   }
   function waitFor(reason: unknown, fallback: string): MutationWait | null {
     const kind = isPendingOperation(reason) ? 'credential' : isTransientBusy(reason) ? 'busy' : null
@@ -132,15 +134,26 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     return wait
   }
   function mutationKey(operation: IssueTrackerOperation, subject: string, owner: string | null): string {
-    return JSON.stringify([operation, owner, subject])
+    const resource = operation === 'save-prefixes' || operation === 'remove-prefixes' ? 'prefixes' : 'connection'
+    return JSON.stringify([resource, owner, subject])
   }
   function dropWaiting(key: string): WaitingMutation | undefined {
     const entry = waiting.get(key)
     if (entry === undefined) return undefined
     if (entry.timer !== null) clearTimeout(entry.timer)
     waiting.delete(key)
+    deferredCredentialReplay.delete(key)
     useBackgroundTasksStore().abandon(entry.taskId)
     return entry
+  }
+  function drainDeferredCredentialReplay(): void {
+    if (pending.value) return
+    for (const key of deferredCredentialReplay) {
+      deferredCredentialReplay.delete(key)
+      if (waiting.get(key)?.wait.kind !== 'credential') continue
+      void replay(key)
+      return
+    }
   }
   function scheduleReplay(key: string, entry: WaitingMutation): void {
     entry.timer = entry.wait.kind === 'busy'
@@ -150,11 +163,19 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   async function replay(key: string): Promise<void> {
     const entry = waiting.get(key)
     if (entry === undefined) return
-    if (pending.value) { scheduleReplay(key, entry); return }
+    if (pending.value) {
+      if (entry.wait.kind === 'credential') deferredCredentialReplay.add(key)
+      else scheduleReplay(key, entry)
+      return
+    }
     await mutate(entry.operation, entry.subject, entry.action, entry.binding, entry)
   }
   async function replayCredentialWaiting(): Promise<void> {
-    for (const [key, entry] of [...waiting]) if (entry.wait.kind === 'credential') await replay(key)
+    for (const [key, entry] of [...waiting]) {
+      if (entry.wait.kind !== 'credential') continue
+      if (pending.value) deferredCredentialReplay.add(key)
+      else await replay(key)
+    }
   }
   function settleWaiting(operation: IssueTrackerOperation, subject: string, owner: string | null,
     binding: boolean, action: MutationAction, wait: MutationWait | null, previous: WaitingMutation | null): void {
@@ -164,6 +185,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       if (entry !== undefined && error.value === null) {
         useBackgroundTasksStore().settle(entry.taskId)
         waiting.delete(key)
+        deferredCredentialReplay.delete(key)
       } else dropWaiting(key)
       return
     }
@@ -209,6 +231,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
         if (isCurrent()) {
           if (actionError !== null) error.value = actionError
           revision.value += 1; pending.value = false; bindingMutation = false
+          drainDeferredCredentialReplay()
         }
       }
     }

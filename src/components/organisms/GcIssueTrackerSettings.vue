@@ -5,14 +5,12 @@ import GcSelect from '@/components/atoms/GcSelect.vue'
 import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, ref, watch } from 'vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
-import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_LIMITS as limits } from '@/constants/issueTracker'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import type { TrackerConnection } from '@/types/generated/bindings'
 const tracker = useIssueTrackerStore()
 useBackgroundStatusTask({ kind: 'component-progress', active: () => tracker.loading || tracker.pending,
   repoPath: () => tracker.repoPath, subject: () => copy.loading })
-useCredentialStoreFocusRetry(() => tracker.credentialWaiting, () => tracker.replayCredentialWaiting())
 const selectedId = ref('')
 const label = ref('')
 const baseUrl = ref('')
@@ -67,7 +65,6 @@ function prefixes(connectionId: string): void {
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
 
-    
     <div v-if="tracker.recovery"><GcButton :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</GcButton></div>
     <form @submit.prevent="connect">
       <GcSelect :value="selectedId" :disabled="tracker.pending" :label="copy.title" @update:model-value="edit(tracker.connections.find(connection => connection.connectionId === $event))">

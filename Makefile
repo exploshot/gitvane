@@ -201,7 +201,7 @@ capture-ipc-bindings-contract:
 	baseline_source=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
 	baseline_export=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
 	$(GATE_PRECOMMAND) bash -o pipefail -c 'git archive "$$1" | tar -x -C "$$2"' -- "$$baseline" "$$baseline_source"; \
-	$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci"$(DAGGER_CACHE_SLOT_ARG) generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
+	$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
 	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
 	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \

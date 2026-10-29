@@ -164,7 +164,8 @@ class CacheSlotTests(unittest.TestCase):
         self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
         baseline_call = next(call for call in watch_calls if '-m "$$baseline_source/ci"' in call)
         current_call = next(call for call in watch_calls if '-m "$$workspace/ci"' in call)
-        self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) generate-types ', baseline_call)
+        self.assertNotIn('$(DAGGER_CACHE_SLOT_ARG)', baseline_call)
+        self.assertIn('" generate-types ', baseline_call)
         self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract ', current_call)
 
 

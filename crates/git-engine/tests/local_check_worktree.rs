@@ -111,7 +111,8 @@ fn local_check_worktree_creation_waits_for_concurrent_worktree_removal() {
     let removing = common.join(ADMIN_DIRECTORY).join(REMOVING_WORKTREE);
     std::fs::create_dir_all(&removing).expect("removing admin directory");
     std::fs::write(removing.join("HEAD"), format!("{head_oid}\n")).expect("removing HEAD");
-    std::fs::write(removing.join("gitdir"), directory.path().join(REMOVING_WORKTREE).join(".git"))
+    let gitdir = directory.path().join(REMOVING_WORKTREE).join(".git");
+    std::fs::write(removing.join("gitdir"), gitdir.to_str().expect("removing gitdir path"))
         .expect("removing gitdir");
     std::fs::write(removing.join("commondir"), "../".repeat(ROOT_ESCAPING_SEGMENTS))
         .expect("removing commondir");

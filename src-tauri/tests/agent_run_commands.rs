@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 #[cfg(target_os = "linux")]
 use shared_errors::{GuestImageProbeFailure, MicroVmStage, Result};
+#[cfg(target_os = "linux")]
 use shared_types::AgentCli;
 #[cfg(target_os = "linux")]
 use shared_types::account_registry::{
@@ -38,6 +39,7 @@ use std::future::Future;
 use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -579,7 +581,6 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     assert_eq!(status.fallback_reason, None);
 }
 
-#[tokio::test]
 #[tokio::test]
 async fn agent_settings_refuses_guest_override_for_another_cli() {
     let mut launch = RunLaunchConfig::default();

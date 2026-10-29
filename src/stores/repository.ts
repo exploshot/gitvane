@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { markRaw, toRaw } from 'vue'
 
-import { abandonedWait, errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { abandonedWait, errorMessage, ipcErrorCode, isBindingsOutOfDate, isJobSuperseded, isNonFailureOperation, isSchedulerSaturated, isTransientBusy, refChangeRecaptureDelayMs, refChangeRecaptureExhausted, retryTransientRead, toIpcError } from '@/utils/ipcError'
 import { isRetryableTransient, TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
@@ -53,7 +53,7 @@ import type { RepositoryCommandCompletion } from '@/constants/repositoryCommands
 import type { BackgroundTaskId, BackgroundTaskRetry } from '@/stores/backgroundTasks'
 import { activateTabSlice, registerTabSlice } from '@/stores/tabScope'
 
-import { INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_SELECTED_CACHE_LIMIT } from '@/constants/indexedHistory'
 import { fetchBranches, fetchCommitGraph, fetchDiffFiles, fetchDiffFile, fetchRepositoryChangeTokenSeed, fetchRepositoryStatus } from '@/composables/useRepository'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
@@ -3146,12 +3146,14 @@ export const useRepositoryStore = defineStore('repository', {
       const previous = entries.get(scope)
       if (previous !== undefined) tasks.abandon(previous.task)
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'repository-load', repoPath })
+      let exhaustedRecapture: IpcError | null = null
       const result = (async () => {
         await recents.load()
         if (!reloadGranted && this.markRecentUnavailable(repoPath, scope)) {
           publication.reportedPathFailure = true
           return
         }
+        let refChangeAttempts = 0
         for (let attempt = 0; ; attempt += 1) {
           if (attempt > 0 && entries.get(scope)?.task !== task) return
           let rejectedIdentity: IpcError | null = null
@@ -3166,7 +3168,13 @@ export const useRepositoryStore = defineStore('repository', {
             ?? loaded?.state.branchLoadError ?? null
           if (loaded === null || loaded.state.repoPath !== repoPath || failure === null
             || !isRetryableTransient(failure)) return
-          const delay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
+          const refChange = isRepositoryChangeCode(failure.code)
+          if (refChange) refChangeAttempts += 1
+          if (refChange && refChangeRecaptureExhausted(refChangeAttempts)) {
+            exhaustedRecapture = { code: failure.code, message: INDEX_COPY.recaptureExhausted }
+            return
+          }
+          const delay = refChange ? refChangeRecaptureDelayMs(refChangeAttempts) : Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
             REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts))
           await new Promise(resolve => setTimeout(resolve, delay))
         }
@@ -3183,6 +3191,17 @@ export const useRepositoryStore = defineStore('repository', {
             return { status: 'unavailable', error: loaded.state.error }
           }
           return { status: 'unavailable', error: null }
+        }
+        if (exhaustedRecapture !== null) {
+          const exhausted: IpcError = exhaustedRecapture
+          loaded.state.error = exhausted
+          loaded.state.loadState = 'error'
+          if (publishFailure) {
+            tasks.fail(task, exhausted.message, repositoryFailureRetry(repoPath, exhausted,
+              () => { void this.loadRepository(repoPath, scope, true) }), true, exhausted.code, false, undefined, true)
+            publication.reportedLoadFailure = exhausted
+          } else tasks.abandon(task)
+          return { status: 'unavailable', error: exhausted }
         }
         if (loaded.state.loadState === 'ready') {
           useMessagesStore().dismissKey(`repository-contract:${repoPath}`)

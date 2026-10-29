@@ -2,6 +2,7 @@ import type { IpcError, Result } from '@/types/generated/bindings'
 import { IPC_CONTRACT_COPY, IPC_CONTRACT_MISMATCH_PATTERNS, IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { isSuperseded } from '@/utils/superseded'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { REF_CHANGE_RECAPTURE } from '@/constants/indexedHistory'
 import { isCredentialPending, isRepositoryChangeCode, isRetryableTransient, isSchedulerSaturated as isSchedulerSaturatedCode,
   isTransientBusy as isBusyCode, isJobCancelledCode, isJobSupersededCode, transientErrorCode,
   TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
@@ -47,6 +48,15 @@ export interface TransientRetryOptions {
 export function transientRetryDelayMs(attempt: number): number {
   return attempt >= TRANSIENT_READ_RETRY.attempts ? TRANSIENT_READ_RETRY.waitDelayMs
     : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)
+}
+
+export function refChangeRecaptureDelayMs(attempt: number): number {
+  return Math.min(REF_CHANGE_RECAPTURE.maxDelayMs,
+    REF_CHANGE_RECAPTURE.initialDelayMs * REF_CHANGE_RECAPTURE.multiplier ** (attempt - 1))
+}
+
+export function refChangeRecaptureExhausted(attempts: number): boolean {
+  return attempts >= REF_CHANGE_RECAPTURE.maxAttempts
 }
 
 function retriesTransient(reason: unknown, attempt: number, options: TransientRetryOptions): boolean {

@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobCancelled, isJobSuperseded, isTransientBusy, refChangeRecaptureDelayMs, refChangeRecaptureExhausted } from '@/utils/ipcError'
 import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_BACKGROUND_MIN_NEW_COMMITS, INDEX_COPY, INDEX_FAILURE_MAX_ATTEMPTS, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES, INDEX_TRANSIENT_RANGE_MAX_ATTEMPTS, INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS } from '@/constants/indexedHistory'
@@ -85,6 +85,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   let statusFailures = 0
   let transientStatusAttempts = 0
   let recaptureStatus = false
+  let refChangeAttempts = 0
   const transientRangeAttempts = new Map<string, number>()
   const interruptedRangeAttempts = new Map<string, number>()
   let rangeFailures = 0
@@ -125,7 +126,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     tasks.settle(progressTask)
     progressTask = null
   }
-  function failProgress(message: string, code?: string): void {
+  function failProgress(message: string, code?: string, exhaustedTransient = false): void {
     const repo = progressPath
     if (repo === null) return
     const retryOwner = {
@@ -133,14 +134,15 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       run: () => messages.retryIndexedHistory(repo),
     }
     if (progressFailure !== null) {
-      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, message, retryOwner, true, code)
+      progressFailure = tasks.recordFailure({ kind: 'indexing', repoPath: repo }, message, retryOwner, true, code,
+        true, undefined, exhaustedTransient)
       return
     }
     if (progressTask === null && progressPath !== null) {
       progressTask = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'indexing', repoPath: progressPath })
     }
     if (progressTask === null) return
-    progressFailure = tasks.fail(progressTask, message, retryOwner, true, code)
+    progressFailure = tasks.fail(progressTask, message, retryOwner, true, code, false, undefined, exhaustedTransient)
     progressTask = null
   }
   function reportStartupFailure(failure: IpcError): void {
@@ -148,7 +150,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (repo === null || snapshot.value !== null) return
     if (isTransientBusy(failure) || isJobCancelled(failure) || isJobSuperseded(failure)
       || isRepositoryChangeCode(failure.code)) {
-      queueProgress()
+      if (!refChangeRecaptureExhausted(refChangeAttempts)) queueProgress()
       return
     }
     statusError.value = failure.message
@@ -219,12 +221,27 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       ? INDEX_RECOVERY_MS : INDEX_POLL_MS * INDEX_RETRY_MULTIPLIER ** (attempts - 1)
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, delay)
   }
-  function recaptureChangedRange(owned: number): void {
-    queueProgress()
+  function recaptureChangedStatus(owned: number, code: string | undefined, failure: IndexedHistoryError | null): void {
     snapshot.value = null
     recaptureStatus = true
     if (timer !== null) clearTimeout(timer)
-    retryTransientStatus(owned)
+    timer = null
+    if (statusFailures >= INDEX_FAILURE_MAX_ATTEMPTS) return
+    refChangeAttempts += 1
+    if (refChangeRecaptureExhausted(refChangeAttempts)) {
+      if (rangeTimer !== null) clearTimeout(rangeTimer)
+      rangeTimer = null
+      statusIpcError.value = failure
+      statusError.value = INDEX_COPY.recaptureExhausted
+      failProgress(INDEX_COPY.recaptureExhausted, code, true)
+      if (progressTask !== null) tasks.abandon(progressTask)
+      progressTask = null
+      return
+    }
+    queueProgress()
+    const delay = Math.max(statusFailures > INDEX_STATUS_RETRIES ? INDEX_RECOVERY_MS : 0,
+      refChangeRecaptureDelayMs(refChangeAttempts))
+    timer = setTimeout(() => { timer = null; void status(owned, true) }, delay)
   }
   function retryFailedRange(rangeKey: string): void {
     const failed = progressPath === null ? undefined : messages.indexedRangeFailure(progressPath, rangeKey)
@@ -295,7 +312,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (disposed || owned !== generation || token !== snapshot.value) return
       if (result.status === 'error') {
         if (isRepositoryChangeCode(result.error.code)) {
-          recaptureChangedRange(owned)
+          recaptureChangedStatus(owned, result.error.code, result.error)
           return
         }
         if (isTransientBusy(result.error)) {
@@ -333,6 +350,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       nodes.value = next
       layout.value = nextLayout
       progressed = range.nodes.length > 0
+      if (progressed) refChangeAttempts = 0
       if (progressed && !range.layoutPending) clearRetired()
       if (progressed && !range.layoutPending && isComplete.value && progressTask !== null) {
         tasks.settle(progressTask)
@@ -360,7 +378,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (owned !== generation || token !== snapshot.value) return
       const code = ipcErrorCode(reason)
       if (isRepositoryChangeCode(code)) {
-        recaptureChangedRange(owned)
+        recaptureChangedStatus(owned, code, reason instanceof IpcApiError ? reason.ipcError : null)
       } else if (code !== undefined && isTransientBusy(reason)) {
         retryRange(rangeKey)
       } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
@@ -421,9 +439,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (result.status === 'error') {
         if (owned !== generation || disposed) return
         if (isRepositoryChangeCode(result.error.code)) {
-          snapshot.value = null
-          recaptureStatus = true
-          retryTransientStatus(owned)
+          recaptureChangedStatus(owned, result.error.code, result.error)
           return
         }
         if (isTransientBusy(result.error)) {
@@ -460,6 +476,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       statusFailures = 0
       transientStatusAttempts = 0
       recaptureStatus = false
+      if (value.indexedCount === 0) refChangeAttempts = 0
       statusError.value = null
       statusIpcError.value = null
       if (progressFailure !== null) tasks.dismiss(progressFailure)
@@ -487,9 +504,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
       if (owned === generation && isRepositoryChangeCode(ipcErrorCode(reason))) {
-        snapshot.value = null
-        recaptureStatus = true
-        retryTransientStatus(owned)
+        recaptureChangedStatus(owned, ipcErrorCode(reason), reason instanceof IpcApiError ? reason.ipcError : null)
       } else if (owned === generation && isTransientBusy(reason)) {
         retryTransientStatus(owned)
       } else if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason))) {
@@ -508,6 +523,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const filterKey = JSON.stringify(filter.value)
     const sameUnit = progressPath === path.value && progressFilter === filterKey
     if (!retryFailed && sameUnit && transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) return
+    if (!retryFailed && sameUnit && refChangeRecaptureExhausted(refChangeAttempts)) return
     generation += 1
     if (progressPath !== null) {
       messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
@@ -532,7 +548,10 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     forcedRangeKey = null
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; layoutPending.value = false; statusFailures = 0; rangeFailures = 0; transientRangeKey = null; transientRangeExhausted = false
     recaptureStatus = false
-    if (retryFailed || !sameUnit) transientStatusAttempts = 0
+    if (retryFailed || !sameUnit) {
+      transientStatusAttempts = 0
+      refChangeAttempts = 0
+    }
     if (!sameUnit) {
       transientRangeAttempts.clear()
       interruptedRangeAttempts.clear()

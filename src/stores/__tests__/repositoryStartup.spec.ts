@@ -16,7 +16,8 @@ import { useRecentRepositories } from '@/stores/recentRepositories'
 import { IPC_CONTRACT_COPY } from '@/constants/ipcContract'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { REPOSITORY_REFRESH, REPOSITORY_SESSION_ERROR_CODE, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
-import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { INDEX_BUSY_ERROR_CODE, INDEX_COPY, REF_CHANGE_RECAPTURE } from '@/constants/indexedHistory'
+import { refChangeRecaptureDelayMs } from '@/utils/ipcError'
 import { commands as observedCommands } from '@/api/ipcCommands'
 import { IpcApiError } from '@/api/ipcResult'
 import type { IpcError, JobId } from '@/types/generated/bindings'
@@ -141,9 +142,7 @@ it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)
 
     const load = store.loadRepository('/repo')
     const delays = Array.from({ length: REPOSITORY_REFRESH.identityRetryAttempts }, (_, attempt) =>
-      Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
-        REPOSITORY_REFRESH.watchRetryInitialMs * REPOSITORY_REFRESH.watchRetryMultiplier
-          ** Math.min(attempt, TRANSIENT_READ_RETRY.attempts)))
+      refChangeRecaptureDelayMs(attempt + 1))
     await vi.advanceTimersByTimeAsync(delays.slice(0, -1).reduce((total, delay) => total + delay, 0))
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(REPOSITORY_REFRESH.identityRetryAttempts)
     expect(store.loadState).toBe('loading')
@@ -155,6 +154,41 @@ it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)
     expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
   })
+
+it.each([
+  ['repository_identity_changed', 'returned'], ['repository_identity_changed', 'rejected'],
+  ['repository_metadata_changed', 'returned'], ['repository_metadata_changed', 'rejected'],
+] as const)('stops a persistent %s %s startup graph race after the recapture bound', async (code, kind) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  setActivePinia(createPinia())
+  const store = useRepositoryStore()
+  store.registerTab(TEST_TAB_ID)
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: CHANGE_TOKEN })
+  commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha,
+    detached: false, entries: [] } })
+  const failure = { code, message: 'Repository changed.' }
+  if (kind === 'returned') commands.getCommitGraph.mockResolvedValue({ status: 'error', error: failure })
+  else commands.getCommitGraph.mockRejectedValue(new IpcApiError(failure))
+  const delays = Array.from({ length: REF_CHANGE_RECAPTURE.maxAttempts - 1 }, (_, attempt) =>
+    refChangeRecaptureDelayMs(attempt + 1))
+  expect(delays.length).toBeGreaterThan(REPOSITORY_REFRESH.identityRetryAttempts)
+
+  const settled: unknown[] = []
+  void store.loadRepository('/repo').then(result => { settled.push(result) })
+  await vi.advanceTimersByTimeAsync(delays.reduce((total, delay) => total + delay, 0)
+    + REF_CHANGE_RECAPTURE.maxDelayMs * REF_CHANGE_RECAPTURE.maxAttempts)
+
+  const tasks = useBackgroundTasksStore()
+  const messages = useMessagesStore()
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+  expect(settled).toEqual([{ status: 'unavailable', error: { code, message: INDEX_COPY.recaptureExhausted } }])
+  expect(store.loadState).toBe('error')
+  expect(tasks.tasks.filter(task => task.kind === 'repository-load')).toHaveLength(0)
+  expect(tasks.failures.filter(entry => entry.kind === 'repository-load')).toHaveLength(1)
+  expect(messages.items).toHaveLength(1)
+  expect(messages.items[0]).toMatchObject({ text: INDEX_COPY.recaptureExhausted, failure: { code } })
+})
 
 it.each(['repository_identity_changed', 'repository_metadata_changed'] as const)(
   'keeps startup status queued beyond six %s races', async code => {

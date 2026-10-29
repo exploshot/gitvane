@@ -846,6 +846,8 @@ pub struct RunServices {
     before_queued_cancel_transition: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     state_notify: Arc<Notify>,
+    #[cfg(feature = "test-support")]
+    author_settlement_waits: tokio::sync::watch::Sender<Vec<AgentRunId>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1045,6 +1047,8 @@ impl RunServices {
             before_queued_cancel_transition: None,
             #[cfg(feature = "test-support")]
             state_notify: Arc::new(Notify::new()),
+            #[cfg(feature = "test-support")]
+            author_settlement_waits: tokio::sync::watch::channel(Vec::new()).0,
         })
     }
 
@@ -1139,6 +1143,13 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn state_notifications_for_test(&self) -> Arc<Notify> {
         Arc::clone(&self.state_notify)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn author_settlement_waits_for_test(
+        &self,
+    ) -> tokio::sync::watch::Receiver<Vec<AgentRunId>> {
+        self.author_settlement_waits.subscribe()
     }
 
     #[cfg(feature = "test-support")]
@@ -4468,6 +4479,8 @@ impl RunServices {
     }
 
     pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        self.author_settlement_waits.send_modify(|waits| waits.push(run_id));
         loop {
             let notified = self.settlement_notify.notified();
             tokio::pin!(notified);

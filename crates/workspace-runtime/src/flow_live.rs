@@ -600,7 +600,9 @@ impl LiveFlowRunner {
                 Ok(result) => result,
                 Err(error) => {
                     drop(work);
-                    self.cancel_authors(&run_ids).await?;
+                    if let Err(cleanup_error) = self.cancel_authors(&run_ids).await {
+                        eprintln!("flow author cleanup failed: {cleanup_error}");
+                    }
                     return Err(error);
                 }
             };
@@ -613,7 +615,9 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                self.cancel_authors(&run_ids).await?;
+                if let Err(cleanup_error) = self.cancel_authors(&run_ids).await {
+                    eprintln!("flow author cleanup failed: {cleanup_error}");
+                }
                 return Err(error);
             }
         }

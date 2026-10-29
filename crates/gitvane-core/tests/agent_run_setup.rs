@@ -30,6 +30,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};

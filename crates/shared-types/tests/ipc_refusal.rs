@@ -87,7 +87,15 @@ fn isolation_refusal_without_a_recorded_reason_stays_untagged() {
             micro_vm_refusal: None,
         })
     );
-    assert_eq!(error.to_string(), "required agent run isolation MicroVm is unavailable");
+    assert_eq!(
+        error.to_string(),
+        "agent run refused: required agent run isolation MicroVm is unavailable"
+    );
+    assert_eq!(
+        serde_json::to_value(refusal(&error).expect("mapped isolation refusal"))
+            .expect("encoded isolation refusal"),
+        json!({ "kind": "agentRun", "reason": "isolationUnavailable" })
+    );
     let legacy = json!({
         "code": "agent_run_isolation_unavailable",
         "class": "refused",

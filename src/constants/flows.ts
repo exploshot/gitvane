@@ -342,6 +342,6 @@ export function flowValidationErrorText(code: string): string {
 
 export function flowIpcErrorText(error: IpcError): string {
   const text = flowValidationErrorText(error.code)
-  const refusal = error.refusal?.kind === 'agentRun' ? sandboxFallbackReason(error.refusal.microVmRefusal) : null
+  const refusal = error.refusal?.kind === 'agentRun' ? sandboxFallbackReason(error.refusal.microVmRefusal ?? null) : null
   return refusal === null ? text : `${text} ${refusal}`
 }

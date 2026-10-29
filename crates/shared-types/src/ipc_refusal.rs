@@ -12,6 +12,7 @@ pub enum IpcRefusal {
     },
     AgentRun {
         reason: IpcAgentRunRefusal,
+        #[serde(rename = "microVmRefusal", default, skip_serializing_if = "Option::is_none")]
         micro_vm_refusal: Option<shared_errors::MicroVmRefusal>,
     },
     AgentTooling {

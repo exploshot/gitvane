@@ -1734,6 +1734,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "preview_draft_stale" => Ok(IpcErrorCode::PreviewDraftStale),
         "preview_proposal_stale" => Ok(IpcErrorCode::PreviewProposalStale),
         "history_index_retry" => Ok(IpcErrorCode::Busy),
+        "history_index_references_changed" => Ok(IpcErrorCode::RepositoryMetadataChanged),
         "revision_not_found" => Ok(IpcErrorCode::NotFound),
         "revision_file_not_found" => Ok(IpcErrorCode::NotFound),
         "revision_invalid" => Ok(IpcErrorCode::RevisionInvalid),

@@ -151,7 +151,7 @@ export const useMessagesStore = defineStore('messages', () => {
   const toasts = useToastStore()
   const indexedRanges = new Map<string, IndexedRangeFailure>()
   const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
-  const indexedHistoryRetryOwners = new Map<string, Map<symbol, () => void>>()
+  const indexedHistoryRetryOwners = new Map<string, Map<symbol, (code?: string) => void>>()
   function rangeIdentity(repo: string, key: string): string {
     return JSON.stringify([repo, null, key])
   }
@@ -190,8 +190,8 @@ export const useMessagesStore = defineStore('messages', () => {
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
     retry?.(key)
   }
-  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: () => void): void {
-    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, () => void>()
+  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: (code?: string) => void): void {
+    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, (code?: string) => void>()
     owners.set(owner, retry)
     indexedHistoryRetryOwners.set(repo, owners)
   }
@@ -203,10 +203,10 @@ export const useMessagesStore = defineStore('messages', () => {
   function canRetryIndexedHistory(repo: string): boolean {
     return (indexedHistoryRetryOwners.get(repo)?.size ?? 0) > 0
   }
-  function retryIndexedHistory(repo: string): void {
+  function retryIndexedHistory(repo: string, code?: string): void {
     const owners = indexedHistoryRetryOwners.get(repo)
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
-    retry?.()
+    retry?.(code)
   }
   const unread = computed(() => {
     const rows = groupMessageRows(items.value).filter(row => row.members.some(item => !item.read))

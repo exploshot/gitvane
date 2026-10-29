@@ -222,6 +222,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     rangeTimer ??= setTimeout(() => { rangeTimer = null; schedule() }, delay)
   }
   function recaptureChangedStatus(owned: number, code: string | undefined, failure: IndexedHistoryError | null): void {
+    if ((recaptureStatus && timer !== null) || refChangeRecaptureExhausted(refChangeAttempts)) return
     snapshot.value = null
     recaptureStatus = true
     if (timer !== null) clearTimeout(timer)
@@ -350,7 +351,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       nodes.value = next
       layout.value = nextLayout
       progressed = range.nodes.length > 0
-      if (progressed) refChangeAttempts = 0
+      if (progressed && isComplete.value && !range.layoutPending) refChangeAttempts = 0
       if (progressed && !range.layoutPending) clearRetired()
       if (progressed && !range.layoutPending && isComplete.value && progressTask !== null) {
         tasks.settle(progressTask)
@@ -431,13 +432,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   async function status(owned: number, retryFailed = false): Promise<void> {
     const repo = path.value
     if (repo === null || disposed) return
+    const recaptureAttempt = refChangeAttempts
     try {
       const token = retryFailed ? null : snapshot.value
       const result = token === null
         ? await commands.getCommitIndexStatus(repo, filter.value, retryFailed)
         : await commands.getCommitIndexProgress(repo, token)
+      if (owned !== generation || disposed || recaptureAttempt !== refChangeAttempts) return
       if (result.status === 'error') {
-        if (owned !== generation || disposed) return
         if (isRepositoryChangeCode(result.error.code)) {
           recaptureChangedStatus(owned, result.error.code, result.error)
           return
@@ -476,7 +478,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       statusFailures = 0
       transientStatusAttempts = 0
       recaptureStatus = false
-      if (value.indexedCount === 0) refChangeAttempts = 0
+      if (value.indexedCount === 0 && value.isComplete) refChangeAttempts = 0
       statusError.value = null
       statusIpcError.value = null
       if (progressFailure !== null) tasks.dismiss(progressFailure)
@@ -503,13 +505,14 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation && isRepositoryChangeCode(ipcErrorCode(reason))) {
+      if (owned !== generation || disposed || recaptureAttempt !== refChangeAttempts) return
+      if (isRepositoryChangeCode(ipcErrorCode(reason))) {
         recaptureChangedStatus(owned, ipcErrorCode(reason), reason instanceof IpcApiError ? reason.ipcError : null)
-      } else if (owned === generation && isTransientBusy(reason)) {
+      } else if (isTransientBusy(reason)) {
         retryTransientStatus(owned)
-      } else if (owned === generation && (isJobSuperseded(reason) || isJobCancelled(reason))) {
+      } else if (isJobSuperseded(reason) || isJobCancelled(reason)) {
         retryCancelledStatus(owned)
-      } else if (owned === generation) {
+      } else {
         statusIpcError.value = reason instanceof IpcApiError ? reason.ipcError : null
         const message = errorMessage(reason, INDEX_COPY.indexUnavailable)
         statusError.value = message
@@ -519,11 +522,11 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       }
     }
   }
-  function reset(retryFailed: boolean): void {
+  function reset(retryFailed: boolean, preserveRecapture = false): void {
     const filterKey = JSON.stringify(filter.value)
     const sameUnit = progressPath === path.value && progressFilter === filterKey
     if (!retryFailed && sameUnit && transientStatusAttempts >= INDEX_TRANSIENT_STATUS_MAX_ATTEMPTS) return
-    if (!retryFailed && sameUnit && refChangeRecaptureExhausted(refChangeAttempts)) return
+    if ((!retryFailed || preserveRecapture) && sameUnit && refChangeRecaptureExhausted(refChangeAttempts)) return
     generation += 1
     if (progressPath !== null) {
       messages.unregisterIndexedRangeRetry(progressPath, rangeOwner)
@@ -548,7 +551,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     forcedRangeKey = null
     nodesBySha.clear(); nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; refs.value = []; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusIpcError.value = null; layoutPending.value = false; statusFailures = 0; rangeFailures = 0; transientRangeKey = null; transientRangeExhausted = false
     recaptureStatus = false
-    if (retryFailed || !sameUnit) {
+    if ((retryFailed && !preserveRecapture) || !sameUnit) {
       transientStatusAttempts = 0
       refChangeAttempts = 0
     }
@@ -564,7 +567,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     void status(generation, retryFailed)
   }
   function restart(): void { reset(false) }
-  function retry(): void { reset(true) }
+  function retry(code?: string): void {
+    if (isRepositoryChangeCode(code)) {
+      recaptureChangedStatus(generation, code, null)
+      return
+    }
+    reset(true, code !== undefined)
+  }
   watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1

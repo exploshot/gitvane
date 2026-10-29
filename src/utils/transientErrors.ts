@@ -1,6 +1,7 @@
 export const TRANSIENT_ERROR_CODE = {
   repositoryIdentityChanged: 'repository_identity_changed',
   repositoryMetadataChanged: 'repository_metadata_changed',
+  historyIndexReferencesChanged: 'history_index_references_changed',
   repositoryScopeBusy: 'repository_scope_busy',
   schedulerSaturated: 'scheduler_saturated',
   credentialStorePending: 'credential_store_pending',
@@ -45,6 +46,7 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   ...TRANSIENT_BUSY_CODES,
   TRANSIENT_ERROR_CODE.repositoryIdentityChanged,
   TRANSIENT_ERROR_CODE.repositoryMetadataChanged,
+  TRANSIENT_ERROR_CODE.historyIndexReferencesChanged,
   TRANSIENT_ERROR_CODE.credentialStorePending,
 ])
 
@@ -63,6 +65,7 @@ function codeOf(reason: unknown): string | undefined {
 export function isRepositoryChangeCode(code: string | undefined): boolean {
   return code === TRANSIENT_ERROR_CODE.repositoryIdentityChanged
     || code === TRANSIENT_ERROR_CODE.repositoryMetadataChanged
+    || code === TRANSIENT_ERROR_CODE.historyIndexReferencesChanged
 }
 
 export function isTransientBusy(reason: unknown): boolean {

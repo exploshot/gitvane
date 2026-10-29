@@ -342,6 +342,31 @@ it.each([
   scope.stop()
 })
 
+it.each(['result', 'rejection'] as const)(
+  'recaptures a failed index worker after a %s progress read without an event', async delivery => {
+    const changed = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'References changed' }
+    commands.getCommitIndexStatus.mockResolvedValueOnce({ status: 'ok', data: {
+      refs: [], snapshot: 'before', indexedCount: 0, totalCount: null, isComplete: false,
+    } }).mockResolvedValue({ status: 'ok', data: {
+      refs: [], snapshot: 'after', indexedCount: 1, totalCount: 1, isComplete: true,
+    } })
+    if (delivery === 'result') commands.getCommitIndexProgress.mockResolvedValue({ status: 'error', error: changed })
+    else commands.getCommitIndexProgress.mockRejectedValue(changed)
+    commands.getCommitRange.mockResolvedValue({ status: 'ok', data: { snapshot: 'after', start: 0,
+      indexedCount: 1, isComplete: true, layoutPending: false, nodes: [childCommit],
+      layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }] } })
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+    await vi.advanceTimersByTimeAsync(INDEX_POLL_MS + refChangeRecaptureDelayMs(1) + INDEX_LAYOUT_POLL_MS)
+    expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(2, '/repo', null, true)
+    expect(history.nodes.value.get(0)?.sha).toBe(childCommit.sha)
+    expect(history.error.value).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    scope.stop()
+  },
+)
+
 it.each([
   [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'result'],
   [TRANSIENT_ERROR_CODE.repositoryMetadataChanged, 'rejection'],
@@ -409,6 +434,57 @@ it.each([
   history.retry()
   await vi.advanceTimersByTimeAsync(0)
   expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts + 1)
+  scope.stop()
+})
+
+it.each(['result', 'rejection'] as const)(
+  'bounds repeated %s worker failures after empty successful status responses', async delivery => {
+    const changed = { code: TRANSIENT_ERROR_CODE.repositoryMetadataChanged, message: 'References changed' }
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+      refs: [], snapshot: 'moving', indexedCount: 0, totalCount: null, isComplete: false,
+    } })
+    if (delivery === 'result') commands.getCommitIndexProgress.mockResolvedValue({ status: 'error', error: changed })
+    else commands.getCommitIndexProgress.mockRejectedValue(changed)
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+    await vi.advanceTimersByTimeAsync(REF_CHANGE_RECAPTURE_WINDOW_MS)
+    expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+    expect(commands.getCommitIndexStatus).toHaveBeenNthCalledWith(2, '/repo', null, true)
+    expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+    expectExhaustedRecapture(changed.code, history)
+    await vi.advanceTimersByTimeAsync(REF_CHANGE_RECAPTURE_WINDOW_MS)
+    expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+    expect(commands.getCommitIndexProgress).toHaveBeenCalledTimes(REF_CHANGE_RECAPTURE.maxAttempts)
+    scope.stop()
+  },
+)
+
+it('bounds automatic progress-event recaptures across empty status responses', async () => {
+  const code = TRANSIENT_ERROR_CODE.historyIndexReferencesChanged
+  commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'moving', indexedCount: 0, totalCount: null, isComplete: false,
+  } })
+  commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: {
+    refs: [], snapshot: 'moving', indexedCount: 0, totalCount: null, isComplete: false,
+  } })
+  const scope = effectScope()
+  const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null)))!
+  await vi.advanceTimersByTimeAsync(0)
+  const messages = useMessagesStore()
+  for (let attempt = 1; attempt <= REF_CHANGE_RECAPTURE.maxAttempts; attempt += 1) {
+    messages.retryIndexedHistory('/repo', code)
+    await vi.advanceTimersByTimeAsync(refChangeRecaptureDelayMs(attempt))
+    if (attempt < REF_CHANGE_RECAPTURE.maxAttempts) {
+      messages.retryIndexedHistory('/repo', NON_LITERAL_BUSY_CODE)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+  }
+  const expectedStatusReads = REF_CHANGE_RECAPTURE.maxAttempts * 2 - 1
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(expectedStatusReads)
+  expectExhaustedRecapture(code, history)
+  messages.retryIndexedHistory('/repo', code)
+  await vi.advanceTimersByTimeAsync(REF_CHANGE_RECAPTURE_WINDOW_MS)
+  expect(commands.getCommitIndexStatus).toHaveBeenCalledTimes(expectedStatusReads)
   scope.stop()
 })
 

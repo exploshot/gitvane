@@ -875,7 +875,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           run: () => {
             historyTasks.delete(key)
             abandon(id)
-            messages.retryIndexedHistory(value.repoPath)
+            messages.retryIndexedHistory(value.repoPath, value.activityFailureCode ?? undefined)
           },
         }, true, value.activityFailureCode ?? undefined, false, undefined, false, true)
         return

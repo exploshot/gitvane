@@ -1,0 +1,126 @@
+import argparse
+import hashlib
+import importlib.util
+import io
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+
+ROOT = Path(__file__).resolve().parents[3]
+GATE_PATH = ROOT / 'tools/ci/gate.py'
+MAKE_PATH = ROOT / 'Makefile'
+NODE_TEST_PATH = ROOT / 'tools/ci/tests/cache_slots.test.mjs'
+EXPECTED_WATCH_MODULE_CALLS = 2
+ENGINE = 'docker-container://fixture-engine'
+DOCKER_HOST = 'ssh://fixture-host'
+VALID_SLOTS = ('a', 'b')
+INVALID_SLOTS = ('A', '123456789', 'a-b', 'a/b')
+SPEC = importlib.util.spec_from_file_location('cache_slot_gate_test', GATE_PATH)
+gate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gate)
+
+
+class CacheSlotTests(unittest.TestCase):
+    def lock_path(self, slot=None):
+        command = [sys.executable, str(GATE_PATH), 'lock-path', '--engine', ENGINE,
+                   '--docker-host', DOCKER_HOST]
+        if slot is not None:
+            command.extend(('--cache-slot', slot))
+        return subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+                              check=False)
+
+    def test_empty_slot_preserves_legacy_lock_path(self):
+        common = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=ROOT,
+                                capture_output=True, text=True, check=True)
+        key = hashlib.sha256(f'{ENGINE}\0{DOCKER_HOST}'.encode()).hexdigest()
+        expected = str(Path(common.stdout.strip()).resolve() / f'gate.{key}.lock')
+        without_flag = self.lock_path()
+        empty_flag = self.lock_path('')
+        self.assertEqual(without_flag.returncode, 0, without_flag.stderr)
+        self.assertEqual(empty_flag.returncode, 0, empty_flag.stderr)
+        self.assertEqual(without_flag.stdout.strip(), expected)
+        self.assertEqual(empty_flag.stdout, without_flag.stdout)
+
+    def test_slots_select_distinct_lock_paths(self):
+        empty = self.lock_path()
+        paths = [self.lock_path(slot) for slot in VALID_SLOTS]
+        self.assertEqual(empty.returncode, 0, empty.stderr)
+        self.assertEqual(len(paths), len(VALID_SLOTS))
+        self.assertGreaterEqual(len(paths), 2)
+        for result in paths:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len({empty.stdout, *(result.stdout for result in paths)}),
+                         len(paths) + 1)
+
+    def test_invalid_slot_is_typed_refusal_before_git_or_dagger(self):
+        self.assertGreaterEqual(len(INVALID_SLOTS), 4)
+        for slot in INVALID_SLOTS:
+            with self.subTest(slot=slot):
+                with mock.patch.object(gate, 'probe_command') as probe:
+                    with self.assertRaisesRegex(ValueError, 'DAGGER_CACHE_SLOT'):
+                        gate.lock_path(argparse.Namespace(engine=ENGINE,
+                                                          docker_host=DOCKER_HOST,
+                                                          cache_slot=slot))
+                    probe.assert_not_called()
+                result = self.lock_path(slot)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('DAGGER_CACHE_SLOT must be empty or match', result.stderr)
+                self.assertEqual(result.stdout, '')
+
+    def test_lane_refuses_invalid_slot_before_invocation(self):
+        arguments = ['gate.py', 'lane', '--silence-seconds', '1', '--', 'dagger',
+                     'call', '-m', 'ci', '--cache-slot=A', 'fmt', '--source=.']
+        with mock.patch.object(gate.sys, 'argv', arguments):
+            with mock.patch.object(gate, 'lane') as lane:
+                with mock.patch.object(gate.sys, 'stderr', new_callable=io.StringIO) as output:
+                    with self.assertRaisesRegex(SystemExit, '2'):
+                        gate.main()
+                self.assertIn('DAGGER_CACHE_SLOT must be empty or match', output.getvalue())
+                lane.assert_not_called()
+
+    def test_verify_command_accepts_only_valid_constructor_slot(self):
+        base = ['dagger', 'call', '--progress', 'plain', '-m', 'ci']
+        for slot in ('', *VALID_SLOTS):
+            with self.subTest(slot=slot):
+                flag = [f'--cache-slot={slot}'] if slot else []
+                command = [*base, *flag, 'verify', '--source=.', '--run-id=fixture']
+                gate.validate_verify_command(argparse.Namespace(command=command,
+                                                                stamp='.gate.sha'))
+                gate.canonical_verify_command(command)
+                source = ROOT / 'fixture-source'
+                gate.canonical_verify_command(gate.command_with_source(command, source),
+                                              source=source)
+        invalid = [*base, '--cache-slot=A', 'verify', '--source=.', '--run-id=fixture']
+        with self.assertRaisesRegex(ValueError, 'DAGGER_CACHE_SLOT'):
+            gate.validate_verify_command(argparse.Namespace(command=invalid,
+                                                            stamp='.gate.sha'))
+        with self.assertRaisesRegex(ValueError, 'DAGGER_CACHE_SLOT'):
+            gate.canonical_verify_command(invalid)
+
+    def test_cargo_target_names_all_use_slot_helper(self):
+        result = subprocess.run(['node', '--test', str(NODE_TEST_PATH)], cwd=ROOT,
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_makefile_forwards_slot_at_every_dagger_entry_point(self):
+        source = MAKE_PATH.read_text()
+        self.assertIn('DAGGER_CACHE_SLOT ?=', source)
+        self.assertIn('--cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT))', source)
+        self.assertIn('override DAGGER_CACHE_SLOT_ARG = $(if $(DAGGER_CACHE_SLOT),'
+                      '--cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)', source)
+        for variable in ('DAGGER_RUN', 'GATE_DAGGER_RUN'):
+            definition = re.search(rf'^override {variable} := (.*)$', source, re.MULTILINE)
+            self.assertIsNotNone(definition)
+            self.assertIn('-m ci $(DAGGER_CACHE_SLOT_ARG)', definition.group(1))
+        watch_calls = re.findall(r'\$\(WATCH_DAGGER_CALL\) -m "\$\$[^\n]+', source)
+        self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
+        for call in watch_calls:
+            self.assertIn('" $(DAGGER_CACHE_SLOT_ARG) ', call)
+
+
+if __name__ == '__main__':
+    unittest.main()

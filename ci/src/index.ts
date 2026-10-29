@@ -266,6 +266,11 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 
 @object()
 export class Ci {
+  constructor(private readonly cacheSlot: string = '') {}
+
+  private cargoTargetVolume(name: string): string {
+    return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name
+  }
 
   @func()
   async guestImage(@argument({ ignore: SOURCE_IGNORE }) source: Directory, arch: string = '', rebuild: boolean = false): Promise<Directory> {
@@ -410,7 +415,7 @@ export class Ci {
     const options = cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}
     return container
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume), options)
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)
       .withExec(['python3', CARGO_CONTENT_FRESHNESS, 'install'])
   }
 
@@ -1446,6 +1451,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       runId,
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs', 'ci/tests/guest-image.test.mjs', 'ci/tests/sidecar-bundle.test.mjs', 'ci/tests/vitest-failure-summary.test.mjs'])
+      .withExec(['node', '--test', 'tools/ci/tests/cache_slots.test.mjs'])
       .withExec(['node', '--test', 'tools/e2e/tests/test_indexed_history_scale.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful() or any(test.id().startswith('test_source_filters.MountedSourceFilters.') for test, _ in result.skipped))"])
       .withExec(['python3', '-c', discoveryProbe(DOC_TESTS, 'architecture docs')])

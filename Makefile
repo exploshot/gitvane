@@ -21,6 +21,7 @@ override git-path = $(eval override GATE_PATH_RESULT := $(strip $(shell python3 
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
+DAGGER_CACHE_SLOT ?=
 
 override DAGGER_ENGINE_OPTIONAL :=
 override DAGGER_LOCAL_DEFAULT :=
@@ -60,12 +61,13 @@ endif
 override DAGGER_PREFLIGHT :=
 override DAGGER_DEV_SHELL := nix develop --command
 override DAGGER_CALL := dagger call --progress plain
-override DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL) -m ci
+override DAGGER_CACHE_SLOT_ARG = $(if $(DAGGER_CACHE_SLOT),--cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)
+override DAGGER_RUN := python3 $(GATE_SCRIPT) lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL) -m ci $(DAGGER_CACHE_SLOT_ARG)
 override WATCH_DAGGER_CALL := python3 $(GATE_SCRIPT) lane --managed --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --silence-seconds "$${GATE_SILENCE_SECONDS}" -- $(DAGGER_CALL)
-override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci
+override GATE_DAGGER_RUN := $(DAGGER_CALL) -m ci $(DAGGER_CACHE_SLOT_ARG)
 override LANE_CACHE_BUST := $(call read-dagger-var,LANE_CACHE_BUST)
 override LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell $(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'),)
-override GATE_LOCK = $(strip $(shell python3 tools/ci/gate.py precommand --label lock-path --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST))))
+override GATE_LOCK = $(strip $(shell python3 tools/ci/gate.py precommand --label lock-path --silence-seconds $(call shell-quote,$(parse-silence)) -- python3 $(GATE_SCRIPT) lock-path --engine $(call shell-quote,$(DAGGER_ENGINE)) --docker-host $(call shell-quote,$(DAGGER_DOCKER_HOST)) --cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT))))
 override GATE_EVIDENCE_LOCK = $(call git-path,gate.evidence.lock)
 override GATE_RAW_LOG = $(call git-path,gate.raw.log)
 override GATE_LOG := .gate.log
@@ -199,11 +201,11 @@ capture-ipc-bindings-contract:
 	baseline_source=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
 	baseline_export=$$($(GATE_PRECOMMAND) mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
 	$(GATE_PRECOMMAND) bash -o pipefail -c 'git archive "$$1" | tar -x -C "$$2"' -- "$$baseline" "$$baseline_source"; \
-	$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
+	$(WATCH_DAGGER_CALL) -m "$$baseline_source/ci" $(DAGGER_CACHE_SLOT_ARG) generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
 	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
 	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
 	temporary=$$($(GATE_PRECOMMAND) mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
-	$(WATCH_DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
+	$(WATCH_DAGGER_CALL) -m "$$workspace/ci" $(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
 	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
 	$(GATE_PRECOMMAND) mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 

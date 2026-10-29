@@ -782,6 +782,7 @@ pub struct RunServices {
     dispatch_lock: Arc<AsyncMutex<()>>,
     queue_worker_started: Arc<AtomicBool>,
     queue_notify: Arc<Notify>,
+    settlement_notify: Arc<Notify>,
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
@@ -980,6 +981,7 @@ impl RunServices {
             dispatch_lock: Arc::new(AsyncMutex::new(())),
             queue_worker_started: Arc::new(AtomicBool::new(false)),
             queue_notify: Arc::new(Notify::new()),
+            settlement_notify: Arc::new(Notify::new()),
             queue_lifetime: Arc::new(()),
             command_run_ids: None,
             launch,
@@ -1508,6 +1510,7 @@ impl RunServices {
                 entries.remove(&run_id);
                 self.outputs.lock().await.remove(&run_id);
                 self.terminal_recovery.lock().await.remove(&run_id);
+                self.settlement_notify.notify_waiters();
                 #[cfg(feature = "test-support")]
                 self.state_notify.notify_waiters();
                 self.queue_notify.notify_one();
@@ -1555,6 +1558,7 @@ impl RunServices {
             Entry::Occupied(_) => {}
         }
         drop(pending);
+        self.settlement_notify.notify_waiters();
         self.queue_notify.notify_one();
     }
 
@@ -4034,6 +4038,7 @@ impl RunServices {
                                         eprintln!("abandoned author cleanup failed: {error}");
                                     }
                                     entries.remove(&run_id);
+                                    services.settlement_notify.notify_waiters();
                                     #[cfg(feature = "test-support")]
                                     services.state_notify.notify_waiters();
                                     queue_notify.notify_one();
@@ -4460,6 +4465,21 @@ impl RunServices {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_record(&record)?;
         Ok(record.run)
+    }
+
+    pub(crate) async fn wait_for_author_settlement(&self, run_id: AgentRunId) -> Result<()> {
+        loop {
+            let notified = self.settlement_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.live.lock().await.contains_key(&run_id) {
+                return Ok(());
+            }
+            if self.terminal_recovery.lock().await.contains_key(&run_id) {
+                return Err(run_error(AgentRunError::StopUnconfirmed { run_id: run_id.to_hex() }));
+            }
+            notified.await;
+        }
     }
 
     pub async fn detail(

@@ -290,31 +290,21 @@ impl LiveFlowRunner {
         Ok(())
     }
 
-    async fn cancel_authors(&self, run_ids: &[AgentRunId]) {
-        for run_id in run_ids {
-            match self.runs.get(*run_id).await {
-                Ok(run) if author_terminal(run.state) => {}
-                Ok(run) => match self.runs.cancel(*run_id, run.revision).await {
-                    Ok(_) => {}
-                    Err(Error::AgentRun {
-                        reason:
-                            AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
-                    }) => {}
-                    Err(error) => eprintln!("flow author cancellation failed: {error}"),
-                },
-                Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } }) => {}
-                Err(error) => eprintln!("flow author cancellation failed: {error}"),
-            }
-        }
+    async fn cancel_authors(&self, run_ids: &[AgentRunId]) -> Result<()> {
+        let mut failure = None;
         for run_id in run_ids {
             if let Err(error) = self.wait_for_author_terminal(*run_id).await {
                 eprintln!("flow author cancellation failed: {error}");
+                if failure.is_none() {
+                    failure = Some(error);
+                }
             }
         }
-        if let Err(error) = self.runs.abandon_author_worktrees(run_ids).await {
-            eprintln!("flow author cancellation failed: {error}");
+        let cleanup = self.runs.abandon_author_worktrees(run_ids).await;
+        if let Some(error) = failure {
+            return Err(error);
         }
+        cleanup
     }
 
     async fn wait_for_author_terminal(&self, run_id: AgentRunId) -> Result<()> {
@@ -331,6 +321,9 @@ impl LiveFlowRunner {
                     && !(run.state == RunState::Completed
                         && run.disposition == WorktreeDisposition::Active)
                 {
+                    if run.state == RunState::Completed {
+                        self.runs.wait_for_author_settlement(run_id).await?;
+                    }
                     return Ok(());
                 }
                 if run.state == RunState::Completed {
@@ -343,13 +336,17 @@ impl LiveFlowRunner {
                             && !(settled.state == RunState::Completed
                                 && settled.disposition == WorktreeDisposition::Active) =>
                     {
+                        if settled.state == RunState::Completed {
+                            self.runs.wait_for_author_settlement(run_id).await?;
+                        }
                         return Ok(());
                     }
                     Ok(_)
                     | Err(Error::AgentRun {
                         reason:
                             AgentRunError::RevisionConflict { .. }
-                            | AgentRunError::AlreadyAdmitted { .. },
+                            | AgentRunError::AlreadyAdmitted { .. }
+                            | AgentRunError::LeaseOccupied { .. },
                     }) => {}
                     Err(error) => return Err(error),
                 }
@@ -380,6 +377,7 @@ impl LiveFlowRunner {
                     RunState::Completed
                         if run.disposition == WorktreeDisposition::CleanRemovable =>
                     {
+                        self.runs.wait_for_author_settlement(run_id).await?;
                         return Ok(());
                     }
                     RunState::Completed if run.disposition != WorktreeDisposition::Active => {
@@ -602,7 +600,7 @@ impl LiveFlowRunner {
                 Ok(result) => result,
                 Err(error) => {
                     drop(work);
-                    self.cancel_authors(&run_ids).await;
+                    self.cancel_authors(&run_ids).await?;
                     return Err(error);
                 }
             };
@@ -615,7 +613,7 @@ impl LiveFlowRunner {
                 .await;
             if let Err(error) = recorded.and(self.ensure_author_active(run_id, progress).await) {
                 drop(work);
-                self.cancel_authors(&run_ids).await;
+                self.cancel_authors(&run_ids).await?;
                 return Err(error);
             }
         }

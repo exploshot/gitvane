@@ -38,7 +38,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Barrier, Notify, mpsc, watch};
 use workspace_runtime::agent_author::{AuthorArtifact, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
@@ -92,8 +92,6 @@ const FLOW_CHECK_PROGRAM: &str = "sh";
 const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
-const FLOW_EXPECTED_OVERLAP: usize = 2;
-const FLOW_AUTHOR_HOLD: Duration = Duration::from_millis(250);
 const FLOW_FAILURE_CODE: i32 = 1;
 const FLOW_FAILURE_AUTHOR_COUNT: usize = 3;
 const FIRST_FLOW_AUTHOR_ORDINAL: usize = 1;
@@ -162,7 +160,7 @@ impl FlowProgress for UncancelledFlowProgress {
 
 struct FailingConcurrentAuthorRunner {
     starts: Arc<AtomicUsize>,
-    all_started: Arc<Notify>,
+    all_started: watch::Sender<bool>,
     release_failure: Arc<Notify>,
     complete_second: bool,
     run_ids: Arc<Mutex<Vec<AgentRunId>>>,
@@ -176,7 +174,7 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let starts = Arc::clone(&self.starts);
-        let all_started = Arc::clone(&self.all_started);
+        let all_started = self.all_started.clone();
         let release_failure = Arc::clone(&self.release_failure);
         let complete_second = self.complete_second;
         let run_ids = Arc::clone(&self.run_ids);
@@ -189,12 +187,15 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
             if ordinal == FLOW_FAILURE_AUTHOR_COUNT {
-                all_started.notify_one();
+                all_started.send_replace(true);
             }
             if ordinal == FIRST_FLOW_AUTHOR_ORDINAL {
                 let failed_status = status.clone();
                 tokio::spawn(async move {
-                    all_started.notified().await;
+                    let mut started = all_started.subscribe();
+                    while !*started.borrow_and_update() {
+                        started.changed().await.expect("all authors started");
+                    }
                     if complete_second {
                         release_failure.notified().await;
                     }
@@ -222,8 +223,9 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
                 commit_in_worktree(&context.worktree.canonical_path, AUTHOR_CONTENT);
                 let completed_status = status.clone();
                 tokio::spawn(async move {
-                    while starts.load(Ordering::SeqCst) < FLOW_FAILURE_AUTHOR_COUNT {
-                        tokio::time::sleep(STATE_POLL).await;
+                    let mut started = all_started.subscribe();
+                    while !*started.borrow_and_update() {
+                        started.changed().await.expect("all authors started");
                     }
                     sender
                         .send(SessionEvent::Exited {
@@ -448,6 +450,7 @@ fn commit_in_worktree(path: &Path, content: &str) {
 struct FlowAuthorRunner {
     active: Arc<AtomicUsize>,
     peak: Arc<AtomicUsize>,
+    authors_started: Option<Arc<Barrier>>,
     retry_review: bool,
     reviews: Arc<AtomicUsize>,
 }
@@ -460,6 +463,7 @@ impl AgentRunner for FlowAuthorRunner {
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         let active = Arc::clone(&self.active);
         let peak = Arc::clone(&self.peak);
+        let authors_started = self.authors_started.clone();
         let retry_review = self.retry_review;
         let reviews = Arc::clone(&self.reviews);
         Box::pin(async move {
@@ -519,7 +523,9 @@ impl AgentRunner for FlowAuthorRunner {
             };
             tokio::spawn(async move {
                 if !reviewer {
-                    tokio::time::sleep(FLOW_AUTHOR_HOLD).await;
+                    if let Some(authors_started) = authors_started {
+                        authors_started.wait().await;
+                    }
                     active.fetch_sub(1, Ordering::SeqCst);
                 }
                 if reviewer {
@@ -1559,6 +1565,7 @@ async fn retry_review_feedback_and_deliver() {
         .with_runner_for_test(Arc::new(FlowAuthorRunner {
             active: Arc::new(AtomicUsize::new(0)),
             peak: Arc::new(AtomicUsize::new(0)),
+            authors_started: None,
             retry_review: true,
             reviews: Arc::clone(&reviews),
         })),
@@ -1864,9 +1871,10 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
     let run_ids = Arc::new(Mutex::new(Vec::new()));
     let stops = Arc::new(AtomicUsize::new(0));
     let release_failure = Arc::new(Notify::new());
+    let (all_started, mut started) = watch::channel(false);
     let test_runner = Arc::new(FailingConcurrentAuthorRunner {
         starts: Arc::new(AtomicUsize::new(0)),
-        all_started: Arc::new(Notify::new()),
+        all_started,
         release_failure: Arc::clone(&release_failure),
         complete_second,
         run_ids: Arc::clone(&run_ids),
@@ -1919,14 +1927,17 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
             if !complete_second {
                 return None;
             }
-            let completed_id = loop {
-                let ids = run_ids.lock().expect("run IDs").clone();
-                if ids.len() == FLOW_FAILURE_AUTHOR_COUNT {
-                    break ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
-                }
-                tokio::time::sleep(STATE_POLL).await;
-            };
+            while !*started.borrow_and_update() {
+                started.changed().await.expect("all authors started");
+            }
+            let ids = run_ids.lock().expect("run IDs").clone();
+            assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
+            let completed_id = ids[SECOND_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL];
+            let changes = services.state_notifications_for_test();
             let completed_path = loop {
+                let notified = changes.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
                 let run = services.get(completed_id).await.expect("completed author state");
                 if run.state == RunState::Completed
                     && run.disposition != WorktreeDisposition::Active
@@ -1934,7 +1945,7 @@ async fn failed_author_cancels_concurrent_authors_inner(complete_second: bool) {
                     assert_eq!(run.disposition, WorktreeDisposition::CleanRemovable);
                     break run.worktree_path.expect("completed author worktree");
                 }
-                tokio::time::sleep(STATE_POLL).await;
+                notified.await;
             };
             release_failure.notify_one();
             Some(completed_path)
@@ -2043,6 +2054,7 @@ async fn deliver_three_independent_author_pull_requests() {
         .with_runner_for_test(Arc::new(FlowAuthorRunner {
             active,
             peak: Arc::clone(&peak),
+            authors_started: Some(Arc::new(Barrier::new(FLOW_TASKS.len()))),
             retry_review: false,
             reviews: Arc::new(AtomicUsize::new(0)),
         })),
@@ -2069,7 +2081,7 @@ async fn deliver_three_independent_author_pull_requests() {
     assert!(!review.plan.is_empty());
     assert_eq!(authors.agent_run_ids.len(), review.plan.len());
     assert_eq!(authors.local_pull_request_ids.len(), review.plan.len());
-    assert!(peak.load(Ordering::SeqCst) >= FLOW_EXPECTED_OVERLAP);
+    assert_eq!(peak.load(Ordering::SeqCst), FLOW_TASKS.len());
     let unique = authors.local_pull_request_ids.iter().collect::<BTreeSet<_>>();
     assert_eq!(unique.len(), authors.local_pull_request_ids.len());
     let common = git_engine::repository_identity(&repository_path).expect("repository identity");

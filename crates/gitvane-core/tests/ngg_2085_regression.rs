@@ -161,14 +161,11 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .expect("agent decision");
     assert!(matches!(
         agent.decisions.as_slice(),
-        [decision] if matches!(
-            &decision.verdict,
-            GatewayEgressVerdict::Denied(EgressDenyReason::CredentialUnavailable)
-        )
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
     ));
-    assert!(agent.response.is_err());
+    assert_eq!(agent.response.expect("agent response").status, UPSTREAM_OK);
     let calls = transport.0.lock().expect("transport calls").clone();
-    assert_eq!(calls, vec![CODEX_RESPONSES_URL.to_owned()]);
+    assert_eq!(calls, vec![CODEX_RESPONSES_URL.to_owned(), AGENT_URL.to_owned()]);
 
     let outside = gateway
         .request(

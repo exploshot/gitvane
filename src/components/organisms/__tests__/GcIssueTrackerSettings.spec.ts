@@ -5,9 +5,13 @@ import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSetting
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useMessagesStore } from '@/stores/messages'
 import { ISSUE_TRACKER_COPY as copy } from '@/constants/issueTracker'
+import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { useProvidersStore } from '@/stores/providers'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), connectJiraIssueTracker: vi.fn() }))
+vi.mock('@/api/credentialStore', () => ({ retryCredentialStore: vi.fn(async (reload: () => void | Promise<void>) => { await reload() }) }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 enableAutoUnmount(afterEach)
+afterEach(() => { vi.useRealTimers() })
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   ipc.listIssueTrackerConnections.mockResolvedValue({ status: 'ok', data: [] })
@@ -138,4 +142,24 @@ it('loads repository-specific prefixes after a repository switch', async () => {
   await flushPromises()
 
   expect(prefix.element.value).toBe('SECOND')
+})
+it('replays a credential-pending connect when the window regains focus', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(useProvidersStore(), 'loadAccounts').mockResolvedValue()
+  ipc.connectIssueTracker
+    .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Approve keychain access' } })
+    .mockImplementationOnce(async (connection: unknown) => ({ status: 'ok', data: { kind: 'connected', connection } }))
+  const wrapper = mount(GcIssueTrackerSettings)
+  const fields = wrapper.findAll('form input')
+  await fields[0]!.setValue('Work'); await fields[1]!.setValue('https://tracker.example/')
+  await fields[2]!.setValue('private-test-token'); await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const tracker = useIssueTrackerStore()
+  expect(tracker.credentialWaiting).toBe(true)
+  expect(useMessagesStore().items).toHaveLength(0)
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+  expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+  expect(ipc.connectIssueTracker.mock.calls[1]![1]).toBe('private-test-token')
+  expect(tracker.credentialWaiting).toBe(false)
 })

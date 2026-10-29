@@ -1,13 +1,17 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { ISSUE_TRACKER_COPY, ISSUE_TRACKER_MUTATION_REPLAY } from '@/constants/issueTracker'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { useMessagesStore } from '@/stores/messages'
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), disconnectIssueTracker: vi.fn(), putIssueTrackerBinding: vi.fn(), removeIssueTrackerBinding: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
 const success = <T>(data: T) => ({ status: 'ok' as const, data })
+const failure = (code: string, message: string) => ({ status: 'error' as const, error: { code, message } })
 const bindingResult = (bindings: unknown[]) => success({ bindings, lookupFailures: [] })
 beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
@@ -173,5 +177,93 @@ describe('issue tracker configuration', () => {
     expect(ipc.putIssueTrackerBinding).toHaveBeenCalledWith({ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] })
     await store.removePrefixes('work')
     expect(ipc.removeIssueTrackerBinding).toHaveBeenCalledWith('/repo', 'work')
+  })
+})
+describe('issue tracker waiting mutations', () => {
+  afterEach(() => { vi.useRealTimers() })
+  it('keeps a credential-pending binding write as a waiting job and replays it on retry', async () => {
+    ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await flushPromises()
+    await store.savePrefixes('work', ['NGG'])
+    expect(store.pending).toBe(false); expect(store.error).toBeNull(); expect(store.notice).toBeNull()
+    expect(store.credentialWaiting).toBe(true)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repo', subject: 'work' }])
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(2)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenLastCalledWith({ repositoryPath: '/repo', connectionId: 'work', prefixes: ['NGG'] })
+    expect(store.notice).toBe(ISSUE_TRACKER_COPY.bound)
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('replays a credential-pending connect with the original token and never stores it', async () => {
+    ipc.connectIssueTracker
+      .mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+      .mockResolvedValueOnce(success({ kind: 'connected', connection }))
+    const store = useIssueTrackerStore()
+    await store.connect(connection, 'private-test-token', '')
+    expect(store.credentialWaiting).toBe(true)
+    expect(JSON.stringify(store.$state)).not.toContain('private-test-token')
+    await store.replayCredentialWaiting()
+    expect(ipc.connectIssueTracker).toHaveBeenLastCalledWith(connection, 'private-test-token')
+    expect(store.notice).toBe(ISSUE_TRACKER_COPY.connected)
+    expect(store.credentialWaiting).toBe(false)
+  })
+  it('keeps a credential-pending disconnect waiting instead of reporting failure', async () => {
+    ipc.disconnectIssueTracker.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    const store = useIssueTrackerStore()
+    await store.disconnect(connection)
+    expect(store.error).toBeNull(); expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toHaveLength(1)
+    await store.replayCredentialWaiting()
+    expect(ipc.disconnectIssueTracker).toHaveBeenCalledTimes(2)
+    expect(store.notice).toBe(ISSUE_TRACKER_COPY.disconnected)
+  })
+  it('replays a busy mutation as a waiting job once the scheduler frees up', async () => {
+    vi.useFakeTimers()
+    ipc.removeIssueTrackerBinding
+      .mockResolvedValueOnce(failure('busy', 'Scheduler busy')).mockResolvedValueOnce(failure('busy', 'Scheduler busy'))
+      .mockResolvedValueOnce(failure('busy', 'Scheduler busy'))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await vi.advanceTimersByTimeAsync(0)
+    const removal = store.removePrefixes('work')
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * 10)
+    await removal
+    expect(ipc.removeIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.error).toBeNull(); expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'issue-tracker-mutation', subject: 'work' }])
+    await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs)
+    expect(ipc.removeIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.notice).toBe(ISSUE_TRACKER_COPY.unbound)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('reports exhausted busy replays once as a typed failure', async () => {
+    vi.useFakeTimers()
+    ipc.putIssueTrackerBinding.mockResolvedValue(failure('busy', 'Scheduler busy'))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await vi.advanceTimersByTimeAsync(0)
+    const save = store.savePrefixes('work', ['NGG'])
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * 10)
+    await save
+    await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ severity: 'error', failure: { kind: 'issue-tracker', code: 'busy', repository: '/repo' } })
+    expect(store.error).toBe('busy: Scheduler busy')
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs * 10)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
+  })
+  it('drops a waiting binding write when the repository changes', async () => {
+    ipc.putIssueTrackerBinding.mockResolvedValue(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    const store = useIssueTrackerStore(); store.setRepository('/old'); await flushPromises()
+    await store.savePrefixes('work', ['OLD'])
+    expect(store.credentialWaiting).toBe(true)
+    store.setRepository('/new'); await flushPromises()
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(1)
   })
 })

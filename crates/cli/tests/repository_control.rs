@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[cfg(unix)]
 const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
+#[cfg(unix)]
+const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 
 fn gv(data: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -418,9 +420,12 @@ fn watch_human_text_reports_watcher_error_without_claiming_change() {
 }
 
 #[test]
-fn agent_lease_controls_report_unavailable_local_state() {
+fn agent_lease_controls_report_empty_local_state_without_an_owner() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
+    #[cfg(unix)]
+    std::fs::set_permissions(data.path(), std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .expect("private data directory");
     let path = fixture.path.to_str().expect("path");
     let listed = json(data.path(), &["--repo", path, "--json", "agent", "lease", "list"]);
     assert_eq!(listed["status"], "success", "{listed}");

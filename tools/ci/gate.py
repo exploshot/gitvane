@@ -27,8 +27,6 @@ from urllib.parse import urlparse
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
 PROBE_DEFAULT_SECONDS = 120
-PROC = Path('/proc')
-DEAD_PROCESS_STATES = (b'Z', b'X')
 SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
@@ -48,6 +46,10 @@ GATE_SUMMARY = ROOT / 'tools/agent-queue/agentq_gate.py'
 GIT_HOOKS_PATH = Path('.claude/hooks/git')
 EXECUTABLE_GIT_MODE = '100755'
 GATE_MODULE = 'ci'
+LINUX_PROC = Path('/proc')
+LINUX_PROC_STATE_FIELD = 0
+LINUX_PROC_GROUP_FIELD = 2
+DEAD_PROCESS_STATES = {b'Z', b'X', b'x'}
 MODULE_FLAGS = ('-m', '--mod')
 SOURCE_ARGUMENT = '--source=.'
 FAST_GATE_LOG = '.gate.fast.log'
@@ -565,23 +567,30 @@ def group_alive(pgid):
     except PermissionError:
         return True
     if sys.platform == 'linux':
+        found = False
         try:
-            with os.scandir(PROC) as entries:
-                for entry in entries:
-                    if not entry.name.isdecimal():
-                        continue
-                    try:
-                        _, separator, fields = (PROC / entry.name / 'stat').read_bytes().rpartition(b') ')
-                    except FileNotFoundError:
-                        continue
-                    if not separator:
-                        return True
-                    state, _, process_group, *_ = fields.split()
-                    if int(process_group) == pgid and state not in DEAD_PROCESS_STATES:
-                        return True
+            for entry in LINUX_PROC.iterdir():
+                if not entry.name.isdecimal():
+                    continue
+                try:
+                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                except FileNotFoundError:
+                    continue
+                if len(fields) <= LINUX_PROC_GROUP_FIELD:
+                    return True
+                if int(fields[LINUX_PROC_GROUP_FIELD]) != pgid:
+                    continue
+                found = True
+                if fields[LINUX_PROC_STATE_FIELD] not in DEAD_PROCESS_STATES:
+                    return True
         except (OSError, ValueError):
             return True
-        return False
+        if found:
+            return False
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
     return True
 
 

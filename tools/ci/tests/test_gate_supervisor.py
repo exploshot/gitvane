@@ -30,44 +30,28 @@ class Arguments:
 
 
 class GateSupervisorTests(unittest.TestCase):
-    def test_group_alive_ignores_zombies_on_linux(self):
+    def test_linux_group_alive_requires_a_live_member(self):
         with tempfile.TemporaryDirectory() as temporary:
-            proc = Path(temporary)
-            zombie = proc / '123'
+            root = Path(temporary)
+            zombie = root / '42'
+            live = root / '43'
+            other = root / '44'
             zombie.mkdir()
-            (zombie / 'stat').write_bytes(b'123 (reaped\xff) Z 1 456 456\n')
-            unrelated = proc / '124'
-            unrelated.mkdir()
-            (unrelated / 'stat').write_text('124 (running) S 1 789 789\n')
-            with mock.patch.object(gate, 'PROC', proc):
-                with mock.patch.object(gate.sys, 'platform', 'linux'):
-                    with mock.patch.object(gate.os, 'killpg') as kill:
-                        self.assertFalse(gate.group_alive(456))
-            kill.assert_called_once_with(456, 0)
-
-    def test_group_alive_keeps_live_linux_descendant(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            proc = Path(temporary)
-            zombie = proc / '123'
-            zombie.mkdir()
-            (zombie / 'stat').write_text('123 (reaped) Z 1 456 456\n')
-            descendant = proc / '124'
-            descendant.mkdir()
-            (descendant / 'stat').write_text('124 (live) child) S 1 456 456\n')
-            with mock.patch.object(gate, 'PROC', proc):
-                with mock.patch.object(gate.sys, 'platform', 'linux'):
-                    with mock.patch.object(gate.os, 'killpg') as kill:
-                        self.assertTrue(gate.group_alive(456))
-            kill.assert_called_once_with(456, 0)
-
-    def test_group_alive_keeps_group_when_linux_proc_is_unavailable(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            proc = Path(temporary) / 'missing'
-            with mock.patch.object(gate, 'PROC', proc):
-                with mock.patch.object(gate.sys, 'platform', 'linux'):
-                    with mock.patch.object(gate.os, 'killpg') as kill:
-                        self.assertTrue(gate.group_alive(456))
-            kill.assert_called_once_with(456, 0)
+            live.mkdir()
+            other.mkdir()
+            (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+            (live / 'stat').write_bytes(b'43 (fixture) S 1 1234 0\n')
+            (other / 'stat').write_bytes(b'44 (fixture) S 1 5678 0\n')
+            self.assertEqual(len(list(root.iterdir())), 3)
+            with mock.patch.object(gate.sys, 'platform', 'linux'):
+                with mock.patch.object(gate, 'LINUX_PROC', root):
+                    with mock.patch.object(gate.os, 'killpg'):
+                        self.assertTrue(gate.group_alive(1234))
+                        (live / 'stat').write_bytes(b'43 (fixture) Z 1 1234 0\n')
+                        self.assertFalse(gate.group_alive(1234))
+                with mock.patch.object(gate, 'LINUX_PROC', root / 'missing'):
+                    with mock.patch.object(gate.os, 'killpg'):
+                        self.assertTrue(gate.group_alive(1234))
 
     def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1076,7 +1060,7 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_advisory_lock(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         guarded = make.split('override GATED_TARGETS := ', 1)[1].split('\n', 1)[0].split()
-        self.assertEqual(len(guarded), 66)
+        self.assertEqual(len(guarded), 67)
         targets = ('build-daemon', 'remote-live-testbin',
                    'tauri-macos-experimental-build', 'tauri-bundle')
         self.assertTrue(set(targets) <= set(guarded))

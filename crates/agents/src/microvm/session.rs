@@ -2848,6 +2848,12 @@ impl MicroVmSession {
         command: &GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<()> {
+        lock(&self.inner.share, &self.inner.description.session_id)?
+            .as_mut()
+            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
+            .and_then(|share| {
+                crate::conflict_delivery::stage_for_launch(share, &command.input, &command.stdin)
+            })?;
         let runtime = self.inner.limits.runtime;
         let request = task_protocol::encode_cli_request(
             command,

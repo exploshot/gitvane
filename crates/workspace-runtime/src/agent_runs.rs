@@ -3055,7 +3055,7 @@ impl RunServices {
                 .sandboxing
                 .runtime_seconds,
         );
-        let (runner, lifecycle) = self.select_backend(run.required_isolation)?;
+        let backend = self.select_backend(run.required_isolation)?;
         if run.required_isolation == IsolationClass::OsSandbox {
             self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
         }
@@ -3093,7 +3093,8 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch)).await
+        Box::pin(self.dispatch_with_permit(run, launch, grant, backend, account_lease, lane_launch))
+            .await
     }
 
     async fn dispatch_with_permit(
@@ -3101,9 +3102,11 @@ impl RunServices {
         run: AgentRun,
         launch: agents::WorkerProcessLaunch,
         grant: RunGrant,
+        backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
+        let (runner, lifecycle) = backend;
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();

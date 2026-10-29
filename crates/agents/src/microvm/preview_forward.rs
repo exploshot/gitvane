@@ -340,8 +340,11 @@ fn admit_authenticated_connection(
     id: usize,
     client: &TcpStream,
 ) -> Result<AdmissionOutcome> {
-    if established_connection_count(&connections.lock().map_err(|_| failure())?) >= MAX_CONNECTIONS
-    {
+    let established = {
+        let connections = connections.lock().map_err(|_| failure())?;
+        established_connection_count(&connections)
+    };
+    if established >= MAX_CONNECTIONS {
         let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
         while Instant::now() < deadline {
             if client_socket_state(client)? == ClientState::Closed {

@@ -255,8 +255,8 @@ test-package:
 
 .PHONY: soak
 soak:
-	@python3 tools/ci/soak.py validate $(call shell-quote,$(SOAK_PACKAGE)) $(call shell-quote,$(SOAK_RUNS)) $(call shell-quote,$(SOAK_FILTER)); \
-	run_id=$$(python3 -c 'import uuid; print(uuid.uuid4())'); \
+	@$(GATE_PRECOMMAND) python3 tools/ci/soak.py validate $(call shell-quote,$(SOAK_PACKAGE)) $(call shell-quote,$(SOAK_RUNS)) $(call shell-quote,$(SOAK_FILTER)); \
+	run_id=$$($(GATE_PRECOMMAND) python3 -c 'import uuid; print(uuid.uuid4())'); \
 	$(DAGGER_RUN) soak --source=. --package-name=$(call shell-quote,$(SOAK_PACKAGE)) --filter=$(call shell-quote,$(SOAK_FILTER)) --runs=$(call shell-quote,$(SOAK_RUNS)) --run-id="$$run_id"
 
 .PHONY: test-desktop-leases test-review-integration

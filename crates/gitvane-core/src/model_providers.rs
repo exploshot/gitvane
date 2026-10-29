@@ -522,27 +522,36 @@ pub fn tool_availability_for_settings_from_resolution(
     }
 }
 
-pub async fn tool_availability_for_backend(
-    tool: AccountToolKind,
+pub async fn tool_availabilities_for_backend(
     backend: Option<IsolationClass>,
     guest_layer_root: Option<&Path>,
-) -> Result<Option<bool>> {
+) -> Result<(Option<bool>, Option<bool>)> {
     match backend {
         Some(IsolationClass::MicroVm) => {
             let Some(data_dir) = guest_layer_root else {
-                return Ok(None);
+                return Ok((None, None));
             };
             let statuses = match guest_layer_status(data_dir).await {
                 Ok(statuses) => statuses,
-                Err(Error::MicroVmRefused { .. }) => return Ok(None),
+                Err(Error::MicroVmRefused { .. }) => return Ok((None, None)),
                 Err(error) => return Err(error),
             };
-            guest_cli_layer_availability(tool, &statuses)
+            guest_cli_availabilities(&statuses)
         }
-        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => {
-            tool_availability_for_settings(tool)
-        }
+        Some(IsolationClass::OsSandbox | IsolationClass::DirectProcess) | None => Ok((
+            tool_availability_for_settings(AccountToolKind::Codex)?,
+            tool_availability_for_settings(AccountToolKind::ClaudeCode)?,
+        )),
     }
+}
+
+pub fn guest_cli_availabilities(
+    statuses: &[GuestLayerStatus],
+) -> Result<(Option<bool>, Option<bool>)> {
+    Ok((
+        guest_cli_layer_availability(AccountToolKind::Codex, statuses)?,
+        guest_cli_layer_availability(AccountToolKind::ClaudeCode, statuses)?,
+    ))
 }
 
 pub fn guest_cli_layer_availability(

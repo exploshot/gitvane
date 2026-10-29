@@ -785,6 +785,8 @@ async fn startup_reports_micro_vm_without_model_or_installed_cli_layer() {
             .expect("fresh profile status");
     assert_eq!(fresh_profile.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(fresh_profile.fallback_reason, None);
+    assert_eq!(fresh_profile.codex_installed, Some(false));
+    assert_eq!(fresh_profile.claude_code_installed, Some(false));
     assert!(matches!(
         fixture.services.effective_isolation_for(RunKind::Author, None),
         Err(Error::MicroVmRefused {
@@ -803,6 +805,8 @@ async fn startup_reports_micro_vm_without_model_or_installed_cli_layer() {
             .expect("selected model status");
     assert_eq!(selected_model.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(selected_model.fallback_reason, None);
+    assert_eq!(selected_model.codex_installed, Some(false));
+    assert_eq!(selected_model.claude_code_installed, Some(false));
 
     let claude = fixture.binaries.join("claude");
     fs::write(&claude, FIXTURE_SIDECAR).expect("claude executable");
@@ -818,6 +822,8 @@ async fn startup_reports_micro_vm_without_model_or_installed_cli_layer() {
             .expect("uninstalled layer status");
     assert_eq!(uninstalled_layer.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(uninstalled_layer.fallback_reason, None);
+    assert_eq!(uninstalled_layer.codex_installed, Some(false));
+    assert_eq!(uninstalled_layer.claude_code_installed, Some(false));
 }
 
 #[cfg(target_os = "linux")]

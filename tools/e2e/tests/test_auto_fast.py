@@ -517,6 +517,36 @@ else:
                     with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
                         self.assertEqual(app_runner.scan_runner_processes(token), [])
 
+    def test_linux_process_scan_ignores_unreadable_foreign_process_only(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            foreign = root / '99999991'
+            owned = root / '99999992'
+            for entry, parent in ((foreign, 1), (owned, os.getpid())):
+                entry.mkdir()
+                (entry / 'stat').write_text(
+                    f'{entry.name} (process) ' + ' '.join(
+                        ['S', str(parent), *(['0'] * 17), '123']))
+                (entry / 'environ').write_bytes(
+                    f'{app_runner.RUN_TOKEN_ENV}={token}\0'.encode())
+            original_read = Path.read_bytes
+            unreadable = {foreign / 'environ'}
+
+            def read_bytes(path):
+                if path in unreadable:
+                    raise PermissionError(path)
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(int(owned.name), '123')])
+                        unreadable.add(owned / 'environ')
+                        with self.assertRaises(PermissionError):
+                            app_runner.scan_runner_processes(token)
+
     def test_host_audit_terminates_detached_child_and_still_fails(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'started', 'helper')

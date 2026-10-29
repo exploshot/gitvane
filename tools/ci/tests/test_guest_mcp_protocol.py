@@ -36,7 +36,8 @@ static int counting_poll(struct pollfd *streams, nfds_t count, int timeout)
     int ready = poll(streams, count, timeout);
     if (record < 0) { record = open(POLL_COUNT_PATH, O_WRONLY | O_CREAT, 0600); }
     calls++;
-    if (record < 0 || pwrite(record, &calls, sizeof(calls), 0) != (ssize_t)sizeof(calls)) {
+    if (record < 0 || lseek(record, 0, SEEK_SET) != 0
+        || write(record, &calls, sizeof(calls)) != (ssize_t)sizeof(calls)) {
         _exit(70);
     }
     return ready;

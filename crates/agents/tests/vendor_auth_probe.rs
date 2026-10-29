@@ -1,5 +1,5 @@
 use agents::{
-    CredentialPublication, read_selected_cli_credential,
+    CredentialInterleaving, CredentialPublication, read_selected_cli_credential,
     replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
 };
 use shared_types::account_registry::AccountToolKind;
@@ -161,6 +161,7 @@ fn publish(
     profile: &Path,
     before_publish: impl FnOnce(),
     before_restore: impl FnOnce(),
+    before_settle: impl FnOnce(),
 ) -> shared_errors::Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving_for_test(
         AccountToolKind::Codex,
@@ -168,8 +169,7 @@ fn publish(
         profile,
         ORIGINAL_SESSION,
         REFRESHED_SESSION,
-        before_publish,
-        before_restore,
+        CredentialInterleaving { before_publish, before_restore, before_settle },
     )
 }
 
@@ -182,7 +182,7 @@ fn uncontended_refresh_is_published_without_leftovers() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
-    let outcome = publish(&root, &profile, || {}, || {});
+    let outcome = publish(&root, &profile, || {}, || {}, || {});
     assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
@@ -197,6 +197,7 @@ fn in_place_login_between_compare_and_publish_is_restored() {
         &root,
         &profile,
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
+        || {},
         || {},
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
@@ -218,32 +219,45 @@ fn renamed_login_between_compare_and_publish_is_restored() {
             std::fs::rename(&staged, &path).expect("concurrent login");
         },
         || {},
+        || {},
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
 }
 
+fn preserved_entries(profile: &Path) -> Vec<String> {
+    profile_entries(profile)
+        .into_iter()
+        .filter(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
+        .collect()
+}
+
 #[test]
-fn login_during_restore_keeps_the_latest_and_preserves_the_earlier() {
+fn login_during_restore_keeps_the_latest_and_removes_the_earlier() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let preserved_before_settle = std::cell::RefCell::new(Vec::new());
     let outcome = publish(
         &root,
         &profile,
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
         || std::fs::write(&path, LATER_HOST_LOGIN).expect("later concurrent login"),
+        || {
+            let preserved = preserved_entries(&profile);
+            let bytes = preserved
+                .iter()
+                .map(|entry| std::fs::read(profile.join(entry)).expect("preserved bytes"))
+                .collect::<Vec<_>>();
+            *preserved_before_settle.borrow_mut() = bytes;
+        },
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(*preserved_before_settle.borrow(), vec![HOST_LOGIN.to_vec()]);
     assert_eq!(effective(&root, &profile), LATER_HOST_LOGIN);
-    let entries = profile_entries(&profile);
-    assert_eq!(entries.len(), 2);
-    let preserved = entries
-        .iter()
-        .find(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
-        .expect("preserved login");
-    assert_eq!(std::fs::read(profile.join(preserved)).expect("preserved bytes"), HOST_LOGIN);
+    assert!(preserved_entries(&profile).is_empty());
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
 }
 
 #[test]
@@ -252,8 +266,37 @@ fn removed_credential_before_publish_is_not_recreated() {
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
-    let outcome =
-        publish(&root, &profile, || std::fs::remove_file(&path).expect("concurrent logout"), || {});
+    let outcome = publish(
+        &root,
+        &profile,
+        || std::fs::remove_file(&path).expect("concurrent logout"),
+        || {},
+        || {},
+    );
     assert!(outcome.is_err());
     assert!(profile_entries(&profile).is_empty());
+}
+
+#[test]
+fn restore_failure_keeps_the_host_login_and_names_its_path() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
+        &root,
+        &profile,
+        || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
+        || std::fs::remove_file(&path).expect("concurrent logout"),
+        || {},
+    );
+    let preserved = preserved_entries(&profile);
+    assert_eq!(preserved.len(), 1);
+    let preserved_path = profile.join(&preserved[0]);
+    assert_eq!(std::fs::read(&preserved_path).expect("preserved bytes"), HOST_LOGIN);
+    match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path: named }) => {
+            assert_eq!(named, preserved_path);
+        }
+        other => panic!("unexpected outcome: {other:?}"),
+    }
 }

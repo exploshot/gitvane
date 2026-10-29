@@ -329,6 +329,8 @@ pub enum Error {
     RemoteClone { reason: RemoteCloneRefusal },
     #[error("account registry refused: {reason}")]
     AccountRegistry { reason: AccountRegistryRejection },
+    #[error("credential publication preserved a host login at {path:?}")]
+    CredentialPublicationPreserved { path: PathBuf },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
     #[error("remote watcher failed after {attempts} attempts: {reason}")]

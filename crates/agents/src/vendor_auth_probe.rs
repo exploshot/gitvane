@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 const ROOT_DIRECTORY: &str = "/";
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
@@ -107,6 +107,12 @@ pub enum CredentialPublication {
     ConcurrentWritesPreserved,
 }
 
+pub struct CredentialInterleaving<Publish, Restore, Settle> {
+    pub before_publish: Publish,
+    pub before_restore: Restore,
+    pub before_settle: Settle,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileIdentity {
     device: u64,
@@ -120,6 +126,7 @@ impl FileIdentity {
 }
 
 enum Displaced {
+    Absent,
     Regular { identity: FileIdentity, bytes: Vec<u8> },
     Unreadable,
 }
@@ -140,6 +147,7 @@ impl Displaced {
 fn read_displaced(directory: &File, name: &str) -> Displaced {
     let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(file) => File::from(file),
+        Err(rustix::io::Errno::NOENT) => return Displaced::Absent,
         Err(_) => return Displaced::Unreadable,
     };
     let metadata = match file.metadata() {
@@ -158,8 +166,11 @@ fn exchange(directory: &File, pending: &str, credential: &OsStr) -> Result<()> {
         .map_err(|_| unavailable())
 }
 
-fn discard(directory: &File, pending: &str) -> Result<()> {
-    unlinkat(directory, pending, AtFlags::empty()).map_err(|_| unavailable())?;
+fn remove_pending(directory: &File, pending: &str) -> Result<()> {
+    match unlinkat(directory, pending, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+        Err(_) => return Err(unavailable()),
+    }
     directory.sync_all().map_err(|_| unavailable())
 }
 
@@ -176,8 +187,11 @@ pub fn replace_selected_cli_credential_if_unchanged(
         profile,
         expected,
         bytes,
-        || {},
-        || {},
+        CredentialInterleaving {
+            before_publish: || {},
+            before_restore: || {},
+            before_settle: || {},
+        },
     )
 }
 
@@ -188,8 +202,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    before_publish: impl FnOnce(),
-    before_restore: impl FnOnce(),
+    interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -197,8 +210,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         profile,
         expected,
         bytes,
-        before_publish,
-        before_restore,
+        interleaving,
     )
 }
 
@@ -208,8 +220,7 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    before_publish: impl FnOnce(),
-    before_restore: impl FnOnce(),
+    interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex
         || profile.parent() != Some(profile_root)
@@ -239,36 +250,87 @@ fn replace_selected_cli_credential_with_interleaving(
     let mut pending = File::from(
         openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
     );
-    let written = pending
-        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .and_then(|()| pending.write_all(bytes))
-        .and_then(|()| pending.sync_all())
-        .and_then(|()| pending.metadata());
-    let refreshed = match written {
-        Ok(metadata) => FileIdentity::of(&metadata),
-        Err(_) => {
-            discard(&directory, name.as_str())?;
-            return Err(unavailable());
+    let publication = PendingPublication {
+        directory: &directory,
+        name: name.as_str(),
+        preserved_path: profile.join(name.as_str()),
+        credential,
+        expected,
+        bytes,
+    };
+    let refreshed = match publication.stage(&mut pending) {
+        Ok(refreshed) => refreshed,
+        Err(error) => {
+            remove_pending(&directory, name.as_str())?;
+            return Err(error);
         }
     };
-    before_publish();
-    if exchange(&directory, name.as_str(), credential).is_err() {
-        discard(&directory, name.as_str())?;
-        return Err(unavailable());
+    let outcome = publication.publish(refreshed, interleaving);
+    publication.settle(refreshed, outcome)
+}
+
+struct PendingPublication<'a> {
+    directory: &'a File,
+    name: &'a str,
+    preserved_path: PathBuf,
+    credential: &'a OsStr,
+    expected: &'a [u8],
+    bytes: &'a [u8],
+}
+
+impl PendingPublication<'_> {
+    fn stage(&self, pending: &mut File) -> Result<FileIdentity> {
+        pending
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+            .and_then(|()| pending.write_all(self.bytes))
+            .and_then(|()| pending.sync_all())
+            .and_then(|()| pending.metadata())
+            .map(|metadata| FileIdentity::of(&metadata))
+            .map_err(|_| unavailable())
     }
-    if read_displaced(&directory, name.as_str()).holds(expected) {
-        discard(&directory, name.as_str())?;
-        return Ok(CredentialPublication::Published);
+
+    fn settle(
+        &self,
+        refreshed: FileIdentity,
+        outcome: Result<CredentialPublication>,
+    ) -> Result<CredentialPublication> {
+        let error = match outcome {
+            Ok(publication) => {
+                remove_pending(self.directory, self.name)?;
+                return Ok(publication);
+            }
+            Err(error) => error,
+        };
+        match read_displaced(self.directory, self.name) {
+            Displaced::Absent => Err(error),
+            displaced if displaced.is_unchanged(refreshed, self.bytes) => {
+                remove_pending(self.directory, self.name)?;
+                Err(error)
+            }
+            _ => Err(Error::CredentialPublicationPreserved { path: self.preserved_path.clone() }),
+        }
     }
-    before_restore();
-    exchange(&directory, name.as_str(), credential)?;
-    if read_displaced(&directory, name.as_str()).is_unchanged(refreshed, bytes) {
-        discard(&directory, name.as_str())?;
-        return Ok(CredentialPublication::ConcurrentLoginRestored);
+
+    fn publish(
+        &self,
+        refreshed: FileIdentity,
+        interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    ) -> Result<CredentialPublication> {
+        (interleaving.before_publish)();
+        exchange(self.directory, self.name, self.credential)?;
+        if read_displaced(self.directory, self.name).holds(self.expected) {
+            return Ok(CredentialPublication::Published);
+        }
+        (interleaving.before_restore)();
+        exchange(self.directory, self.name, self.credential)?;
+        if read_displaced(self.directory, self.name).is_unchanged(refreshed, self.bytes) {
+            return Ok(CredentialPublication::ConcurrentLoginRestored);
+        }
+        exchange(self.directory, self.name, self.credential)?;
+        self.directory.sync_all().map_err(|_| unavailable())?;
+        (interleaving.before_settle)();
+        Ok(CredentialPublication::ConcurrentWritesPreserved)
     }
-    exchange(&directory, name.as_str(), credential)?;
-    directory.sync_all().map_err(|_| unavailable())?;
-    Ok(CredentialPublication::ConcurrentWritesPreserved)
 }
 
 pub fn vendor_auth_probe(

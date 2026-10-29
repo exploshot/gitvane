@@ -375,6 +375,7 @@ define_error_codes! {
     Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination } => "remote_clone_invalid_destination", Refused,
     Error::RemoteClone { .. } => "remote_clone", Transport,
     Error::AccountRegistry { .. } => "account_registry", Refused,
+    Error::CredentialPublicationPreserved { .. } => "credential_publication_preserved", Conflict,
     Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
     Error::Repo { .. } => "repo", Internal,
     Error::CliOutputClosed => "cli_output_closed", Internal,

@@ -1,4 +1,6 @@
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -70,6 +72,20 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
+@contextlib.contextmanager
+def idle_release(directory: Path):
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            idle = True
+        except BlockingIOError:
+            idle = False
+        yield idle
+    finally:
+        os.close(descriptor)
+
+
 def prune_releases(releases: Path) -> None:
     linked = {link_target(releases / CURRENT), link_target(releases / PREVIOUS)}
     for entry in sorted(releases.iterdir()):
@@ -78,7 +94,9 @@ def prune_releases(releases: Path) -> None:
         if entry.is_symlink() or not entry.is_dir():
             continue
         try:
-            remove_tree(entry)
+            with idle_release(entry) as idle:
+                if idle:
+                    remove_tree(entry)
         except OSError as error:
             raise ValueError(f'cannot prune gv release {entry}: {error}') from error
 

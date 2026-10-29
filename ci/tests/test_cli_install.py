@@ -1,3 +1,4 @@
+import fcntl
 import os
 from pathlib import Path
 import subprocess
@@ -150,6 +151,41 @@ class CliInstallTests(unittest.TestCase):
             with self.subTest(version=installed[digest]):
                 self.assertEqual(subprocess.check_output([str(releases / digest / 'gv')], text=True),
                                  installed[digest])
+
+    def install_versions(self, versions):
+        digests = []
+        for version in versions:
+            (self.source / HELPER).write_text(f'#!/bin/sh\nprintf version-{version}\n')
+            self.assertEqual(self.install().returncode, 0)
+            digests.append(install_cli.release_digest(self.source))
+        return digests
+
+    def retained_releases(self):
+        releases = self.destination / install_cli.RELEASES
+        return {path.name for path in releases.iterdir() if path.is_dir() and not path.is_symlink()}
+
+    def test_release_held_by_a_running_gv_survives_two_rotations(self):
+        held, *rotated = self.install_versions(range(1))
+        descriptor = os.open(self.destination / install_cli.RELEASES / held, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(lambda: os.close(descriptor) if descriptor is not None else None)
+        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        rotated = self.install_versions(range(1, 4))
+        releases = self.destination / install_cli.RELEASES
+        self.assertEqual(len(set(rotated + [held])), 4)
+        self.assertEqual(os.readlink(releases / install_cli.CURRENT), rotated[-1])
+        self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), rotated[-2])
+        self.assertEqual(self.retained_releases(), {held, *rotated[-2:]})
+        self.assertEqual(subprocess.check_output([str(releases / held / 'gv')], text=True), 'version-0')
+        os.close(descriptor)
+        descriptor = None
+        self.install_versions(range(4, 5))
+        self.assertEqual(len(self.retained_releases()), 2)
+        self.assertFalse((releases / held).exists())
+
+    def test_idle_store_keeps_exactly_two_releases(self):
+        digests = self.install_versions(range(5))
+        self.assertEqual(len(set(digests)), 5)
+        self.assertEqual(self.retained_releases(), set(digests[-2:]))
 
     def test_missing_helper_preserves_previous_install(self):
         (self.destination / 'gv').write_text('previous gv')

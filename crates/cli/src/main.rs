@@ -20,6 +20,7 @@ async fn main() -> Result<ExitCode, Error> {
         path: std::path::PathBuf::from(CLI_EXECUTABLE_NAME),
         reason: EXECUTABLE_UNAVAILABLE,
     })?;
+    let _release = gitvane_cli::release_lease::hold_release(&executable)?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
     match run().await {
         Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),

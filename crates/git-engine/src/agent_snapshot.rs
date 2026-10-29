@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
+#[cfg(unix)]
+use std::io::Read;
 use std::io::Write;
 #[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use git2::{
@@ -27,7 +29,7 @@ const ALTERNATES_FILE: &str = "objects/info/alternates";
 const CONFIG_FILE: &str = "config";
 const HEAD_FILE: &str = "HEAD";
 const INDEX_FILE: &str = "index";
-const RECONCILE_JOURNAL_DIRECTORY: &str = "gitvane-microvm-reconcile";
+pub(crate) const RECONCILE_JOURNAL_DIRECTORY: &str = "gitvane-microvm-reconcile";
 const RECONCILE_JOURNAL_PREFIX: &str = "gitvane-microvm-reconcile-pending-";
 const RECONCILE_RETIRED_PREFIX: &str = "gitvane-microvm-reconcile-retired-";
 const RECONCILE_HEAD_BACKUP: &str = "head";
@@ -36,6 +38,9 @@ const RECONCILE_COMPLETE_FILE: &str = "complete";
 const RECONCILE_COMPLETE_BYTES: &[u8] = b"complete\n";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
 const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
+const STAGE_PENDING_PREFIX: &str = ".gitvane-microvm-stage-";
+const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
+const STAGE_PENDING_BYTES: &[u8] = b"pending\n";
 const COMMONDIR_FILE: &str = "commondir";
 const GITDIR_FILE: &str = "gitdir";
 const HOOKS_DIRECTORY: &str = "hooks";
@@ -47,6 +52,12 @@ const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;
 const MAX_GUEST_ENTRIES: usize = 1_000_000;
 const MAX_ALTERNATE_BYTES: u64 = 4_096;
+
+enum PendingMarker {
+    Missing,
+    Incomplete,
+    Complete,
+}
 
 #[derive(Debug, Clone)]
 pub struct AgentSnapshotSession {
@@ -118,7 +129,16 @@ pub fn stage_microvm_worktree_gitdir(worktree: &Path) -> Result<PathBuf> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree)),
     }
-    let pending = tempfile::tempdir_in(worktree)
+    let pending = tempfile::Builder::new()
+        .prefix(STAGE_PENDING_PREFIX)
+        .tempdir_in(worktree)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::write(pending.path().join(STAGE_PENDING_MARKER), STAGE_PENDING_BYTES)
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    fs::File::open(pending.path().join(STAGE_PENDING_MARKER))
+        .and_then(|file| file.sync_all())
+        .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
+    sync_directory(pending.path())
         .map_err(|_| refused(MicroVmStage::Artifact, MicroVmRefusal::HarvestRefused))?;
     let staged_path = pending.path().join(MICROVM_WORKTREE_GIT_DIRECTORY);
     let mut options = RepositoryInitOptions::new();
@@ -185,6 +205,55 @@ pub fn discard_unstarted_microvm_worktree_gitdir(worktree: &Path) -> Result<()> 
 
 fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> {
     let stage = MicroVmStage::Artifact;
+    let worktree =
+        directory.parent().ok_or_else(|| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    for entry in
+        fs::read_dir(worktree).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?
+    {
+        let entry = entry.map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+        if !entry.file_name().to_string_lossy().starts_with(STAGE_PENDING_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        let marker = path.join(STAGE_PENDING_MARKER);
+        let marker_state = read_pending_marker(&marker)?;
+        let mut marker_entry = false;
+        let mut guest_entry = false;
+        for child in
+            fs::read_dir(&path).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?
+        {
+            let child = child.map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+            if child.file_name().as_os_str() == std::ffi::OsStr::new(STAGE_PENDING_MARKER) {
+                marker_entry = true;
+            } else if child.file_name().as_os_str()
+                == std::ffi::OsStr::new(MICROVM_WORKTREE_GIT_DIRECTORY)
+            {
+                let guest = fs::symlink_metadata(child.path())
+                    .map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+                if !guest.is_dir() || guest.file_type().is_symlink() {
+                    return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+                }
+                guest_entry = true;
+            } else {
+                return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+            }
+        }
+        if !matches!(
+            (marker_state, marker_entry, guest_entry),
+            (PendingMarker::Missing, false, false)
+                | (PendingMarker::Incomplete, true, false)
+                | (PendingMarker::Complete, true, _)
+        ) {
+            return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+        }
+        fs::remove_dir_all(&path).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
+    }
+    sync_directory(worktree).map_err(|_| refused(stage, MicroVmRefusal::HarvestRefused))?;
     let baseline = host_regular_file(host, STAGE_INDEX_BASELINE)?;
     if host_regular_file(host, STAGE_DISCARD_MARKER)?.is_some() {
         if baseline.is_some() {
@@ -203,6 +272,40 @@ fn recover_interrupted_stage(host: &Repository, directory: &Path) -> Result<()> 
         return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
     }
     remove_host_file(host, STAGE_INDEX_BASELINE, stage)
+}
+
+#[cfg(unix)]
+fn read_pending_marker(path: &Path) -> Result<PendingMarker> {
+    let stage = MicroVmStage::Artifact;
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(PendingMarker::Missing),
+        Err(_) => return Err(refused(stage, MicroVmRefusal::UnsafeWorktree)),
+    };
+    let metadata = file.metadata().map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.len() > STAGE_PENDING_BYTES.len() as u64
+    {
+        return Err(refused(stage, MicroVmRefusal::UnsafeWorktree));
+    }
+    let mut bytes = Vec::new();
+    let mut bounded = file.take(STAGE_PENDING_BYTES.len() as u64 + 1);
+    bounded.read_to_end(&mut bytes).map_err(|_| refused(stage, MicroVmRefusal::UnsafeWorktree))?;
+    if bytes == STAGE_PENDING_BYTES {
+        Ok(PendingMarker::Complete)
+    } else {
+        Ok(PendingMarker::Incomplete)
+    }
+}
+
+#[cfg(not(unix))]
+fn read_pending_marker(_path: &Path) -> Result<PendingMarker> {
+    Err(refused(MicroVmStage::Artifact, MicroVmRefusal::UnsafeWorktree))
 }
 
 fn host_regular_file(host: &Repository, name: &str) -> Result<Option<fs::Metadata>> {
@@ -264,6 +367,7 @@ pub fn reconcile_microvm_worktree_gitdir(worktree: &Path) -> Result<()> {
         open_admitted_linked_worktree_for_write(worktree, RECONCILE_WORKTREE_OPERATION)
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::HarvestRefused))?;
     let directory = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    recover_interrupted_stage(&host, &directory)?;
     if recover_reconcile_journal(&host, &directory)? {
         return Ok(());
     }

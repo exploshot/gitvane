@@ -35,6 +35,8 @@ const GIT_INDEX_LOCK: &str = "index.lock";
 const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
 const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
 const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
+const STAGE_PENDING_DIRECTORY: &str = ".gitvane-microvm-stage-interrupted";
+const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
 const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
 const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
@@ -647,6 +649,49 @@ fn stage_refuses_a_discard_marker_beside_a_live_baseline() {
     assert!(staged.join(GIT_HEAD).is_file());
     assert!(baseline.is_file());
     assert!(marker.is_file());
+}
+
+#[test]
+fn stage_removes_an_interrupted_temporary_repository_before_reuse() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    let orphan = pending.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    fs::create_dir(&pending).expect("pending stage");
+    fs::write(pending.join(STAGE_PENDING_MARKER), b"pending\n").expect("pending marker");
+    fs::create_dir(&orphan).expect("orphaned guest repository");
+    fs::write(orphan.join(GIT_HEAD), b"incomplete\n").expect("partial guest HEAD");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover pending stage");
+    assert!(!pending.exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("discard installed stage");
+    assert!(!pending.exists());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_removes_an_incomplete_pending_marker_before_guest_init() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    fs::create_dir(&pending).expect("pending stage");
+    fs::write(pending.join(STAGE_PENDING_MARKER), b"pen").expect("partial marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover partial pending marker");
+    assert!(!pending.exists());
+}
+
+#[test]
+fn stage_preserves_unmarked_temporary_repository() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    fs::create_dir(&pending).expect("foreign directory");
+    fs::write(pending.join("user-data"), b"preserve").expect("foreign data");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert_eq!(fs::read(pending.join("user-data")).expect("foreign data retained"), b"preserve");
 }
 
 fn copy_guest_gitdir(source: &Path, target: &Path) {

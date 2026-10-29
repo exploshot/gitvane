@@ -50,7 +50,7 @@ use agents::{
     SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, start_owned_contained_worker,
 };
-use git_engine::AgentWorktreeIdentity;
+use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
@@ -4460,6 +4460,10 @@ async fn runner_recovery_retains_unproven_resources() {
     assert_eq!(records[0].residue.len(), 1);
 }
 
+fn persisted_worktree_identity(identity: &AgentWorktreeIdentity) -> String {
+    serde_json::to_string(identity).expect("persisted worktree identity")
+}
+
 #[test]
 fn native_recovery_reclaims_only_proven_preparing_scratch() {
     let fixture = Fixture::new(None);
@@ -4480,7 +4484,7 @@ fn native_recovery_reclaims_only_proven_preparing_scratch() {
         sidecar_digest: None,
         process_identity: format!("session:{id}"),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -4512,7 +4516,7 @@ fn preparing_recovery_reclaims_blank_scratch_without_residue() {
         sidecar_digest: None,
         process_identity: format!("session:{id}"),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -4547,7 +4551,7 @@ fn macos_recovery_requires_exited_host_before_reclaiming_scratch() {
         sidecar_digest: None,
         process_identity: format!("session:{id}"),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -4614,7 +4618,7 @@ fn preparing_recovery_reports_zero_superblock_with_data_as_unavailable_usage() {
         sidecar_digest: None,
         process_identity: format!("session:{id}"),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -4624,6 +4628,109 @@ fn preparing_recovery_reports_zero_superblock_with_data_as_unavailable_usage() {
     assert_eq!(report.scratch_usage, ScratchUsage::Unavailable);
     assert!(report.residue.is_empty());
     assert!(report.overlay_removed);
+    assert!(!scratch_path.exists());
+}
+
+#[cfg(target_os = "macos")]
+fn exited_process_identity(id: &MicroVmSessionId, _root: &Path) -> String {
+    let mut child = Command::new("/usr/bin/true").spawn().expect("recovery process");
+    let pid = child.id();
+    assert!(child.wait().expect("recovery process exit").success());
+    serde_json::json!({
+        "session_id": id.as_str(),
+        "run_fence": FENCE,
+        "backend": format!("pid:{pid}"),
+    })
+    .to_string()
+}
+
+#[cfg(target_os = "linux")]
+fn exited_process_identity(id: &MicroVmSessionId, root: &Path) -> String {
+    let runtime = root.join(&id.as_str()[..SESSION_DIRECTORY_ID_BYTES]);
+    fs::create_dir(&runtime).expect("runtime directory");
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).expect("runtime mode");
+    let pid = std::process::id();
+    let ticks = proc_start_ticks(pid);
+    let other_pid = pid.checked_add(1).expect("sidecar pid");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&recovery_identity(id, pid, ticks, other_pid, ticks, &runtime))
+            .expect("recovery identity");
+    let mut backend: serde_json::Value =
+        serde_json::from_str(identity["backend"].as_str().expect("backend identity"))
+            .expect("backend proof");
+    backend["boot_id"] = serde_json::json!("different-boot-id");
+    identity["backend"] = serde_json::json!(backend.to_string());
+    identity.to_string()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn native_recovery_imports_guest_commit_before_reclaiming_scratch() {
+    let fixture = Fixture::new(None);
+    let id = fixture.spec.description().session_id.clone();
+    let path = &fixture.worktree.canonical_path;
+    git_engine::stage_microvm_worktree_gitdir(path).expect("stage guest gitdir");
+    let staged = path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    fs::write(staged.join("config"), "[core]\n\trepositoryformatversion = 0\n\tbare = true\n")
+        .expect("guest bare config");
+    let guest = Repository::open_bare(&staged).expect("guest repository");
+    let parent = guest.head().expect("guest head").peel_to_commit().expect("parent commit");
+    let mut index = guest.index().expect("guest index");
+    let tree_id = index.write_tree().expect("guest tree");
+    let tree = guest.find_tree(tree_id).expect("guest tree object");
+    let author = Signature::now("Recovery", "recovery@example.test").expect("author");
+    let guest_head = guest
+        .commit(Some("HEAD"), &author, &author, "guest commit", &tree, &[&parent])
+        .expect("guest commit");
+    let parent_head = parent.id();
+    drop(tree);
+    drop(parent);
+    drop(guest);
+    let scratch = ScratchLayer::create(
+        &id,
+        &fixture.scratch_root,
+        &BaseImage::new(fixture.base_path.clone(), sha2::Sha256::digest(BASE_BYTES).into()),
+        ScratchQuota::new(SCRATCH_BYTES).expect("quota"),
+    )
+    .expect("scratch");
+    let scratch_path = scratch.scratch_path();
+    let mut description = fixture.spec.description().clone();
+    description.state = MicroVmState::Ready;
+    let record = MicroVmRecord {
+        session: description,
+        run_fence: FENCE,
+        sidecar_digest: None,
+        process_identity: exited_process_identity(&id, fixture._root.path()),
+        scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        oauth_revoked_at_ms: None,
+        residue: Vec::new(),
+    };
+    assert!(staged.is_dir());
+    assert!(scratch_path.is_file());
+    let mut forged = record.clone();
+    let mut displaced = fixture.worktree.clone();
+    displaced.canonical_path = fixture.checkout.clone();
+    forged.worktree_identity = persisted_worktree_identity(&displaced);
+    assert!(matches!(
+        NativeSessionBackend.recover(&forged, RunAttempt::new(1)),
+        Err(Error::MicroVmTeardown { ref residue, .. }) if !residue.is_empty()
+    ));
+    assert!(staged.is_dir());
+    assert!(scratch_path.is_file());
+    assert_eq!(
+        Repository::open(path).expect("host repository").head().expect("host head").target(),
+        Some(parent_head)
+    );
+    let report = NativeSessionBackend.recover(&record, RunAttempt::new(1)).expect("recovery");
+    assert!(report.residue.is_empty());
+    assert_eq!(
+        Repository::open(path).expect("host repository").head().expect("host head").target(),
+        Some(guest_head)
+    );
+    assert!(!staged.exists());
     assert!(!scratch_path.exists());
 }
 
@@ -4648,7 +4755,7 @@ fn booting_without_persisted_identity_fails_closed() {
         sidecar_digest: None,
         process_identity: format!("session:{id}"),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -7875,7 +7982,7 @@ fn assert_recovery_reaps_proven_processes_and_removes_runtime_and_scratch(
             &runtime,
         ),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -7948,7 +8055,7 @@ fn reused_pid_remains_running_while_blank_scratch_reconciles() {
             &runtime,
         ),
         scratch_path: scratch_path.to_str().expect("scratch path").to_owned(),
-        worktree_identity: fixture.worktree.admin_identity,
+        worktree_identity: persisted_worktree_identity(&fixture.worktree),
         created_at_ms: 0,
         updated_at_ms: 0,
         oauth_revoked_at_ms: None,
@@ -8001,6 +8108,9 @@ async fn launched_process_identity_is_persisted_before_ready() {
         assert_eq!(records.len(), 1);
         assert!(records[0].process_identity.contains("fake-proven-process-identity"));
         assert!(records[0].process_identity.contains(&format!("\"run_fence\":{FENCE}")));
+        let worktree: AgentWorktreeIdentity =
+            serde_json::from_str(&records[0].worktree_identity).expect("recorded worktree");
+        assert_eq!(worktree, fixture.worktree);
         assert_eq!(records[0].session.state, MicroVmState::Ready);
     }
     session.stop(STOP_GRACE).await.expect("stop");

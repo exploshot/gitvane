@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 439
-AARCH64_LINUX_AGENT_NAME_DIGEST = '84c7e6ff102f3015fcd579c9fdb6bbf5bd95f4b49adae0f1cba239f0fbe0db6b'
+AARCH64_LINUX_AGENT_TEST_COUNT = 443
+AARCH64_LINUX_AGENT_NAME_DIGEST = '6efca61ff273c9cb0a9c093e8e2d85b1dc1fb8cf08090c88b21b32e19f0de577'
 
 
 def has_elapsed_upper_bound(body, parser):

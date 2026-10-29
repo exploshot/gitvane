@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use git2::{
     AttrCheckFlags, AttrValue, ErrorCode, Oid, Repository, Signature, build::CheckoutBuilder,
 };
+use serde::{Deserialize, Serialize};
 use shared_errors::{AgentRunError, Error};
 use shared_types::{AgentRunId, WorktreeId};
 
@@ -65,12 +66,61 @@ const BUILDER_INITIAL_COMMIT: &str = "Initialize private builder";
 #[cfg(unix)]
 const OTHER_WRITE_BITS: u32 = 0o022;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentWorktreeIdentity {
     pub repository_id: String,
     pub worktree_id: WorktreeId,
     pub canonical_path: PathBuf,
     pub admin_identity: String,
+}
+
+pub fn recover_agent_worktree_microvm_gitdir(
+    identity: &AgentWorktreeIdentity,
+    run_id: AgentRunId,
+    started: bool,
+) -> Result<(), Error> {
+    if identity_run_id(identity)? != run_id {
+        return Err(changed(run_id));
+    }
+    let path = &identity.canonical_path;
+    let path_text = path.to_str().ok_or_else(invalid_request)?;
+    let repo = open_admitted_linked_worktree(path, VALIDATE_OPERATION)?;
+    let root = RootPin::open(&repo, run_id, false)?;
+    if root.checkout_path(run_id) != *path
+        || repo.path().file_name() != Some(std::ffi::OsStr::new(&identity.admin_identity))
+        || repository_id(path_text)? != identity.repository_id
+    {
+        return Err(changed(run_id));
+    }
+    read_marker(&repo, identity, run_id)?;
+    root.check(run_id)?;
+    root.check_run(run_id)?;
+    if started {
+        let installed = recovery_artifact_present(
+            &path.join(crate::agent_snapshot::MICROVM_WORKTREE_GIT_DIRECTORY),
+            run_id,
+        )?;
+        let journal = recovery_artifact_present(
+            &repo.path().join(crate::agent_snapshot::RECONCILE_JOURNAL_DIRECTORY),
+            run_id,
+        )?;
+        if installed || journal {
+            crate::agent_snapshot::reconcile_microvm_worktree_gitdir(path)
+        } else {
+            crate::agent_snapshot::discard_unstarted_microvm_worktree_gitdir(path)
+        }
+    } else {
+        crate::agent_snapshot::discard_unstarted_microvm_worktree_gitdir(path)
+    }
+}
+
+fn recovery_artifact_present(path: &Path, run_id: AgentRunId) -> Result<bool, Error> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(changed(run_id)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -26,6 +26,7 @@ MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
     "chatgpt": "chatgpt.com",
+    "codex-auth": "auth.openai.com",
 }
 CHATGPT_MODEL_PATH = "backend-api/codex/"
 CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
@@ -504,6 +505,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or not (parts[3].startswith(CHATGPT_MODEL_PATH) or
                         (parts[3] in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH)
                          and method == "GET" and self.path == target.path))):
+            self.send_error(HTTP_BAD_REQUEST)
+            return
+        elif parts[1] == "codex-auth" and (parts[3] != "oauth/token"
+                                                or target.query or method != "POST"):
             self.send_error(HTTP_BAD_REQUEST)
             return
         else:

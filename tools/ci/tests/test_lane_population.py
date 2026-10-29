@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 445
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'd4f2de8b0e91c9d5ee4d8dea3b50187f79803c6c3ca0ea44a2e7e28cfdee9d63'
+AARCH64_LINUX_AGENT_TEST_COUNT = 447
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'abfbde223c2e383cee4cc4e5b982aed1f5622f45472c5b2e7bfcc7ead9ad822d'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -508,7 +508,7 @@ pub(crate) fn conditional() {}
         root = Path(__file__).resolve().parents[3]
         cases = (
             ('shared-errors', 'crates/shared-errors/tests/main.rs', 9),
-            ('providers', 'crates/providers/tests/providers/main.rs', 56),
+            ('providers', 'crates/providers/tests/providers/main.rs', 57),
         )
         for package, main_path, expected_modules in cases:
             main = root / main_path

@@ -90,6 +90,8 @@ mod retry_after;
 mod review_capture;
 #[path = "../review_repository.rs"]
 mod review_repository;
+#[path = "../subscription_auth.rs"]
+mod subscription_auth;
 #[path = "../token_credentials.rs"]
 mod token_credentials;
 #[path = "../transport_backoff.rs"]

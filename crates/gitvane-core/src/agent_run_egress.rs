@@ -4,19 +4,22 @@ use agents::microvm::session::{
     SessionGateway,
 };
 use providers::egress::{
-    AllowedHost, CredentialAttachment, EgressBody, EgressDecision, EgressMethod, EgressPolicy,
-    EgressRefusal, EgressRequest, EgressService, Gateway, GatewayCapability, HttpTransport,
-    NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
+    AllowedHost, CredentialAttachment, EgressBody, EgressDecision, EgressExchange, EgressMethod,
+    EgressPolicy, EgressRefusal, EgressRequest, EgressService, Gateway, GatewayCapability,
+    HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver,
+    SystemResolver,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const SESSION_NONCE_BYTES: usize = 32;
 const INVALID_EVENT_HOST: &str = "<invalid>";
+const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
 
 struct SessionCapability {
     gateway: Gateway,
@@ -26,18 +29,21 @@ struct SessionCapability {
     egress: Arc<SessionEgress>,
     credentials: Arc<dyn CredentialAttachment>,
     model_hosts: Vec<&'static str>,
+    refresh_profile: Option<(AccountId, PathBuf)>,
 }
 
 struct SessionEgress {
     service: EgressService,
     credentials: Arc<dyn CredentialAttachment>,
     unapproved_hosts: Vec<String>,
+    refresh_enabled: bool,
 }
 
 pub struct ProviderSessionGateway {
     sessions: Mutex<HashMap<MicroVmSessionId, SessionCapability>>,
     default_egress: Arc<SessionEgress>,
     profile_store: Option<Arc<store::SqlStore>>,
+    profile_root: Option<PathBuf>,
     resolver: Arc<dyn Resolver + Send + Sync>,
     transport: Arc<dyn HttpTransport>,
 }
@@ -87,11 +93,18 @@ impl ProviderSessionGateway {
                 service: EgressService::new(policy),
                 credentials,
                 unapproved_hosts: Vec::new(),
+                refresh_enabled: false,
             }),
             profile_store: None,
+            profile_root: None,
             resolver,
             transport,
         }
+    }
+
+    pub fn with_profile_root(mut self, profile_root: PathBuf) -> Self {
+        self.profile_root = Some(profile_root);
+        self
     }
 
     pub fn open(
@@ -130,7 +143,7 @@ impl SessionGateway for ProviderSessionGateway {
         if revision == 0 {
             return Err(denied());
         }
-        let (egress, model_hosts) = match &self.profile_store {
+        let (egress, model_hosts, refresh_profile) = match &self.profile_store {
             Some(store) => {
                 let network =
                     workspace_runtime::operational_settings::app_settings(store.as_ref())?
@@ -141,6 +154,21 @@ impl SessionGateway for ProviderSessionGateway {
                     return Err(denied());
                 }
                 let registry = store.load_configured_account_registry()?;
+                let refresh_profile = account_id
+                    .and_then(|id| registry.accounts().iter().find(|account| &account.id == id))
+                    .filter(|account| {
+                        account.enabled
+                            && account.tool == AccountToolKind::Codex
+                            && matches!(
+                                &account.credential,
+                                AccountCredentialReference::SubscriptionProfile
+                            )
+                    })
+                    .and_then(|account| {
+                        self.profile_root
+                            .as_ref()
+                            .map(|root| (account.id.clone(), root.join(account.directory_name())))
+                    });
                 let (policy, credentials) = ProfileCredentials::from_configuration(
                     &profiles.profiles,
                     &registry,
@@ -160,11 +188,14 @@ impl SessionGateway for ProviderSessionGateway {
                         service: EgressService::new(policy),
                         credentials: Arc::new(credentials),
                         unapproved_hosts: Vec::new(),
+                        refresh_enabled: refresh_profile.is_some()
+                            && network == AgentNetworkPolicy::Allowlist,
                     }),
                     model_hosts,
+                    refresh_profile,
                 )
             }
-            None => (Arc::clone(&self.default_egress), Vec::new()),
+            None => (Arc::clone(&self.default_egress), Vec::new(), None),
         };
         let mut sessions = self.sessions.lock().map_err(|_| denied())?;
         if sessions.contains_key(session) {
@@ -184,6 +215,7 @@ impl SessionGateway for ProviderSessionGateway {
                 egress,
                 credentials,
                 model_hosts,
+                refresh_profile,
             },
         );
         Ok(bytes)
@@ -279,6 +311,9 @@ impl SessionGateway for ProviderSessionGateway {
                     .cloned()
                     .collect()
             },
+            refresh_enabled: credentials_enabled
+                && !network_off
+                && record.refresh_profile.is_some(),
         });
         Ok(())
     }
@@ -318,9 +353,10 @@ impl SessionGateway for ProviderSessionGateway {
                 GatewayEgressMethod::Get => EgressMethod::Get,
                 GatewayEgressMethod::Post => EgressMethod::Post,
             };
-            let egress = {
+            let (egress, refresh_profile) = {
                 let sessions = self.sessions.lock().map_err(|_| denied())?;
-                Arc::clone(&sessions.get(&session).ok_or_else(denied)?.egress)
+                let record = sessions.get(&session).ok_or_else(denied)?;
+                (Arc::clone(&record.egress), record.refresh_profile.clone())
             };
             let host = event_host(&request.url)?;
             if egress
@@ -338,6 +374,29 @@ impl SessionGateway for ProviderSessionGateway {
                     response: Err(denied()),
                 });
             }
+            let pending_refresh = if request.url == CODEX_REFRESH_URL {
+                if !egress.refresh_enabled {
+                    return Err(denied());
+                }
+                let (account_id, directory) = refresh_profile.ok_or_else(denied)?;
+                if method != EgressMethod::Post || request.account_id != account_id.as_str() {
+                    return Err(denied());
+                }
+                let root = self.profile_root.as_ref().ok_or_else(denied)?;
+                let pending = providers::subscription_auth::begin_guest_codex_refresh(
+                    root,
+                    &directory,
+                    &request.body,
+                )
+                .await?;
+                Some((directory, pending))
+            } else {
+                None
+            };
+            let outbound_body = match &pending_refresh {
+                Some((_, pending)) => pending.outbound_body().to_vec(),
+                None => request.body,
+            };
             let exchange = egress
                 .service
                 .execute(
@@ -348,14 +407,50 @@ impl SessionGateway for ProviderSessionGateway {
                         account_id: request.account_id,
                         headers: request.headers,
                     },
-                    &request.body,
+                    &outbound_body,
                     self.resolver.as_ref(),
                     self.transport.as_ref(),
                     egress.credentials.as_ref(),
                 )
-                .await?;
-            let decisions = exchange
-                .decisions
+                .await;
+            let exchange = match exchange {
+                Ok(exchange) => exchange,
+                Err(_) if pending_refresh.is_some() => {
+                    return Err(Error::AgentRun {
+                        reason: AgentRunError::SubscriptionRefreshFailed,
+                    });
+                }
+                Err(error) => return Err(error),
+            };
+            let EgressExchange { decisions, response } = exchange;
+            let response = match (pending_refresh, response) {
+                (Some((directory, pending)), Ok(mut response)) => {
+                    let settled = match &response.body {
+                        EgressBody::Complete(body) => {
+                            let root = self.profile_root.as_ref().ok_or_else(denied)?;
+                            providers::subscription_auth::settle_guest_codex_refresh(
+                                root,
+                                &directory,
+                                pending,
+                                response.status,
+                                body,
+                            )
+                        }
+                        EgressBody::Streaming(_) => Err(Error::AgentRun {
+                            reason: AgentRunError::SubscriptionRefreshFailed,
+                        }),
+                    };
+                    settled.map(|body| {
+                        response.body = EgressBody::Complete(body);
+                        response
+                    })
+                }
+                (Some(_), Err(_)) => {
+                    Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+                }
+                (None, response) => response,
+            };
+            let decisions = decisions
                 .into_iter()
                 .map(|event| {
                     let verdict = match event.decision {
@@ -372,7 +467,7 @@ impl SessionGateway for ProviderSessionGateway {
                 .collect::<Result<Vec<_>>>()?;
             Ok(GatewayEgressOutcome {
                 decisions,
-                response: exchange.response.map(|response| GatewayEgressResponse {
+                response: response.map(|response| GatewayEgressResponse {
                     status: response.status,
                     body: match response.body {
                         EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),

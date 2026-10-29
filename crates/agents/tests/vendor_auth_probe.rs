@@ -1,4 +1,7 @@
-use agents::{read_selected_cli_credential, vendor_auth_probe};
+use agents::{
+    read_selected_cli_credential, replace_selected_cli_credential_with_pre_publish_for_test,
+    vendor_auth_probe,
+};
 use shared_types::account_registry::AccountToolKind;
 use std::path::{Path, PathBuf};
 
@@ -136,4 +139,29 @@ fn noncanonical_profile_is_unavailable() {
             .is_err()
     );
     assert!(inspect(AccountToolKind::Codex, &root, &profile.join("child")).is_err());
+}
+
+#[test]
+fn concurrent_login_before_publish_keeps_new_credentials() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    let original = br#"{"session":"original"}"#;
+    let replacement = br#"{"session":"new-login"}"#;
+    let refreshed = br#"{"session":"refreshed"}"#;
+    std::fs::write(&path, original).expect("original credential");
+    let outcome = replace_selected_cli_credential_with_pre_publish_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        original,
+        refreshed,
+        || std::fs::write(&path, replacement).expect("concurrent login"),
+    );
+    assert!(outcome.is_err());
+    assert_eq!(std::fs::read(path).expect("credential"), replacement);
+    assert_eq!(
+        read_selected_cli_credential(AccountToolKind::Codex, &root, &profile)
+            .expect("effective credential"),
+        replacement
+    );
 }

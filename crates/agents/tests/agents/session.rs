@@ -2660,6 +2660,36 @@ struct PendingGateway {
     started: Arc<Notify>,
 }
 
+struct RefreshFailureGateway;
+
+impl SessionGateway for RefreshFailureGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        Ok(b"refresh capability".to_vec())
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> Result<()> {
+        Ok(())
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async {
+            Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+        })
+    }
+}
+
 impl SessionGateway for PendingGateway {
     fn issue(
         &self,
@@ -5236,9 +5266,29 @@ fn codex_subscription_rewrites_profile_and_drops_host_egress_account() {
         guest.environment,
         vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                "http://127.0.0.1:43175/codex-auth/00000000-0000-0000-0000-000000000075/oauth/token"
+                    .to_owned(),
+            ),
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
         ]
     );
+}
+
+#[test]
+fn codex_subscription_refuses_invalid_refresh_account() {
+    let command = subscription_command(
+        "/bin/codex",
+        &[("CODEX_HOME", "/host/codex"), ("GITVANE_EGRESS_ACCOUNT_ID", "../other-account")],
+    );
+    assert!(matches!(
+        guest_subscription_command(&command, "codex"),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::InvalidGuestLaunchEnvironment,
+        })
+    ));
 }
 
 #[test]
@@ -5387,6 +5437,13 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         ],
         environment: vec![
             ("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned()),
+            (
+                "CODEX_REFRESH_TOKEN_URL_OVERRIDE".to_owned(),
+                format!(
+                    "http://127.0.0.1:43175/codex-auth/{}/oauth/token",
+                    selected_account.as_str()
+                ),
+            ),
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
@@ -5496,8 +5553,9 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     )
     .expect("runner")
     .with_selected_cli_profile(Arc::new(move |account_id| {
-        assert_eq!(account_id, &selected_account);
-        SelectedCliProfile::new("codex".to_owned(), credential.to_vec())
+        assert_eq!(account_id, selected_account);
+        let bytes = credential.to_vec();
+        Box::pin(async move { SelectedCliProfile::new("codex".to_owned(), bytes) })
     }))
     .with_layer_loader(Arc::new(move |selector| {
         assert_eq!(selector, expected_digest);
@@ -6945,6 +7003,42 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
         .expect("exit deadline")
         .expect("exit event");
     assert!(matches!(event, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"refresh capability",
+        "account_id": "101",
+        "url": "https://auth.openai.com/oauth/token",
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("request");
+    let fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(RefreshFailureGateway),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("exit deadline")
+        .expect("exit event");
+    assert!(matches!(
+        event,
+        SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

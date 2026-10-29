@@ -122,6 +122,8 @@ const CODEX_CLI: &str = "codex";
 const CLAUDE_CLI: &str = "claude";
 const CLAUDE_CLI_LAYER: &str = "claude-code";
 const CODEX_HOME_KEY: &str = "CODEX_HOME";
+const CODEX_REFRESH_TOKEN_URL_KEY: &str = "CODEX_REFRESH_TOKEN_URL_OVERRIDE";
+const CODEX_REFRESH_GUEST_ROUTE: &str = "http://127.0.0.1:43175/codex-auth";
 const CODEX_CA_CERTIFICATE_KEY: &str = "CODEX_CA_CERTIFICATE";
 const CLAUDE_CONFIG_DIR_KEY: &str = "CLAUDE_CONFIG_DIR";
 const CODEX_GUEST_PROFILE: &str = "/run/gitvane/codex";
@@ -3254,11 +3256,16 @@ async fn monitor(inner: Arc<SessionInner>) {
         Some(Error::MicroVmRefused { reason: MicroVmRefusal::EgressSocketStalled, .. }) => {
             GuestExit::Refused { reason: MicroVmRefusal::EgressSocketStalled }
         }
+        Some(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            GuestExit::SubscriptionRefreshFailed
+        }
         _ => GuestExit::Lost,
     };
     let recorded = lock(&inner.exit, &inner.description.session_id).map(|mut slot| {
         let missing = slot.is_none();
-        if missing || matches!(terminal, GuestExit::Refused { .. }) {
+        if missing
+            || matches!(terminal, GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed)
+        {
             *slot = Some(terminal);
         }
         missing
@@ -3432,6 +3439,9 @@ async fn send_egress_response(
             stage: MicroVmStage::Egress,
             reason: MicroVmRefusal::EgressDnsTimedOut,
         }) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
+        Err(error @ Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            return Err(error);
+        }
         Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
     match body {
@@ -3628,7 +3638,10 @@ fn accept_output(inner: &SessionInner, frame: GuestFrame) -> Result<()> {
     if frame.channel() == GuestChannel::Control {
         let exit: GuestExit = serde_json::from_slice(frame.payload())
             .map_err(|_| refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol))?;
-        if matches!(exit, GuestExit::Lost | GuestExit::Refused { .. }) {
+        if matches!(
+            exit,
+            GuestExit::Lost | GuestExit::Refused { .. } | GuestExit::SubscriptionRefreshFailed
+        ) {
             return Err(refused(MicroVmStage::Stream, MicroVmRefusal::InvalidGuestProtocol));
         }
         let mut recorded = lock(&inner.exit, &inner.description.session_id)?;
@@ -4193,12 +4206,33 @@ pub fn guest_subscription_command(
             MicroVmRefusal::InvalidGuestLaunchEnvironment,
         ));
     }
+    let refresh_account = if cli == CODEX_CLI {
+        let account = command
+            .environment
+            .iter()
+            .find(|(name, _)| name == GUEST_EGRESS_ACCOUNT_KEY)
+            .map(|(_, value)| value)
+            .ok_or_else(|| {
+                refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+            })?;
+        Some(AccountId::try_from(account.to_owned()).map_err(|_| {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+        })?)
+    } else {
+        None
+    };
     let mut guest = command.clone();
     guest.environment.retain(|(name, _)| name.as_str() != GUEST_EGRESS_ACCOUNT_KEY);
     for (name, value) in &mut guest.environment {
         if name.as_str() == key {
             *value = path.to_owned();
         }
+    }
+    if let Some(account) = refresh_account {
+        guest.environment.push((
+            CODEX_REFRESH_TOKEN_URL_KEY.to_owned(),
+            format!("{CODEX_REFRESH_GUEST_ROUTE}/{}/oauth/token", account.as_str()),
+        ));
     }
     if cli == CODEX_CLI {
         guest
@@ -4735,7 +4769,9 @@ pub struct MicroVmRunner {
     limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
 }
 
-pub type SelectedCliProfileLoader = dyn Fn(&AccountId) -> Result<SelectedCliProfile> + Send + Sync;
+pub type SelectedCliProfileLoader = dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
+    + Send
+    + Sync;
 pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
@@ -5055,7 +5091,7 @@ impl AgentRunner for MicroVmRunner {
                 let loader = selected_cli_profile.as_ref().ok_or(Error::AgentTooling {
                     reason: AgentToolingRejection::ModelUnavailable,
                 })?;
-                let profile = loader(&lease.account_id)?;
+                let profile = loader(lease.account_id.clone()).await?;
                 let expected_program = match profile.cli.as_str() {
                     CODEX_CLI => CODEX_PROGRAM,
                     CLAUDE_CLI => CLAUDE_PROGRAM,

@@ -33,6 +33,7 @@ mod retry_after;
 pub mod review_capture;
 pub mod review_repository;
 pub mod stack_markers;
+pub mod subscription_auth;
 pub mod token_credentials;
 pub mod token_scope;
 pub mod transport;

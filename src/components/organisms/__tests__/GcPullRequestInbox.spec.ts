@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_EMPTY_STATES, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -164,9 +165,31 @@ describe('GcPullRequestInbox', () => {
     } })
     const wrapper = await mountInbox()
     expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toContain(BACKGROUND_TASK_COPY.heading)
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
+  })
+  it('renders the credential-pending state as a typed empty state with a Background tasks pointer and no inline error', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } })
+    const wrapper = await mountInbox()
+    const pendingState = wrapper.get('[data-ui="pr-inbox.approval-pending"]')
+    expect(pendingState.classes()).toContain('gc-empty-state')
+    expect(pendingState.text()).toContain(PR_INBOX_EMPTY_STATES.credentialPending.detail)
+    expect(wrapper.find('[data-ui="pr-inbox.empty"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+  it('renders the no-pull-requests state as a typed empty state distinct from credential approval', async () => {
+    useProvidersStore().accounts = [account]
+    useProvidersStore().accountsLoaded = true
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+    const wrapper = await mountInbox()
+    const emptyState = wrapper.get('[data-ui="pr-inbox.empty"]')
+    expect(emptyState.classes()).toContain('gc-empty-state')
+    expect(emptyState.text()).toContain(PR_INBOX_EMPTY_STATES.noPullRequests.line)
+    expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
   })
   it('keeps inbox retry available when one account is pending and another is available', async () => {
     const providers = useProvidersStore()
@@ -215,7 +238,8 @@ describe('GcPullRequestInbox', () => {
 
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(0)
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toContain(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toContain(BACKGROUND_TASK_COPY.heading)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
   it('opens filters from a labelled icon button', async () => {

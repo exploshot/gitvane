@@ -17,7 +17,7 @@ import GcPullRequestRow from '@/components/molecules/GcPullRequestRow.vue'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import { useCredentialApprovalTask } from '@/composables/useCredentialApprovalTask'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
@@ -27,10 +27,12 @@ import {
   PR_INBOX_BUCKET_COPY,
   PR_INBOX_BUCKETS,
   PR_INBOX_COPY as copy,
+  PR_INBOX_EMPTY_STATES,
   PR_INBOX_FILTER_NAME_MAX_LENGTH,
   PR_INBOX_FILTER_TEXT_MAX_LENGTH,
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
+  type PrInboxEmptyKind,
 } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -138,6 +140,13 @@ const activeFilterChips = computed(() => {
 const activeFilterCount = computed(() => activeFilterChips.value.length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
+const inboxEmptyKind = computed<PrInboxEmptyKind | null>(() => {
+  if (rows.value.length > 0) return null
+  if (credentialStoreWaiting.value) return 'credentialPending'
+  if (loading.value || error.value !== null || hasUnavailableResults.value) return null
+  return 'noPullRequests'
+})
+const inboxEmptyState = computed(() => inboxEmptyKind.value === null ? null : PR_INBOX_EMPTY_STATES[inboxEmptyKind.value])
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
   (bucket.value === null || status.bucket === bucket.value) && status.teamMembership !== null && status.teamMembership !== undefined))
 
@@ -277,11 +286,10 @@ async function saveFilter(): Promise<void> {
       <span v-if="hiddenCount !== null && hiddenCount > 0" role="status" data-ui="pr-inbox.hidden-count" class="pr-inbox-hidden-count">{{ copy.hiddenByFilter(hiddenCount) }}</span>
     </div>
 
-    <p v-if="rows.length === 0 && credentialStoreWaiting" role="status" data-ui="pr-inbox.approval-pending">{{ CREDENTIAL_STORE_COPY.unavailable }}</p>
+    <GcEmptyState v-if="inboxEmptyState !== null" :data-ui="inboxEmptyState.dataUi" layout="stage" :icon="inboxEmptyState.icon" :line="inboxEmptyState.line" :detail="inboxEmptyState.detail" />
     <div v-else-if="rows.length === 0 && loading" />
     <div v-else-if="rows.length === 0 && error !== null" />
     <div v-else-if="rows.length === 0 && hasUnavailableResults" data-ui="pr-inbox.unavailable" />
-    <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">
         <li

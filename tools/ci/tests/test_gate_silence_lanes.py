@@ -76,7 +76,8 @@ class GateSilenceLaneTests(unittest.TestCase):
             self.assertIn('--silence-seconds "$${GATE_SILENCE_SECONDS}"', protected[name])
             self.assertIn('$(DAGGER_CALL)', protected[name])
         self.assertIn('DAGGER_CALL := dagger call --progress plain', source)
-        self.assertEqual(protected['GATE_DAGGER_RUN'], '$(DAGGER_CALL) -m ci')
+        self.assertEqual(protected['GATE_DAGGER_RUN'],
+                         '$(DAGGER_CALL) -m ci$(DAGGER_CACHE_SLOT_ARG)')
         definition = source.split('override define export-lockfile\n', 1)[1].split('\nendef', 1)[0]
         self.assertIn('$(DAGGER_RUN)', definition)
         for target, recipe in dagger_targets.items():

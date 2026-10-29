@@ -92,21 +92,21 @@ import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 async function retryStackRequest<T>(read: () => Promise<Result<T, IpcError>>,
-  current: () => boolean, retryRepositoryChange = true): Promise<Result<T, IpcError> | null> {
+  current: () => boolean, retryTransient = true): Promise<Result<T, IpcError> | null> {
   let identityAttempts = 0
   for (;;) {
     if (!current()) return null
     try {
       const result = await read()
       if (!current()) return null
-      if (result.status !== 'error' || !(retryRepositoryChange && isRepositoryChangeCode(result.error.code)
-        || isTransientBusy(result.error))) return result
+      if (result.status !== 'error' || !retryTransient
+        || !(isRepositoryChangeCode(result.error.code) || isTransientBusy(result.error))) return result
       if (isRepositoryChangeCode(result.error.code)
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
       if (!current()) return null
-      if (!(retryRepositoryChange && isRepositoryChangeCode(ipcErrorCode(reason))
-        || isTransientBusy(reason))) throw reason
+      if (!retryTransient
+        || !(isRepositoryChangeCode(ipcErrorCode(reason)) || isTransientBusy(reason))) throw reason
       if (isRepositoryChangeCode(ipcErrorCode(reason))
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }

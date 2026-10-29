@@ -162,6 +162,7 @@ interface HistoryProgress {
   activityComplete: boolean
   activityCancelled: boolean
   activityFailure: string | null
+  activityFailureCode: string | null
 }
 
 function historyProgress(value: unknown): value is HistoryProgress {
@@ -175,6 +176,7 @@ function historyProgress(value: unknown): value is HistoryProgress {
     && typeof event.activityComplete === 'boolean'
     && typeof event.activityCancelled === 'boolean'
     && (event.activityFailure === null || typeof event.activityFailure === 'string')
+    && (event.activityFailureCode === null || typeof event.activityFailureCode === 'string')
     && (event.totalCount === null || count(event.totalCount)
       && count(event.activityIndexedCount) && count(event.lineIndexedCount)
       && event.activityIndexedCount <= event.totalCount && event.lineIndexedCount <= event.totalCount)
@@ -842,8 +844,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
-  function recordIndexingFailure(repoPath: string | null, message: string): BackgroundFailureId {
-    return publishFailure({ kind: 'indexing', repoPath, identityKey: INDEX_ACTIVITY_OPERATION }, message, null)
+  function recordIndexingFailure(repoPath: string | null, message: string, code?: string): BackgroundFailureId {
+    return publishFailure({ kind: 'indexing', repoPath, identityKey: INDEX_ACTIVITY_OPERATION }, message, null,
+      true, code)
   }
 
   async function subscribeHistoryProgress(isActive: () => boolean): Promise<() => void> {
@@ -859,13 +862,29 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         historyTasks.delete(other)
       }
       const existing = historyTasks.get(key)
+      if (value.activityFailure !== null && isRetryableTransient({ code: value.activityFailureCode })) {
+        const id = existing?.id ?? begin({ kind: 'indexing', phase: 'queued',
+          repoPath: value.repoPath, identityKey: INDEX_ACTIVITY_OPERATION })
+        if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
+        fail(id, value.activityFailure, {
+          available: () => active && isActive() && messages.canRetryIndexedHistory(value.repoPath),
+          run: () => {
+            historyTasks.delete(key)
+            abandon(id)
+            messages.retryIndexedHistory(value.repoPath)
+          },
+        }, true, value.activityFailureCode ?? undefined, false, undefined, false, true)
+        return
+      }
       if (value.activityComplete || value.activityCancelled || value.activityFailure !== null) {
         if (existing !== undefined) {
           if (value.activityComplete) settle(existing.id)
           else if (value.activityCancelled) abandon(existing.id)
-          else if (value.activityFailure !== null) fail(existing.id, value.activityFailure, null)
+          else if (value.activityFailure !== null) fail(existing.id, value.activityFailure, null,
+            true, value.activityFailureCode ?? undefined)
           historyTasks.delete(key)
-        } else if (value.activityFailure !== null) recordIndexingFailure(value.repoPath, value.activityFailure)
+        } else if (value.activityFailure !== null) recordIndexingFailure(value.repoPath, value.activityFailure,
+          value.activityFailureCode ?? undefined)
         else if (value.activityComplete) clearFailures({ kind: 'indexing', repoPath: value.repoPath,
           subject: null, identityKey: INDEX_ACTIVITY_OPERATION })
         return
@@ -918,11 +937,11 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
     publishMessage = true, code?: string, toast = false, linkedMessageKey?: string,
-    exhaustedTransient = false): BackgroundFailureId | null {
+    exhaustedTransient = false, retryTransient = false): BackgroundFailureId | null {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
-    if (isTransientBusy({ code }) && !exhaustedTransient) {
+    if ((isTransientBusy({ code }) || retryTransient && isRetryableTransient({ code })) && !exhaustedTransient) {
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null

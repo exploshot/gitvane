@@ -910,6 +910,27 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
   })
 
+  it('does not replay a submission after a busy response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      const store = useStacksStore()
+      store.repoState(repoPath).selectedStackId = stack.id
+      mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
+      mockCommands.confirmStackSubmission.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Scheduler busy',
+      } }).mockResolvedValue(err('A second submission was issued'))
+      await store.previewSubmission(repoPath, stack)
+      const preview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
+
+      const submitted = store.confirmSubmission(repoPath, preview)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await submitted).toBe(false)
+      expect(mockCommands.confirmStackSubmission).toHaveBeenCalledOnce()
+      expect(mockCommands.issueJobSequence).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
+  })
+
   it('reuses a submission query key with increasing sequences', async () => {
     const stack = diamondStackFixture()
     const preview = submissionPreviewFixture(stack)
@@ -957,6 +978,23 @@ describe('useStacksStore', () => {
 
     expect(mockCommands.previewStackSubmission).not.toHaveBeenCalled()
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+  })
+
+  it('does not replay a restack after a busy response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      const store = useStacksStore()
+      mockCommands.applyStackRestack.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Restore point lookup busy',
+      } }).mockResolvedValue(err('A second restack was issued'))
+
+      const applied = store.applyRestack(repoPath, stack, diamondPreviewAllVerdicts())
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await applied).toBe(false)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledOnce()
+      expect(mockCommands.issueJobSequence).toHaveBeenCalledOnce()
+    } finally { vi.useRealTimers() }
   })
 
   it('confirmSubmission refuses while another submission is in flight', async () => {

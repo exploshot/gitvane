@@ -27,6 +27,9 @@ export interface MessageOwner {
   key: string
   identities: readonly MessageIdentity[]
   failureKinds: readonly string[]
+  input: MessageInput
+  count: number
+  timestamp: number
 }
 export interface Message extends MessageInput {
   identity: MessageIdentity
@@ -65,16 +68,20 @@ function sameIdentity(left: MessageIdentity, right: MessageIdentity): boolean {
   return left.kind === right.kind && left.subject === right.subject
 }
 
-function withOwner(owners: readonly MessageOwner[], key: string, identity: MessageIdentity,
-  failureKind: string | undefined): MessageOwner[] {
-  const kinds = failureKind === undefined ? [] : [failureKind]
-  const existing = owners.find(owner => owner.key === key)
-  if (existing === undefined) return [...owners, { key, identities: [identity], failureKinds: kinds }]
+function withOwner(owners: readonly MessageOwner[], input: MessageInput, identity: MessageIdentity,
+  timestamp: number): MessageOwner[] {
+  const kinds = input.failure === undefined ? [] : [input.failure.kind]
+  const existing = owners.find(owner => owner.key === input.key)
+  if (existing === undefined) return [...owners, { key: input.key, identities: [identity], failureKinds: kinds,
+    input, count: 1, timestamp }]
   const updated = {
-    key,
+    key: input.key,
     identities: existing.identities.some(known => sameIdentity(known, identity))
       ? existing.identities : [...existing.identities, identity],
     failureKinds: [...new Set([...existing.failureKinds, ...kinds])],
+    input,
+    count: existing.count + 1,
+    timestamp,
   }
   return owners.map(owner => owner === existing ? updated : owner)
 }
@@ -246,7 +253,7 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.failure = input.failure
       previous.action = input.action
       previous.onDismiss = input.onDismiss
-      previous.owners = withOwner(previous.owners, input.key, identity, input.failure?.kind)
+      previous.owners = withOwner(previous.owners, input, identity, timestamp)
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
       if (options.toast !== false) {
@@ -262,7 +269,7 @@ export const useMessagesStore = defineStore('messages', () => {
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null, id]) : input.key
     const next = [...items.value, { ...input, key, ownerKey: input.key, identity,
-      owners: withOwner([], input.key, identity, input.failure?.kind),
+      owners: withOwner([], input, identity, timestamp),
       id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
@@ -285,12 +292,22 @@ export const useMessagesStore = defineStore('messages', () => {
     const remaining = item.owners.filter(owner => !recovered(owner))
     if (remaining.length === 0) return true
     item.owners = remaining
-    item.ownerKey = remaining[0]?.key ?? item.ownerKey
     const latest = remaining.at(-1)
-    const identity = latest?.identities.at(-1)
+    if (latest === undefined) return false
+    item.ownerKey = latest.key
+    const identity = latest.identities.at(-1)
     if (identity !== undefined) item.identity = identity
-    const failureKind = latest?.failureKinds.at(-1)
-    if (failureKind !== undefined && item.failure !== undefined) item.failure = { ...item.failure, kind: failureKind }
+    item.count = remaining.reduce((total, owner) => total + owner.count, 0)
+    item.timestamp = latest.timestamp
+    item.text = latest.input.text
+    item.detail = latest.input.detail
+    item.failure = latest.input.failure
+    item.action = latest.input.action
+    item.onDismiss = latest.input.onDismiss
+    const toast = toasts.items.find(entry => entry.key === item.key)
+    if (toast !== undefined) toasts.update({ ...toast,
+      message: item.count === 1 ? item.text : `${item.text} (${MESSAGE_COPY.repeated(item.count)})`,
+      details: item.detail, action: item.action })
     return false
   }
   function dropMessages(removed: readonly Message[]): void {
@@ -301,7 +318,7 @@ export const useMessagesStore = defineStore('messages', () => {
   function dismissKey(key: string): void {
     dropMessages(items.value.filter(item => item.owners.some(owner => owner.key === key)
       && releaseOwners(item, owner => owner.key === key)))
-    toasts.remove(key)
+    if (!items.value.some(item => item.key === key)) toasts.remove(key)
   }
   function retireAction(id: number, action: NonNullable<MessageInput['action']>): void {
     const item = items.value.find(message => message.id === id)

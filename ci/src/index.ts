@@ -1035,7 +1035,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
       .withExec(['python3', SOAK_SCRIPT, 'build', packageName])
     return container
-      .withExec(['python3', SOAK_SCRIPT, 'run', packageName, String(runs), filter])
+      .withExec(['python3', SOAK_SCRIPT, 'run', packageName, String(runs), filter, JSON.stringify(ROOT_ONLY_TESTS)])
       .stdout()
   }
 

@@ -23,6 +23,7 @@ TEST_SUMMARY = re.compile(
     r'(\d+) ignored; (\d+) measured; (\d+) filtered out;', re.MULTILINE,
 )
 FAILED_TEST = re.compile(r'^test (.+?) \.\.\. FAILED(?: <[^>]+>)?$', re.MULTILINE)
+IGNORED_TEST = re.compile(r'^test (.+?) \.\.\. ignored(?:,.*)?$', re.MULTILINE)
 
 
 def package_directory(package, root=None):
@@ -103,9 +104,7 @@ def build(package):
     print(f'soak: built {len(binaries)} test binaries for {package}')
 
 
-def run_binary(binary, cwd, arguments):
-    user = os.environ['RUST_TEST_USER']
-    home = os.environ['RUST_TEST_HOME']
+def run_binary(binary, cwd, arguments, as_root=False):
     environment = os.environ.copy()
     if environment.get('GITVANE_DATA_DIR') == '':
         environment.pop('GITVANE_DATA_DIR')
@@ -115,10 +114,13 @@ def run_binary(binary, cwd, arguments):
         f'{TARGET_ROOT}/debug/deps:{TARGET_ROOT}/debug:'
         f'{environment.get("LD_LIBRARY_PATH", "")}'
     )
-    command = ['runuser', '-u', user, '--', 'env',
-               f'HOME={home}', f'XDG_CONFIG_HOME={home}/.config',
-               f'XDG_DATA_HOME={home}/.local/share',
-               binary['executable'], *arguments]
+    command = [binary['executable'], *arguments]
+    if not as_root:
+        user = os.environ['RUST_TEST_USER']
+        home = os.environ['RUST_TEST_HOME']
+        command = ['runuser', '-u', user, '--', 'env',
+                   f'HOME={home}', f'XDG_CONFIG_HOME={home}/.config',
+                   f'XDG_DATA_HOME={home}/.local/share', *command]
     return subprocess.run(command, cwd=cwd, env=environment, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
 
@@ -146,66 +148,87 @@ def failure_names(output):
     return sorted(set(FAILED_TEST.findall(output)))
 
 
-def run(package, runs, filter_text):
+def run(package, runs, filter_text, root_only_tests):
     directory, run_count = validate_args(package, runs, filter_text)
     manifest = json.loads(ARTIFACTS.read_text())
     if manifest['package'] != package or manifest['cwd'] != str(directory):
         raise ValueError('soak artifact manifest does not match the selected package')
+    root_only_names = {(test['target'], test['name']) for test in root_only_tests
+                       if test['package'] == package}
     selected = []
     for binary in manifest['binaries']:
         names = [name for name in list_tests(binary, str(directory)) if filter_text in name]
         if names:
-            selected.append((binary, names))
+            root_names = [name for name in names if (binary['target'], name) in root_only_names]
+            regular_names = [name for name in names if (binary['target'], name) not in root_only_names]
+            selected.append((binary, regular_names, root_names))
     if not selected:
         raise ValueError(f'{package}: SOAK_FILTER selected no tests')
-    selected_count = sum(len(names) for _, names in selected)
+    selected_count = sum(len(regular) + len(root) for _, regular, root in selected)
     print(f'soak: selected {selected_count} tests in {len(selected)} binaries; runs={run_count}', flush=True)
     for index in range(1, run_count + 1):
         executed = 0
-        for binary, names in selected:
-            try:
-                result = run_binary(binary, str(directory), [filter_text] if filter_text else [])
-            except OSError as error:
-                print(f'soak run {index}/{run_count} failed: {binary["target"]} could not start; '
-                      f'selected test names: {", ".join(names)}; {error}', file=sys.stderr)
-                return 1
-            summaries = TEST_SUMMARY.findall(result.stdout)
-            if not summaries:
-                print(f'soak run {index}/{run_count} failed: {binary["target"]} has no test summary; '
-                      f'selected test names: {", ".join(names)}\n{result.stdout}', file=sys.stderr)
-                return 1
-            passed, failed, ignored, measured, _ = map(int, summaries[-1])
-            if passed + failed + ignored + measured != len(names):
-                print(f'soak run {index}/{run_count} failed: {binary["target"]} reported '
-                      f'{passed + failed + ignored + measured}/{len(names)} selected tests; '
-                      f'selected test names: {", ".join(names)}\n{result.stdout}', file=sys.stderr)
-                return 1
-            executed += passed + failed + measured
-            if result.returncode or failed:
-                failures = failure_names(result.stdout)
-                label = ', '.join(failures) if failures else '<unreported>'
-                print(f'soak run {index}/{run_count} failed: failing test names: {label}; '
-                      f'target: {binary["target"]}; exit status: {result.returncode}\n'
-                      f'{result.stdout}', file=sys.stderr)
-                return 1
-        if executed == 0:
-            print(f'soak run {index}/{run_count} failed: no selected tests executed', file=sys.stderr)
+        for binary, regular_names, root_names in selected:
+            batches = []
+            if regular_names:
+                arguments = [filter_text] if filter_text else []
+                arguments.extend(value for name in root_names for value in ('--skip', name))
+                batches.append((regular_names, arguments, False))
+            batches.extend(([name], [name, '--exact'], True) for name in root_names)
+            for names, arguments, as_root in batches:
+                try:
+                    result = run_binary(binary, str(directory), arguments, as_root)
+                except OSError as error:
+                    print(f'soak run {index}/{run_count} failed: {binary["target"]} could not start; '
+                          f'selected test names: {", ".join(names)}; {error}', file=sys.stderr)
+                    return 1
+                summaries = TEST_SUMMARY.findall(result.stdout)
+                if not summaries:
+                    print(f'soak run {index}/{run_count} failed: {binary["target"]} has no test summary; '
+                          f'selected test names: {", ".join(names)}\n{result.stdout}', file=sys.stderr)
+                    return 1
+                passed, failed, ignored, measured, _ = map(int, summaries[-1])
+                accounted = passed + failed + ignored + measured
+                if accounted != len(names):
+                    print(f'soak run {index}/{run_count} failed: {binary["target"]} reported '
+                          f'{accounted}/{len(names)} selected tests; '
+                          f'selected test names: {", ".join(names)}\n{result.stdout}', file=sys.stderr)
+                    return 1
+                if result.returncode or failed:
+                    failures = failure_names(result.stdout)
+                    label = ', '.join(failures) if failures else '<unreported>'
+                    print(f'soak run {index}/{run_count} failed: failing test names: {label}; '
+                          f'target: {binary["target"]}; exit status: {result.returncode}\n'
+                          f'{result.stdout}', file=sys.stderr)
+                    return 1
+                if ignored:
+                    ignored_names = IGNORED_TEST.findall(result.stdout)
+                    label = ', '.join(ignored_names) if ignored_names else ', '.join(names)
+                    print(f'soak run {index}/{run_count} failed: ignored test names: {label}; '
+                          f'target: {binary["target"]}\n{result.stdout}', file=sys.stderr)
+                    return 1
+                executed += passed + measured
+        if executed != selected_count:
+            print(f'soak run {index}/{run_count} failed: executed {executed}/{selected_count} '
+                  'selected tests', file=sys.stderr)
             return 1
         print(f'soak run {index}/{run_count} passed: {executed} tests', flush=True)
     return 0
 
 
 def main(arguments):
-    if len(arguments) == 4 and arguments[0] in ('validate', 'run'):
+    if len(arguments) == 4 and arguments[0] == 'validate':
         package, runs, filter_text = arguments[1:]
         validate_args(package, runs, filter_text)
-        if arguments[0] == 'validate':
-            return 0
-        return run(package, runs, filter_text)
+        return 0
+    if len(arguments) == 5 and arguments[0] == 'run':
+        package, runs, filter_text, root_only_json = arguments[1:]
+        return run(package, runs, filter_text, json.loads(root_only_json))
     if len(arguments) == 2 and arguments[0] == 'build':
         build(arguments[1])
         return 0
-    raise ValueError('usage: soak.py validate|run PACKAGE RUNS FILTER or soak.py build PACKAGE')
+    raise ValueError('usage: soak.py validate PACKAGE RUNS FILTER | '
+                     'soak.py run PACKAGE RUNS FILTER ROOT_TESTS_JSON | soak.py build PACKAGE')
 
 
 if __name__ == '__main__':

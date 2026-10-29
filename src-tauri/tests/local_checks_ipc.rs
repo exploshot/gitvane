@@ -391,7 +391,6 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
         .expect("definition");
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&store)));
-    assert!(app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(None)));
     let outcome = ngg::local_check_commands::run_local_checks_with_runtime(
         RunLocalChecksRequest {
             repository_path: path_text.clone(),
@@ -399,7 +398,6 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
             expected_head_oid: LocalCommitOid::new(head.as_str()),
         },
         app.state::<Arc<store::SqlStore>>(),
-        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
         app.handle().clone(),
     )
     .await
@@ -437,7 +435,6 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
             expected_head_oid: LocalCommitOid::new(head.as_str()),
         },
         app.state::<Arc<store::SqlStore>>(),
-        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
         app.handle().clone(),
     )
     .await
@@ -453,7 +450,6 @@ async fn local_check_ipc_missing_vm_and_repository_report_unavailable() {
             expected_head_oid: LocalCommitOid::new(head.as_str()),
         },
         app.state::<Arc<store::SqlStore>>(),
-        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
         app.handle().clone(),
     )
     .await

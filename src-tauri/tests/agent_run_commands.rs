@@ -184,6 +184,7 @@ enum FixtureBundle {
     Installed,
     BaseOnly,
     Missing,
+    InstallLater,
     RunnerFailure,
 }
 
@@ -227,6 +228,24 @@ impl RunServiceIsolationProbe for FixtureIsolationProbe {
                 .map(Some)
             }
             FixtureBundle::Missing => locate_installed_bundle(resources, app_data),
+            FixtureBundle::InstallLater => {
+                let manifest = app_data.join("guest-image/manifest.json");
+                if !manifest.exists() {
+                    return Ok(None);
+                }
+                let digest = fixture_digest(&fs::read(manifest).expect("fixture manifest"));
+                let owner = fs::metadata(resources.join("sidecars/virtiofsd"))
+                    .expect("sidecar metadata")
+                    .uid();
+                MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
+                    resources,
+                    app_data,
+                    configured_resource_limits()?,
+                    &digest,
+                    SidecarOwnerPolicy::trusted_fixture_owner(owner),
+                )
+                .map(Some)
+            }
             FixtureBundle::RunnerFailure => {
                 Err(Error::Ipc { detail: "fixture runner unavailable".to_owned() })
             }
@@ -270,6 +289,9 @@ struct InitializedFixture {
     store: Arc<store::SqlStore>,
     services: Arc<RunServices>,
     binaries: PathBuf,
+    resources: PathBuf,
+    app_data: PathBuf,
+    scope: Arc<RepositoryScope>,
 }
 
 #[cfg(target_os = "linux")]
@@ -305,7 +327,7 @@ fn initialized_fixture_with_resource_resolution(
     fs::create_dir_all(&resources).expect("resources");
     fs::create_dir_all(&app_data).expect("app data");
     fs::create_dir_all(&binaries).expect("binaries");
-    let digest = if matches!(bundle, FixtureBundle::Missing) {
+    let digest = if matches!(bundle, FixtureBundle::Missing | FixtureBundle::InstallLater) {
         String::new()
     } else {
         install_bundle_fixture(&resources, &app_data, !matches!(bundle, FixtureBundle::BaseOnly))
@@ -353,15 +375,16 @@ fn initialized_fixture_with_resource_resolution(
         }
     }
     let resource_dir = match resource_resolution {
-        FixtureResources::Present => Ok(Some(resources)),
+        FixtureResources::Present => Ok(Some(resources.clone())),
         FixtureResources::Missing => Ok(None),
         FixtureResources::Failure(error) => Err(error),
     };
+    let scope = Arc::new(RepositoryScope::default());
     let (services, _) = initialize_run_services(
         Arc::clone(&store),
         &app_data,
         resource_dir,
-        Arc::new(RepositoryScope::default()),
+        Arc::clone(&scope),
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
@@ -379,7 +402,7 @@ fn initialized_fixture_with_resource_resolution(
         },
     )
     .expect("run services");
-    InitializedFixture { _scratch: scratch, store, services, binaries }
+    InitializedFixture { _scratch: scratch, store, services, binaries, resources, app_data, scope }
 }
 
 #[cfg(target_os = "linux")]
@@ -394,6 +417,148 @@ async fn installed_resource_status(
     ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("agent settings status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installed_guest_image_after_startup_admits_a_run() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    fixture.services.reconcile().await.expect("reconcile");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("missing image"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("installed image"),
+        None
+    );
+    let repository_path = fixture._scratch.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let repository_path = repository_path.canonicalize().expect("canonical repository");
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository_path).expect("repository identity"),
+            &repository_path,
+            GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let run_id = AgentRunId::generate().expect("run ID");
+    let request = AgentRunRequest::new(
+        run_id,
+        repository_path.to_str().expect("repository path").to_owned(),
+        RunKind::LocalTask,
+        "NGG-2075".to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(
+            BoundedText::new("Run fixture task".to_owned()).expect("instructions"),
+            Vec::new(),
+        )
+        .expect("input"),
+    )
+    .expect("request");
+    let _submission = fixture.services.submit_external(request).await;
+    let admitted = fixture.store.get_agent_run(run_id).await.expect("admitted run");
+    assert_eq!(admitted.run.required_isolation, IsolationClass::MicroVm);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn invalid_guest_image_after_startup_keeps_typed_refusal() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    let invalid = fixture.app_data.join("guest-image/invalid-manifest.json");
+    fs::write(&invalid, b"invalid manifest").expect("invalid manifest");
+    fs::rename(invalid, fixture.app_data.join("guest-image/manifest.json"))
+        .expect("replace manifest");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("invalid image"),
+        Some(MicroVmRefusal::InvalidGuestDigest)
+    );
+    assert!(matches!(
+        fixture.services.select_runner(IsolationClass::MicroVm),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn replacing_valid_guest_image_refreshes_runner() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    let first = fixture.services.select_runner(IsolationClass::MicroVm).expect("first runner");
+    let manifest = fixture.app_data.join("guest-image/manifest.json");
+    let mut bytes = fs::read(&manifest).expect("manifest");
+    bytes.push(b'\n');
+    let replacement = fixture.app_data.join("guest-image/replacement-manifest.json");
+    fs::write(&replacement, bytes).expect("replacement");
+    fs::rename(replacement, manifest).expect("replace image");
+    let second = fixture.services.select_runner(IsolationClass::MicroVm).expect("new runner");
+    assert!(!Arc::ptr_eq(&first, &second));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn queued_sandbox_run_keeps_its_runner_after_micro_vm_attachment() {
+    let mut fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    let services = Arc::try_unwrap(fixture.services).ok().expect("owned services");
+    fixture.services = Arc::new(
+        services.with_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::OsSandbox))),
+    );
+    fixture.services.reconcile().await.expect("reconcile");
+    let sandbox = fixture.services.select_runner(IsolationClass::OsSandbox).expect("sandbox");
+    let repository_path = fixture._scratch.path().join("sandbox-repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let repository_path = repository_path.canonicalize().expect("canonical repository");
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository_path).expect("repository identity"),
+            &repository_path,
+            GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let metadata =
+        git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
+            .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("sandbox opt in");
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        repository_path.to_str().expect("repository path").to_owned(),
+        RunKind::Author,
+        "NGG-2075".to_owned(),
+        IsolationClass::OsSandbox,
+        AgentRunInput::new(
+            BoundedText::new("Run sandbox task".to_owned()).expect("instructions"),
+            Vec::new(),
+        )
+        .expect("input"),
+    )
+    .expect("request");
+    let queued = fixture.services.admit_queued_for_test(request).await.expect("queued run");
+    assert_eq!(queued.state, shared_types::agent_runtime::RunState::Queued);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    fixture.services.select_runner(IsolationClass::MicroVm).expect("microVM");
+    let retained = fixture.services.select_runner(IsolationClass::OsSandbox).expect("sandbox");
+    assert!(Arc::ptr_eq(&sandbox, &retained));
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("queued record").run.state,
+        shared_types::agent_runtime::RunState::Queued
+    );
 }
 
 struct IsolatedRunner(IsolationClass);

@@ -1259,7 +1259,7 @@ fn services_awaiting_guest_image(
     let detector_store = Arc::clone(store);
     let detector_scheduler = scheduler.clone();
     let redetector: Arc<workspace_runtime::isolation_backend::MicroVmRedetector> =
-        Arc::new(move || {
+        Arc::new(move |_| {
             use workspace_runtime::isolation_backend::MicroVmDetection;
             if !detector_app_data.join(GUEST_MANIFEST).exists() {
                 return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage);
@@ -1337,12 +1337,14 @@ async fn invalid_guest_image_installed_after_initialization_stays_refused() {
     let app_data = resource.join("app-data");
     let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
     let services = services_awaiting_guest_image(&resource, &app_data, &store);
-    fs::create_dir_all(app_data.join("guest-image")).expect("guest directory");
-    fs::write(app_data.join(GUEST_MANIFEST), INVALID_MANIFEST_BYTES).expect("invalid manifest");
+    fixture(&resource, &app_data);
+    let invalid = app_data.join("guest-image/invalid-manifest.json");
+    fs::write(&invalid, INVALID_MANIFEST_BYTES).expect("invalid manifest");
+    fs::rename(invalid, app_data.join(GUEST_MANIFEST)).expect("replace manifest");
     let refusal = services
         .micro_vm_refusal_for(RunKind::Author, None)
         .expect("status after invalid install")
         .expect("typed refusal");
-    assert_ne!(refusal, MicroVmRefusal::MissingGuestImage);
+    assert_eq!(refusal, MicroVmRefusal::InvalidGuestDigest);
     assert!(services.select_runner(IsolationClass::MicroVm).is_err());
 }

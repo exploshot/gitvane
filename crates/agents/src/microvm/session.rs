@@ -4776,6 +4776,10 @@ pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
 impl MicroVmRunner {
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+
     pub fn new(
         architecture: shared_types::microvm::GuestArchitecture,
         manifest_digest: String,

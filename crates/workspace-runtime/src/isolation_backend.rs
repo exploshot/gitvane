@@ -1,6 +1,7 @@
 use agents::microvm::session::MicroVmRunner;
 use agents::{AgentRunner, RunLifecycle};
 use shared_errors::MicroVmRefusal;
+use shared_types::agent_runtime::IsolationClass;
 use std::sync::Arc;
 use store::SqlStore;
 
@@ -11,6 +12,8 @@ pub(crate) struct IsolationBackend {
     pub(crate) runner_configured: bool,
     pub(crate) micro_vm_runner_attached: bool,
     pub(crate) micro_vm_refusal: Option<MicroVmRefusal>,
+    pub(crate) manifest_digest: Option<String>,
+    os_sandbox: Option<(Arc<dyn AgentRunner>, Arc<RunLifecycle>)>,
 }
 
 impl IsolationBackend {
@@ -25,6 +28,8 @@ impl IsolationBackend {
             runner_configured,
             micro_vm_runner_attached: false,
             micro_vm_refusal: None,
+            manifest_digest: None,
+            os_sandbox: None,
         }
     }
 
@@ -38,18 +43,46 @@ impl IsolationBackend {
         self.runner = runner;
         self.runner_configured = runner_configured;
         self.micro_vm_runner_attached = false;
+        self.manifest_digest = None;
+        self.os_sandbox = None;
     }
 
     pub(crate) fn attach_micro_vm(&mut self, store: &Arc<SqlStore>, runner: Arc<MicroVmRunner>) {
-        self.replace_runner(store, runner, true);
+        if self.runner.isolation() == IsolationClass::OsSandbox {
+            self.os_sandbox = Some((Arc::clone(&self.runner), Arc::clone(&self.lifecycle)));
+        }
+        self.manifest_digest = Some(runner.manifest_digest().to_owned());
+        let runner: Arc<dyn AgentRunner> = runner;
+        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(store), Arc::clone(&runner)));
+        self.runner = runner;
+        self.runner_configured = true;
         self.micro_vm_runner_attached = true;
         self.micro_vm_refusal = None;
+    }
+
+    pub(crate) fn runner_for(&self, isolation: IsolationClass) -> Option<Arc<dyn AgentRunner>> {
+        if self.runner_configured && self.runner.supports_isolation(isolation) {
+            return Some(Arc::clone(&self.runner));
+        }
+        self.os_sandbox.as_ref().and_then(|(runner, _)| {
+            runner.supports_isolation(isolation).then(|| Arc::clone(runner))
+        })
+    }
+
+    pub(crate) fn lifecycle_for(&self, isolation: IsolationClass) -> Option<Arc<RunLifecycle>> {
+        if self.runner_configured && self.runner.supports_isolation(isolation) {
+            return Some(Arc::clone(&self.lifecycle));
+        }
+        self.os_sandbox.as_ref().and_then(|(runner, lifecycle)| {
+            runner.supports_isolation(isolation).then(|| Arc::clone(lifecycle))
+        })
     }
 }
 
 pub enum MicroVmDetection {
     Available(Arc<MicroVmRunner>),
     Refused(MicroVmRefusal),
+    Unchanged,
 }
 
-pub type MicroVmRedetector = dyn Fn() -> MicroVmDetection + Send + Sync;
+pub type MicroVmRedetector = dyn Fn(Option<&str>) -> MicroVmDetection + Send + Sync;

@@ -25,7 +25,7 @@ pub enum AgentRunError {
     #[error("agent run request is invalid")]
     InvalidRequest,
     #[error("agent run request field {field} is invalid")]
-    InvalidRequestField { field: &'static str },
+    InvalidRequestField { field: AgentRunRequestField },
     #[error("agent run requires a model")]
     ModelRequired,
     #[error("agent run {run_id} was not found")]
@@ -84,4 +84,19 @@ pub enum AgentRunError {
     Persistence,
     #[error("secure agent run identifier generation failed")]
     RandomUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRunRequestField {
+    TaskRef,
+    LocalTaskRef,
+}
+
+impl std::fmt::Display for AgentRunRequestField {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::TaskRef => "taskRef",
+            Self::LocalTaskRef => "localTaskRef",
+        })
+    }
 }

@@ -23,7 +23,8 @@ use git_engine::{
 };
 use git2::{Repository, Signature};
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
+    AgentRunError, AgentRunRequestField, AgentToolingRejection, Error, MicroVmRefusal,
+    MicroVmSessionId, MicroVmStage,
 };
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -9212,7 +9213,9 @@ async fn retry_with_same_admission_id_returns_existing_run() {
     changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(changed).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequestField { field: "taskRef" } })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
     ));
 }
 
@@ -11178,7 +11181,9 @@ async fn reused_run_id_names_changed_task_ref() {
     changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(changed).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequestField { field: "taskRef" } })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef }
+        })
     ));
 }
 
@@ -11188,7 +11193,9 @@ fn local_task_ref_registration_names_invalid_field() {
     assert!(matches!(
         launch.register_local_task_ref("author:invalid".to_owned()),
         Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequestField { field: "localTaskRef" }
+            reason: AgentRunError::InvalidRequestField {
+                field: AgentRunRequestField::LocalTaskRef
+            }
         })
     ));
 }

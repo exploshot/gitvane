@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentToolingRejection, BranchRemovalRejection, Error,
-    PreviewSourceUnavailableReason, StashMutationRefusal, SubmoduleRemovalRefusal,
-    SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
+    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
+    BranchRemovalRejection, Error, PreviewSourceUnavailableReason, StashMutationRefusal,
+    SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
 };
 
 #[test]
@@ -152,7 +152,7 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
     let cases = [
         (AgentRunError::InvalidRequest, IpcErrorCode::AgentRunInvalidRequest),
         (
-            AgentRunError::InvalidRequestField { field: "taskRef" },
+            AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
             IpcErrorCode::AgentRunInvalidRequestField,
         ),
         (AgentRunError::ModelRequired, IpcErrorCode::AgentRunModelRequired),

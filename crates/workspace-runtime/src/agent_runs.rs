@@ -36,8 +36,8 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error,
-    MicroVmRefusal, MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
+    ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
@@ -7140,7 +7140,9 @@ fn existing_run(
     match runtime.block_on(store.get_agent_run(request.run_id)) {
         Ok(record) => {
             if record.task_ref != request.task_ref {
-                return Err(run_error(AgentRunError::InvalidRequestField { field: "taskRef" }));
+                return Err(run_error(AgentRunError::InvalidRequestField {
+                    field: AgentRunRequestField::TaskRef,
+                }));
             }
             if record.run.repository_id != repository_id
                 || record.run.kind != request.kind

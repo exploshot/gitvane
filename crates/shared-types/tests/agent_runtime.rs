@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use shared_errors::AgentRunRequestField;
 use shared_types::agent_runtime::MAX_PAGE_ROWS;
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
@@ -43,7 +44,9 @@ fn author_task_ref_with_number_is_valid_and_invalid_task_ref_names_field() {
             input,
         ),
         Err(shared_errors::Error::AgentRun {
-            reason: shared_errors::AgentRunError::InvalidRequestField { field: "taskRef" }
+            reason: shared_errors::AgentRunError::InvalidRequestField {
+                field: AgentRunRequestField::TaskRef
+            }
         })
     ));
 }
@@ -404,7 +407,9 @@ fn run_refusal_uses_typed_ipc_reason() {
         json!({"kind":"agentRun","reason":"invalidRequest"})
     );
     let field_error = shared_errors::Error::AgentRun {
-        reason: shared_errors::AgentRunError::InvalidRequestField { field: "taskRef" },
+        reason: shared_errors::AgentRunError::InvalidRequestField {
+            field: AgentRunRequestField::TaskRef,
+        },
     };
     let field_refusal = refusal(&field_error).expect("field refusal");
     assert_eq!(field_error.code(), "agent_run_invalid_request_field");
@@ -435,7 +440,7 @@ fn agent_run_refusals_preserve_code() {
 
     let reasons = [
         AgentRunError::InvalidRequest,
-        AgentRunError::InvalidRequestField { field: "taskRef" },
+        AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
         AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },

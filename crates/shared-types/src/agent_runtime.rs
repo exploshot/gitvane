@@ -3,7 +3,7 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -660,7 +660,7 @@ impl AgentRunRequest {
         }
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
             return Err(Error::AgentRun {
-                reason: AgentRunError::InvalidRequestField { field: "taskRef" },
+                reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
             });
         }
         input.validate()?;

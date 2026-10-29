@@ -10,6 +10,7 @@ import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { JobId, RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
@@ -522,18 +523,52 @@ describe('NGG-2057 busy repository lease', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('reports an exhausted busy lease once in the message centre', async () => {
+  it('reports an exhausted busy lease as a retryable Background job', async () => {
     const store = readyStore()
     commands.stageFile.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
 
     expect(await store.mutateFile('after.ts', 'stage')).toBe(false)
 
     expect(commands.stageFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
-    expect(store.stagingError).toEqual({ code: BUSY_ERROR.code, message: STAGING_COPY.leaseBusy })
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.text).toBe(STAGING_COPY.leaseBusy)
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
     const failures = useBackgroundTasksStore().failures
     expect(failures).toHaveLength(1)
     expect(failures[0]?.message).toBe(STAGING_COPY.leaseBusy)
+    expect(failures[0]?.retry).not.toBeNull()
+  })
+
+  it('keeps a rejected busy lease in Background jobs', async () => {
+    const store = readyStore()
+    commands.stageFile.mockRejectedValue(BUSY_ERROR)
+
+    expect(await store.mutateFile('after.ts', 'stage')).toBe(false)
+
+    expect(commands.stageFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    const failures = useBackgroundTasksStore().failures
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(STAGING_COPY.leaseBusy)
+    expect(failures[0]?.retry).not.toBeNull()
+  })
+
+  it('keeps an exhausted busy lease specific in a file staging batch', async () => {
+    const workspace = useWorkspaceStore()
+    const owner = workspace.openRepositoryTab('/repo')
+    workspace.activateTab(owner)
+    const store = readyStore()
+    commands.stageFile.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
+
+    await store.mutateFiles(['after.ts'], 'stage')
+
+    expect(commands.stageFile).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.stagingError).toBeNull()
+    expect(store.stagingBatch.failures).toEqual([{ path: 'after.ts', message: STAGING_COPY.leaseBusy }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    const failures = useBackgroundTasksStore().failures
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(STAGING_COPY.failureDetail('after.ts', STAGING_COPY.leaseBusy))
+    expect(failures[0]?.retry).not.toBeNull()
   })
 })

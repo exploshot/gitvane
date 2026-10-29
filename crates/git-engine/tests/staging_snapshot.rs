@@ -283,7 +283,7 @@ fn file_edited_between_diff_load_and_stage_is_stale_then_stages_from_a_fresh_dif
         fixture.write(SELECTED, EDITED);
         fixture.assert_refused(operation, &stale);
         let fresh = fixture.selection(operation);
-        assert_ne!(fresh, stale);
+        assert_ne!(fresh.id, stale.id);
         operation.apply(&fixture, &fresh).unwrap();
         let mut index = fixture.repo.index().unwrap();
         index.read(true).unwrap();

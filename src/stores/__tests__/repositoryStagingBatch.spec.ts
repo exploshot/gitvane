@@ -71,7 +71,7 @@ describe('repository staging batches', () => {
     pending.complete(true)
     await batch
 
-    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first, false]))
+    expect(mutate.mock.calls).toEqual(PATHS.map(path => [path, verb, first, false, expect.any(Function)]))
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(store.resolveTab(first)?.state.stagingBatch).toEqual(emptyFileStagingBatch())
@@ -90,7 +90,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false, expect.any(Function))
     expect(workspace.activeTabId).toBe(second)
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
     expect(tasks.tasks).toHaveLength(0)
@@ -107,7 +107,7 @@ describe('repository staging batches', () => {
     await batch
 
     expect(mutate).toHaveBeenCalledTimes(1)
-    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false)
+    expect(mutate).toHaveBeenCalledWith(PATHS[0], 'stage', first, false, expect.any(Function))
     expect(store.stagingBatch).toEqual(emptyFileStagingBatch())
   })
 

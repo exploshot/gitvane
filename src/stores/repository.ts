@@ -1724,7 +1724,7 @@ export const useRepositoryStore = defineStore('repository', {
       return promise
     },
     async mutateStaging(key: string, operation: () => Promise<Result<unknown, IpcError>>, tabId: TabId | null = null,
-      waitForRefresh = true, publishFailure = true, messageOperation = key): Promise<boolean> {
+      waitForRefresh = true, publishFailure = true, messageOperation = key, onBusy?: (error: IpcError) => void): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
@@ -1746,6 +1746,21 @@ export const useRepositoryStore = defineStore('repository', {
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: STAGING_COPY.staging, identityKey: messageOperation })
+      const busy = (code: string): false => {
+        const error: IpcError = { code, message: STAGING_COPY.leaseBusy }
+        onBusy?.(error)
+        if (publishFailure) {
+          const available = () => {
+            const live = this.resolveTab(scope)
+            return live !== null && live.state.repoPath === repoPath && live.handles.loadGeneration === generation
+          }
+          const retry: BackgroundTaskRetry = { available, run: () => {
+            if (available()) void this.mutateStaging(key, operation, scope, waitForRefresh, publishFailure, messageOperation)
+          } }
+          tasks.fail(task, error.message, retry, false, error.code)
+        }
+        return false
+      }
       try {
         const result = await retryTransientRead(operation, () => {
           tasks.describe(task, STAGING_COPY.waitingForLease)
@@ -1754,9 +1769,7 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (result.status === 'error' && isTransientBusy(result.error) && !isSchedulerSaturated(result.error)) {
-          live.state.stagingError = { code: result.error.code, message: STAGING_COPY.leaseBusy }
-          if (publishFailure) publishStagingFailure(repoPath, messageOperation, live.state.stagingError)
-          return false
+          return busy(result.error.code)
         }
         if (result.status === 'error') {
           live.state.stagingError = result.error
@@ -1782,9 +1795,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (isTransientBusy(reason) && !isSchedulerSaturated(reason)) {
           const code = ipcErrorCode(reason)
           if (code === undefined) throw reason
-          live.state.stagingError = { code, message: STAGING_COPY.leaseBusy }
-          if (publishFailure) publishStagingFailure(repoPath, messageOperation, live.state.stagingError)
-          return false
+          return busy(code)
         }
         if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
           && typeof reason.message === 'string') {
@@ -1871,6 +1882,7 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: verb === 'stage' ? STAGING_COPY.staging : STAGING_COPY.unstaging })
       let missingWorktreeFailure: IpcError | null = null
+      const busyFailure: { error: IpcError | null; remaining: string[] } = { error: null, remaining: [] }
       try {
         for (const [index, path] of targets.entries()) {
           const live = current()
@@ -1878,10 +1890,13 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingBatch = { ...live.state.stagingBatch, progress: { verb, current: index + 1, total: targets.length } }
           let failure: IpcError | null = null
           try {
-            const completed = await this.mutateFile(path, verb, owner, false)
+            const completed = await this.mutateFile(path, verb, owner, false, error => {
+              busyFailure.error = error
+              busyFailure.remaining = targets.slice(index)
+            })
             const settled = current()
             if (settled === null) return
-            if (!completed) failure = settled.state.stagingError ?? { code: 'validation', message: STAGING_COPY.failed }
+            if (!completed) failure = busyFailure.error ?? settled.state.stagingError ?? { code: 'validation', message: STAGING_COPY.failed }
           } catch (reason: unknown) {
             failure = repositoryIpcError(reason, STAGING_COPY.failed)
           }
@@ -1904,14 +1919,24 @@ export const useRepositoryStore = defineStore('repository', {
         else {
           live.state.stagingBatch = { ...live.state.stagingBatch, pending: false, progress: null }
           const failure = live.state.stagingBatch.failures[0]
+          const exhaustedBusy = busyFailure.error
           if (failure === undefined) tasks.settle(task)
           else if (missingWorktreeFailure !== null) tasks.fail(task, missingWorktreeFailure.message,
             null, true, missingWorktreeFailure.code)
+          else if (exhaustedBusy !== null) {
+            const available = () => current() !== null
+            const retry: BackgroundTaskRetry = { available, run: () => {
+              if (available()) void this.mutateFiles(busyFailure.remaining, verb, owner)
+            } }
+            tasks.fail(task, STAGING_COPY.failureDetail(failure.path, exhaustedBusy.message),
+              retry, false, exhaustedBusy.code)
+          }
           else tasks.fail(task, STAGING_COPY.failureDetail(failure.path, failure.message), null)
         }
       }
     },
-    async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null, publishFailure = true): Promise<boolean> {
+    async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null, publishFailure = true,
+      onBusy?: (error: IpcError) => void): Promise<boolean> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return false
@@ -1937,7 +1962,7 @@ export const useRepositoryStore = defineStore('repository', {
       const key = stagingKey('file', path)
       const completed = await this.mutateStaging(key, () => verb === 'stage'
         ? commands.stageFile(repoPath, path) : commands.unstageFile(repoPath, path), scope, true, publishFailure,
-      JSON.stringify([verb, key]))
+      JSON.stringify([verb, key]), onBusy)
       if (!completed) {
         const live = this.resolveTab(scope)
         if (live !== null && previousStatus !== null

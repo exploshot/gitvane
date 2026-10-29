@@ -1,7 +1,7 @@
 use agents::RepositoryLeaseFence;
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
-use git_engine::AgentWorktreeIdentity;
-use git2::{Index, Repository, Signature};
+use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
+use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
@@ -29,7 +29,19 @@ const UNTRACKED_FILE_BYTES: &[u8] = b"original untracked bytes";
 const REPLACEMENT_FILE_BYTES: &[u8] = b"replacement tracked bytes";
 const GIT_DIRECTORY: &str = ".git";
 const GIT_INDEX: &str = "index";
+const GIT_HEAD: &str = "HEAD";
+const GIT_HEAD_LOCK: &str = "HEAD.lock";
+const GIT_INDEX_LOCK: &str = "index.lock";
+const RECONCILE_JOURNAL: &str = "gitvane-microvm-reconcile";
+const STAGE_INDEX_BASELINE: &str = "gitvane-microvm-stage-index";
+const STAGE_DISCARD_MARKER: &str = "gitvane-microvm-stage-discard";
+const STAGE_PENDING_DIRECTORY: &str = ".gitvane-microvm-stage-interrupted";
+const STAGE_PENDING_MARKER: &str = "gitvane-stage-pending";
+const RECONCILE_COMPLETE: &str = "complete";
 const GIT_DIRECTORY_POINTER_PREFIX: &str = "gitdir: ";
+const GUEST_GIT_DIRECTORY: &str = "/worktree/.gitvane-guest-git";
+const GUEST_HIDDEN_FILE: &str = ".guest-hidden-file";
+const BARE_GUEST_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
 const MAX_GIT_DIRECTORY_POINTER_BYTES: u64 = 4096;
 const AUTHOR_NAME: &str = "Test Author";
 const AUTHOR_EMAIL: &str = "author@example.test";
@@ -174,6 +186,549 @@ fn assert_unsafe<T>(result: shared_errors::Result<T>, stage: MicroVmStage) {
         Err(Error::MicroVmRefused { stage: actual, reason: MicroVmRefusal::UnsafeWorktree })
             if actual == stage
     ));
+}
+
+#[test]
+fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
+    let fixture = Fixture::new();
+    fs::write(fixture.identity.canonical_path.join("pre-staged"), b"staged before boot\n")
+        .expect("pre-staged file");
+    let host_before = Repository::open(&fixture.identity.canonical_path).expect("host before boot");
+    let mut host_index = host_before.index().expect("host index before boot");
+    host_index.add_path(Path::new("pre-staged")).expect("pre-stage file");
+    host_index.write().expect("write pre-staged index");
+    let mut share = fixture.share();
+    let host_pointer = fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
+        .expect("host worktree pointer");
+    assert!(host_pointer.starts_with(GIT_DIRECTORY_POINTER_PREFIX));
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert!(staged.is_dir());
+    assert!(fs::read_dir(&staged).expect("staged entries").count() > 0);
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("guest gitdir path"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    let guest_root = tempfile::tempdir().expect("guest root");
+    let guest_gitdir = guest_root.path().join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    copy_guest_gitdir(&staged, &guest_gitdir);
+    fs::write(guest_root.path().join(INITIAL_FILE), INITIAL_FILE_BYTES)
+        .expect("guest initial file");
+    fs::write(guest_root.path().join("pre-staged"), b"staged before boot\n")
+        .expect("guest staged file");
+    fs::copy(
+        fixture.identity.canonical_path.join(MOUNT_NONCE_FILE),
+        guest_root.path().join(MOUNT_NONCE_FILE),
+    )
+    .expect("guest mount nonce");
+    fs::write(
+        guest_root.path().join(GIT_DIRECTORY),
+        format!("{GIT_DIRECTORY_POINTER_PREFIX}{}\n", guest_gitdir.display()),
+    )
+    .expect("guest worktree pointer");
+    let config = fs::read_to_string(guest_gitdir.join("config")).expect("guest config");
+    assert!(config.contains("/worktree"));
+    assert!(!config.contains(&fixture.root_path.to_string_lossy().to_string()));
+    fs::write(
+        guest_gitdir.join("config"),
+        config.replace("/worktree", &guest_root.path().to_string_lossy()),
+    )
+    .expect("test guest mount path");
+    let guest = Repository::open(guest_root.path()).expect("guest repository");
+    assert_eq!(guest.path(), guest_gitdir.as_path());
+    assert_eq!(guest.commondir(), guest_gitdir.as_path());
+    assert_eq!(guest.index().expect("guest staged index").len(), 2);
+    let initial = guest.head().expect("guest head").target().expect("guest base");
+    fs::write(guest_root.path().join("guest-change"), b"committed in guest\n")
+        .expect("guest change");
+    fs::write(guest_root.path().join(GUEST_HIDDEN_FILE), b"unignored hidden file\n")
+        .expect("guest hidden file");
+    let mut index = guest.index().expect("guest index");
+    index.add_all(["*"], IndexAddOption::DEFAULT, None).expect("stage all guest paths");
+    assert!(index.get_path(Path::new("guest-change"), 0).is_some());
+    assert!(index.get_path(Path::new(GUEST_HIDDEN_FILE), 0).is_some());
+    assert!(index.get_path(Path::new(MOUNT_NONCE_FILE), 0).is_none());
+    index.remove_path(Path::new(GUEST_HIDDEN_FILE)).expect("unstage hidden control");
+    index.write().expect("write guest index");
+    let tree_id = index.write_tree().expect("guest tree id");
+    let tree = guest.find_tree(tree_id).expect("guest tree");
+    assert!(tree.get_name(MOUNT_NONCE_FILE).is_none());
+    let parent = guest.find_commit(initial).expect("guest parent");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("guest author");
+    let committed = guest
+        .commit(Some("HEAD"), &author, &author, "guest commit", &tree, &[&parent])
+        .expect("guest commit");
+    assert_ne!(committed, initial);
+    fs::write(fixture.identity.canonical_path.join("guest-change"), b"committed in guest\n")
+        .expect("merged guest change");
+    fs::remove_dir_all(&staged).expect("remove pre-run staged gitdir");
+    copy_guest_gitdir(&guest_gitdir, &staged);
+    git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("reconcile guest commit");
+    assert!(!staged.exists());
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    assert_eq!(host.head().expect("host head").target(), Some(committed));
+    assert_eq!(host.index().expect("host index").len(), 3);
+    assert!(!host.path().join(STAGE_INDEX_BASELINE).exists());
+    assert_eq!(
+        fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
+            .expect("host pointer retained"),
+        host_pointer
+    );
+    share.revalidate().expect("host share remains valid");
+    share.clear_mount_identity().expect("clear host mount nonce");
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect reconciled worktree");
+    assert!(!inspection.dirty);
+}
+
+fn advance_staged_guest(staged: &Path) {
+    let config_path = staged.join("config");
+    let original = fs::read(&config_path).expect("guest config");
+    fs::write(&config_path, BARE_GUEST_CONFIG).expect("neutral guest config");
+    let guest = Repository::open_bare(staged).expect("bare staged guest");
+    let parent = guest.head().expect("guest head").peel_to_commit().expect("guest parent");
+    let tree = parent.tree().expect("guest tree");
+    let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("guest author");
+    guest
+        .commit(Some(GIT_HEAD), &author, &author, "guest commit", &tree, &[&parent])
+        .expect("advance guest head");
+    fs::write(config_path, original).expect("restore guest config");
+}
+
+#[test]
+fn stage_refuses_a_reused_guest_with_an_advanced_head() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(staged.exists());
+}
+
+#[test]
+fn stage_refuses_a_reused_guest_with_hooks() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let hooks = staged.join("hooks");
+    fs::create_dir(&hooks).expect("guest hooks directory");
+    let hook = hooks.join("pre-commit");
+    fs::write(&hook, b"exit 0\n").expect("guest hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(EXECUTABLE_MODE))
+        .expect("executable guest hook");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(hook.exists());
+}
+
+#[test]
+fn discarding_an_unstarted_share_restores_a_clean_worktree() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert!(staged.is_dir());
+    share.discard_unstarted().expect("discard unstarted guest gitdir");
+    assert!(!staged.exists());
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    assert!(!host.path().join(STAGE_INDEX_BASELINE).exists());
+    assert!(!fixture.identity.canonical_path.join(MOUNT_NONCE_FILE).exists());
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect worktree");
+    assert!(!inspection.dirty);
+}
+
+#[test]
+fn stage_refuses_a_reused_guest_with_a_changed_index() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let mut guest_index = Index::open(&staged.join(GIT_INDEX)).expect("guest index");
+    assert!(!guest_index.is_empty());
+    guest_index.clear().expect("clear guest index");
+    guest_index.write().expect("write guest index");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(staged.exists());
+}
+
+#[test]
+fn stage_refuses_a_reused_guest_after_host_index_changes() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    fs::write(fixture.identity.canonical_path.join("new-host-file"), b"host change\n")
+        .expect("host file");
+    let mut host_index = host.index().expect("host index");
+    host_index.add_path(Path::new("new-host-file")).expect("stage host file");
+    host_index.write().expect("write host index");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(staged.exists());
+}
+
+#[test]
+fn reconcile_refuses_a_host_index_changed_during_guest_run() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
+    fs::write(fixture.identity.canonical_path.join("host-staged"), b"host change\n")
+        .expect("host change");
+    let mut index = host.index().expect("host index");
+    index.add_path(Path::new("host-staged")).expect("stage host change");
+    index.write().expect("write host index");
+    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("changed host index");
+    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Reconcile,
+            reason: MicroVmRefusal::HarvestRefused
+        })
+    ));
+    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
+    assert_eq!(
+        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
+        before_index
+    );
+    assert!(staged.exists());
+    assert!(host.path().join(STAGE_INDEX_BASELINE).exists());
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
+}
+
+#[test]
+fn failed_head_update_keeps_the_host_index() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let mut guest_index = Index::open(&staged.join(GIT_INDEX)).expect("guest index");
+    guest_index.clear().expect("clear guest index");
+    guest_index.write().expect("write guest index");
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("host index");
+    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
+    fs::write(host.path().join(GIT_HEAD_LOCK), b"occupied").expect("head lock");
+    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Reconcile,
+            reason: MicroVmRefusal::HarvestRefused
+        })
+    ));
+    assert_eq!(
+        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
+        before_index
+    );
+    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
+    assert!(staged.exists());
+}
+
+#[test]
+fn failed_index_write_restores_the_host_head() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host worktree");
+    let before_index = fs::read(host.path().join(GIT_INDEX)).expect("host index");
+    let before_head = fs::read(host.path().join(GIT_HEAD)).expect("host head");
+    fs::write(host.path().join(GIT_INDEX_LOCK), b"occupied").expect("index lock");
+    let result = git_engine::reconcile_microvm_worktree_gitdir(&fixture.identity.canonical_path);
+    assert!(matches!(
+        result,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Reconcile,
+            reason: MicroVmRefusal::HarvestRefused
+        })
+    ));
+    assert_eq!(
+        fs::read(host.path().join(GIT_INDEX)).expect("host index after refusal"),
+        before_index
+    );
+    assert_eq!(fs::read(host.path().join(GIT_HEAD)).expect("host head after refusal"), before_head);
+    assert!(staged.exists());
+}
+
+fn simulate_interrupted_reconcile(fixture: &Fixture, write_index: bool) -> git2::Oid {
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    advance_staged_guest(&staged);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let journal = host.path().join(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::copy(host.path().join(GIT_HEAD), journal.join("head")).expect("original head backup");
+    fs::copy(host.path().join(GIT_INDEX), journal.join(GIT_INDEX)).expect("original index backup");
+    fs::write(staged.join("config"), BARE_GUEST_CONFIG).expect("neutral guest config");
+    let guest = Repository::open_bare(&staged).expect("guest repository");
+    let guest_head = guest.head().expect("guest head").target().expect("guest commit");
+    let guest_objects = guest.odb().expect("guest objects");
+    let guest_object = guest_objects.read(guest_head).expect("guest commit");
+    let host_object = host
+        .odb()
+        .expect("host objects")
+        .write(guest_object.kind(), guest_object.data())
+        .expect("imported guest commit");
+    assert_eq!(host_object, guest_head);
+    host.set_head_detached(guest_head).expect("interrupted head update");
+    if write_index {
+        let mut guest_index = guest.index().expect("guest index");
+        guest_index.clear().expect("clear guest index");
+        guest_index.write().expect("write guest index");
+        fs::copy(staged.join(GIT_INDEX), host.path().join(GIT_INDEX))
+            .expect("interrupted index update");
+    }
+    guest_head
+}
+
+#[test]
+fn stage_recovers_a_reconcile_interrupted_after_head_update() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let guest_head = simulate_interrupted_reconcile(&fixture, false);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    assert_ne!(
+        fs::read(host.path().join(GIT_HEAD)).expect("partial head"),
+        fs::read(host.path().join(RECONCILE_JOURNAL).join("head")).expect("original head")
+    );
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("recover and restage"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
+    assert_eq!(host.head().expect("recovered head").target(), Some(guest_head));
+    assert_eq!(host.index().expect("recovered index").len(), 1);
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_recovers_a_reconcile_interrupted_after_index_update() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let guest_head = simulate_interrupted_reconcile(&fixture, true);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("partial host");
+    assert!(host.index().expect("partial index").is_empty());
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover and restage");
+    let host = Repository::open(&fixture.identity.canonical_path).expect("recovered host");
+    assert_eq!(host.head().expect("recovered head").target(), Some(guest_head));
+    assert!(host.index().expect("recovered index").is_empty());
+    assert!(!host.path().join(RECONCILE_JOURNAL).exists());
+}
+
+#[test]
+fn stage_finishes_a_committed_reconcile_before_restaging() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let journal = host.path().join(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("finish cleanup and restage");
+    assert!(!journal.exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+fn orphan_stage_index_baseline(fixture: &Fixture) -> PathBuf {
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    fs::remove_dir_all(&staged).expect("interrupted guest install");
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    assert!(baseline.is_file());
+    baseline
+}
+
+#[test]
+fn stage_recovers_a_baseline_orphaned_before_guest_install() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("recover orphaned baseline and restage"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+    assert!(staged.is_dir());
+    assert!(baseline.is_file());
+    assert_eq!(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+            .expect("restaged guest is reusable"),
+        PathBuf::from(GUEST_GIT_DIRECTORY)
+    );
+}
+
+#[test]
+fn discard_recovers_a_baseline_orphaned_after_guest_removal() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    share.discard_unstarted().expect("finish interrupted discard");
+    assert!(!baseline.exists());
+    assert!(!baseline.with_file_name(STAGE_DISCARD_MARKER).exists());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("repeated discard is idempotent");
+    let inspection = git_engine::inspect_agent_worktree(
+        fixture.checkout.to_str().expect("checkout path"),
+        &fixture.identity,
+    )
+    .expect("inspect worktree");
+    assert!(!inspection.dirty);
+}
+
+#[test]
+fn stage_completes_a_discard_interrupted_during_guest_removal() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    let marker = host.path().join(STAGE_DISCARD_MARKER);
+    fs::rename(&baseline, &marker).expect("discard intent");
+    fs::remove_file(staged.join(GIT_HEAD)).expect("partial guest removal");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("finish discard and restage");
+    assert!(!marker.exists());
+    assert!(baseline.is_file());
+    assert!(staged.join(GIT_HEAD).is_file());
+}
+
+#[test]
+fn stage_finishes_a_committed_reconcile_after_baseline_removal() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    fs::remove_file(&baseline).expect("baseline removed before journal retirement");
+    let journal = baseline.with_file_name(RECONCILE_JOURNAL);
+    fs::create_dir(&journal).expect("reconcile journal");
+    fs::write(journal.join(RECONCILE_COMPLETE), b"complete\n").expect("completion marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("retire journal and restage");
+    assert!(!journal.exists());
+    assert!(baseline.is_file());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+}
+
+#[test]
+fn stage_refuses_an_orphaned_baseline_that_is_not_a_digest_file() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let baseline = orphan_stage_index_baseline(&fixture);
+    fs::write(&baseline, b"foreign").expect("foreign baseline");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert_eq!(fs::read(&baseline).expect("baseline kept"), b"foreign");
+    fs::remove_file(&baseline).expect("drop foreign baseline");
+    fs::create_dir(&baseline).expect("baseline directory");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(baseline.is_dir());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_refuses_a_discard_marker_beside_a_live_baseline() {
+    let fixture = Fixture::new();
+    let _share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let host = Repository::open(&fixture.identity.canonical_path).expect("host repository");
+    let baseline = host.path().join(STAGE_INDEX_BASELINE);
+    let marker = host.path().join(STAGE_DISCARD_MARKER);
+    fs::copy(&baseline, &marker).expect("conflicting discard marker");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert!(staged.join(GIT_HEAD).is_file());
+    assert!(baseline.is_file());
+    assert!(marker.is_file());
+}
+
+#[test]
+fn stage_removes_an_interrupted_temporary_repository_before_reuse() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    let orphan = pending.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    fs::create_dir(&pending).expect("pending stage");
+    fs::write(pending.join(STAGE_PENDING_MARKER), b"pending\n").expect("pending marker");
+    fs::create_dir(&orphan).expect("orphaned guest repository");
+    fs::write(orphan.join(GIT_HEAD), b"incomplete\n").expect("partial guest HEAD");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover pending stage");
+    assert!(!pending.exists());
+    assert!(fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).is_dir());
+    git_engine::discard_unstarted_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("discard installed stage");
+    assert!(!pending.exists());
+    assert!(!fixture.identity.canonical_path.join(MICROVM_WORKTREE_GIT_DIRECTORY).exists());
+}
+
+#[test]
+fn stage_removes_an_incomplete_pending_marker_before_guest_init() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    fs::create_dir(&pending).expect("pending stage");
+    fs::write(pending.join(STAGE_PENDING_MARKER), b"pen").expect("partial marker");
+    git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path)
+        .expect("recover partial pending marker");
+    assert!(!pending.exists());
+}
+
+#[test]
+fn stage_preserves_unmarked_temporary_repository() {
+    let fixture = Fixture::new();
+    let pending = fixture.identity.canonical_path.join(STAGE_PENDING_DIRECTORY);
+    fs::create_dir(&pending).expect("foreign directory");
+    fs::write(pending.join("user-data"), b"preserve").expect("foreign data");
+    assert_unsafe(
+        git_engine::stage_microvm_worktree_gitdir(&fixture.identity.canonical_path),
+        MicroVmStage::Artifact,
+    );
+    assert_eq!(fs::read(pending.join("user-data")).expect("foreign data retained"), b"preserve");
+}
+
+fn copy_guest_gitdir(source: &Path, target: &Path) {
+    fs::create_dir(target).expect("guest gitdir");
+    let entries: Vec<_> = fs::read_dir(source)
+        .expect("staged gitdir")
+        .map(|entry| entry.expect("staged entry"))
+        .collect();
+    for entry in entries {
+        let path = entry.path();
+        let destination = target.join(entry.file_name());
+        if entry.file_type().expect("staged type").is_dir() {
+            copy_guest_gitdir(&path, &destination);
+        } else {
+            fs::copy(&path, &destination).expect("copy staged file");
+        }
+    }
 }
 
 #[test]

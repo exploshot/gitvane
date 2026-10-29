@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 423
-AARCH64_LINUX_AGENT_NAME_DIGEST = '55f3c12a4c0db8c2045dd7dc0d18aca13f1c934b67369ba531cfce87180e8403'
+AARCH64_LINUX_AGENT_TEST_COUNT = 447
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'abfbde223c2e383cee4cc4e5b982aed1f5622f45472c5b2e7bfcc7ead9ad822d'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -522,13 +522,6 @@ pub(crate) fn conditional() {}
                 self.assertIn('advisory_sync::rejected_package_marker_survives_missing_and_invalid_identifiers', names)
                 self.assertIn('advisory_sync::rejection_before_package_identity_has_no_marker', names)
                 self.assertIn('egress::production_gateway_public_tls_denial_rebinding_and_redirect', names)
-                self.assertIn('subscription_auth::expired_codex_profile_refreshes_on_host_before_guest_staging', names)
-                self.assertIn('subscription_auth::near_expiry_codex_profile_refreshes_before_staging', names)
-                self.assertIn('subscription_auth::failed_codex_refresh_refuses_guest_staging_with_typed_relogin_reason', names)
-                self.assertIn('subscription_auth::concurrent_codex_login_is_preserved_during_refresh', names)
-                self.assertIn('subscription_auth::missing_original_account_claim_refuses_refresh', names)
-                self.assertIn('subscription_auth::mismatched_refreshed_id_token_refuses_staging', names)
-                self.assertIn('subscription_auth::claude_guest_credential_excludes_refresh_token', names)
             self.assertEqual(len(names), module.CONSOLIDATED_TESTS[package][1])
             self.assertEqual(len(set(names)), len(names))
             added = set(module.ADDED_TEST_NAMES.get(package, ()))

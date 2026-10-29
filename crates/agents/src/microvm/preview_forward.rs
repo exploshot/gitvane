@@ -122,6 +122,7 @@ impl PreviewForwarder {
             Arc::new(Mutex::new(BTreeMap::new()));
         let thread_stop = Arc::clone(&stopping);
         let thread_connections = Arc::clone(&connections);
+        let thread_admission = Arc::new(Mutex::new(()));
         let thread_capability = Arc::clone(&capability);
         let thread_backend = Arc::clone(&backend);
         let thread = thread::Builder::new()
@@ -166,6 +167,7 @@ impl PreviewForwarder {
                             let connection_backend = Arc::clone(&thread_backend);
                             let connection_stop = Arc::clone(&thread_stop);
                             let connection_capability = Arc::clone(&thread_capability);
+                            let connection_admission = Arc::clone(&thread_admission);
                             let active = Arc::clone(&thread_connections);
                             if thread::Builder::new()
                                 .name("gitvane-preview-connection".to_owned())
@@ -177,7 +179,10 @@ impl PreviewForwarder {
                                             ForwardTarget { guest_port, address },
                                             &connection_capability,
                                             &connection_stop,
-                                            &active,
+                                            ConnectionAdmission {
+                                                connections: &active,
+                                                serial: &connection_admission,
+                                            },
                                             id,
                                         );
                                     }
@@ -319,15 +324,10 @@ fn close_connections(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>) -> Re
     Ok(())
 }
 
-fn record_activity(
-    connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
-    id: usize,
-    established: bool,
-) -> Result<()> {
+fn record_activity(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>, id: usize) -> Result<()> {
     let mut connections = connections.lock().map_err(|_| failure())?;
     let slot = connections.get_mut(&id).ok_or_else(failure)?;
     slot.last_activity = Instant::now();
-    slot.established |= established;
     Ok(())
 }
 
@@ -367,6 +367,7 @@ fn admit_authenticated_connection(
     };
     let slot = connections.get_mut(&id).ok_or_else(failure)?;
     slot.last_activity = Instant::now();
+    slot.established = true;
     Ok(outcome)
 }
 
@@ -650,7 +651,7 @@ fn transfer_exact(
             return Err(failure());
         }
         destination.write_all(&bytes[..read]).map_err(|_| failure())?;
-        record_activity(connections, id, false)?;
+        record_activity(connections, id)?;
         remaining -= read as u64;
     }
     Ok(())
@@ -685,7 +686,7 @@ fn transfer_chunked(
         let size = u64::from_str_radix(std::str::from_utf8(size_text).map_err(|_| failure())?, 16)
             .map_err(|_| failure())?;
         destination.write_all(&line).map_err(|_| failure())?;
-        record_activity(connections, id, false)?;
+        record_activity(connections, id)?;
         if size == 0 {
             let mut trailers = 0;
             loop {
@@ -704,7 +705,7 @@ fn transfer_chunked(
                     }
                 }
                 destination.write_all(&line).map_err(|_| failure())?;
-                record_activity(connections, id, false)?;
+                record_activity(connections, id)?;
                 if line == b"\r\n" {
                     return Ok(());
                 }
@@ -717,7 +718,7 @@ fn transfer_chunked(
             return Err(failure());
         }
         destination.write_all(&ending).map_err(|_| failure())?;
-        record_activity(connections, id, false)?;
+        record_activity(connections, id)?;
     }
 }
 
@@ -734,7 +735,7 @@ fn transfer_upgrade(
             return Ok(());
         }
         destination.write_all(&bytes[..read]).map_err(|_| failure())?;
-        record_activity(connections, id, false)?;
+        record_activity(connections, id)?;
     }
 }
 
@@ -761,7 +762,7 @@ fn transfer_response(
                     shutdown_guest_stream(source)?;
                     return Err(failure());
                 }
-                record_activity(connections, id, false)?;
+                record_activity(connections, id)?;
             }
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 if stopping.load(Ordering::Acquire) {
@@ -788,15 +789,21 @@ struct ForwardTarget {
     address: SocketAddrV4,
 }
 
+struct ConnectionAdmission<'a> {
+    connections: &'a Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    serial: &'a Mutex<()>,
+}
+
 fn forward(
     mut client: TcpStream,
     backend: &BackendHandle,
     target: ForwardTarget,
     capability: &Capability,
     stopping: &AtomicBool,
-    connections: &Arc<Mutex<BTreeMap<usize, ConnectionSlot>>>,
+    admission: ConnectionAdmission<'_>,
     id: usize,
 ) -> Result<()> {
+    let connections = admission.connections;
     let request_head = match read_head(&mut client, |stream, remaining| {
         stream.set_read_timeout(Some(remaining)).map_err(|_| failure())
     }) {
@@ -933,6 +940,7 @@ fn forward(
                 client.write_all(response.as_bytes()).map_err(|_| failure())?;
                 continue;
             }
+            let _admission = admission.serial.lock().map_err(|_| failure())?;
             client.write_all(response.as_bytes()).map_err(|_| failure())?;
             thread::sleep(ADMISSION_DISCONNECT_SETTLE);
             match admit_authenticated_connection(connections, id, &client)? {
@@ -945,7 +953,6 @@ fn forward(
                     return Err(failure());
                 }
             }
-            record_activity(connections, id, true)?;
             break;
         }
         set_guest_read_timeout(&*guest_reader, Some(RESPONSE_READ_TIMEOUT))?;

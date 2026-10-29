@@ -1830,7 +1830,7 @@ impl StartupGuard {
         let scratch =
             self.scratch.take().ok_or_else(|| failed(MicroVmStage::Reconcile, &self.id))?;
         let backend = self.backend.take();
-        drop(self.share.take());
+        let mut share = self.share.take();
         let (mut state, mut lookup_error) = match self.services.records.unsettled().await {
             Ok(records) => (
                 records
@@ -1882,11 +1882,19 @@ impl StartupGuard {
                 if profile_exchange_failed {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
-                self.fail_start(scratch, backend.as_ref(), state, residue, cancelled).await
+                self.fail_start(scratch, backend.as_ref(), share, state, residue, cancelled).await
             }
             None => {
                 let closed = self.services.transport.close(&self.id);
                 let stopped = stop_without_record_state(&self.id, backend).await;
+                let git_cleanup = if stopped.is_ok() {
+                    match share.as_mut() {
+                        Some(share) => share.discard_unstarted(),
+                        None => Err(failed(MicroVmStage::Reconcile, &self.id)),
+                    }
+                } else {
+                    Err(failed(MicroVmStage::Stop, &self.id))
+                };
                 let mut residue = vec![
                     residue_item(ResidueKind::Record, &self.id),
                     residue_item(ResidueKind::Overlay, &self.id),
@@ -1915,6 +1923,7 @@ impl StartupGuard {
                         closed?;
                         stopped?;
                         discard_unstarted(scratch)?;
+                        git_cleanup?;
                         if let Some(error) = gateway_error {
                             return Err(error);
                         }
@@ -1984,21 +1993,40 @@ impl MicroVmSession {
             .map_err(|_| failed(MicroVmStage::Preflight, &spec.description.session_id))?;
         let preflight_id = spec.description.session_id.clone();
         let preflight_backend = Arc::clone(&services.backend);
-        let (mut spec, share) = tokio::task::spawn_blocking(move || {
-            let share = WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
-            preflight_backend.verify_artifacts(&spec)?;
-            preflight_backend.verify_host(&spec)?;
-            preflight_backend.verify_sandbox(&spec)?;
+        let (mut spec, mut share) = tokio::task::spawn_blocking(move || {
+            let mut share =
+                WorktreeShare::prepare(&spec.worktree, &spec.active_checkout, spec.fence)?;
+            let verified = preflight_backend
+                .verify_artifacts(&spec)
+                .and_then(|()| preflight_backend.verify_host(&spec))
+                .and_then(|()| preflight_backend.verify_sandbox(&spec));
+            if let Err(error) = verified {
+                return Err(match share.discard_unstarted() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
             Ok::<_, Error>((spec, share))
         })
         .await
         .map_err(|_| failed(MicroVmStage::Preflight, &preflight_id))??;
-        let scratch = ScratchLayer::create(
-            &spec.description.session_id,
-            &spec.scratch_root,
-            &BaseImage::new(spec.artifacts.base_disk.clone(), spec.artifacts.base_disk_sha256),
-            ScratchQuota::new(spec.limits.scratch_bytes)?,
-        )?;
+        let scratch = ScratchQuota::new(spec.limits.scratch_bytes).and_then(|quota| {
+            ScratchLayer::create(
+                &spec.description.session_id,
+                &spec.scratch_root,
+                &BaseImage::new(spec.artifacts.base_disk.clone(), spec.artifacts.base_disk_sha256),
+                quota,
+            )
+        });
+        let scratch = match scratch {
+            Ok(scratch) => scratch,
+            Err(error) => {
+                return Err(match share.discard_unstarted() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
+        };
         let mut guard = StartupGuard::new(
             spec.description.session_id.clone(),
             services.clone(),
@@ -2024,13 +2052,17 @@ impl MicroVmSession {
         }
         spec.restored_source = restored_source;
         let scratch_path = guard.scratch_path()?;
+        let worktree_identity = match serde_json::to_string(&spec.worktree) {
+            Ok(identity) => identity,
+            Err(_) => return guard.abort(failed(MicroVmStage::Preflight, &preflight_id)).await,
+        };
         let record = NewMicroVmRecord {
             session: spec.description.clone(),
             run_fence: spec.fence.get(),
             sidecar_digest: spec.artifacts.sidecar_digest.clone(),
             process_identity: format!("{RECORD_IDENTITY_PREFIX}{}", spec.description.session_id),
             scratch_path,
-            worktree_identity: spec.worktree.admin_identity.clone(),
+            worktree_identity,
             user_layer: spec.artifacts.user_layer.clone(),
         };
         if let Err(error) = guard.persist(services.records.preparing(record)).await {
@@ -3818,6 +3850,13 @@ async fn stop_inner_with_failure(
     }
     if guest_stopped {
         lock(&inner.artifacts, id)?.take();
+        let worktree_valid =
+            lock(&inner.share, id)?.as_ref().is_some_and(|share| share.revalidate().is_ok());
+        if !worktree_valid
+            || git_engine::reconcile_microvm_worktree_gitdir(&inner.worktree_path).is_err()
+        {
+            residue.push(residue_item(ResidueKind::Overlay, id));
+        }
     }
     match &backend_exit {
         Ok(_) => {}
@@ -3957,6 +3996,7 @@ impl StartupGuard {
         self,
         scratch: ScratchLayer,
         backend: Option<&Arc<BackendHandle>>,
+        mut share: Option<WorktreeShare>,
         state: MicroVmState,
         mut residue: Vec<TeardownResidue>,
         cancelled: bool,
@@ -4026,6 +4066,9 @@ impl StartupGuard {
             residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
         }
         if backend_stopped {
+            if !matches!(share.as_mut().map(WorktreeShare::discard_unstarted), Some(Ok(()))) {
+                residue.push(residue_item(ResidueKind::Overlay, id));
+            }
             match scratch.discard() {
                 Ok(items) => residue.extend(items),
                 Err(_) => residue.push(residue_item(ResidueKind::Overlay, id)),
@@ -4312,7 +4355,8 @@ impl SessionBackend for NativeSessionBackend {
             });
         }
         if record.session.state == MicroVmState::Preparing {
-            if record.process_identity != format!("{RECORD_IDENTITY_PREFIX}{id}") {
+            let launched = record.process_identity != format!("{RECORD_IDENTITY_PREFIX}{id}");
+            if launched {
                 #[cfg(target_os = "macos")]
                 if !macos_process_exited(record, id)? {
                     return Err(macos_unproven_process(id));
@@ -4320,6 +4364,7 @@ impl SessionBackend for NativeSessionBackend {
                 #[cfg(not(target_os = "macos"))]
                 return recover_platform(record, id);
             }
+            recover_recorded_worktree(record, launched)?;
             let mut residue = Vec::new();
             let scratch_usage = scratch_usage(ScratchLayer::recorded_used_bytes(
                 id,
@@ -4362,7 +4407,11 @@ pub fn native_virtualization_available() -> Result<()> {
 fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<TeardownReport> {
     if !matches!(
         record.session.state,
-        MicroVmState::Booting | MicroVmState::Ready | MicroVmState::Failed | MicroVmState::Stopping
+        MicroVmState::Preparing
+            | MicroVmState::Booting
+            | MicroVmState::Ready
+            | MicroVmState::Failed
+            | MicroVmState::Stopping
     ) {
         return Err(Error::MicroVmTeardown {
             session_id: id.clone(),
@@ -4403,12 +4452,14 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         .iter()
         .all(|item| !matches!(item.kind, ResidueKind::VmProcess | ResidueKind::VirtioFsProcess));
     let runtime_removed = residue.iter().all(|item| item.kind != ResidueKind::Socket);
-    let scratch_usage = if stopped && runtime_removed {
+    let worktree_recovered =
+        stopped && runtime_removed && recover_recorded_worktree(record, true).is_ok();
+    let scratch_usage = if worktree_recovered {
         scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
     } else {
         ScratchUsage::NotMeasured
     };
-    let overlay_removed = if stopped && runtime_removed {
+    let overlay_removed = if worktree_recovered {
         match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)) {
             Ok(items) => {
                 let removed = items.is_empty();
@@ -4489,19 +4540,29 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         return Err(macos_unproven_process(id));
     }
     let mut residue = Vec::new();
-    let scratch_usage =
-        scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)));
-    let overlay_removed = match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path))
-    {
-        Ok(items) => {
-            let removed = items.is_empty();
-            residue.extend(items);
-            removed
+    let worktree_recovered = recover_recorded_worktree(record, true).is_ok();
+    if !worktree_recovered {
+        residue.push(residue_item(ResidueKind::Overlay, id));
+    }
+    let scratch_usage = if worktree_recovered {
+        scratch_usage(ScratchLayer::recorded_used_bytes(id, Path::new(&record.scratch_path)))
+    } else {
+        ScratchUsage::NotMeasured
+    };
+    let overlay_removed = if worktree_recovered {
+        match ScratchLayer::reclaim_recorded(id, Path::new(&record.scratch_path)) {
+            Ok(items) => {
+                let removed = items.is_empty();
+                residue.extend(items);
+                removed
+            }
+            Err(_) => {
+                residue.push(residue_item(ResidueKind::Overlay, id));
+                false
+            }
         }
-        Err(_) => {
-            residue.push(residue_item(ResidueKind::Overlay, id));
-            false
-        }
+    } else {
+        false
     };
     report_result(TeardownReport {
         session_id: id.clone(),
@@ -4512,6 +4573,20 @@ fn recover_platform(record: &MicroVmRecord, id: &MicroVmSessionId) -> Result<Tea
         overlay_removed,
         residue,
     })
+}
+
+fn recover_recorded_worktree(record: &MicroVmRecord, started: bool) -> Result<()> {
+    let id = &record.session.session_id;
+    let failure = || Error::MicroVmTeardown {
+        session_id: id.clone(),
+        residue: vec![residue_item(ResidueKind::Overlay, id)],
+    };
+    git_engine::recover_agent_worktree_microvm_gitdir(
+        &record.worktree_identity,
+        record.session.run_id,
+        started,
+    )
+    .map_err(|_| failure())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

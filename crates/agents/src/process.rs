@@ -265,6 +265,7 @@ pub struct GuestTask {
     preview: bool,
     setup: bool,
     agent_overlay: bool,
+    agent_git: bool,
 }
 
 pub struct ContainedVmLaunch {
@@ -308,6 +309,7 @@ impl GuestTask {
             preview: false,
             setup: false,
             agent_overlay: false,
+            agent_git: false,
         })
     }
 
@@ -336,8 +338,17 @@ impl GuestTask {
         self
     }
 
+    pub fn for_agent_git(mut self) -> Self {
+        self.agent_git = true;
+        self
+    }
+
     pub fn uses_environment_overlay(&self) -> bool {
         self.agent_overlay
+    }
+
+    pub fn uses_agent_git(&self) -> bool {
+        self.agent_git
     }
 
     pub fn is_preview(&self) -> bool {

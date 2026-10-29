@@ -112,6 +112,7 @@ const TAURI_WDIO_PACKAGES = ['xvfb', 'xauth', 'dbus', 'git', 'xdotool', 'python3
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_test_targets.py']
 const SHARDED_CARGO_TESTS = '/src/tools/ci/sharded_cargo_tests.py'
+const PACKAGE_TEST_RUNNER = '/src/tools/ci/package_test.py'
 const SHARDED_TEST_COPY_ROOT = shardPaths.copyRoot
 const RUST_TEST_MANIFEST = '/tmp/rust-test-manifest.json'
 const LEASE_TEST_MANIFEST = '/tmp/lease-test-manifest.json'
@@ -989,17 +990,19 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     testTarget: string,
     filter: string = '',
   ): Promise<string> {
-    const rootOnlyTarget = ROOT_ONLY_TESTS.some(test => test.package === packageName && test.target === testTarget)
+    const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
+    const rootOnlyTarget = rootTests.length > 0
+    const rootSkips = rootTests.map(test => test.name)
     const resourceBootstrapTest = packageName === REMOTE_LIVE_PACKAGE && testTarget === REMOTE_BOOTSTRAP_TEST
     const filterArgs = rootOnlyTarget
-      ? ['--', ...(filter.length === 0 ? [] : [filter]), ...ROOT_ONLY_TESTS
-        .filter(test => test.package === packageName && test.target === testTarget)
-        .flatMap(test => ['--skip', test.name])]
+      ? ['--', ...(filter.length === 0 ? [] : [filter]), ...rootSkips.flatMap(name => ['--skip', name])]
       : resourceBootstrapTest ? ['--', ...(filter.length === 0 ? [] : [filter]), '--test-threads=1']
       : filter.length === 0 ? [] : ['--', filter]
+    const packageTestCommand = filter.length === 0 && !resourceBootstrapTest
+      ? ['python3', PACKAGE_TEST_RUNNER, packageName, testTarget, ...rootSkips]
+      : [...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs]
     let container = this.withGnuGateLinker(this.rustToolchainContainer(source, await this.probedCargoJobs(source)))
     if (rootOnlyTarget) {
-      const rootTests = ROOT_ONLY_TESTS.filter(test => test.package === packageName && test.target === testTarget)
       container = container
         .withExec(['python3', SHARDED_CARGO_TESTS, 'prepare', RUST_TEST_MANIFEST, 'package', packageName, testTarget, JSON.stringify(rootTests)])
         .withExec(['python3', SHARDED_CARGO_TESTS, 'run-root', RUST_TEST_MANIFEST])
@@ -1007,7 +1010,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     return this.rustTestContainer(container)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', 'git-engine', '--bin', TAURI_STRUCTURAL_HELPER])
       .withExec(['test', '-x', `target/debug/${TAURI_STRUCTURAL_HELPER}`])
-      .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', packageName, '--test', testTarget, ...filterArgs])
+      .withExec(packageTestCommand)
       .stdout()
   }
 

@@ -39,6 +39,9 @@ def setup_harness_source():
                                             '#define SETUP_AGENT_PREFIX ',
                                             '#define SETUP_AGENT_UPPER ',
                                             '#define SETUP_AGENT_WORK ',
+                                            '#define SETUP_AGENT_GIT_LOWER ',
+                                            '#define GUEST_GIT_DIRECTORY ',
+                                            '#define GUEST_GIT_FILE ',
                                             '#define SETUP_COPY_BYTES ',
                                             '#define SETUP_DIRECTORY_MODE ',
                                             '#define SETUP_PERMISSION_BITS ',
@@ -83,7 +86,7 @@ def setup_harness_source():
 #define MS_NOSUID 128
 #define PREVIEW_UID getuid()
 #define PREVIEW_GID getgid()
-struct task { char *environment[2]; };
+struct task { char *environment[2]; uint8_t agent_setup_overlay; };
 static const char *host_root;
 static int mount_namespace;
 static int overlay_namespace;
@@ -295,10 +298,22 @@ static int fake_unshare(int flags)
 }
 static ssize_t fake_fgetxattr(int descriptor, const char *name, void *value, size_t size)
 {
-    (void)descriptor;
     if (opaque_overlay && strcmp(name, "user.overlay.opaque") == 0 && size == 1) {
-        *(char *)value = 'y';
-        return 1;
+        char guest[4096];
+        char host[4096];
+        struct stat expected;
+        struct stat actual;
+        int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+            SETUP_AGENT_UPPER, (long)getpid());
+        if (length < 0 || (size_t)length >= sizeof(guest)
+            || mapped_path(guest, host, sizeof(host)) != 0
+            || stat(host, &expected) != 0 || fstat(descriptor, &actual) != 0) {
+            return -1;
+        }
+        if (expected.st_dev == actual.st_dev && expected.st_ino == actual.st_ino) {
+            *(char *)value = 'y';
+            return 1;
+        }
     }
     errno = ENODATA;
     return -1;
@@ -332,21 +347,26 @@ static int fake_mount(const char *source, const char *target,
         AGENT_PATH_BYTES = PATH_MAX,
         AGENT_OPTIONS_BYTES = sizeof("lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
             ",upperdir=,workdir=,metacopy=off,redirect_dir=off")
-            + AGENT_PATH_BYTES + AGENT_PATH_BYTES
+            + AGENT_PATH_BYTES + AGENT_PATH_BYTES + AGENT_PATH_BYTES
     };
     char agent_upper[AGENT_PATH_BYTES];
     char agent_work[AGENT_PATH_BYTES];
+    char agent_git_lower[AGENT_PATH_BYTES];
     char agent_options[AGENT_OPTIONS_BYTES];
     int upper_length = snprintf(agent_upper, sizeof(agent_upper),
         SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_UPPER, (long)getpid());
     int work_length = snprintf(agent_work, sizeof(agent_work),
         SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_WORK, (long)getpid());
+    int git_lower_length = snprintf(agent_git_lower, sizeof(agent_git_lower),
+        SETUP_AGENT_PREFIX "%ld/" SETUP_AGENT_GIT_LOWER, (long)getpid());
     if (upper_length < 0 || (size_t)upper_length >= sizeof(agent_upper)
-        || work_length < 0 || (size_t)work_length >= sizeof(agent_work)) { return -1; }
+        || work_length < 0 || (size_t)work_length >= sizeof(agent_work)
+        || git_lower_length < 0
+        || (size_t)git_lower_length >= sizeof(agent_git_lower)) { return -1; }
     int options_length = snprintf(agent_options, sizeof(agent_options),
-        "lowerdir=" SETUP_OUTPUT_UPPER ":" TASK_ROOT
+        "lowerdir=%s:" SETUP_OUTPUT_UPPER ":" TASK_ROOT
         ",upperdir=%s,workdir=%s,metacopy=off,redirect_dir=off",
-        agent_upper, agent_work);
+        agent_git_lower, agent_upper, agent_work);
     if (options_length < 0 || (size_t)options_length >= sizeof(agent_options)) { return -1; }
     if (source != NULL && strcmp(source, "overlay") == 0
         && strcmp(target, TASK_ROOT) == 0 && filesystem != NULL
@@ -354,6 +374,23 @@ static int fake_mount(const char *source, const char *target,
         && data != NULL && strcmp(data, saw_stage_bind > saw_overlay
             ? "lowerdir=" TASK_ROOT ",upperdir=" SETUP_OUTPUT_UPPER
                 ",workdir=" SETUP_OUTPUT_WORK : agent_options) == 0) {
+        if (saw_stage_bind <= saw_overlay) {
+            char guest_pointer_path[AGENT_PATH_BYTES];
+            char pointer_path[AGENT_PATH_BYTES];
+            if (snprintf(guest_pointer_path, sizeof(guest_pointer_path),
+                    "%s/.git", agent_git_lower)
+                    >= (int)sizeof(guest_pointer_path)
+                || mapped_path(guest_pointer_path, pointer_path,
+                    sizeof(pointer_path)) != 0) { return -1; }
+            int pointer = open(pointer_path, O_RDONLY);
+            char bytes[sizeof(GUEST_GIT_FILE)] = { 0 };
+            int valid = pointer >= 0
+                && read(pointer, bytes, sizeof(bytes))
+                    == (ssize_t)(sizeof(GUEST_GIT_FILE) - 1)
+                && strcmp(bytes, GUEST_GIT_FILE) == 0;
+            if (pointer >= 0 && close(pointer) != 0) { valid = 0; }
+            if (!valid) { return -1; }
+        }
         overlay_namespace = mount_namespace;
         saw_overlay++;
         return 0;
@@ -458,7 +495,8 @@ int main(int argc, char **argv)
         return recover_agent_overlays() == 0 ? 0 : 70;
     }
     if (argc >= 3 && strcmp(argv[2], "restore") == 0) {
-        if (prepare_agent_workspace() != 0) { return 61; }
+        struct task agent = { .agent_setup_overlay = 1 };
+        if (prepare_agent_workspace(&agent) != 0) { return 61; }
         if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
         if (argc == 4) {
@@ -600,10 +638,28 @@ int main(int argc, char **argv)
             }
             if (strcmp(argv[3], "opaque-ownership-preserved") == 0) {
                 if (agent_write("tracked.txt", "replacement") != 0) { return 64; }
+                char guest[4096];
+                char host[4096];
+                int length = snprintf(guest, sizeof(guest), SETUP_AGENT_PREFIX "%ld/"
+                    SETUP_AGENT_UPPER "/" GUEST_GIT_DIRECTORY, (long)getpid());
+                if (length < 0 || (size_t)length >= sizeof(guest)
+                    || mapped_path(guest, host, sizeof(host)) != 0
+                    || mkdir(host, 0700) != 0
+                    || agent_write(GUEST_GIT_DIRECTORY "/HEAD", "updated guest head") != 0) {
+                    return 64;
+                }
                 opaque_overlay = 1;
                 ownership_expected = 1;
                 return sync_agent_overlay(getpid()) == 0
                     && ownership_preserved == 1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "git-pointer-edit") == 0) {
+                if (agent_write(".git", "malicious pointer") != 0) { return 64; }
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
+            }
+            if (strcmp(argv[3], "git-directory-replace") == 0) {
+                if (agent_link(GUEST_GIT_DIRECTORY, "/tmp/elsewhere") != 0) { return 64; }
+                return sync_agent_overlay(getpid()) == -1 ? 0 : 65;
             }
             if (agent_link("tracked.txt", argv[3]) != 0
                 || sync_agent_overlay(getpid()) != 0) { return 64; }
@@ -622,7 +678,8 @@ int main(int argc, char **argv)
         || record_marker() != 0) {
         return 3;
     }
-    if (prepare_agent_workspace() != 0 || mount_namespace != 2
+    task.agent_setup_overlay = 1;
+    if (prepare_agent_workspace(&task) != 0 || mount_namespace != 2
         || saw_overlay != 2 || guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0
         || agent_write("tracked.txt", "agent edit") != 0
         || agent_write("agent-edit.txt", "new file") != 0
@@ -673,6 +730,12 @@ class GuestSetupOverlayTests(unittest.TestCase):
             root = Path(directory)
             (root / 'worktree').mkdir()
             (root / 'worktree/tracked.txt').write_text('original')
+            (root / 'worktree/.git').write_text('gitdir: /host/gitdir\n')
+            guest_gitdir = root / 'worktree/.gitvane-guest-git'
+            guest_gitdir.mkdir()
+            (guest_gitdir / 'HEAD').write_text('guest head')
+            (guest_gitdir / 'objects').mkdir()
+            (guest_gitdir / 'objects/keep').write_text('base object')
             (root / 'run/gitvane').mkdir(parents=True)
             upper = root / 'scratch/agent-setup-output/upper'
             upper.mkdir(parents=True, mode=0o700)
@@ -691,6 +754,19 @@ class GuestSetupOverlayTests(unittest.TestCase):
                                     capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / 'worktree/tracked.txt').read_text(), 'replacement')
+            self.assertEqual((root / 'worktree/.git').read_text(), 'gitdir: /host/gitdir\n')
+            self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'updated guest head')
+            self.assertEqual((guest_gitdir / 'objects/keep').read_text(), 'base object')
+            refused = subprocess.run([str(program), str(root), 'restore',
+                                      'git-pointer-edit'],
+                                     capture_output=True, text=True, check=False)
+            self.assertEqual(refused.returncode, 0, refused.stderr)
+            self.assertEqual((root / 'worktree/.git').read_text(), 'gitdir: /host/gitdir\n')
+            refused_directory = subprocess.run([str(program), str(root), 'restore',
+                                                'git-directory-replace'],
+                                               capture_output=True, text=True, check=False)
+            self.assertEqual(refused_directory.returncode, 0, refused_directory.stderr)
+            self.assertEqual((guest_gitdir / 'HEAD').read_text(), 'updated guest head')
 
     def test_background_writer_stops_before_agent_overlay_merge(self):
         service = SERVICE.read_text()

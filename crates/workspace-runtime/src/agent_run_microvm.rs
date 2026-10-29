@@ -395,7 +395,8 @@ impl MicroVmBundle {
                 output_updates: BUILDER_OUTPUT_UPDATES,
             },
         })
-        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        .map_err(|_| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?
+        .for_agent_git();
         crate::user_layers::publish_progress(
             &publish,
             &request.name,

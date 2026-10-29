@@ -94,15 +94,16 @@ mod working_file;
 mod worktrees;
 
 pub use agent_snapshot::{
-    AgentSnapshotSession, HarvestedRef, ObjectSnapshot, create_agent_object_snapshot,
-    harvest_microvm_ref,
+    AgentSnapshotSession, HarvestedRef, MICROVM_WORKTREE_GIT_DIRECTORY, ObjectSnapshot,
+    create_agent_object_snapshot, discard_unstarted_microvm_worktree_gitdir, harvest_microvm_ref,
+    reconcile_microvm_worktree_gitdir, stage_microvm_worktree_gitdir,
 };
 pub use agent_worktrees::{
     AGENT_WORKTREE_DIRECTORY, AgentWorktreeIdentity, AgentWorktreeInspection, agent_worktree_path,
     committed_agent_worktree_head, create_agent_worktree, create_private_builder_worktree,
     identify_agent_worktree, inspect_agent_worktree, inspect_agent_worktree_pinned,
-    position_agent_worktree, refuse_filtered_agent_worktree, remove_clean_agent_worktree,
-    validate_agent_worktree_directory,
+    position_agent_worktree, recover_agent_worktree_microvm_gitdir, refuse_filtered_agent_worktree,
+    remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use branch_fast_forward::fast_forward_branch;
 pub use branch_integration::{

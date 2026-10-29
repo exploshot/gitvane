@@ -11,6 +11,7 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -96,6 +97,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcCommitComposer', () => {
+  it.each(['returned', 'rejected'] as const)('waits for a %s busy commit identity', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const busy = { code: 'store_busy', message: 'Store is busy' }
+    if (outcome === 'returned') commands.getCommitIdentity.mockResolvedValueOnce({ status: 'error', error: busy })
+    else commands.getCommitIdentity.mockRejectedValueOnce(busy)
+    const { pinia, wrapper } = composer()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(1)
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingIdentity)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await wrapper.vm.$nextTick()
+    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(2)
+    expect(wrapper.get(field('identity')).text()).toBe(copy.identity(configured.name, configured.email))
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingIdentity)).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+  })
+
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded identity silent', async outcome => {
     const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older identity read was superseded' }
     if (outcome === 'returned') commands.getCommitIdentity.mockResolvedValueOnce({ status: 'error', error: failure })

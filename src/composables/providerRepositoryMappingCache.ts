@@ -5,24 +5,29 @@ import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullR
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { commands } from '@/types/generated/bindings'
 import type { LinkedProviderRepository, MappedProviderRepository } from '@/types/generated/bindings'
-import { errorMessage } from '@/utils/ipcError'
-import { isCredentialPending } from '@/utils/transientErrors'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, retryTransientRead } from '@/utils/ipcError'
+import { isCredentialPending, isTransientBusy } from '@/utils/transientErrors'
 
 export const PROVIDER_REPOSITORY_REVALIDATION_TTL_MS = 60_000
 
 export type ProviderMapping =
   | { kind: 'resolved'; mapped: MappedProviderRepository }
   | { kind: 'notLinked'; reason: 'unavailable' }
-  | { kind: 'unavailable'; scope: 'provider'; message: string }
+  | { kind: 'unavailable'; scope: 'provider'; message: string; code?: string }
   | { kind: 'credentialStoreUnavailable'; message: string; code: string }
 
 type Entry = { key: string; value: ProviderMapping; checkedAt: number; remoteSignature: string | null }
 
 const entries = new Map<string, Entry>()
-const pending = new Map<string, { key: string; remoteSignature: string | null; request: Promise<ProviderMapping> }>()
+const pending = new Map<string, { key: string; remoteSignature: string | null;
+  request: Promise<ProviderMapping>; waiters: Array<() => boolean> }>()
 const generations = new Map<string, number>()
 const identities = new Map<string, string>()
 export const providerMappingInvalidationRevision = ref(0)
+
+function isTransientMapping(value: ProviderMapping): boolean {
+  return value.kind === 'unavailable' && (isTransientBusy(value.code) || isNonFailureOperation(value))
+}
 
 export function providerMappingKey(connectionId: string, linked: LinkedProviderRepository, linkedRemoteId?: string): string {
   return JSON.stringify([connectionId, linked.providerAccountId, linked.fullPath, linkedRemoteId ?? null])
@@ -43,7 +48,7 @@ export function cachedProviderMapping(repoPath: string, identity: string, key?: 
   const entry = entries.get(bindIdentity(repoPath, identity))
   return entry !== undefined && (key === undefined || key === entry.key)
     && (remoteSignature === null || remoteSignature === entry.remoteSignature)
-    && !isCredentialPending(entry.value) ? entry : null
+    && !isCredentialPending(entry.value) && !isTransientMapping(entry.value) ? entry : null
 }
 
 export function providerMappingDue(repoPath: string, identity: string, key: string, remoteSignature: string | null): boolean {
@@ -89,42 +94,48 @@ export function revalidateProviderMapping(
   linked: LinkedProviderRepository,
   linkedRemoteId?: string,
   remoteSignature: string | null = null,
+  current?: () => boolean,
 ): Promise<ProviderMapping> {
   const cacheKey = bindIdentity(repoPath, identity)
-  const current = pending.get(cacheKey)
-  if (current !== undefined && current.key === key
-    && current.remoteSignature === remoteSignature) return current.request
-  if (current !== undefined) {
+  const pendingEntry = pending.get(cacheKey)
+  if (pendingEntry !== undefined && pendingEntry.key === key
+    && pendingEntry.remoteSignature === remoteSignature) {
+    if (current !== undefined) pendingEntry.waiters.push(current)
+    return pendingEntry.request
+  }
+  if (pendingEntry !== undefined) {
     invalidateProviderMapping(repoPath, false)
     bindIdentity(repoPath, identity)
   }
   const generation = generations.get(repoPath) ?? 0
+  const waiters = current === undefined ? [] : [current]
   const request = (async (): Promise<ProviderMapping> => {
     let value: ProviderMapping
     try {
-      const result = await commands.mapLinkedProviderRepository(
+      const result = await retryTransientRead(() => commands.mapLinkedProviderRepository(
         connectionId, linked.providerAccountId, linked.fullPath, linkedRemoteId ?? null,
-      )
+      ), current === undefined ? {} : { wait: () => (generations.get(repoPath) ?? 0) === generation
+        && waiters.some(waiter => waiter()) })
       value = result.status === 'ok'
         ? { kind: 'resolved', mapped: result.data }
         : isCredentialPending(result.error)
           ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(result.error) === 'unavailable'
           ? { kind: 'notLinked', reason: 'unavailable' }
-          : { kind: 'unavailable', scope: 'provider', message: result.error.message }
+          : { kind: 'unavailable', scope: 'provider', message: result.error.message, code: result.error.code }
     } catch (reason: unknown) {
       value = isCredentialPending(reason)
         ? { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
         : classifyProviderRepositoryError(reason) === 'unavailable'
         ? { kind: 'notLinked', reason: 'unavailable' }
-        : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading) }
+        : { kind: 'unavailable', scope: 'provider', message: errorMessage(reason, REPOSITORY_PULL_REQUESTS_PANEL_COPY.unavailableHeading), code: ipcErrorCode(reason) }
     }
-    if ((generations.get(repoPath) ?? 0) === generation && !isCredentialPending(value)) {
+    if ((generations.get(repoPath) ?? 0) === generation && !isCredentialPending(value) && !isTransientMapping(value)) {
       entries.set(cacheKey, { key, value, checkedAt: Date.now(), remoteSignature })
     }
     return value
   })()
-  pending.set(cacheKey, { key, remoteSignature, request })
+  pending.set(cacheKey, { key, remoteSignature, request, waiters })
   void request.finally(() => {
     if (pending.get(cacheKey)?.request === request) pending.delete(cacheKey)
   })

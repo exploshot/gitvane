@@ -279,6 +279,30 @@ describe('Dashboard attention', () => {
     expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
   })
 
+  it('keeps failures for repository paths that prefix each other', async () => {
+    const longer = '/repo-2'
+    const shorter = '/repo'
+    const pinia = createActivePinia()
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(longer, 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'error', error: {
+      code: 'ipc', message: 'Grant lookup failed',
+    } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await dashboard.refresh()
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${longer}`)).toHaveLength(1)
+
+    recent.recordRepository(shorter, 2)
+    await dashboard.refresh()
+    const failures = useMessagesStore(pinia).items.filter(item => item.key.startsWith('repository-status:'))
+    expect(failures).toHaveLength(2)
+    expect(failures.map(item => item.key).sort()).toEqual([
+      `repository-status:${shorter}`, `repository-status:${longer}`,
+    ].sort())
+  })
+
   it.each(['status-result', 'status-rejection', 'branches-result', 'branches-rejection'] as const)(
     'keeps a recent path lost after the probe in its row for %s', async stage => {
       const path = '/deleted/after-probe'

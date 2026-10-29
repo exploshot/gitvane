@@ -487,7 +487,7 @@ export const useDashboardRepositoriesStore = defineStore('dashboardRepositories'
     snapshots.value[path] = previous?.status === undefined || previous.status === null
       ? unavailable(message, detail)
       : { ...previous, phase: 'stale', message: WORKSPACE_COPY.stale, detail }
-    if (messages.items.some(item => (item.failure?.repository === path || item.key.includes(path))
+    if (messages.items.some(item => (item.failure?.repository === path || item.key === `repository-status:${path}`)
       && (item.text === message || detail !== null && item.text === detail)
       && item.failure?.code === code)) return
     messages.add({ key: `repository-status:${path}`, severity: 'error',

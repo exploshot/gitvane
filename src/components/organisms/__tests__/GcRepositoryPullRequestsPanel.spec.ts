@@ -18,6 +18,7 @@ import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { PROVIDER_REPOSITORY_IDENTITY_CHANGED_CODE } from '@/constants/providerRepositoryErrors'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { REPOSITORY_PROVIDER_LEASE_BUSY_CODE, REPOSITORY_PROVIDER_LEASE_MAX_EXPONENT, REPOSITORY_PROVIDER_LEASE_MAX_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MS, REPOSITORY_PROVIDER_LEASE_RETRY_MULTIPLIER, SAVED_PR_VIEW_COPY } from '@/constants/savedPrViews'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -258,6 +259,57 @@ describe('GcRepositoryPullRequestsPanel', () => {
     await wrapper.vm.$nextTick()
     expect(settle).toHaveBeenCalledWith(task?.id)
     expect(tasks.tasks.some(item => item.id === task?.id)).toBe(false)
+  })
+
+  it.each(['returned', 'rejected'] as const)('waits for a %s busy mapping and does not publish it', async mode => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const path = '/repos/busy-mapping'
+    const busy = { code: 'store_busy', message: 'Store is busy' }
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    if (mode === 'returned') bindings.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: busy })
+    else bindings.mapLinkedProviderRepository.mockRejectedValueOnce(busy)
+    bindings.mapLinkedProviderRepository.mockResolvedValue(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper, pinia } = mountPanel(path)
+    await vi.advanceTimersByTimeAsync(0)
+
+    const identity = JSON.stringify([path, 'tab-1', 1])
+    const key = providerMappingKey(account.connectionId, linked)
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+    expect(wrapper.attributes('data-pr-panel-state')).toBe('loading')
+    expect(cachedProviderMapping(path, identity, key)).toBeNull()
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === COPY.heading)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await wrapper.vm.$nextTick()
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+    expect(wrapper.attributes('data-pr-panel-state')).toBe('resolved')
+    expect(cachedProviderMapping(path, identity, key)?.value.kind).toBe('resolved')
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === COPY.heading)).toHaveLength(0)
+  })
+
+  it('continues a shared busy mapping after one panel unmounts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const path = '/repos/shared-busy-mapping'
+    bindings.resolveRepositoryProviderLink.mockResolvedValue(ok(outcome({ kind: 'resolved', repository: linked })))
+    bindings.mapLinkedProviderRepository.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'store_busy', message: 'Store is busy',
+    } }).mockResolvedValue(ok({ repository: providerRepository }))
+    api.listCachedPullRequests.mockResolvedValue(page())
+    const { wrapper: first, pinia } = mountPanel(path)
+    await vi.advanceTimersByTimeAsync(0)
+    const second = mount(GcRepositoryPullRequestsPanel, { props: { repoPath: path }, global: { plugins: [pinia] } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await second.vm.$nextTick()
+    expect(bindings.mapLinkedProviderRepository).toHaveBeenCalledTimes(2)
+    expect(second.attributes('data-pr-panel-state')).toBe('resolved')
+    expect(useMessagesStore(pinia).items.filter(item => item.text === 'Store is busy')).toHaveLength(0)
   })
 
   it('keeps a contended provider lookup in Background until its lease clears', async () => {

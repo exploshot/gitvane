@@ -164,11 +164,14 @@ export const usePullRequestProviderLinksStore = defineStore('pullRequestProvider
     },
     async revalidate(repoPath: string, request: () => Promise<ProviderMapping>, current: () => boolean): Promise<ProviderMapping> {
       const value = await request()
+      const messages = useMessagesStore()
+      if (current() && value.kind === 'resolved') messages.dismissKey(`${PROVIDER_REVALIDATION_MESSAGE_PREFIX}:${repoPath}`)
       if (current() && value.kind === 'credentialStoreUnavailable' && !isCredentialPending(value)) publishCredentialUnavailable()
       if (current() && value.kind === 'notLinked') recordNotLinked(repoPath, value.reason)
       if (current() && value.kind === 'resolved' && value.mapped.staleRemoteUrl !== null
         && value.mapped.staleRemoteUrl !== undefined) recordStaleRemoteUrl(repoPath, value.mapped.staleRemoteUrl)
-      if (current() && value.kind === 'unavailable') useMessagesStore().add({
+      if (current() && value.kind === 'unavailable' && !isTransientBusy(value.code)
+        && !isNonFailureOperation(value)) messages.add({
         key: `${PROVIDER_REVALIDATION_MESSAGE_PREFIX}:${repoPath}`,
         identity: { kind: 'repository-provider-link', subject: `${repoPath}:revalidation` },
         severity: 'error', source: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, text: value.message,

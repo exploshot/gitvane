@@ -165,7 +165,8 @@ async function load(repoPath: string | null): Promise<void> {
     invalidateProviderMapping(repoPath, false)
   }
   const value = await links.revalidate(repoPath, () => revalidateProviderMapping(
-    repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature),
+    repoPath, identity, key, link.connectionId, link.repository, link.linkedRemoteId, signature,
+    () => owner === generation && repositoryIdentity(repoPath) === identity),
   () => owner === generation && repositoryIdentity(repoPath) === identity)
   if (owner !== generation || repositoryIdentity(repoPath) !== identity) return
   if (isCredentialPending(value)) showMapping(repoPath, value)

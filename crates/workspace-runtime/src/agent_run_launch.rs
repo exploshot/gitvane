@@ -116,7 +116,7 @@ impl RunLaunchConfig {
             let guest_arguments = profile.guest_arguments;
             let guest_environment_names = profile.guest_environment_names;
             let guest_program = profile.guest_program;
-            config.insert(
+            config.insert_profile(
                 name.clone(),
                 profile.program,
                 profile.arguments.into_iter().map(OsString::from).collect(),
@@ -195,6 +195,17 @@ impl RunLaunchConfig {
         arguments: Vec<OsString>,
         environment: Vec<(OsString, OsString)>,
     ) -> Result<()> {
+        validate_host_executable(&program)?;
+        self.insert_profile(name, program, arguments, environment)
+    }
+
+    fn insert_profile(
+        &mut self,
+        name: String,
+        program: PathBuf,
+        arguments: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+    ) -> Result<()> {
         if name.is_empty()
             || name.chars().any(char::is_control)
             || self.profiles.contains_key(&name)
@@ -203,20 +214,6 @@ impl RunLaunchConfig {
                 .components()
                 .all(|component| matches!(component, Component::RootDir | Component::Normal(_)))
         {
-            return Err(invalid_profile());
-        }
-        let metadata = match std::fs::metadata(&program) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(invalid_profile());
-            }
-            Err(error) => {
-                return Err(local_task_error(MicroVmRefusal::LaunchExecutableUnreadable(
-                    error.kind().into(),
-                )));
-            }
-        };
-        if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
             return Err(invalid_profile());
         }
         let profile = WorkerProcessProfile::new(program, arguments, environment)
@@ -230,6 +227,7 @@ impl RunLaunchConfig {
             return Err(invalid_profile());
         }
         let profile = self.profiles.get(name).ok_or_else(invalid_profile)?;
+        validate_host_executable(profile.executable())?;
         Ok(WorkerProcessLaunch {
             profile: Arc::clone(profile),
             input: None,
@@ -279,6 +277,24 @@ impl RunLaunchConfig {
     pub fn timing(&self) -> WorkerTiming {
         WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT }
     }
+}
+
+fn validate_host_executable(program: &Path) -> Result<()> {
+    let metadata = match std::fs::metadata(program) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(invalid_profile());
+        }
+        Err(error) => {
+            return Err(local_task_error(MicroVmRefusal::LaunchExecutableUnreadable(
+                error.kind().into(),
+            )));
+        }
+    };
+    if !metadata.is_file() || metadata.permissions().mode() & EXECUTABLE_PERMISSION_MASK == 0 {
+        return Err(invalid_profile());
+    }
+    Ok(())
 }
 
 fn executable_file(path: &Path) -> bool {

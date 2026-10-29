@@ -44,6 +44,11 @@ use workspace_runtime::repository_scope::{
 const HOST_PROGRAM: &str = "/bin/sh";
 const HOST_SECRET: &str = "fixture-host-secret";
 const HOST_ENVIRONMENT: &str = "GITVANE_TEST_SECRET";
+const RUNNER_PROFILES_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const CONFIGURED_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_CONFIGURED_PROFILE_CHILD";
+const CONFIGURED_PROFILE_PASS_MARKER: &str = "configured guest launch passed";
+const CONFIGURED_PROFILE_TEST_NAME: &str =
+    "microvm_launch::configured_guest_launch_survives_removed_host_cli";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
@@ -253,6 +258,63 @@ fn guest_launch_uses_typed_cli_without_host_profile() {
         overridden.resolve_guest_run(AgentCli::ClaudeCode).expect("selected guest").profile.program,
         "claude"
     );
+}
+
+#[test]
+fn configured_guest_launch_survives_removed_host_cli() {
+    if let Some(guest_profile) = std::env::var_os(CONFIGURED_PROFILE_CHILD_ENVIRONMENT) {
+        let config = RunLaunchConfig::from_host_environment();
+        let guest = config.resolve_guest_run(AgentCli::Codex).expect("configured guest launch");
+        assert_eq!(guest.profile.program, GUEST_PROGRAM);
+        let expected_environment = if guest_profile.is_empty() {
+            Vec::new()
+        } else {
+            vec![(OsString::from(HOST_ENVIRONMENT), OsString::from(HOST_SECRET))]
+        };
+        assert_eq!(guest.environment, expected_environment);
+        let expected_names =
+            if guest_profile.is_empty() { Vec::new() } else { vec![HOST_ENVIRONMENT.to_owned()] };
+        assert_eq!(guest.profile.environment_names, expected_names);
+        assert!(matches!(
+            config.resolve_explicit_local_task(),
+            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        ));
+        println!("{CONFIGURED_PROFILE_PASS_MARKER}");
+        return;
+    }
+
+    let scratch = tempfile::tempdir().expect("scratch");
+    let missing_host = scratch.path().join("removed-host-cli");
+    let cases = [Some(GUEST_PROGRAM), None];
+    let population = cases.len();
+    assert!(population > 0);
+    for guest_program in cases {
+        let guest_environment_names =
+            if guest_program.is_some() { vec![HOST_ENVIRONMENT] } else { Vec::new() };
+        let mut profiles = serde_json::Map::new();
+        profiles.insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            serde_json::json!({
+                "program": missing_host.display().to_string(),
+                "arguments": [],
+                "environment_allowlist": [HOST_ENVIRONMENT],
+                "guest_program": guest_program,
+                "guest_arguments": [],
+                "guest_environment_names": guest_environment_names
+            }),
+        );
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("--exact")
+            .arg(CONFIGURED_PROFILE_TEST_NAME)
+            .arg("--nocapture")
+            .env(RUNNER_PROFILES_ENVIRONMENT, serde_json::Value::Object(profiles).to_string())
+            .env(CONFIGURED_PROFILE_CHILD_ENVIRONMENT, guest_program.map_or("", |_| GUEST_PROGRAM))
+            .env(HOST_ENVIRONMENT, HOST_SECRET)
+            .output()
+            .expect("configured profile test process");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(CONFIGURED_PROFILE_PASS_MARKER));
+    }
 }
 
 #[test]

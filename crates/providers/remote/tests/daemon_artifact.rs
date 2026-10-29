@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -218,6 +218,28 @@ fn missing_bundle_root_is_typed_absent() {
         verify_daemon_artifact_bundle(&missing, TARGET, VERSION),
         Err(DaemonArtifactError::Absent { path }) if path == missing
     ));
+}
+
+#[test]
+fn unreadable_bundle_root_is_typed_denied_not_absent() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().canonicalize().unwrap();
+    let sealed = base.join("sealed");
+    fs::create_dir(&sealed).unwrap();
+    let bundle = sealed.join(TARGET.as_str());
+    fs::create_dir(&bundle).unwrap();
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
+    let outcome = verify_daemon_artifact_bundle(&bundle, TARGET, VERSION);
+    let catalog = load_daemon_artifact_catalog(&sealed, VERSION);
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(matches!(
+        outcome,
+        Err(DaemonArtifactError::Denied { path }) if path == bundle
+    ));
+    assert!(catalog.is_empty());
 }
 
 fn manifest_json(target: DaemonArtifactTarget, byte_length: u64, sha256: String) -> Vec<u8> {

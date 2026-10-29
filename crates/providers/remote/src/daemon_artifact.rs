@@ -133,10 +133,12 @@ fn directory(path: &Path) -> Result<File, DaemonArtifactError> {
 }
 
 fn directory_error(path: &Path, source: std::io::Error) -> DaemonArtifactError {
-    if source.kind() == std::io::ErrorKind::NotFound {
-        DaemonArtifactError::Absent { path: path.to_path_buf() }
-    } else {
-        io("open_directory", source)
+    match source.kind() {
+        std::io::ErrorKind::NotFound => DaemonArtifactError::Absent { path: path.to_path_buf() },
+        std::io::ErrorKind::PermissionDenied => {
+            DaemonArtifactError::Denied { path: path.to_path_buf() }
+        }
+        _ => io("open_directory", source),
     }
 }
 

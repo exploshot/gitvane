@@ -1,4 +1,7 @@
 from pathlib import Path
+import os
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -63,7 +66,7 @@ class InstallCliTests(unittest.TestCase):
             )
             self.assertEqual((destination / 'gv').read_text(), 'new:gv')
 
-    def test_older_releases_keep_their_helper_after_multiple_installs(self):
+    def test_legacy_release_is_previous_until_the_next_install_replaces_it(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -71,28 +74,107 @@ class InstallCliTests(unittest.TestCase):
             self.pair(destination, 'legacy')
             old_inode = (destination / 'gv').stat().st_ino
             releases = destination / install_cli.RELEASES
-            retained = []
+
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            legacy = (releases / install_cli.PREVIOUS).resolve()
+            self.assertTrue(legacy.name.startswith('.legacy-'))
+            self.assertEqual((legacy / 'gv').stat().st_ino, old_inode)
+            self.assertEqual((legacy / 'gitvane-structural-helper').read_text(),
+                             'legacy:gitvane-structural-helper')
+
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            self.assertFalse(legacy.exists())
+            first = (releases / install_cli.PREVIOUS).resolve()
+            self.assertEqual((first / 'gv').read_text(), 'first:gv')
+            self.assertEqual((first / 'gitvane-structural-helper').read_text(),
+                             'first:gitvane-structural-helper')
+            self.assertEqual((destination / 'gv').resolve().parent,
+                             (releases / install_cli.CURRENT).resolve())
+
+    def store_builds(self, destination: Path) -> set:
+        releases = destination / install_cli.RELEASES
+        return {entry.name for entry in releases.iterdir() if entry.is_dir() and not entry.is_symlink()}
+
+    def test_store_holds_only_linked_builds_after_three_installs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            builds = []
 
             for version in ('first', 'second', 'third'):
                 self.pair(source, version)
                 install_cli.install(source, destination)
-                retained.append((releases / install_cli.CURRENT).resolve())
+                builds.append((releases / install_cli.CURRENT).resolve().name)
 
-            legacy = next(path for path in releases.iterdir() if path.name.startswith('.legacy-'))
-            self.assertEqual((legacy / 'gv').stat().st_ino, old_inode)
-            self.assertEqual((legacy / 'gitvane-structural-helper').read_text(),
-                             'legacy:gitvane-structural-helper')
-            self.assertEqual(len(retained), 3)
-            for version, release in zip(('first', 'second', 'third'), retained):
-                with self.subTest(version=version):
-                    self.assertEqual((release / 'gv').read_text(), f'{version}:gv')
-                    self.assertEqual((release / 'gitvane-structural-helper').read_text(),
-                                     f'{version}:gitvane-structural-helper')
-            running_binary = retained[0] / 'gv'
-            self.assertEqual(running_binary.resolve().parent, retained[0])
-            self.assertEqual((running_binary.resolve().parent / 'gitvane-structural-helper').read_text(),
-                             'first:gitvane-structural-helper')
-            self.assertEqual((destination / 'gv').resolve().parent, retained[-1])
+            self.assertEqual(len(set(builds)), 3)
+            linked = {os.readlink(releases / install_cli.CURRENT), os.readlink(releases / install_cli.PREVIOUS)}
+            self.assertEqual(linked, {builds[2], builds[1]})
+            self.assertEqual(self.store_builds(destination), linked)
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+
+    def test_leftover_temp_directories_and_read_only_trees_are_pruned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            leftovers = [releases / '.staged-abandoned', releases / '.legacy-abandoned', releases / ('f' * 64)]
+            for leftover in leftovers:
+                self.pair(leftover / 'nested', 'stale')
+                self.pair(leftover, 'stale')
+                (leftover / 'nested').chmod(stat.S_IRUSR | stat.S_IXUSR)
+                leftover.chmod(stat.S_IRUSR | stat.S_IXUSR)
+            self.pair(source, 'second')
+
+            try:
+                install_cli.install(source, destination)
+                remaining = self.store_builds(destination)
+            finally:
+                for leftover in leftovers:
+                    if leftover.exists():
+                        for path in [leftover, leftover / 'nested']:
+                            path.chmod(stat.S_IRWXU)
+
+            self.assertEqual(len(remaining), 2)
+            self.assertFalse(any(leftover.exists() for leftover in leftovers))
+
+    def test_failed_delete_exits_nonzero_with_message_on_stderr(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            self.pair(source, 'third')
+            driver = (
+                'import sys\n'
+                'import install_cli\n'
+                'def refuse(path):\n'
+                '    raise PermissionError("refused " + str(path))\n'
+                'install_cli.remove_tree = refuse\n'
+                'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
+                'install_cli.main()\n'
+            )
+
+            completed = subprocess.run(
+                [sys.executable, '-c', driver, str(source), str(destination)],
+                capture_output=True, text=True, check=False,
+                cwd=Path(install_cli.__file__).parent,
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('cannot prune gv release', completed.stderr)
+            self.assertTrue((releases / install_cli.CURRENT).is_symlink())
 
 
 if __name__ == '__main__':

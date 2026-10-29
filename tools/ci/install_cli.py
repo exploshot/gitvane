@@ -3,6 +3,8 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import stat
+import sys
 import tempfile
 
 
@@ -60,6 +62,25 @@ def replace_link(path: Path, target: str) -> None:
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def remove_tree(path: Path) -> None:
+    for directory in [path, *(entry for entry in path.rglob('*') if entry.is_dir() and not entry.is_symlink())]:
+        directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
+    shutil.rmtree(path)
+
+
+def prune_releases(releases: Path) -> None:
+    linked = {link_target(releases / CURRENT), link_target(releases / PREVIOUS)}
+    for entry in sorted(releases.iterdir()):
+        if entry.name in (CURRENT, PREVIOUS) or entry.name in linked:
+            continue
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            remove_tree(entry)
+        except OSError as error:
+            raise ValueError(f'cannot prune gv release {entry}: {error}') from error
 
 
 def link_target(path: Path) -> str | None:
@@ -145,6 +166,7 @@ def install(source: Path, destination: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
+    prune_releases(releases)
 
 
 def main() -> None:
@@ -152,7 +174,11 @@ def main() -> None:
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
     arguments = parser.parse_args()
-    install(arguments.source, arguments.destination)
+    try:
+        install(arguments.source, arguments.destination)
+    except ValueError as error:
+        print(f'install_cli: {error}', file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == '__main__':

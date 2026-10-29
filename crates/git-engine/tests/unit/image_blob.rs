@@ -7,7 +7,7 @@ use shared_types::ImageBlobRead;
 
 use super::{
     MAX_IMAGE_SNAPSHOT_BYTES, MAX_IMAGE_SNAPSHOT_ENTRIES, MAX_IMAGE_SNAPSHOT_LOCATORS,
-    SnapshotBatch, SnapshotStore, read_image_blob_in,
+    SNAPSHOT_FILE_PREFIX, SnapshotBatch, SnapshotDirectory, SnapshotStore, read_image_blob_in,
 };
 
 const SNAPSHOT_POPULATION_FLOOR: usize = 2;
@@ -26,6 +26,23 @@ fn image_bytes(index: usize, size: usize) -> Vec<u8> {
 
 fn new_store() -> Mutex<SnapshotStore> {
     Mutex::new(SnapshotStore::new())
+}
+
+#[test]
+fn next_process_recovers_abandoned_snapshot_files_and_preserves_live_snapshots() {
+    let root = tempfile::tempdir().expect("temporary root");
+    let live = SnapshotDirectory::new_in(root.path()).expect("live snapshot directory");
+    let abandoned = SnapshotDirectory::new_in(root.path()).expect("abandoned snapshot directory");
+    let stale_file = abandoned.directory.path().join(format!("{SNAPSHOT_FILE_PREFIX}stale"));
+    std::fs::write(&stale_file, PNG_SIGNATURE).expect("abandoned snapshot file");
+    assert!(stale_file.is_file());
+    let SnapshotDirectory { directory, _lock } = abandoned;
+    std::mem::forget(directory);
+    drop(_lock);
+    let recovered = SnapshotDirectory::new_in(root.path()).expect("recovered snapshot directory");
+    assert!(!stale_file.exists());
+    assert!(live.directory.path().is_dir());
+    assert!(recovered.directory.path().is_dir());
 }
 
 #[test]

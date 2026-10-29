@@ -1,13 +1,14 @@
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs::File;
+use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 use shared_types::ImageBlobRead;
-use tempfile::{Builder, TempPath};
+use tempfile::{Builder, TempDir, TempPath};
 
 use crate::repository::{git_err, open_repository};
 use crate::validation::validated_oid;
@@ -18,6 +19,13 @@ const SNAPSHOT_BYTE_BUDGET_IMAGES: usize = 256;
 const MAX_IMAGE_SNAPSHOT_BYTES: usize = SNAPSHOT_BYTE_BUDGET_IMAGES * MAX_IMAGE_BLOB_BYTES;
 const MAX_IMAGE_SNAPSHOT_LOCATORS: usize = 1024;
 const SNAPSHOT_FILE_PREFIX: &str = "gitvane-image-snapshot-";
+const SNAPSHOT_ROOT_NAME: &str = "gitvane-image-snapshots";
+const SNAPSHOT_DIR_PREFIX: &str = "process-";
+const SNAPSHOT_SWEEP_LOCK_FILE: &str = "sweep.lock";
+const SNAPSHOT_OWNER_LOCK_FILE: &str = "owner.lock";
+const SNAPSHOT_DIRECTORY_MODE: u32 = 0o700;
+const SNAPSHOT_OTHER_ACCESS_BITS: u32 = 0o077;
+const SNAPSHOT_FILE_MODE: u32 = 0o600;
 const SNAPSHOT_OPERATION: &str = "image_blob_snapshot";
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
@@ -28,6 +36,11 @@ struct SnapshotEntry {
     size: usize,
 }
 
+struct SnapshotDirectory {
+    directory: TempDir,
+    _lock: File,
+}
+
 pub(crate) struct SnapshotStore {
     entries: HashMap<SnapshotKey, SnapshotEntry>,
     insertion_order: VecDeque<SnapshotKey>,
@@ -35,6 +48,7 @@ pub(crate) struct SnapshotStore {
     locator_order: VecDeque<SnapshotKey>,
     pinned: HashMap<SnapshotKey, usize>,
     total_bytes: usize,
+    directory: Option<SnapshotDirectory>,
 }
 
 enum SnapshotRead {
@@ -68,11 +82,99 @@ fn repository_key(repo: &Repository) -> Result<PathBuf, Error> {
     repo.path().canonicalize().map_err(snapshot_error)
 }
 
-fn write_snapshot_file(bytes: &[u8]) -> Result<SnapshotEntry, Error> {
-    let mut file =
-        Builder::new().prefix(SNAPSHOT_FILE_PREFIX).tempfile().map_err(snapshot_error)?;
+fn write_snapshot_file(directory: &Path, bytes: &[u8]) -> Result<SnapshotEntry, Error> {
+    let mut file = Builder::new()
+        .prefix(SNAPSHOT_FILE_PREFIX)
+        .tempfile_in(directory)
+        .map_err(snapshot_error)?;
     file.write_all(bytes).map_err(snapshot_error)?;
     Ok(SnapshotEntry { path: file.into_temp_path(), size: bytes.len() })
+}
+
+impl SnapshotDirectory {
+    fn new() -> Result<Self, Error> {
+        Self::new_in(&std::env::temp_dir().join(SNAPSHOT_ROOT_NAME))
+    }
+
+    fn new_in(root: &Path) -> Result<Self, Error> {
+        match fs::DirBuilder::new().mode(SNAPSHOT_DIRECTORY_MODE).create(root) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(snapshot_error(error)),
+        }
+        let metadata = fs::symlink_metadata(root).map_err(snapshot_error)?;
+        if !metadata.is_dir()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.permissions().mode() & SNAPSHOT_OTHER_ACCESS_BITS != 0
+        {
+            return Err(snapshot_error("snapshot directory is not private"));
+        }
+        let sweep_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(SNAPSHOT_FILE_MODE)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(root.join(SNAPSHOT_SWEEP_LOCK_FILE))
+            .map_err(snapshot_error)?;
+        rustix::fs::flock(&sweep_lock, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(snapshot_error)?;
+        Self::sweep(root)?;
+        let directory =
+            Builder::new().prefix(SNAPSHOT_DIR_PREFIX).tempdir_in(root).map_err(snapshot_error)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(SNAPSHOT_FILE_MODE)
+            .open(directory.path().join(SNAPSHOT_OWNER_LOCK_FILE))
+            .map_err(snapshot_error)?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(snapshot_error)?;
+        Ok(Self { directory, _lock: lock })
+    }
+
+    fn sweep(root: &Path) -> Result<(), Error> {
+        for entry in fs::read_dir(root).map_err(snapshot_error)? {
+            let entry = entry.map_err(snapshot_error)?;
+            let name = entry.file_name();
+            let Some(suffix) =
+                name.to_str().and_then(|name| name.strip_prefix(SNAPSHOT_DIR_PREFIX))
+            else {
+                continue;
+            };
+            if suffix.is_empty() || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(entry.path()).map_err(snapshot_error)?;
+            if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+                continue;
+            }
+            let lock = match OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(entry.path().join(SNAPSHOT_OWNER_LOCK_FILE))
+            {
+                Ok(lock) => Some(lock),
+                Err(error) if error.kind() == ErrorKind::NotFound => None,
+                Err(error) => return Err(snapshot_error(error)),
+            };
+            if let Some(lock) = &lock {
+                if !lock.metadata().map_err(snapshot_error)?.is_file() {
+                    continue;
+                }
+                match rustix::fs::flock(lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+                {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => continue,
+                    Err(error) => return Err(snapshot_error(error)),
+                }
+            }
+            fs::remove_dir_all(entry.path()).map_err(snapshot_error)?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn begin_snapshot_batch() -> SnapshotBatch<'static> {
@@ -88,7 +190,18 @@ impl SnapshotStore {
             locator_order: VecDeque::new(),
             pinned: HashMap::new(),
             total_bytes: 0,
+            directory: None,
         }
+    }
+
+    fn directory(&mut self) -> Result<PathBuf, Error> {
+        if self.directory.is_none() {
+            self.directory = Some(SnapshotDirectory::new()?);
+        }
+        self.directory
+            .as_ref()
+            .map(|directory| directory.directory.path().to_path_buf())
+            .ok_or_else(|| snapshot_error("snapshot directory missing"))
     }
 
     fn pin(&mut self, held: &mut HashSet<SnapshotKey>, key: SnapshotKey) {
@@ -206,14 +319,15 @@ impl<'store> SnapshotBatch<'store> {
             .map_err(|error| git_err(SNAPSHOT_OPERATION, error))?;
         let key = (repository_key(repo)?, oid);
         let store = self.store;
-        {
+        let directory = {
             let mut guard = store.lock().map_err(snapshot_error)?;
             if guard.entries.contains_key(&key) {
                 guard.pin(&mut self.held, key);
                 return Ok(oid.to_string());
             }
-        }
-        let entry = write_snapshot_file(bytes)?;
+            guard.directory()?
+        };
+        let entry = write_snapshot_file(&directory, bytes)?;
         let mut evicted = Vec::new();
         let mut guard = store.lock().map_err(snapshot_error)?;
         if guard.entries.contains_key(&key) {

@@ -569,22 +569,18 @@ def group_alive(pgid):
     if sys.platform == 'linux':
         found = False
         try:
-            for entry in LINUX_PROC.iterdir():
-                if not entry.name.isdecimal():
-                    continue
-                try:
-                    fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                except FileNotFoundError:
-                    continue
-                if len(fields) <= LINUX_PROC_GROUP_FIELD:
-                    return True
-                if int(fields[LINUX_PROC_GROUP_FIELD]) != pgid:
-                    continue
-                found = True
-                if fields[LINUX_PROC_STATE_FIELD] not in DEAD_PROCESS_STATES:
-                    return True
-        except (OSError, ValueError):
+            entries = tuple(LINUX_PROC.iterdir())
+        except OSError:
             return True
+        for entry in entries:
+            if not entry.name.isdecimal():
+                continue
+            member = linux_member(entry)
+            if member is None or member[0] != pgid:
+                continue
+            found = True
+            if member[1] not in DEAD_PROCESS_STATES:
+                return True
         if found:
             return False
         try:
@@ -592,6 +588,20 @@ def group_alive(pgid):
         except ProcessLookupError:
             return False
     return True
+
+
+def linux_member(entry):
+    try:
+        raw = (entry / 'stat').read_bytes()
+    except OSError:
+        return None
+    fields = raw.rpartition(b') ')[2].split()
+    if len(fields) <= LINUX_PROC_GROUP_FIELD:
+        return None
+    try:
+        return int(fields[LINUX_PROC_GROUP_FIELD]), fields[LINUX_PROC_STATE_FIELD]
+    except ValueError:
+        return None
 
 
 def record_group(lock, token, pgid):

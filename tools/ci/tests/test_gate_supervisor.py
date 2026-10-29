@@ -53,6 +53,79 @@ class GateSupervisorTests(unittest.TestCase):
                     with mock.patch.object(gate.os, 'killpg'):
                         self.assertTrue(gate.group_alive(1234))
 
+    def linux_group_alive(self, root, pgid):
+        with mock.patch.object(gate.sys, 'platform', 'linux'):
+            with mock.patch.object(gate, 'LINUX_PROC', root):
+                with mock.patch.object(gate.os, 'killpg', side_effect=[None, ProcessLookupError]):
+                    return gate.group_alive(pgid)
+
+    def test_linux_group_alive_handles_comm_with_spaces_and_parentheses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            member = root / '42'
+            member.mkdir()
+            (member / 'stat').write_bytes(b'42 (a) b (c) d) Z 1 1234 0\n')
+            self.assertEqual(len(list(root.iterdir())), 1)
+            self.assertEqual(gate.linux_member(member), (1234, b'Z'))
+            self.assertFalse(self.linux_group_alive(root, 1234))
+            (member / 'stat').write_bytes(b'42 (a) b (c) d) S 1 1234 0\n')
+            self.assertTrue(self.linux_group_alive(root, 1234))
+
+    def test_linux_group_alive_skips_vanished_unreadable_and_malformed_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            vanished = root / '41'
+            vanished.mkdir()
+            unreadable = root / '42'
+            unreadable.mkdir()
+            (unreadable / 'stat').mkdir()
+            truncated = root / '43'
+            truncated.mkdir()
+            (truncated / 'stat').write_bytes(b'43 (fixture) Z 1\n')
+            garbled = root / '44'
+            garbled.mkdir()
+            (garbled / 'stat').write_bytes(b'44 (fixture) Z 1 notanumber 0\n')
+            zombie = root / '45'
+            zombie.mkdir()
+            (zombie / 'stat').write_bytes(b'45 (fixture) Z 1 1234 0\n')
+            (root / 'self').mkdir()
+            self.assertEqual(len([entry for entry in root.iterdir() if entry.name.isdecimal()]), 5)
+            for entry in (vanished, unreadable, truncated, garbled):
+                self.assertIsNone(gate.linux_member(entry))
+            self.assertFalse(self.linux_group_alive(root, 1234))
+
+    def test_linux_group_alive_with_no_listed_member_defers_to_the_probe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with mock.patch.object(gate.sys, 'platform', 'linux'):
+                with mock.patch.object(gate, 'LINUX_PROC', root):
+                    with mock.patch.object(gate.os, 'killpg', side_effect=[None, None]):
+                        self.assertTrue(gate.group_alive(1234))
+                    with mock.patch.object(gate.os, 'killpg', side_effect=[None, ProcessLookupError]):
+                        self.assertFalse(gate.group_alive(1234))
+
+    def test_zombie_only_group_releases_stale_lock_and_live_group_keeps_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            proc = root / 'proc'
+            proc.mkdir()
+            member = proc / '42'
+            member.mkdir()
+            lock = root / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.record_group(lock, 'first', 1234)
+            with mock.patch.object(gate, 'alive', return_value=False):
+                with mock.patch.object(gate.sys, 'platform', 'linux'):
+                    with mock.patch.object(gate, 'LINUX_PROC', proc):
+                        with mock.patch.object(gate.os, 'killpg'):
+                            (member / 'stat').write_bytes(b'42 (fixture) S 1 1234 0\n')
+                            self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                            self.assertTrue(lock.exists())
+                            (member / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+                            self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
+            self.assertFalse(lock.exists())
+
     def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

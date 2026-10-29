@@ -1981,6 +1981,7 @@ fn cleanup_branch_inner(
     ) -> std::io::Result<()>,
 ) -> Result<MergeCleanup, Error> {
     let repo = open_repository(repo_path)?;
+    let _reservation = crate::checkout_reservations::lock_common(repo.commondir())?;
     #[cfg(unix)]
     replay_merge_cleanup_quarantines(&repo)?;
     if repo.state() != RepositoryState::Clean {

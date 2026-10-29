@@ -3074,7 +3074,7 @@ int git_repository_foreach_worktree(git_repository *repo,
 		git_worktree_free(worktree);
 		worktree = NULL;
 
-		if ((error = git_worktree_lookup(&worktree, repo, worktrees.strings[i]) < 0) ||
+		if ((error = git_worktree_lookup(&worktree, repo, worktrees.strings[i])) < 0 ||
 		    (error = git_repository_open_from_worktree(&worktree_repo, worktree)) < 0) {
 			if (error != GIT_ENOTFOUND)
 				goto out;

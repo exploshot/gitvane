@@ -99,10 +99,6 @@ pub fn sanitize(value: &str) -> String {
     safe
 }
 
-pub fn sanitize_lines(value: &str) -> String {
-    value.split('\n').map(sanitize).collect::<Vec<_>>().join("\n")
-}
-
 pub fn bounded_report(value: &str, limit_bytes: usize) -> String {
     let mut safe = sanitize(value);
     if safe.len() <= limit_bytes {

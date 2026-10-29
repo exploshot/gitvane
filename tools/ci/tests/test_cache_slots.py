@@ -3,7 +3,8 @@ import hashlib
 import importlib.util
 import io
 from pathlib import Path
-import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,8 +16,23 @@ GATE_PATH = ROOT / 'tools/ci/gate.py'
 MAKE_PATH = ROOT / 'Makefile'
 CARGO_SOURCE_PATH = ROOT / 'ci/src/index.ts'
 STRUCTURE_PATH = ROOT / 'tools/ci/tests/cargo_cache_structure.py'
+MODULE_CHECK_SCRIPT = 'tools/ci/module_cache_slot.py'
+MODULE_CHECK_PATH = ROOT / MODULE_CHECK_SCRIPT
+MODULE_REFUSAL_STATUS = 1
+MAKE_FIXTURE_SCRIPTS = ('gate.py', 'read_dagger_var.py')
+MAKE_FIXTURE_TIMEOUT_SECONDS = 15
+FIXTURE_ENGINE = 'tcp://fixture.invalid:1234'
+CAPTURE_GOAL = 'capture-ipc-bindings-contract'
+PROBE_GOAL = 'gate-dagger-probe'
+PROBE_MAKEFILE = f'{PROBE_GOAL}:\n\t$(GATE_DAGGER_RUN) verify --source=.\n'
+DRY_RUN_GOALS = ((CAPTURE_GOAL, ''), ('check-ipc-bindings', ''), (PROBE_GOAL, PROBE_MAKEFILE))
+SUPERVISED_DAGGER = ('DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN')
+DAGGER_CALL = ['dagger', 'call']
+CONTROL_OPERATORS = {';', '&&', '||', '|', '&', ';;'}
+SLOT = 'a'
+SLOT_OPTION = '--cache-slot'
+SLOT_FLAG = f'{SLOT_OPTION}={SLOT}'
 MIN_CARGO_TARGET_NAMES = 12
-EXPECTED_WATCH_MODULE_CALLS = 2
 EXPECTED_CARGO_TARGET_MOUNTS = 1
 ENGINE = 'docker-container://fixture-engine'
 DOCKER_HOST = 'ssh://fixture-host'
@@ -150,24 +166,129 @@ class CacheSlotTests(unittest.TestCase):
         self.assertEqual(len(disconnected_templates), len(templates) - 1)
         self.assertEqual(disconnected_mounts, mounts)
 
-    def test_makefile_forwards_slot_at_every_dagger_entry_point(self):
-        source = MAKE_PATH.read_text()
-        self.assertIn('DAGGER_CACHE_SLOT ?=', source)
-        self.assertIn('--cache-slot $(call shell-quote,$(DAGGER_CACHE_SLOT))', source)
-        self.assertIn('override DAGGER_CACHE_SLOT_ARG = $(if $(DAGGER_CACHE_SLOT),'
-                      ' --cache-slot=$(call shell-quote,$(DAGGER_CACHE_SLOT)),)', source)
-        for variable in ('DAGGER_RUN', 'GATE_DAGGER_RUN'):
-            definition = re.search(rf'^override {variable} := (.*)$', source, re.MULTILINE)
-            self.assertIsNotNone(definition)
-            self.assertIn('-m ci$(DAGGER_CACHE_SLOT_ARG)', definition.group(1))
-        watch_calls = re.findall(r'\$\(WATCH_DAGGER_CALL\) -m "\$\$[^\n]+', source)
-        self.assertEqual(len(watch_calls), EXPECTED_WATCH_MODULE_CALLS)
-        baseline_call = next(call for call in watch_calls if '-m "$$baseline_source/ci"' in call)
-        current_call = next(call for call in watch_calls if '-m "$$workspace/ci"' in call)
-        self.assertNotIn('$(DAGGER_CACHE_SLOT_ARG)', baseline_call)
-        self.assertIn('" generate-types ', baseline_call)
-        self.assertIn('"$(DAGGER_CACHE_SLOT_ARG) ipc-bindings-contract ', current_call)
+    def test_every_dagger_call_receives_the_slot_and_empty_slot_is_unchanged(self):
+        checked = 0
+        for goal, probe in DRY_RUN_GOALS:
+            with self.subTest(goal=goal):
+                expected = supervised_references(probe or MAKE_PATH.read_text(), goal)
+                empty = simple_commands(dry_run(goal, '', probe))
+                slotted = simple_commands(dry_run(goal, SLOT, probe))
+                empty_calls = dagger_calls(empty)
+                slotted_calls = dagger_calls(slotted)
+                self.assertGreater(expected, 0)
+                self.assertEqual(len(empty_calls), expected)
+                self.assertEqual(len(slotted_calls), expected)
+                self.assertFalse(any(token.startswith(SLOT_OPTION)
+                                     for command in empty for token in command))
+                for (_, empty_call), (_, slotted_call) in zip(empty_calls, slotted_calls):
+                    flag = slotted_call.index('-m') + 2
+                    self.assertEqual(slotted_call[flag], SLOT_FLAG)
+                    self.assertEqual(slotted_call[:flag] + slotted_call[flag + 1:], empty_call)
+                    checked += 1
+        self.assertGreaterEqual(checked, len(DRY_RUN_GOALS))
 
+    def test_archived_baseline_module_is_checked_before_its_dagger_call(self):
+        empty = simple_commands(dry_run(CAPTURE_GOAL, ''))
+        slotted = simple_commands(dry_run(CAPTURE_GOAL, SLOT))
+        checks = module_checks(slotted)
+        calls = dagger_calls(slotted)
+        self.assertEqual(module_checks(empty), [])
+        self.assertEqual(len(calls), supervised_references(MAKE_PATH.read_text(), CAPTURE_GOAL))
+        modules = [call[call.index('-m') + 1] for _, call in calls]
+        self.assertEqual(len(checks), 1)
+        position, module = checks[0]
+        self.assertIn(module, modules)
+        baseline = [index for index, call in calls if call[call.index('-m') + 1] == module]
+        self.assertEqual(len(baseline), 1)
+        self.assertLess(position, baseline[0])
+        self.assertEqual(module, '$baseline_source/ci')
+
+    def test_module_check_accepts_only_a_declared_cache_slot(self):
+        source = CARGO_SOURCE_PATH.read_text()
+        accepted = self.module_check(source)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        refusals = {
+            'constructor': source.replace('constructor(cacheSlot', 'initialize(cacheSlot', 1),
+            'parameter': source.replace('constructor(cacheSlot', 'constructor(cacheBucket', 1),
+            'class': source.replace('export class Ci ', 'export class Pipeline ', 1),
+            'tokens': source + '\nconst UNTERMINATED = `',
+        }
+        self.assertGreaterEqual(len(refusals), 4)
+        for case, refused in refusals.items():
+            with self.subTest(case=case):
+                self.assertNotEqual(refused, source)
+                result = self.module_check(refused)
+                self.assertEqual(result.returncode, MODULE_REFUSAL_STATUS)
+                self.assertIn('module-cache-slot:', result.stderr)
+                self.assertEqual(result.stdout, '')
+        missing = subprocess.run([sys.executable, str(MODULE_CHECK_PATH),
+                                  str(self.repository / 'absent')],
+                                 capture_output=True, text=True, check=False)
+        self.assertEqual(missing.returncode, MODULE_REFUSAL_STATUS)
+        self.assertIn('module-cache-slot:', missing.stderr)
+
+    def module_check(self, source):
+        module = self.repository / 'module'
+        (module / 'src').mkdir(parents=True, exist_ok=True)
+        (module / 'src/index.ts').write_text(source)
+        return subprocess.run([sys.executable, str(MODULE_CHECK_PATH), str(module)],
+                              capture_output=True, text=True, check=False)
+
+
+def dry_run(goal, slot, probe=''):
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        shutil.copyfile(MAKE_PATH, root / 'Makefile')
+        makefiles = ('-f', 'Makefile')
+        if probe:
+            (root / 'probe.mk').write_text(probe)
+            makefiles += ('-f', 'probe.mk')
+        (root / 'tools/ci').mkdir(parents=True)
+        for name in MAKE_FIXTURE_SCRIPTS:
+            shutil.copyfile(ROOT / 'tools/ci' / name, root / 'tools/ci' / name)
+        subprocess.run(['git', 'init', '-q', str(root)], check=True)
+        result = subprocess.run(
+            ('make', *makefiles, '-n', goal, f'GATE_LOCK={temporary}/engine.lock',
+             f'GATE_EVIDENCE_LOCK={temporary}/evidence.lock',
+             f'GATE_RAW_LOG={temporary}/gate.log', f'DAGGER_ENGINE={FIXTURE_ENGINE}',
+             f'DAGGER_CACHE_SLOT={slot}'),
+            cwd=root, capture_output=True, text=True, check=False,
+            timeout=MAKE_FIXTURE_TIMEOUT_SECONDS)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return result.stdout
+
+
+def simple_commands(script):
+    lexer = shlex.shlex(script.replace('\\\n', ''), posix=True, punctuation_chars=';&|')
+    lexer.whitespace_split = True
+    commands = [[]]
+    for token in lexer:
+        if token in CONTROL_OPERATORS:
+            commands.append([])
+        else:
+            commands[-1].append(token)
+    return [command for command in commands if command]
+
+
+def dagger_calls(commands):
+    return [(index, command[start:]) for index, command in enumerate(commands)
+            for start in range(len(command) - 1) if command[start:start + 2] == DAGGER_CALL]
+
+
+def module_checks(commands):
+    return [(index, command[command.index(MODULE_CHECK_SCRIPT) + 1])
+            for index, command in enumerate(commands) if MODULE_CHECK_SCRIPT in command]
+
+
+def supervised_references(source, goal):
+    lines = f'\n{source}'.split(f'\n{goal}:\n', 1)[1].split('\n')
+    recipe = []
+    for line in lines:
+        if not line.startswith('\t'):
+            break
+        recipe.append(line)
+    return sum('\n'.join(recipe).count(f'$({name})') for name in SUPERVISED_DAGGER)
 
 if __name__ == '__main__':
     unittest.main()

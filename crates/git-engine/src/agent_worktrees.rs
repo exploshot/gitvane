@@ -21,7 +21,7 @@ use crate::repository::{
 use crate::status::worktree_ignored_path_count;
 use crate::worktrees::{
     REMOVAL_STAGING_DIRECTORY, add_detached_agent_worktree, prune_agent_worktree_registration,
-    remove_named_worktree, remove_worktree, with_rollback, worktree_state,
+    remove_named_worktree, with_rollback, worktree_state,
 };
 
 const WORKTREE_NAME_PREFIX: &str = "gitvane-agent-";

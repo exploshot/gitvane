@@ -1534,7 +1534,7 @@ fn remove_worktree_internal(
     let _lease = crate::checkout_reservations::lock(repo_path)?;
     #[cfg(unix)]
     crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
-    let (target_path, worktree) = match known_name {
+    let worktree = match known_name {
         Some(name) => {
             let worktree =
                 repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
@@ -1542,7 +1542,7 @@ fn remove_worktree_internal(
             if worktree.path() != target_path.as_path() {
                 return Err(invalid_worktree(REMOVE_OPERATION, NO_MATCHING_WORKTREE));
             }
-            (target_path, worktree)
+            worktree
         }
         None => {
             let target_path = resolve_worktree_path(&repo, worktree_path, REMOVE_OPERATION)
@@ -1554,7 +1554,7 @@ fn remove_worktree_internal(
                 MAIN_WORKTREE_NOT_REMOVABLE,
             )
             .map_err(|err| not_a_working_tree_if_unmatched(err, worktree_path))?;
-            (target_path, worktree)
+            worktree
         }
     };
     let record = worktree_record(&repo, &worktree)?;

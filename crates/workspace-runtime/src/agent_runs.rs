@@ -2433,11 +2433,14 @@ impl RunServices {
         request: AgentRunRequest,
         automatic_author_isolation: bool,
     ) -> Result<AgentRun> {
+        let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.spawn_submitted_dispatch(run.run_id).await.map_err(|_| persistence())??;
+        self.spawn_submitted_dispatch(run.run_id, Some(dispatch))
+            .await
+            .map_err(|_| persistence())??;
         Ok(self.store.get_agent_run(run.run_id).await?.run)
     }
 
@@ -2451,17 +2454,21 @@ impl RunServices {
         if run.state != RunState::Queued {
             return Ok(run);
         }
-        self.spawn_submitted_dispatch(run.run_id);
+        self.spawn_submitted_dispatch(run.run_id, None);
         Ok(run)
     }
 
     fn spawn_submitted_dispatch(
         &self,
         run_id: AgentRunId,
+        dispatch: Option<tokio::sync::OwnedMutexGuard<()>>,
     ) -> tokio::task::JoinHandle<Result<(bool, bool)>> {
         let services = self.clone();
         tokio::spawn(async move {
-            let _dispatch = services.dispatch_lock.lock().await;
+            let _dispatch = match dispatch {
+                Some(dispatch) => dispatch,
+                None => Arc::clone(&services.dispatch_lock).lock_owned().await,
+            };
             Box::pin(services.drain_queue_locked(Some(run_id))).await
         })
     }

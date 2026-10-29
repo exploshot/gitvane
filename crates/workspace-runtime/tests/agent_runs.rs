@@ -9211,7 +9211,7 @@ async fn retry_with_same_admission_id_returns_existing_run() {
     changed.task_ref = DIFFERENT_TASK_REF.to_owned();
     assert!(matches!(
         fixture.services.admit_queued_for_test(changed).await,
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequestField { field: "taskRef" } })
     ));
 }
 
@@ -11159,7 +11159,11 @@ async fn external_start_admits_another_run_during_the_first_launch() {
 
 #[tokio::test]
 async fn reused_run_id_names_changed_task_ref() {
-    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let mut launch = process_config(SHORT_PROCESS_ARGUMENT);
+    launch
+        .register_local_task_ref(DIFFERENT_TASK_REF.to_owned())
+        .expect("different local task reference");
+    let fixture = fixture_with_launch(launch).await;
     let original = request(&fixture.path);
     fixture.services.admit_queued_for_test(original.clone()).await.expect("original admission");
     let mut changed = original;

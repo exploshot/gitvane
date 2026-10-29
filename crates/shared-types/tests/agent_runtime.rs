@@ -435,6 +435,7 @@ fn agent_run_refusals_preserve_code() {
 
     let reasons = [
         AgentRunError::InvalidRequest,
+        AgentRunError::InvalidRequestField { field: "taskRef" },
         AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },

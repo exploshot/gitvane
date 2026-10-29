@@ -191,6 +191,10 @@ def scan_runner_processes(token):
                     environment = (entry / 'environ').read_bytes()
                 except PermissionError:
                     if int(before[LINUX_PROC_PARENT_FIELD]) == own_pid:
+                        after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                        if (before[LINUX_PROC_START_FIELD] != after[LINUX_PROC_START_FIELD]
+                                or after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+                            continue
                         raise
                     continue
                 if assignment in environment.split(b'\0'):

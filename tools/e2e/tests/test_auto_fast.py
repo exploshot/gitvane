@@ -550,6 +550,32 @@ else:
                         with self.assertRaises(PermissionError):
                             app_runner.scan_runner_processes(token)
 
+    def test_linux_process_scan_skips_child_that_exits_during_environment_read(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '99999991'
+            child.mkdir()
+            stat = child / 'stat'
+            environment = child / 'environ'
+            stat.write_bytes(b'99999991 (child) ' + b' '.join([
+                b'S', str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+            ]))
+            original_read = Path.read_bytes
+
+            def read_bytes(path):
+                if path == environment:
+                    stat.write_bytes(b'99999991 (child) ' + b' '.join([
+                        b'Z', str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+                    ]))
+                    raise PermissionError(path)
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+
     def test_host_audit_terminates_detached_child_and_still_fails(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'started', 'helper')

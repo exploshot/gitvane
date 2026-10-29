@@ -11068,6 +11068,72 @@ async fn cancelled_submit_after_insert_keeps_queue_worker_alive() {
 }
 
 #[tokio::test]
+async fn cancelled_submit_during_launch_still_starts_the_run() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let run = request(&fixture.path);
+    let run_id = run.run_id;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_before_launch_for_test(Arc::clone(&gate));
+    let submit = tokio::spawn(async move { services.submit(run).await });
+    gate.reached.notified().await;
+    assert_eq!(
+        fixture.store.get_agent_run(run_id).await.expect("preparing row").run.state,
+        RunState::Preparing
+    );
+    submit.abort();
+    assert!(submit.await.expect_err("cancelled submit").is_cancelled());
+    gate.release.notify_one();
+    let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = fixture.services.get(run_id).await.expect("run state");
+            if current.state == RunState::Completed {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached launch deadline");
+    assert_eq!(completed.state, RunState::Completed);
+}
+
+#[tokio::test]
+async fn external_start_returns_the_admitted_run_while_its_launch_continues() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let run = request(&fixture.path);
+    let run_id = run.run_id;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture
+        .services
+        .clone()
+        .with_before_launch_for_test(Arc::clone(&gate))
+        .with_admitted_reply_wait_for_test(Duration::ZERO);
+    let admitted =
+        tokio::time::timeout(LIVE_STATE_DEADLINE, services.submit_external_admitted(run))
+            .await
+            .expect("admitted reply deadline")
+            .expect("admitted run");
+    assert_eq!(admitted.run_id, run_id);
+    assert!(matches!(admitted.state, RunState::Queued | RunState::Preparing));
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("launch gate deadline");
+    gate.release.notify_one();
+    let completed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = fixture.services.get(run_id).await.expect("run state");
+            if current.state == RunState::Completed {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached launch deadline");
+    assert_eq!(completed.state, RunState::Completed);
+}
+
+#[tokio::test]
 async fn unavailable_queued_task_does_not_block_later_run() {
     let fixture = fixture().await;
     let mut unavailable = request(&fixture.path);

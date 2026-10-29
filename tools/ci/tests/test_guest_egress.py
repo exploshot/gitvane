@@ -908,6 +908,14 @@ class GuestEgressTests(unittest.TestCase):
                              {}),
                             ('POST', f'/chatgpt/{account}/{model}',
                              {module.ACCOUNT_ROUTING_HEADER: 'eu'}),
+                            ('POST', f'/chatgpt/{account}/{model}',
+                             {module.FEDRAMP_HEADER: 'false'}),
+                            ('POST', f'/chatgpt/{account}/{model}',
+                             {module.FEDRAMP_HEADER: 'True'}),
+                            ('GET', f'/chatgpt/{account}/{bundle}',
+                             {module.FEDRAMP_HEADER: '1'}),
+                            ('POST', f'/anthropic/{account}/v1/messages', {}),
+                            ('POST', f'/openai/{account}/v1/responses', {}),
                         ]
                         self.assertGreater(len(refused), 0)
                         for method, route, extra in refused:

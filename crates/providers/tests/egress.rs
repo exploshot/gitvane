@@ -503,6 +503,46 @@ async fn codex_fedramp_headers_reach_bundle_discovery_and_gov_workspace_transpor
 }
 
 #[tokio::test]
+async fn codex_fedramp_header_is_refused_unless_true_on_a_chatgpt_workspace_host() {
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(CHATGPT_MODEL_HOST, vec![EgressMethod::Post]).expect("chatgpt host"),
+        AllowedHost::new(MODEL_HOST, vec![EgressMethod::Post]).expect("anthropic host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let service = EgressService::new(policy);
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let transport = FakeHttpTransport::new(vec![reply(200, None)]);
+    let refused = [
+        (CHATGPT_MODEL_HOST, "/backend-api/codex/responses", "false"),
+        (CHATGPT_MODEL_HOST, "/backend-api/codex/responses", "True"),
+        (CHATGPT_MODEL_HOST, "/backend-api/codex/responses", ""),
+        (MODEL_HOST, "/v1/messages", "true"),
+    ];
+    let mut refused_count = 0;
+    for (host, path, value) in refused {
+        let result = service
+            .execute(
+                session('a'),
+                EgressRequest {
+                    url: format!("https://{host}{path}"),
+                    method: EgressMethod::Post,
+                    account_id: MODEL_ACCOUNT_ID.to_owned(),
+                    headers: vec![(CHATGPT_FEDRAMP_HEADER.to_owned(), value.to_owned())],
+                },
+                b"{}",
+                &resolver,
+                &transport,
+                &NoCredentials,
+            )
+            .await;
+        assert_denied(result);
+        refused_count += 1;
+    }
+    assert_eq!(refused_count, 4);
+    assert!(transport.calls.lock().expect("calls").is_empty());
+}
+
+#[tokio::test]
 async fn selected_codex_subscription_can_renew_only_at_oauth_token_path() {
     let account = model_account(MODEL_ACCOUNT_ID, AccountToolKind::Codex, true);
     let registry = AccountRegistry::new(vec![account], Vec::new(), Vec::new()).expect("registry");

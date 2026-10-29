@@ -45,6 +45,7 @@ ROUTING_HEADER_OVERRIDES = frozenset((ROUTING_US, ROUTING_US_CR))
 CHATGPT_ACCOUNT_HEADER = "chatgpt-account-id"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
 FEDRAMP_HEADER = "x-openai-fedramp"
+FEDRAMP_TRUE = "true"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
@@ -485,6 +486,11 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
+        fedramp_values = self.headers.get_all(FEDRAMP_HEADER, ())
+        if fedramp_values and (len(parts) < 2 or parts[1] != "chatgpt"
+                               or any(value != FEDRAMP_TRUE for value in fedramp_values)):
+            self.send_error(HTTP_BAD_REQUEST)
+            return
         package_request = len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST]
         if package_request:
             package_path = "/" + parts[3]

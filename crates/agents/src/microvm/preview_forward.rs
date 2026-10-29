@@ -331,12 +331,16 @@ fn record_activity(connections: &Mutex<BTreeMap<usize, ConnectionSlot>>, id: usi
     Ok(())
 }
 
+fn established_streams(connections: &BTreeMap<usize, ConnectionSlot>, id: usize) -> usize {
+    connections.iter().filter(|(candidate, slot)| **candidate != id && slot.established).count()
+}
+
 fn admit_authenticated_connection(
     connections: &Mutex<BTreeMap<usize, ConnectionSlot>>,
     id: usize,
     client: &TcpStream,
 ) -> Result<AdmissionOutcome> {
-    if connections.lock().map_err(|_| failure())?.len() > MAX_CONNECTIONS {
+    if established_streams(&connections.lock().map_err(|_| failure())?, id) >= MAX_CONNECTIONS {
         let deadline = Instant::now() + ADMISSION_DISCONNECT_GRACE;
         while Instant::now() < deadline {
             if client_socket_state(client)? == ClientState::Closed {
@@ -350,7 +354,7 @@ fn admit_authenticated_connection(
     if state == ClientState::Closed {
         return Ok(AdmissionOutcome::Rejected(AdmissionRejection::Disconnected));
     }
-    let outcome = if connections.len() > MAX_CONNECTIONS {
+    let outcome = if established_streams(&connections, id) >= MAX_CONNECTIONS {
         let oldest = connections
             .iter()
             .filter(|(candidate, slot)| **candidate != id && slot.established)

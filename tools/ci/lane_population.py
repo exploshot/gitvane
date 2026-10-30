@@ -50,6 +50,8 @@ EXPECTED_IGNORED_TESTS = {
         'session::live_guest_reads_embedded_manifest_from_base_image',
         'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
         'session::live_guest_agent_reads_file_written_by_setup_overlay',
+        'session::live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle',
+        'session::live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle',
         'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
         'session::live_guest_large_stdout_survives_delayed_reader_in_order',
         'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
@@ -208,8 +210,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
 )
-TOOLS_CI_TEST_COUNT = 672
-TOOLS_CI_TEST_DIGEST = '9f70a64b2debd0da46a3056133e8981598e43d190db0c467f3fcb602e3b35e2b'
+TOOLS_CI_TEST_COUNT = 673
+TOOLS_CI_TEST_DIGEST = 'cc2934f7821c1163e699158d18b0e00bfb0aca81fd8e9793877cba5de0fdccaa'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',

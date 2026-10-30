@@ -130,7 +130,7 @@ def harness_source(directory):
 
 
 def listener_harness_source(directory, guest_worktree, launch_failure=None, concurrent=False,
-                            relay_program=None):
+                            relay_program=None, host_peer=True):
     source = SERVICE.read_text()
     header = HEADER.read_text()
     mcp_header = MCP_HEADER.read_text()
@@ -275,6 +275,17 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         '#include <sys/wait.h>',
         '#include <time.h>',
         '#include <unistd.h>',
+        '#ifdef __linux__',
+        '#include <linux/vm_sockets.h>',
+        '#else',
+        '#define AF_VSOCK 40',
+        '#define VMADDR_CID_HOST 2',
+        'struct sockaddr_vm {',
+        '    sa_family_t svm_family; unsigned short svm_reserved1;',
+        '    unsigned int svm_port; unsigned int svm_cid;',
+        '    unsigned char svm_zero[4];',
+        '};',
+        '#endif',
         '#ifndef __linux__',
         'struct ucred { pid_t pid; uid_t uid; gid_t gid; };',
         '#define SO_PEERCRED SO_TYPE',
@@ -316,6 +327,18 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         'static int create_mcp_listener(void) { '
         'return socket(AF_UNIX, SOCK_STREAM, 0); }',
         'static int recover_agent_overlays(void) { return 0; }',
+        'static int guest_accept(int listener, struct sockaddr *address, socklen_t *length) {',
+        '    int channel = accept(listener, NULL, NULL);',
+        '    if (channel >= 0 && address != NULL && length != NULL',
+        '        && *length >= sizeof(struct sockaddr_vm)) {',
+        '        struct sockaddr_vm peer = { .svm_family = AF_VSOCK,',
+        f'            .svm_cid = {"VMADDR_CID_HOST" if host_peer else "VMADDR_CID_HOST + 1"} }};',
+        '        memcpy(address, &peer, sizeof(peer));',
+        '        *length = sizeof(peer);',
+        '    }',
+        '    return channel;',
+        '}',
+        '#define accept guest_accept',
         'static pid_t failed_task_fork(void) { errno = EAGAIN; return -1; }'
         if launch_failure == 'fork' else '',
         '#define fork() failed_task_fork()' if launch_failure == 'fork' else '',
@@ -325,6 +348,7 @@ def listener_harness_source(directory, guest_worktree, launch_failure=None, conc
         if launch_failure == 'socketpair' else '',
         section(source, 'static int serve_listener(int listener, int mcp_listener)',
                 '\n}\n\nint main(') + '\n}',
+        '#undef accept',
         'int main(int argc, char **argv) {',
         '    if (argc != 2) { return 2; }',
         '    int mcp_listener = create_mcp_listener();',
@@ -592,6 +616,35 @@ class GuestProfileControlTests(unittest.TestCase):
                         finally:
                             guest.terminate()
                             guest.communicate(timeout=2)
+
+    def test_listener_rejects_non_host_vsock_peer(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            program = root / 'listener'
+            built = subprocess.run(
+                [compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',
+                 '-x', 'c', '-', '-o', str(program)],
+                input=listener_harness_source(root, root, host_peer=False),
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(built.returncode, 0, built.stderr)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(root / 'listener.sock'))
+                listener.listen(4)
+                with subprocess.Popen([str(program), str(listener.fileno())],
+                                      pass_fds=(listener.fileno(),),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as guest:
+                    try:
+                        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                            client.settimeout(2)
+                            client.connect(str(root / 'listener.sock'))
+                            client.sendall(record(b'T' + bytes(19)))
+                            self.assertEqual(client.recv(1), b'')
+                    finally:
+                        guest.terminate()
+                        guest.communicate(timeout=2)
 
     def test_doorbell_is_served_while_task_runs_without_changing_its_result(self):
         with self.running_listener() as root:

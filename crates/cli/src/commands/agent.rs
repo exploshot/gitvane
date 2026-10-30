@@ -1308,11 +1308,7 @@ fn artifact_output(
     let mut rendered = String::new();
     let mut displayed_bytes = 0;
     for character in content.chars() {
-        let escaped = if character == '\n' {
-            "\n".to_owned()
-        } else {
-            views::sanitize(&character.to_string())
-        };
+        let escaped = views::sanitize(&character.to_string());
         if rendered.len() + escaped.len() > ARTIFACT_CHUNK_BYTES as usize {
             break;
         }

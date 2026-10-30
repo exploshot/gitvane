@@ -95,8 +95,9 @@ const PAGED_ARTIFACT_BYTES: &[u8] = b"paged artifact";
 const TEXT_ARTIFACT_RUN_SEED: u8 = 90;
 const TEXT_ARTIFACT_KIND: &str = "text-artifact";
 const TEXT_ARTIFACT_LOG: &str = "first line\nsecond line\n";
+const TEXT_ARTIFACT_ESCAPED: &str = "first line\\nsecond line\\n";
 const ANSI_ARTIFACT_LOG: &str = "\u{1b}[31mred\u{1b}[0m\n";
-const ANSI_ARTIFACT_ESCAPED: &str = "\\u{1b}[31mred\\u{1b}[0m\n";
+const ANSI_ARTIFACT_ESCAPED: &str = "\\u{1b}[31mred\\u{1b}[0m\\n";
 const SPLIT_ARTIFACT_LOG: &str = "a\u{e9}";
 const SPLIT_ARTIFACT_PREFIX_BYTES: u32 = 2;
 const MALFORMED_SPLIT_ARTIFACT_BYTES: &[u8] = &[0xc3, b'('];
@@ -2509,7 +2510,7 @@ async fn artifact_text_mode_prints_the_recorded_content() {
     assert_eq!(
         output.text,
         format!(
-            "{artifact_id}\t0\t{} bytes\teof=true\n{TEXT_ARTIFACT_LOG}",
+            "{artifact_id}\t0\t{} bytes\teof=true\n{TEXT_ARTIFACT_ESCAPED}",
             TEXT_ARTIFACT_LOG.len()
         )
     );

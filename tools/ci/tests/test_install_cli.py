@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -56,12 +57,12 @@ class InstallCliTests(unittest.TestCase):
             self.pair(source, 'first')
             install_cli.install(source, destination)
             launcher = destination / install_cli.RELEASES / install_cli.LAUNCHER
-            launcher.write_text(install_cli.LEGACY_LAUNCHER_SCRIPT)
+            launcher.write_text('#!/usr/bin/env python3\nimport fcntl\n')
             self.pair(source, 'second')
 
             install_cli.install(source, destination)
 
-            self.assertEqual(launcher.read_text(), install_cli.LAUNCHER_SCRIPT)
+            self.assertEqual(launcher.read_text(), 'second:gv')
             self.assertEqual((destination / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_text(),
                              'second:gv')
 
@@ -140,6 +141,44 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
 
+    def test_linux_unrelated_unreadable_process_does_not_block_pruning(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.pair(root / 'release', 'current')
+            process = root / 'proc' / '123'
+            process.mkdir(parents=True)
+            (process / 'comm').write_bytes(b'\xffunrelated\n')
+            original_stat = Path.stat
+
+            def stat(path, *args, **kwargs):
+                if path == process / 'exe':
+                    raise PermissionError('unreadable exe')
+                return original_stat(path, *args, **kwargs)
+
+            with patch.object(install_cli.sys, 'platform', 'linux'):
+                with patch.object(Path, 'stat', stat):
+                    self.assertFalse(install_cli.unleased_process_uses_release(
+                        root / 'release', root / 'proc'))
+
+    def test_linux_unreadable_gv_process_blocks_pruning(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.pair(root / 'release', 'current')
+            process = root / 'proc' / '123'
+            process.mkdir(parents=True)
+            (process / 'comm').write_text('gv\n')
+            original_stat = Path.stat
+
+            def stat(path, *args, **kwargs):
+                if path == process / 'exe':
+                    raise PermissionError('unreadable exe')
+                return original_stat(path, *args, **kwargs)
+
+            with patch.object(install_cli.sys, 'platform', 'linux'):
+                with patch.object(Path, 'stat', stat):
+                    with self.assertRaisesRegex(ValueError, 'cannot inspect active gv processes'):
+                        install_cli.unleased_process_uses_release(root / 'release', root / 'proc')
+
     def test_leftover_temp_directories_and_read_only_trees_are_pruned(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -169,7 +208,7 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(len(remaining), 2)
             self.assertFalse(any(leftover.exists() for leftover in leftovers))
 
-    def test_failed_post_switch_delete_warns_and_keeps_new_release(self):
+    def test_failed_post_switch_delete_fails_and_keeps_new_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -196,7 +235,7 @@ class InstallCliTests(unittest.TestCase):
                 cwd=Path(install_cli.__file__).parent,
             )
 
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertNotEqual(completed.returncode, 0, completed.stderr)
             self.assertIn('cannot clean retired gv releases', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')

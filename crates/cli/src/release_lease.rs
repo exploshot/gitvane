@@ -1,14 +1,65 @@
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use shared_errors::{Error, Result};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::ErrorKind;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::os::unix::process::CommandExt;
+use std::path::{Component, Path};
+use std::process::Command;
 
 const RELEASE_UNAVAILABLE: &str = "release directory cannot be held";
 const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be closed";
+const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
+const RELEASES_NAME: &str = ".gv-releases";
+const LAUNCHER_NAME: &str = "launcher";
+const INSTALL_LOCK_NAME: &str = ".install.lock";
+const CURRENT_NAME: &str = "current";
+const CLI_NAME: &str = "gv";
 pub const LAUNCHER_LEASE_FD: i32 = 63;
+
+pub fn launch_current(executable: &Path) -> Result<()> {
+    if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
+        || executable.parent().and_then(Path::file_name) != Some(OsStr::new(RELEASES_NAME))
+    {
+        return Ok(());
+    }
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: LAUNCH_UNAVAILABLE,
+    };
+    let releases = executable.parent().ok_or_else(unavailable)?;
+    let guard: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    let target = std::fs::read_link(releases.join(CURRENT_NAME)).map_err(|_| unavailable())?;
+    if !matches!(target.components().collect::<Vec<_>>().as_slice(), [Component::Normal(_)]) {
+        return Err(unavailable());
+    }
+    let release = releases.join(target);
+    let directory: OwnedFd =
+        open(&release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    if unsafe { libc::dup2(directory.as_raw_fd(), LAUNCHER_LEASE_FD) } < 0 {
+        return Err(unavailable());
+    }
+    if unsafe { libc::fcntl(LAUNCHER_LEASE_FD, libc::F_SETFD, 0) } < 0 {
+        return Err(unavailable());
+    }
+    let binary = release.join(CLI_NAME);
+    let error = Command::new(binary).args(std::env::args_os().skip(1)).exec();
+    Err(Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: if error.kind() == ErrorKind::NotFound {
+            RELEASE_UNAVAILABLE
+        } else {
+            LAUNCH_UNAVAILABLE
+        },
+    })
+}
 
 pub fn hold_release(executable: &Path) -> Result<File> {
     let unavailable = || Error::StructuralHelperUnavailable {

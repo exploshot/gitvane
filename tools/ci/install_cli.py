@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import fcntl
+import filecmp
 import hashlib
 import os
 from pathlib import Path
@@ -18,40 +19,12 @@ CURRENT = 'current'
 PREVIOUS = 'previous'
 LAUNCHER = 'launcher'
 INSTALL_LOCK = '.install.lock'
-LAUNCHER_LEASE_FD = 63
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
-LAUNCHER_SCRIPT = f'''#!/usr/bin/env python3
-import fcntl
-import os
-from pathlib import Path
-import sys
+LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 
-releases = Path(__file__).resolve().parent
-with (releases / '{INSTALL_LOCK}').open('rb') as guard:
-    fcntl.flock(guard, fcntl.LOCK_EX)
-    release = releases / os.readlink(releases / '{CURRENT}')
-    descriptor = os.open(release, os.O_RDONLY | os.O_DIRECTORY)
-    fcntl.flock(descriptor, fcntl.LOCK_SH)
-    os.dup2(descriptor, {LAUNCHER_LEASE_FD}, inheritable=True)
-    if descriptor != {LAUNCHER_LEASE_FD}:
-        os.close(descriptor)
-os.execv(release / '{CLI_BINARY}', [str(release / '{CLI_BINARY}'), *sys.argv[1:]])
-'''
-LEGACY_LAUNCHER_SCRIPT = f'''#!/usr/bin/env python3
-import fcntl
-import os
-from pathlib import Path
-import sys
 
-releases = Path(__file__).resolve().parent
-with (releases / '{INSTALL_LOCK}').open('rb') as guard:
-    fcntl.flock(guard, fcntl.LOCK_EX)
-    release = releases / os.readlink(releases / '{CURRENT}')
-    descriptor = os.open(release, os.O_RDONLY | os.O_DIRECTORY)
-    fcntl.flock(descriptor, fcntl.LOCK_SH)
-    os.set_inheritable(descriptor, True)
-os.execv(release / '{CLI_BINARY}', [str(release / '{CLI_BINARY}'), *sys.argv[1:]])
-'''
+class RetirementCleanupError(ValueError):
+    pass
 
 
 def validate_pair(directory: Path) -> None:
@@ -128,7 +101,7 @@ def idle_release(directory: Path):
         os.close(descriptor)
 
 
-def unleased_process_uses_release(directory: Path) -> bool:
+def unleased_process_uses_release(directory: Path, process_root: Path = Path('/proc')) -> bool:
     binary = directory / CLI_BINARY
     if not binary.is_file():
         return False
@@ -142,10 +115,12 @@ def unleased_process_uses_release(directory: Path) -> bool:
         raise ValueError(f'cannot inspect active gv processes for {directory}: {result.stderr}')
     if sys.platform == 'linux':
         identity = binary.stat()
-        for process in Path('/proc').iterdir():
+        for process in process_root.iterdir():
             if not process.name.isdecimal():
                 continue
             try:
+                if (process / 'comm').read_bytes().strip() != CLI_BINARY.encode():
+                    continue
                 executable = (process / 'exe').stat()
             except (FileNotFoundError, ProcessLookupError):
                 continue
@@ -168,7 +143,6 @@ def installation_lock(releases: Path):
 def retire_releases(releases: Path, keep: set[str | None]):
     retirement = Path(tempfile.mkdtemp(prefix='.retired-', dir=releases))
     moved = []
-    committed = False
     with contextlib.ExitStack() as leases:
         try:
             for entry in sorted(releases.iterdir()):
@@ -188,35 +162,36 @@ def retire_releases(releases: Path, keep: set[str | None]):
                 except OSError as error:
                     raise ValueError(f'cannot prune gv release {entry}: {error}') from error
             yield
-            committed = True
-        finally:
-            if committed:
-                try:
-                    remove_tree(retirement)
-                except OSError as error:
-                    print(f'install_cli: cannot clean retired gv releases: {error}', file=sys.stderr)
-            else:
-                for retired, original in reversed(moved):
-                    os.replace(retired, original)
-                retirement.rmdir()
+        except Exception:
+            for retired, original in reversed(moved):
+                os.replace(retired, original)
+            retirement.rmdir()
+            raise
+        else:
+            try:
+                remove_tree(retirement)
+            except OSError as error:
+                raise RetirementCleanupError(f'cannot clean retired gv releases: {error}') from error
 
 
-def ensure_launcher(releases: Path) -> None:
+def ensure_launcher(releases: Path, source: Path) -> None:
     launcher = releases / LAUNCHER
     if launcher.exists():
         if launcher.is_symlink() or not launcher.is_file():
             raise ValueError(f'{launcher} is not the gv launcher')
-        contents = launcher.read_text()
-        if contents == LAUNCHER_SCRIPT:
-            return
-        if contents != LEGACY_LAUNCHER_SCRIPT:
+        native = any(
+            entry.is_dir() and not entry.is_symlink()
+            and (entry / CLI_BINARY).is_file()
+            and filecmp.cmp(launcher, entry / CLI_BINARY, shallow=False)
+            for entry in releases.iterdir()
+        )
+        if not native and not launcher.read_bytes().startswith(LEGACY_LAUNCHER_PREFIX):
             raise ValueError(f'{launcher} is not the gv launcher')
     descriptor, name = tempfile.mkstemp(prefix='.launcher-', dir=releases)
     os.close(descriptor)
     staged = Path(name)
     try:
-        staged.write_text(LAUNCHER_SCRIPT)
-        staged.chmod(0o755)
+        shutil.copy2(source / CLI_BINARY, staged)
         os.replace(staged, launcher)
     finally:
         staged.unlink(missing_ok=True)
@@ -255,7 +230,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
             and unleased_process_uses_release(destination)):
         raise ValueError(ACTIVE_LEGACY_EXECUTABLE)
     new = add_release(source, releases)
-    ensure_launcher(releases)
+    ensure_launcher(releases, source)
     current = releases / CURRENT
     previous = releases / PREVIOUS
     aliases = {name: destination / name for name in BINARIES}
@@ -302,6 +277,8 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                     replace_link(current, new)
                 if old is not None and old != new:
                     replace_link(previous, old)
+        except RetirementCleanupError:
+            raise
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)

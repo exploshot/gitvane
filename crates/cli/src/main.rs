@@ -19,6 +19,7 @@ async fn main() -> Result<ExitCode, Error> {
         path: std::path::PathBuf::from(CLI_EXECUTABLE_NAME),
         reason: EXECUTABLE_UNAVAILABLE,
     })?;
+    gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
     gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
     gitvane_core::feedback_log::initialize_deferred()?;

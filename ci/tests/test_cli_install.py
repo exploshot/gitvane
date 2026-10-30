@@ -33,7 +33,25 @@ class CliInstallTests(unittest.TestCase):
         executable = self.source / 'gv'
         executable.write_text('#!/bin/sh\n'
                               'resolved=$(python3 -c "import os,sys;print(os.path.realpath(sys.argv[1]))" "$0")\n'
+                              'if [ "${resolved##*/}" = "launcher" ]; then\n'
+                              '  exec python3 - "$resolved" "$@" <<\'PY\'\n'
+                              'import fcntl, os, sys\n'
+                              'from pathlib import Path\n'
+                              'releases = Path(sys.argv[1]).parent\n'
+                              'with (releases / ".install.lock").open("rb") as guard:\n'
+                              '    fcntl.flock(guard, fcntl.LOCK_EX)\n'
+                              '    binary = releases / os.readlink(releases / "current") / "gv"\n'
+                              '    descriptor = os.open(binary.parent, os.O_RDONLY | os.O_DIRECTORY)\n'
+                              '    fcntl.flock(descriptor, fcntl.LOCK_SH)\n'
+                              '    os.dup2(descriptor, 63, inheritable=True)\n'
+                              'os.execv(binary, [str(binary), *sys.argv[2:]])\n'
+                              'PY\n'
+                              'fi\n'
                               'if [ -n "$GV_READY_DIR" ]; then touch "$GV_READY_DIR/$$"; fi\n'
+                              'if [ -n "$GV_READY_FILE" ]; then\n'
+                              '  touch "$GV_READY_FILE"\n'
+                              '  while [ ! -e "$GV_RESUME_FILE" ]; do sleep 0.01; done\n'
+                              'fi\n'
                               'sleep 0.05\n'
                               'exec "${resolved%/*}/gitvane-structural-helper"\n')
         executable.chmod(0o755)
@@ -121,6 +139,9 @@ class CliInstallTests(unittest.TestCase):
         self.assertEqual(os.readlink(self.destination / install_cli.RELEASES / install_cli.CURRENT), old)
         self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
                          'helper-ran')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
+                         'newer')
 
     def test_concurrent_callers_use_matching_release(self):
         self.assertEqual(self.install().returncode, 0)
@@ -255,11 +276,6 @@ class CliInstallTests(unittest.TestCase):
         held = self.install_versions(range(1))[0]
         ready = self.root / 'running'
         resume = self.root / 'resume'
-        executable = self.destination / install_cli.RELEASES / held / 'gv'
-        executable.write_text('#!/bin/sh\n'
-                              'touch "$GV_READY_FILE"\n'
-                              'while [ ! -e "$GV_RESUME_FILE" ]; do sleep 0.01; done\n'
-                              'exec "${0%/*}/gitvane-structural-helper"\n')
         environment = dict(os.environ, GV_READY_FILE=str(ready), GV_RESUME_FILE=str(resume))
         running = subprocess.Popen([str(self.destination / 'gv')], env=environment,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -336,10 +352,10 @@ class CliInstallTests(unittest.TestCase):
     def test_main_holds_the_release_for_direct_binary_invocations(self):
         main = (ROOT / 'crates/cli/src/main.rs').read_text()
         release_lease = (ROOT / 'crates/cli/src/release_lease.rs').read_text()
+        self.assertIn('gitvane_cli::release_lease::launch_current(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::hold_release(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?', main)
-        self.assertIn(f'pub const LAUNCHER_LEASE_FD: i32 = {install_cli.LAUNCHER_LEASE_FD};',
-                      release_lease)
+        self.assertIn('pub const LAUNCHER_LEASE_FD: i32 = 63;', release_lease)
 
     def test_prune_preparation_failure_preserves_current(self):
         self.install_versions(range(2))
@@ -360,13 +376,17 @@ class CliInstallTests(unittest.TestCase):
         self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
                          'version-1')
 
-    def test_cleanup_failure_reports_success_after_switch(self):
+    def test_cleanup_failure_reports_failure_after_switch(self):
         self.install_versions(range(2))
         (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
         with patch.object(install_cli, 'remove_tree', side_effect=OSError('cleanup failed')):
-            install_cli.install(self.source, self.destination)
+            with self.assertRaisesRegex(ValueError, 'cannot clean retired gv releases'):
+                install_cli.install(self.source, self.destination)
         self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
                          'version-2')
+        self.assertEqual(len(self.retained_releases()), 3)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(len(self.retained_releases()), 2)
 
     def test_idle_store_keeps_exactly_two_releases(self):
         digests = self.install_versions(range(5))

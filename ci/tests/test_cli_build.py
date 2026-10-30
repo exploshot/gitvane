@@ -120,7 +120,7 @@ class CliBuildMakeTests(unittest.TestCase):
             self.assertTrue(current.is_symlink())
             self.assertTrue(previous.is_symlink())
             self.assertTrue(artifact.samefile(releases / install_cli.LAUNCHER))
-            self.assertEqual((releases / install_cli.LAUNCHER).read_text(), install_cli.LAUNCHER_SCRIPT)
+            self.assertEqual((releases / install_cli.LAUNCHER).read_bytes(), b'new fixture binary')
             self.assertEqual((current / 'gv').read_bytes(), b'new fixture binary')
             self.assertTrue(os.access(current / 'gv', os.X_OK))
             self.assertEqual((current / 'gitvane-structural-helper').read_bytes(),

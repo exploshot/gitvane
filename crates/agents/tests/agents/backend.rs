@@ -1484,6 +1484,7 @@ fn preview_owner_identity_proves_live_process_and_rejects_stale_boot() {
 const PREVIEW_TEST_TRANSFER_LIMIT: usize = 8 * 1024 * 1024;
 const PREVIEW_TEST_EXCESS_BYTES: usize = 1024;
 const PREVIEW_TEST_MAX_CONNECTIONS: usize = 16;
+const PREVIEW_TEST_ADMISSION_MARKER: u8 = b'a';
 const PREVIEW_TEST_RESPONSE_HEAD_BYTES: usize = 4096;
 const PREVIEW_TEST_STOP_TIMEOUT: Duration = Duration::from_secs(1);
 const PREVIEW_TEST_WRITE_CHUNK: usize = 16 * 1024;
@@ -2889,6 +2890,80 @@ struct PreviewDelayedHeadDriver {
     replacement_finished: Arc<AtomicBool>,
 }
 
+struct PreviewGate {
+    open: Mutex<bool>,
+    changed: std::sync::Condvar,
+}
+
+impl PreviewGate {
+    fn new() -> Self {
+        Self { open: Mutex::new(false), changed: std::sync::Condvar::new() }
+    }
+
+    fn release(&self) {
+        *self.open.lock().expect("gate state") = true;
+        self.changed.notify_all();
+    }
+
+    fn wait(&self) {
+        let mut open = self.open.lock().expect("gate state");
+        while !*open {
+            open = self.changed.wait(open).expect("gate wait");
+        }
+    }
+}
+
+struct PreviewHeldReplacementDriver {
+    guests: Arc<Mutex<Vec<std::os::unix::net::UnixStream>>>,
+    held: Mutex<std::sync::mpsc::Sender<()>>,
+    first_gate: Arc<PreviewGate>,
+    second_gate: Arc<PreviewGate>,
+}
+
+impl BackendDriver for PreviewHeldReplacementDriver {
+    fn probe_liveness(&self) -> shared_errors::Result<bool> {
+        Ok(true)
+    }
+
+    fn stop(&self, _grace: Duration) -> shared_errors::Result<GuestExit> {
+        Ok(GuestExit::Code { code: 0 })
+    }
+
+    fn wait(&self) -> GuestExitFuture<'_> {
+        Box::pin(async { Ok(GuestExit::Code { code: 0 }) })
+    }
+
+    fn connect_vsock(&self, _port: u32) -> shared_errors::Result<Box<dyn VmStream>> {
+        let (host, mut guest) = std::os::unix::net::UnixStream::pair().expect("guest pair");
+        let guests = Arc::clone(&self.guests);
+        let held = self.held.lock().expect("held sender").clone();
+        let first_gate = Arc::clone(&self.first_gate);
+        let second_gate = Arc::clone(&self.second_gate);
+        std::thread::spawn(move || {
+            let head = preview_guest_head(&mut guest);
+            let first_replacement = head.starts_with("GET /replacement-first ");
+            if first_replacement {
+                held.send(()).expect("first replacement held");
+                first_gate.wait();
+            } else if head.starts_with("GET /replacement-second ") {
+                held.send(()).expect("second replacement held");
+                second_gate.wait();
+            } else {
+                guests.lock().expect("guest streams").push(guest.try_clone().expect("guest clone"));
+            }
+            guest
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+                .expect("stream response head");
+            if first_replacement {
+                guest.write_all(&[PREVIEW_TEST_ADMISSION_MARKER]).expect("admission marker");
+            }
+            let mut byte = [0];
+            while guest.read(&mut byte).is_ok_and(|read| read > 0) {}
+        });
+        Ok(Box::new(host))
+    }
+}
+
 struct PreviewPendingHeadDriver {
     pending: Arc<AtomicUsize>,
     release: Arc<AtomicBool>,
@@ -3661,6 +3736,55 @@ fn preview_forwarding_reset_replacement_does_not_evict_established_streams() {
 #[test]
 fn preview_forwarding_gracefully_closed_replacement_does_not_evict_established_streams() {
     preview_forwarding_closed_replacement_keeps_established_streams(false);
+}
+
+#[test]
+fn preview_forwarding_pending_replacements_below_cap_do_not_evict_established_streams() {
+    let guests = Arc::new(Mutex::new(Vec::new()));
+    let (held_sender, held_receiver) = std::sync::mpsc::channel();
+    let first_gate = Arc::new(PreviewGate::new());
+    let second_gate = Arc::new(PreviewGate::new());
+    let backend = Arc::new(BackendHandle::from_driver(Box::new(PreviewHeldReplacementDriver {
+        guests: Arc::clone(&guests),
+        held: Mutex::new(held_sender),
+        first_gate: Arc::clone(&first_gate),
+        second_gate: Arc::clone(&second_gate),
+    })));
+    let forwarder = PreviewForwarder::start(backend, PREVIEW_TEST_GUEST_PORT).expect("forwarder");
+    let address: SocketAddr =
+        forwarder.endpoint().strip_prefix("http://").expect("scheme").parse().expect("address");
+    let route = forwarder.bootstrap_url().expect("bootstrap URL");
+    let cookie = preview_cookie(&preview_request(
+        address,
+        route.strip_prefix(&forwarder.endpoint()).expect("bootstrap route"),
+        "",
+    ));
+    let established = PREVIEW_TEST_MAX_CONNECTIONS - 1;
+    let mut clients = Vec::with_capacity(established);
+    for _ in 0..established {
+        let (client, response) = preview_open_idle_response(address, &cookie);
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        clients.push(client);
+    }
+    assert_eq!(clients.len(), established);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
+    let mut first = TcpStream::connect(address).expect("first replacement client");
+    write!(first, "GET /replacement-first HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+        .expect("first replacement request");
+    let mut second = TcpStream::connect(address).expect("second replacement client");
+    write!(second, "GET /replacement-second HTTP/1.1\r\nHost: 127.0.0.1\r\n{cookie}\r\n")
+        .expect("second replacement request");
+    for _ in 0..2 {
+        held_receiver.recv_timeout(PREVIEW_TEST_DISCONNECT_BOUND).expect("replacement held");
+    }
+    first_gate.release();
+    first.set_read_timeout(Some(PREVIEW_TEST_DISCONNECT_BOUND)).expect("first response timeout");
+    assert!(preview_read_response_head(&mut first).starts_with(b"HTTP/1.1 200"));
+    let mut marker = [0];
+    first.read_exact(&mut marker).expect("first replacement admitted");
+    assert_eq!(marker, [PREVIEW_TEST_ADMISSION_MARKER]);
+    assert_preview_existing_streams_alive(&mut clients, &guests);
+    second_gate.release();
 }
 
 fn preview_forwarding_closed_replacement_keeps_established_streams(reset_connection: bool) {

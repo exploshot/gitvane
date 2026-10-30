@@ -242,22 +242,47 @@ fn launch_request_names_invalid_task_ref_and_unsupported_kind() {
         Vec::new(),
     )
     .expect("run input");
-    for (kind, task_ref, expected_site) in [
-        (RunKind::LocalTask, " ", shared_errors::InvalidRequestSite::TaskRefInvalid),
-        (RunKind::UserLayerBuild, "task-a", shared_errors::InvalidRequestSite::RunKindUnsupported),
-    ] {
-        let refused = AgentRunRequest::new(
-            run_id(),
-            "/repo".to_owned(),
-            kind,
-            task_ref.to_owned(),
-            IsolationClass::DirectProcess,
-            input.clone(),
-        )
-        .expect_err("invalid launch field");
-        assert_eq!(refused, shared_errors::Error::invalid_agent_run(expected_site));
-        assert!(refused.to_string().contains(expected_site.name()));
-    }
+    let invalid_task_ref = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        " ".to_owned(),
+        IsolationClass::DirectProcess,
+        input.clone(),
+    )
+    .expect_err("invalid task reference");
+    assert!(matches!(
+        &invalid_task_ref,
+        shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequestField {
+                field: AgentRunRequestField::TaskRef
+            }
+        }
+    ));
+    assert!(invalid_task_ref.to_string().contains("taskRef"));
+
+    let unsupported_kind = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::UserLayerBuild,
+        "task-a".to_owned(),
+        IsolationClass::DirectProcess,
+        input,
+    )
+    .expect_err("unsupported run kind");
+    assert!(matches!(
+        &unsupported_kind,
+        shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequest {
+                site: shared_errors::InvalidRequestSite::RunKindUnsupported
+            }
+        }
+    ));
+    assert!(
+        unsupported_kind
+            .to_string()
+            .contains(shared_errors::InvalidRequestSite::RunKindUnsupported.name())
+    );
 }
 
 #[test]

@@ -375,7 +375,10 @@ async fn remote_artifact_and_ownership_reads_are_bounded() {
     )
     .await;
     assert_eq!(started["status"], "success");
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     let history = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&fixture.store),
         fixture.repository.temp.path().join("data"),
@@ -670,7 +673,10 @@ async fn remote_detail_pages_steps_and_artifacts_and_refuses_without_a_run_host(
     )
     .await;
     assert_eq!(started["status"], "success");
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     let history = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&fixture.store),
         fixture.repository.temp.path().join("data"),

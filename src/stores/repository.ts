@@ -3329,12 +3329,11 @@ export const useRepositoryStore = defineStore('repository', {
           tasks.setPhase(task, 'running')
           try {
             const failure = await open()
-            if (failure !== null && isTransientBusy(failure)) tasks.fail(task, failure.message, null, true, failure.code)
+            if (failure !== null && isTransientBusy(failure)) tasks.wait(task)
             return failure === null ? { status: 'ok' as const, data: null }
               : { status: 'error' as const, error: failure }
           } catch (reason: unknown) {
-            if (isTransientBusy(reason)) tasks.fail(task, errorMessage(reason, WORKTREE_COPY.failed), null,
-              true, ipcErrorCode(reason))
+            if (isTransientBusy(reason)) tasks.wait(task)
             throw reason
           }
         }, { retryRepositoryChange: false, wait: current })

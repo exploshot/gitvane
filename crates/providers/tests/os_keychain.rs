@@ -90,7 +90,9 @@ fn assert_sanitized_error(user: &str) {
     };
     assert!(matches!(
         error,
-        Error::CredentialStoreUnavailable { reason: CredentialStoreUnavailableReason::Locked }
+        Error::CredentialStoreUnavailable {
+            reason: CredentialStoreUnavailableReason::Unrecognised
+        }
     ));
     assert!(!format!("{error:?}").contains(ERROR_CANARY));
     assert!(!format!("{error}").contains(ERROR_CANARY));

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 #[cfg(unix)]
@@ -50,6 +50,7 @@ const MICROVM_WORKTREE_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\t
 const STAGE_WORKTREE_OPERATION: &str = "stage_microvm_worktree_gitdir";
 const RECONCILE_WORKTREE_OPERATION: &str = "reconcile_microvm_worktree_gitdir";
 const GITLINK_FILEMODE: i32 = 0o160000;
+const INDEX_STAGE_MASK: u16 = 0x3000;
 const MAX_GUEST_ENTRIES: usize = 1_000_000;
 const MAX_ALTERNATE_BYTES: u64 = 4_096;
 
@@ -648,14 +649,25 @@ fn prepare_index(
 }
 
 fn indexes_match(host: &Index, guest: &Index) -> bool {
-    host.len() == guest.len()
-        && host.iter().zip(guest.iter()).all(|(host_entry, guest_entry)| {
-            host_entry.path == guest_entry.path
-                && host_entry.id == guest_entry.id
-                && host_entry.mode == guest_entry.mode
-                && host_entry.flags == guest_entry.flags
-                && host_entry.flags_extended == guest_entry.flags_extended
-        })
+    if host.len() != guest.len() {
+        return false;
+    }
+    let mut entries = HashMap::with_capacity(host.len());
+    for entry in host.iter() {
+        let key = (entry.path, entry.flags & INDEX_STAGE_MASK);
+        let value = (entry.id, entry.mode, entry.flags, entry.flags_extended);
+        if entries.insert(key, value).is_some() {
+            return false;
+        }
+    }
+    for entry in guest.iter() {
+        let key = (entry.path, entry.flags & INDEX_STAGE_MASK);
+        let value = (entry.id, entry.mode, entry.flags, entry.flags_extended);
+        if entries.remove(&key) != Some(value) {
+            return false;
+        }
+    }
+    entries.is_empty()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

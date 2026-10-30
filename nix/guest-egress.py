@@ -22,17 +22,18 @@ HTTPS_PORT = 43176
 TLS_CERT_PATH = "/run/gitvane/egress-cert.pem"
 TLS_KEY_PATH = "/run/gitvane/egress-key.pem"
 ACCOUNT_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CHATGPT_ROUTE = "chatgpt"
 MODEL_ORIGINS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
-    "chatgpt": "chatgpt.com",
+    CHATGPT_ROUTE: "chatgpt.com",
     "codex-auth": "auth.openai.com",
 }
 CHATGPT_MODEL_PATH = "backend-api/codex/"
 CHATGPT_ROUTING_PATH = "backend-api/wham/accounts/check"
 CHATGPT_BUNDLE_PATH = "backend-api/wham/config/bundle"
 CHATGPT_PROXY_TLS_ORIGIN = f"https://{HTTP_HOST}:{HTTPS_PORT}"
-CHATGPT_WORKSPACE_HOSTS = frozenset((MODEL_ORIGINS["chatgpt"], "gov.chatgpt.com"))
+CHATGPT_WORKSPACE_HOSTS = frozenset((MODEL_ORIGINS[CHATGPT_ROUTE], "gov.chatgpt.com"))
 HTTPS_SCHEME = "https"
 HTTPS_DEFAULT_PORT = 443
 ORIGIN_ROOT_PATHS = ("", "/")
@@ -45,6 +46,7 @@ ROUTING_HEADER_OVERRIDES = frozenset((ROUTING_US, ROUTING_US_CR))
 CHATGPT_ACCOUNT_HEADER = "chatgpt-account-id"
 ACCOUNT_ROUTING_HEADER = "x-openai-account-routing-override"
 FEDRAMP_HEADER = "x-openai-fedramp"
+FEDRAMP_TRUE = "true"
 PACKAGE_HOST = "cache.nixos.org"
 PACKAGE_PATH_PATTERN = re.compile(r"/[A-Za-z0-9._/-]+")
 FORWARDED_HEADERS = frozenset((
@@ -247,7 +249,7 @@ def proxied_workspace_routing_response(body, selected_account_id):
     if account.get("account_routing_override") not in ROUTING_OVERRIDES:
         raise ValueError("invalid workspace routing override")
     if origin == ROUTING_NO_CONSTRAINT:
-        return body, MODEL_ORIGINS["chatgpt"]
+        return body, MODEL_ORIGINS[CHATGPT_ROUTE]
     host = workspace_backend_host(origin)
     account["workspace_backend_origin"] = CHATGPT_PROXY_TLS_ORIGIN
     rewritten = json.dumps(response, separators=(",", ":"), ensure_ascii=False).encode()
@@ -263,7 +265,7 @@ class WorkspaceRoutes:
 
     def get(self, account_id, chatgpt_account_id):
         with self.lock:
-            return self.hosts.get((account_id, chatgpt_account_id), MODEL_ORIGINS["chatgpt"])
+            return self.hosts.get((account_id, chatgpt_account_id), MODEL_ORIGINS[CHATGPT_ROUTE])
 
     def set(self, account_id, chatgpt_account_id, host):
         with self.lock:
@@ -517,6 +519,11 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
     def forward(self, method):
         target = urlsplit(self.path)
         parts = target.path.split("/", 3)
+        fedramp_values = self.headers.get_all(FEDRAMP_HEADER, ())
+        if fedramp_values and (len(parts) < 2 or parts[1] != CHATGPT_ROUTE
+                               or any(value != FEDRAMP_TRUE for value in fedramp_values)):
+            self.send_error(HTTP_BAD_REQUEST)
+            return
         package_request = len(parts) == 4 and parts[1:3] == ["package", PACKAGE_HOST]
         if package_request:
             package_path = "/" + parts[3]
@@ -530,7 +537,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 or ACCOUNT_PATTERN.fullmatch(parts[2]) is None or not parts[3]:
             self.send_error(HTTP_BAD_REQUEST)
             return
-        elif parts[1] == "chatgpt" and (
+        elif parts[1] == CHATGPT_ROUTE and (
                 PARENT_SEGMENT in PurePosixPath("/" + unquote(parts[3])).parts
                 or any(value not in ROUTING_HEADER_OVERRIDES
                        for value in self.headers.get_all(ACCOUNT_ROUTING_HEADER, ()))
@@ -545,7 +552,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             return
         else:
             host = MODEL_ORIGINS[parts[1]]
-            if parts[1] == "chatgpt":
+            if parts[1] == CHATGPT_ROUTE:
                 chatgpt_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
                 if parts[3] not in (CHATGPT_ROUTING_PATH, CHATGPT_BUNDLE_PATH):
                     host = WORKSPACE_ROUTES.get(parts[2], chatgpt_account_id)
@@ -592,7 +599,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
-            routing_response = (not package_request and parts[1] == "chatgpt"
+            routing_response = (not package_request and parts[1] == CHATGPT_ROUTE
                                 and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
             if routing_response:
                 if streaming:

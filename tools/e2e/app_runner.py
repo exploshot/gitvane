@@ -185,10 +185,16 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                    continue
                 try:
                     environment = (entry / 'environ').read_bytes()
                 except PermissionError as error:
                     if int(before[LINUX_PROC_PARENT_FIELD]) == own_pid:
+                        after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                        if (before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]
+                                and after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+                            continue
                         raise RuntimeError(f'Cannot audit E2E child PID {pid}') from error
                     continue
                 if assignment in environment.split(b'\0'):

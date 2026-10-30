@@ -503,9 +503,9 @@ else:
             owned.mkdir()
             protected.mkdir()
 
-            def process_stat(pid, parent):
+            def process_stat(pid, parent, state='S'):
                 fields = [b'0'] * (app_runner.LINUX_PROC_START_FIELD + 1)
-                fields[app_runner.LINUX_PROC_STATE_FIELD] = b'S'
+                fields[app_runner.LINUX_PROC_STATE_FIELD] = state.encode()
                 fields[app_runner.LINUX_PROC_PARENT_FIELD] = str(parent).encode()
                 fields[app_runner.LINUX_PROC_START_FIELD] = b'123'
                 return f'{pid} (fixture) '.encode() + b' '.join(fields)
@@ -516,9 +516,13 @@ else:
             (protected / 'environ').touch()
             self.assertEqual(len(list(root.iterdir())), 2)
             read_bytes = Path.read_bytes
+            retire_on_read = False
 
             def protected_read(path):
                 if path == protected / 'environ':
+                    if retire_on_read:
+                        (protected / 'stat').write_bytes(
+                            process_stat(protected.name, os.getpid(), 'Z'))
                     raise PermissionError('protected environment')
                 return read_bytes(path)
 
@@ -534,6 +538,18 @@ else:
                         with self.assertRaisesRegex(RuntimeError,
                                                     f'Cannot audit E2E child PID {protected.name}'):
                             app_runner.scan_runner_processes(token)
+                        self.assertEqual(set(app_runner.DEAD_PROCESS_STATES), {'Z', 'X'})
+                        for state in app_runner.DEAD_PROCESS_STATES:
+                            with self.subTest(state=state):
+                                (protected / 'stat').write_bytes(
+                                    process_stat(protected.name, os.getpid(), state))
+                                self.assertEqual(app_runner.scan_runner_processes(token),
+                                                 [app_runner.ProcessIdentity(int(owned.name), '123')])
+                        (protected / 'stat').write_bytes(
+                            process_stat(protected.name, os.getpid()))
+                        retire_on_read = True
+                        self.assertEqual(app_runner.scan_runner_processes(token),
+                                         [app_runner.ProcessIdentity(int(owned.name), '123')])
 
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)

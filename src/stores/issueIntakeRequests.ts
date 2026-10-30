@@ -2,6 +2,7 @@ import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { type Ref, watch } from 'vue';
 import { commands } from '@/api/ipcCommands';
+import { retryCredentialStore } from '@/api/credentialStore';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { credentialCauseForCode } from '@/utils/credentialCauses';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
@@ -218,16 +219,22 @@ function create(context: IssueIntakeRequestsContext) {
     const cause = credentialCauseForCode(code)
     const message = cause?.text ?? copy.loadFailed
     if (automatic) loadError.value = message
+    const reload = async (backgroundRetry: boolean) => {
+      if (operation === 'branches') await loadMentions(path, generation.value)
+      else if (operation === 'lookup') await loadMentionedIssues(path, generation.value, backgroundRetry,
+        subject === ISSUE_LOOKUP_LIMIT_IDENTITY ? undefined : subject)
+      else await loadPage(cursor.value, generation.value, 'refresh')
+    }
+    const retry = async (backgroundRetry = false) => {
+      if (cause !== null) await retryCredentialStore(() => reload(backgroundRetry))
+      else await reload(backgroundRetry)
+    }
     if (!tracked) background.recordFailure({ kind: 'issues', repoPath: path,
       subject: operation === 'provider' ? copy.title : operation === 'branches' ? copy.branches : copy.linkedIssues,
       identityKey: operation === 'lookup' ? JSON.stringify([path, subject]) : path }, message,
       { available: () => operation === 'lookup' ? canRetryMention(path) : path === props.repoPath,
-        run: () => {
-          if (operation === 'branches') void loadMentions(path, generation.value)
-          else if (operation === 'lookup') void loadMentionedIssues(path, generation.value, true,
-            subject === ISSUE_LOOKUP_LIMIT_IDENTITY ? undefined : subject)
-          else void loadPage(cursor.value, generation.value, 'refresh')
-        } }, automatic, code)
+        run: () => { void retry(true).catch(error => failure(path, true, error, operation, subject)) },
+        label: cause?.label }, automatic, code)
     if (!automatic) messages.add({ key: operation === 'provider' ? `repository-issues:${path}` : `repository-issues:${operation}:${path}:${subject}`,
       failure: { kind: 'issues', repository: path, code },
       severity: 'error', source: copy.title, text: message,
@@ -235,12 +242,7 @@ function create(context: IssueIntakeRequestsContext) {
       action: { label: cause?.label ?? BACKGROUND_TASK_COPY.retry,
         identity: operation === 'provider' ? `repository-issues:${path}` : `repository-issues:${operation}:${path}:${subject}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
-        run: async () => {
-          if (operation === 'branches') await loadMentions(path, generation.value)
-          else if (operation === 'lookup') await loadMentionedIssues(path, generation.value, false,
-            subject === ISSUE_LOOKUP_LIMIT_IDENTITY ? undefined : subject)
-          else await loadPage(cursor.value, generation.value, 'refresh')
-        } } })
+        run: retry } })
   }
 
   function credentialStoreUnavailable(): void {
@@ -744,6 +746,23 @@ function create(context: IssueIntakeRequestsContext) {
     const requestedState = issueState.value === ISSUE_STATE_IDS.closed ? ISSUE_STATE_IDS.closed : ISSUE_STATE_IDS.open
     loading.value = true
     loadError.value = null
+    let retryCause = credentialCauseForCode(undefined)
+    const retry = {
+      available: () => path === props.repoPath && context.getRepository() === target
+        && cursor.value === sourceCursor && issueState.value === requestedState,
+      run: () => {
+        const reload = () => loadPage(pageCursor, generation.value, navigation)
+        if (retryCause !== null) void retryCredentialStore(reload).catch(error => failure(path, true, error))
+        else void reload()
+      },
+      label: BACKGROUND_TASK_COPY.retry,
+    }
+    const failedOutcome = (reason: unknown) => {
+      const code = ipcErrorCode(reason)
+      retryCause = credentialCauseForCode(code)
+      retry.label = retryCause?.label ?? BACKGROUND_TASK_COPY.retry
+      return taskFailed(retryCause?.text ?? `${copy.loadFailed} ${providerFailureDetail(reason)}`, code)
+    }
     try {
       const result = await background.track(
         { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
@@ -753,15 +772,15 @@ function create(context: IssueIntakeRequestsContext) {
           toast: automatic,
           outcome: response => owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
             || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
-            : response.status === 'error' ? taskFailed(`${copy.loadFailed} ${providerFailureDetail(response.error)}`) : TASK_SETTLED,
-          retry: { available: () => path === props.repoPath && context.getRepository() === target && cursor.value === sourceCursor && issueState.value === requestedState,
-            run: () => { void loadPage(pageCursor, generation.value, navigation) } },
+            : response.status === 'error' ? failedOutcome(response.error) : TASK_SETTLED,
+          failure: failedOutcome,
+          retry,
         },
       )
       if (owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
       if (result.status === 'error') {
         if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
-        loadError.value = copy.loadFailed
+        loadError.value = retryCause?.text ?? copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
         scheduleSync()
         if (!automatic) failure(path, false, result.error, 'provider', '', true)
@@ -781,7 +800,7 @@ function create(context: IssueIntakeRequestsContext) {
     } catch (error) {
       if (owner === generation.value && requestId === providerRequest.value && path === props.repoPath) {
         if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
-        loadError.value = copy.loadFailed
+        loadError.value = retryCause?.text ?? copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
         scheduleSync()
         if (!automatic) failure(path, false, error, 'provider', '', true)

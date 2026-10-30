@@ -1350,7 +1350,7 @@ fn hunk_snapshot(selection_id: &str, header: &str, addition: &str) -> DiffFile {
 }
 
 fn snapshot_id(file: &DiffFile) -> String {
-    list_hunks(&[file.clone()]).unwrap()[0].id.clone()
+    list_hunks(std::slice::from_ref(file)).unwrap()[0].id.clone()
 }
 
 #[tokio::test]

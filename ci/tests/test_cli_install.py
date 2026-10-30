@@ -393,6 +393,7 @@ class CliInstallTests(unittest.TestCase):
     def test_main_holds_the_release_for_direct_binary_invocations(self):
         main = (ROOT / 'crates/cli/src/main.rs').read_text()
         release_lease = (ROOT / 'crates/cli/src/release_lease.rs').read_text()
+        self.assertIn('let executable = gitvane_cli::release_lease::running_executable()?;', main)
         self.assertIn('gitvane_cli::release_lease::launch_current(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::hold_release(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?', main)

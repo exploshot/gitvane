@@ -4,20 +4,49 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 const RELEASE_UNAVAILABLE: &str = "release directory cannot be held";
 const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be closed";
 const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
+const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
+pub const REPLACED_EXECUTABLE_SUFFIX: &str = " (deleted)";
 const RELEASES_NAME: &str = ".gv-releases";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".install.lock";
 const CURRENT_NAME: &str = "current";
 const CLI_NAME: &str = "gv";
 pub const LAUNCHER_LEASE_FD: i32 = 63;
+
+pub fn running_executable() -> Result<PathBuf> {
+    let reported = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
+        path: PathBuf::from(CLI_NAME),
+        reason: EXECUTABLE_UNAVAILABLE,
+    })?;
+    resolve_running_executable(&reported)
+}
+
+pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: reported.to_path_buf(),
+        reason: EXECUTABLE_UNAVAILABLE,
+    };
+    let located = match std::fs::symlink_metadata(reported) {
+        Ok(_) => reported.to_path_buf(),
+        Err(error) if error.kind() == ErrorKind::NotFound => reported
+            .as_os_str()
+            .as_bytes()
+            .strip_suffix(REPLACED_EXECUTABLE_SUFFIX.as_bytes())
+            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
+            .ok_or_else(unavailable)?,
+        Err(_) => return Err(unavailable()),
+    };
+    std::fs::canonicalize(located).map_err(|_| unavailable())
+}
 
 pub fn launch_current(executable: &Path) -> Result<()> {
     if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))

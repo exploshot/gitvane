@@ -1,4 +1,6 @@
-use gitvane_cli::release_lease::hold_release;
+use gitvane_cli::release_lease::{
+    REPLACED_EXECUTABLE_SUFFIX, hold_release, resolve_running_executable,
+};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs;
@@ -13,6 +15,8 @@ const HELPER_NAME: &str = "gitvane-structural-helper";
 const RELEASES_NAME: &str = ".gv-releases";
 const CURRENT_NAME: &str = "current";
 const PREVIOUS_NAME: &str = "previous";
+const LAUNCHER_NAME: &str = "launcher";
+const INSTALL_LOCK_NAME: &str = ".install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -139,4 +143,100 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
         .filter(|path| path.is_dir() && !path.is_symlink())
         .collect();
     assert_eq!(retained.len(), 2);
+}
+
+#[test]
+fn replaced_launcher_resolves_to_its_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    fs::create_dir(&releases).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::write(&launcher, b"replacement").unwrap();
+    let reported = releases.join(format!("{LAUNCHER_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
+    assert!(!reported.exists());
+    assert_eq!(
+        resolve_running_executable(&reported).unwrap(),
+        fs::canonicalize(&launcher).unwrap()
+    );
+}
+
+#[test]
+fn vanished_executable_is_a_typed_error() {
+    let root = tempfile::tempdir().unwrap();
+    let candidates = [
+        root.path().join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}")),
+        root.path().join(EXECUTABLE_NAME),
+    ];
+    assert_eq!(candidates.iter().filter(|candidate| !candidate.exists()).count(), 2);
+    for candidate in &candidates {
+        assert!(resolve_running_executable(candidate).is_err());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn launcher_replaced_before_taking_the_install_lock_runs_the_current_release() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
+    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::copy(executable, &launcher).unwrap();
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let install_lock: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .unwrap();
+    flock(&install_lock, FlockOperation::LockExclusive).unwrap();
+    let replaced: OwnedFd =
+        open(&launcher, OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty()).unwrap();
+    let replacement = releases.join(".launcher-replacement");
+    fs::copy(executable, &replacement).unwrap();
+    fs::rename(&replacement, &launcher).unwrap();
+
+    let mut running = Command::new(format!("/proc/self/fd/{}", replaced.as_raw_fd()))
+        .arg("mcp")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(replaced);
+    let process_executable = Path::new("/proc").join(running.id().to_string()).join("exe");
+    let reported = fs::canonicalize(&releases)
+        .unwrap()
+        .join(format!("{LAUNCHER_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while fs::read_link(&process_executable).unwrap() != reported {
+        assert!(Instant::now() < deadline, "launcher did not start from the replaced file");
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
+    assert!(
+        fs::read_link(&process_executable)
+            .unwrap()
+            .as_os_str()
+            .as_bytes()
+            .ends_with(REPLACED_EXECUTABLE_SUFFIX.as_bytes())
+    );
+    assert!(try_exclusive(&release));
+
+    drop(install_lock);
+    let release_executable = fs::canonicalize(release.join(EXECUTABLE_NAME)).unwrap();
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while fs::read_link(&process_executable).unwrap() != release_executable {
+        assert!(Instant::now() < deadline, "replaced launcher did not run the current release");
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
+    assert!(!try_exclusive(&release));
+    assert!(running.try_wait().unwrap().is_none());
+    drop(running.stdin.take());
+    assert!(running.wait().unwrap().success());
 }

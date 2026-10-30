@@ -177,27 +177,33 @@ def retire_releases(releases: Path, keep: set[str | None]):
                 raise RetirementCleanupError(f'cannot clean retired gv releases: {error}') from error
 
 
-def ensure_launcher(releases: Path, source: Path) -> None:
+def validate_launcher(releases: Path) -> None:
     launcher = releases / LAUNCHER
-    if launcher.exists():
-        if launcher.is_symlink() or not launcher.is_file():
-            raise ValueError(f'{launcher} is not the gv launcher')
-        native = any(
-            entry.is_dir() and not entry.is_symlink()
-            and (entry / CLI_BINARY).is_file()
-            and filecmp.cmp(launcher, entry / CLI_BINARY, shallow=False)
-            for entry in releases.iterdir()
-        )
-        if not native and not launcher.read_bytes().startswith(LEGACY_LAUNCHER_PREFIX):
-            raise ValueError(f'{launcher} is not the gv launcher')
-    descriptor, name = tempfile.mkstemp(prefix='.launcher-', dir=releases)
-    os.close(descriptor)
-    staged = Path(name)
-    try:
-        shutil.copy2(source / CLI_BINARY, staged)
-        os.replace(staged, launcher)
-    finally:
-        staged.unlink(missing_ok=True)
+    if not os.path.lexists(launcher):
+        return
+    if launcher.is_symlink() or not launcher.is_file():
+        raise ValueError(f'{launcher} is not the gv launcher')
+    native = any(
+        entry.is_dir() and not entry.is_symlink()
+        and (entry / CLI_BINARY).is_file()
+        and filecmp.cmp(launcher, entry / CLI_BINARY, shallow=False)
+        for entry in releases.iterdir()
+    )
+    if not native and not launcher.read_bytes().startswith(LEGACY_LAUNCHER_PREFIX):
+        raise ValueError(f'{launcher} is not the gv launcher')
+
+
+def swap_launcher(staged: Path, launcher: Path, backup: Path) -> None:
+    if os.path.lexists(launcher):
+        os.link(launcher, backup)
+    os.replace(staged, launcher)
+
+
+def restore_launcher(launcher: Path, backup: Path, existed: bool) -> None:
+    if os.path.lexists(backup):
+        os.replace(backup, launcher)
+    elif not existed:
+        launcher.unlink(missing_ok=True)
 
 
 def link_target(path: Path) -> str | None:
@@ -233,7 +239,9 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
             and unleased_process_uses_release(destination)):
         raise ValueError(ACTIVE_LEGACY_EXECUTABLE)
     new = add_release(source, releases)
-    ensure_launcher(releases, source)
+    validate_launcher(releases)
+    launcher = releases / LAUNCHER
+    launcher_existed = os.path.lexists(launcher)
     current = releases / CURRENT
     previous = releases / PREVIOUS
     aliases = {name: destination / name for name in BINARIES}
@@ -250,6 +258,9 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
     original_current = old
     old_previous = link_target(previous)
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
+        staged_launcher = Path(temporary) / f'{LAUNCHER}.staged'
+        launcher_backup = Path(temporary) / f'{LAUNCHER}.backup'
+        shutil.copy2(source / CLI_BINARY, staged_launcher)
         backups = {}
         if not managed:
             for name, path in aliases.items():
@@ -272,14 +283,14 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                 old = legacy_release.name
                 keep.add(old)
             with retire_releases(releases, keep):
-                if not managed:
-                    replace_link(current, old if legacy else new)
-                    for name, path in aliases.items():
-                        replace_link(path, links[name])
                 if link_target(current) != new:
                     replace_link(current, new)
                 if old is not None and old != new:
                     replace_link(previous, old)
+                swap_launcher(staged_launcher, launcher, launcher_backup)
+                if not managed:
+                    for name, path in aliases.items():
+                        replace_link(path, links[name])
         except RetirementCleanupError:
             raise
         except Exception:
@@ -291,6 +302,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                 previous.unlink(missing_ok=True)
             elif link_target(previous) != old_previous:
                 replace_link(previous, old_previous)
+            restore_launcher(launcher, launcher_backup, launcher_existed)
             if legacy_release is not None:
                 for name, path in aliases.items():
                     moved = legacy_release / name
@@ -305,7 +317,6 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()

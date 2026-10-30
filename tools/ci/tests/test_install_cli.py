@@ -208,6 +208,92 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(len(remaining), 2)
             self.assertFalse(any(leftover.exists() for leftover in leftovers))
 
+    def install_with_failing_replace(self, source: Path, destination: Path,
+                                     failing: str) -> list:
+        replaced = []
+        refused = []
+        real_replace = os.replace
+
+        def replace(origin, target):
+            replaced.append(Path(target).name)
+            if Path(target).name == failing and not refused:
+                refused.append(target)
+                raise OSError(f'refused {target}')
+            real_replace(origin, target)
+
+        with patch.object(install_cli.os, 'replace', replace):
+            with self.assertRaises(OSError):
+                install_cli.install(source, destination)
+        self.assertEqual(len(refused), 1)
+        return replaced[:replaced.index(failing) + 1]
+
+    def assert_first_install_intact(self, destination: Path, launcher_inode: int) -> None:
+        releases = destination / install_cli.RELEASES
+        launcher = releases / install_cli.LAUNCHER
+        self.assertEqual(launcher.read_text(), 'first:gv')
+        self.assertEqual(launcher.stat().st_ino, launcher_inode)
+        self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'first:gv')
+        self.assertFalse(os.path.lexists(releases / install_cli.PREVIOUS))
+        self.assertEqual({entry.name for entry in destination.iterdir()},
+                         {*install_cli.BINARIES, install_cli.RELEASES})
+
+    def test_failed_release_switch_keeps_the_previous_launcher(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            launcher = destination / install_cli.RELEASES / install_cli.LAUNCHER
+            launcher_inode = launcher.stat().st_ino
+            self.pair(source, 'second')
+
+            replaced = self.install_with_failing_replace(source, destination, install_cli.PREVIOUS)
+
+            self.assertEqual(replaced.count(install_cli.PREVIOUS), 1)
+            self.assertNotIn(install_cli.LAUNCHER, replaced)
+            self.assert_first_install_intact(destination, launcher_inode)
+
+    def test_failed_launcher_swap_keeps_the_previous_launcher(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            launcher = destination / install_cli.RELEASES / install_cli.LAUNCHER
+            launcher_inode = launcher.stat().st_ino
+            self.pair(source, 'second')
+
+            replaced = self.install_with_failing_replace(source, destination, install_cli.LAUNCHER)
+
+            self.assertEqual(replaced.count(install_cli.LAUNCHER), 1)
+            self.assertIn(install_cli.CURRENT, replaced)
+            self.assert_first_install_intact(destination, launcher_inode)
+
+    def test_failed_alias_migration_restores_the_replaced_launcher(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            old_alias = f'{install_cli.RELEASES}/{install_cli.CURRENT}/gv'
+            install_cli.replace_link(destination / 'gv', old_alias)
+            launcher = destination / install_cli.RELEASES / install_cli.LAUNCHER
+            launcher_inode = launcher.stat().st_ino
+            helper = 'gitvane-structural-helper'
+            self.pair(source, 'second')
+
+            replaced = self.install_with_failing_replace(source, destination, helper)
+
+            self.assertEqual(replaced.count(helper), 1)
+            self.assertLess(replaced.index(install_cli.LAUNCHER), replaced.index(helper))
+            self.assertEqual(os.readlink(destination / 'gv'), old_alias)
+            self.assertEqual(os.readlink(destination / helper),
+                             f'{install_cli.RELEASES}/{install_cli.CURRENT}/{helper}')
+            self.assert_first_install_intact(destination, launcher_inode)
+
     def test_failed_post_switch_delete_fails_and_keeps_new_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

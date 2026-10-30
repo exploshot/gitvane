@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { IpcApiError } from '@/api/ipcResult'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
+import { MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import {
   CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
@@ -267,6 +268,61 @@ describe('provider accounts', () => {
     expect(errors[0]?.action?.label).toBe(CREDENTIAL_STORE_COPY.reconnect)
     for (const entry of saved) expect(errors[0]?.detail).toContain(entry.connectionId)
     expect(useToastStore().items.filter(item => item.kind === 'error')).toHaveLength(1)
+  })
+
+  it('keeps the same grouped error through reloads beyond the message dedupe window', async () => {
+    vi.useFakeTimers()
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const saved = [1, 2, 3, 4].map(index => causeAccount(index, 'serviceMissing'))
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: saved } })
+
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(store.unavailable).toHaveLength(saved.length)
+    const [first] = messages.items
+    expect(first?.failure?.code).toBe(CREDENTIAL_STORE_SERVICE_MISSING_CODE)
+    expect(messages.items).toHaveLength(1)
+    const firstToastId = useToastStore().items[0]?.id
+
+    await vi.advanceTimersByTimeAsync(MESSAGE_DEDUPE_WINDOW_MS + 1)
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [...saved].reverse() } })
+    await store.loadAccounts()
+    await store.loadAccounts()
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(first?.id)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(useToastStore().items.filter(item => item.kind === 'error')).toHaveLength(1)
+    expect(useToastStore().items[0]?.id).toBe(firstToastId)
+  })
+
+  it('replaces the group when membership changes and republishes after recovery', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const initial = [causeAccount(1, 'serviceMissing'), causeAccount(2, 'serviceMissing')]
+    const added = causeAccount(3, 'serviceMissing')
+    const expanded = [...initial, added]
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: initial } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: expanded } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [] } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: expanded } })
+
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(messages.items).toHaveLength(1)
+    const firstId = messages.items[0]?.id
+    await store.loadAccounts()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).not.toBe(firstId)
+    expect(messages.items[0]?.detail).toContain(added.connectionId)
+    await store.loadAccounts()
+    expect(messages.items).toHaveLength(0)
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.failure?.code).toBe(CREDENTIAL_STORE_SERVICE_MISSING_CODE)
   })
 
   it('keeps one error per distinct credential cause', async () => {

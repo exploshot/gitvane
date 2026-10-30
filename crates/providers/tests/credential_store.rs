@@ -157,9 +157,11 @@ fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
 }
 
 const SERVICE_MISSING_ACCOUNT: &str = "service-missing-account";
+const SESSION_MISSING_ACCOUNT: &str = "session-missing-account";
 const UNRECOGNISED_ACCOUNT: &str = "unrecognised-account";
 const LOCKED_ACCOUNT: &str = "locked-account";
 const SERVICE_MISSING_MESSAGE: &str = "org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.secrets was not provided by any .service files";
+const SESSION_MISSING_MESSAGE: &str = "no secret service provider or dbus session found";
 
 fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreUnavailableReason {
     match result {
@@ -172,6 +174,15 @@ fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreU
 fn missing_secret_service_is_named_service_missing() {
     let failure = std::io::Error::other(SERVICE_MISSING_MESSAGE);
     let reason = reason_of(read_with(SERVICE, SERVICE_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn missing_dbus_session_is_named_service_missing() {
+    let failure = std::io::Error::other(SESSION_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SESSION_MISSING_ACCOUNT, move || {
         Err(keyring::Error::PlatformFailure(Box::new(failure)))
     }));
     assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);

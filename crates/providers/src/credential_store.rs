@@ -10,8 +10,13 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
-const SERVICE_MISSING_MARKERS: [&str; 4] =
-    ["serviceunknown", "not provided by any .service", "namehasnoowner", "noserver"];
+const SERVICE_MISSING_MARKERS: [&str; 5] = [
+    "serviceunknown",
+    "not provided by any .service",
+    "namehasnoowner",
+    "noserver",
+    "no secret service provider or dbus session found",
+];
 #[cfg(feature = "test-support")]
 const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
 #[cfg(feature = "test-support")]

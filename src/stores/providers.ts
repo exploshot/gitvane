@@ -45,6 +45,7 @@ interface ProviderState {
   accountMutationGeneration: number
   accountChangeRevision: number
   accountRestorationRevision: number
+  publishedCredentialCauseMembers: Partial<Record<CredentialCauseKind, string>>
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
@@ -145,6 +146,7 @@ export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accountStates: [], pendingCredentialTasks: {}, accountLoadPendingTask: null,
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0, accountRestorationRevision: 0,
+    publishedCredentialCauseMembers: {},
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInScope: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
@@ -281,19 +283,24 @@ export const useProvidersStore = defineStore('providers', {
       for (const kind of CREDENTIAL_CAUSE_KINDS) {
         const key = credentialCauseKey(kind)
         const members = this.accountStates.filter(isCredentialCauseState).filter(state => state.kind === kind)
-          .map(state => state.account)
+          .map(state => state.account.connectionId).sort()
         if (members.length === 0) {
+          delete this.publishedCredentialCauseMembers[kind]
           messages.dismissKey(key)
           useToastStore().remove(key)
           continue
         }
+        const signature = JSON.stringify(members)
+        if (this.publishedCredentialCauseMembers[kind] === signature) continue
+        this.publishedCredentialCauseMembers[kind] = signature
+        messages.dismissKey(key)
         const cause = CREDENTIAL_CAUSES[kind]
         messages.add({
           key,
           identity: { kind: 'provider-account', subject: key },
           failure: { kind: 'provider-account', code: cause.code },
           severity: 'error', source: PROVIDER_COPY.operationFailedTitle, text: cause.text,
-          detail: `${CREDENTIAL_STORE_COPY.affectedAccounts}${members.map(member => member.connectionId).join(', ')}`,
+          detail: `${CREDENTIAL_STORE_COPY.affectedAccounts}${members.join(', ')}`,
           action: { label: cause.label, identity: key, run: () => retryCredentialStore(() => this.loadAccounts()) },
         }, { replace: true })
       }

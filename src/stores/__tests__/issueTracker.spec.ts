@@ -126,6 +126,9 @@ describe('issue tracker configuration', () => {
     await oldMutation
     expect(store.pending).toBe(true)
     expect(store.error).toBeNull()
+    expect(useMessagesStore().items).toMatchObject([
+      { failure: { kind: 'issue-tracker', code: 'store', repository: '/old' } },
+    ])
     expect(ipc.getIssueTrackerBindings.mock.calls).toEqual([['/old', false], ['/new', false]])
 
     finishNew(success(null))
@@ -297,15 +300,57 @@ describe('issue tracker waiting mutations', () => {
     await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs * 10)
     expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
   })
-  it('drops a waiting binding write when the repository changes', async () => {
-    ipc.putIssueTrackerBinding.mockResolvedValue(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+  it('keeps a credential-pending binding write for its original repository after a switch', async () => {
+    ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
     const store = useIssueTrackerStore(); store.setRepository('/old'); await flushPromises()
     await store.savePrefixes('work', ['OLD'])
     expect(store.credentialWaiting).toBe(true)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: '/old', subject: 'work' }])
     store.setRepository('/new'); await flushPromises()
+    expect(store.credentialWaiting).toBe(true)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: '/old', subject: 'work' }])
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(2)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenLastCalledWith({ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] })
+    expect(store.repoPath).toBe('/new')
+    expect(store.notice).toBeNull()
     expect(store.credentialWaiting).toBe(false)
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+  it('keeps a busy binding write scheduled for its original repository after a switch', async () => {
+    vi.useFakeTimers()
+    ipc.removeIssueTrackerBinding
+      .mockResolvedValueOnce(failure('busy', 'Scheduler busy')).mockResolvedValueOnce(failure('busy', 'Scheduler busy'))
+      .mockResolvedValueOnce(failure('busy', 'Scheduler busy'))
+    const store = useIssueTrackerStore(); store.setRepository('/old'); await vi.advanceTimersByTimeAsync(0)
+    const removal = store.removePrefixes('work')
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * 10)
+    await removal
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: '/old', subject: 'work' }])
+    store.setRepository('/new'); await vi.advanceTimersByTimeAsync(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: '/old', subject: 'work' }])
+    await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs)
+    expect(ipc.removeIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(ipc.removeIssueTrackerBinding).toHaveBeenLastCalledWith('/old', 'work')
+    expect(store.notice).toBeNull()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+  it('parks a credential-pending binding response that arrives after a repository switch', async () => {
+    type BindingOutcome = ReturnType<typeof success<null>> | ReturnType<typeof failure>
+    let finishOld!: (value: BindingOutcome) => void
+    ipc.putIssueTrackerBinding.mockImplementationOnce(() => new Promise<BindingOutcome>(resolve => { finishOld = resolve }))
+    const store = useIssueTrackerStore(); store.setRepository('/old'); await flushPromises()
+    const save = store.savePrefixes('work', ['OLD'])
+    store.setRepository('/new'); await flushPromises()
+    finishOld(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    await save
+    expect(store.credentialWaiting).toBe(true)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ repoPath: '/old', subject: 'work' }])
     await store.replayCredentialWaiting()
-    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(1)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(2)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenLastCalledWith({ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] })
+    expect(store.repoPath).toBe('/new')
+    expect(store.notice).toBeNull()
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
 })

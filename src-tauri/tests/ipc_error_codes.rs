@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection, BranchRemovalRejection, Error,
-    HistoryIndexRetry, PreviewSourceUnavailableReason, StashMutationRefusal,
-    SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
+    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
+    BranchRemovalRejection, Error, HistoryIndexRetry, PreviewSourceUnavailableReason,
+    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
+    SubtreeTrailerRejection,
 };
 
 #[test]

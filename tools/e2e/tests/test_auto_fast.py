@@ -535,9 +535,10 @@ else:
                                          [app_runner.ProcessIdentity(int(owned.name), '123')])
                         (protected / 'stat').write_bytes(
                             process_stat(protected.name, os.getpid()))
-                        with self.assertRaisesRegex(RuntimeError,
-                                                    f'Cannot audit E2E child PID {protected.name}'):
+                        with self.assertRaisesRegex(app_runner.UnreadableChildProcess,
+                                                    f'Cannot audit E2E child PID {protected.name}') as caught:
                             app_runner.scan_runner_processes(token)
+                        self.assertEqual(caught.exception.pid, int(protected.name))
                         self.assertEqual(set(app_runner.DEAD_PROCESS_STATES), {'Z', 'X'})
                         for state in app_runner.DEAD_PROCESS_STATES:
                             with self.subTest(state=state):
@@ -696,6 +697,37 @@ else:
                                 with patch.object(app_runner.os, 'waitpid') as waitpid:
                                     self.assertFalse(app_runner.wait_for_owned_process(
                                         identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS))
+            slept.assert_called_once_with(app_runner.POLL_SECONDS)
+            waitpid.assert_called_once_with(42, os.WNOHANG)
+
+    def test_linux_waits_for_attested_child_with_protected_environment(self):
+        identity = app_runner.ProcessIdentity(42, '123')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '42'
+            child.mkdir()
+            stat = child / 'stat'
+
+            def write_stat(state):
+                stat.write_bytes(b'42 (child) ' + b' '.join([
+                    state, str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+                ]))
+
+            write_stat(b'R')
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(app_runner, 'process_is_owned',
+                                      side_effect=app_runner.UnreadableChildProcess(42)):
+                        with patch.object(app_runner.time, 'monotonic', return_value=0):
+                            with patch.object(app_runner.time, 'sleep', side_effect=lambda _: write_stat(b'Z')) as slept:
+                                with patch.object(app_runner.os, 'waitpid') as waitpid:
+                                    self.assertFalse(app_runner.wait_for_owned_process(
+                                        identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS))
+                    with patch.object(app_runner, 'process_is_owned',
+                                      side_effect=app_runner.UnreadableChildProcess(43)):
+                        with self.assertRaises(app_runner.UnreadableChildProcess):
+                            app_runner.wait_for_owned_process(
+                                identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS)
             slept.assert_called_once_with(app_runner.POLL_SECONDS)
             waitpid.assert_called_once_with(42, os.WNOHANG)
 

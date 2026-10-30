@@ -73,8 +73,9 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord,
-    SqlStore, list_server_activations, matching_tool_approvals,
+    AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressAllowedRecordInput,
+    AgentEgressDenialRecordInput, AgentRunRecord, SqlStore, list_server_activations,
+    matching_tool_approvals,
 };
 
 use tokio::sync::{Mutex as AsyncMutex, Notify};
@@ -6686,6 +6687,27 @@ pub async fn record_egress_denial(
     Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
 }
 
+pub async fn record_egress_allowed(
+    store: Arc<SqlStore>,
+    run_id: AgentRunId,
+    host: &EgressHost,
+    status: u16,
+    elapsed_ms: u64,
+) -> Result<()> {
+    validate_egress_denial_host(host)?;
+    store
+        .record_agent_egress_allowed(
+            run_id,
+            AgentEgressAllowedRecordInput {
+                host: host.as_str().to_owned(),
+                status,
+                elapsed_ms,
+                observed_at_ms: now_ms()?,
+            },
+        )
+        .await
+}
+
 fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -6873,7 +6895,16 @@ async fn validate_runner_output_until_stop(
                 }
                 invalid = true;
             }
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
+                host,
+                status,
+                elapsed_ms,
+            }) => {
+                if let Some(store) = &egress {
+                    record_egress_allowed(Arc::clone(store), run_id, &host, status, elapsed_ms)
+                        .await?;
+                }
+            }
             RunnerOutputFrame::Terminal(status) => {
                 break match status {
                     RunnerLiveness::Exited(RunnerExitEvidence::Process(

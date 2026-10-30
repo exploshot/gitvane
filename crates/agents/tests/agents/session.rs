@@ -84,6 +84,9 @@ const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
 const MCP_CANCELLED_READ_DELAY: Duration = Duration::from_millis(5);
 const MCP_CANCELLED_READ_DEADLINE: Duration = Duration::from_millis(25);
 const MCP_CANCELLED_RELEASE_DEADLINE: Duration = Duration::from_secs(1);
+const TEST_GATEWAY_TIMEOUT: Duration = Duration::from_millis(10);
+const TEST_EGRESS_OK_STATUS: u16 = 200;
+const TEST_EGRESS_ELAPSED_MS: u64 = 0;
 const MCP_PARTIAL_FRAME_BYTES: usize = MCP_TEST_HELLO.len() / 2;
 
 struct DroppedMcpFrameStream {
@@ -2773,7 +2776,10 @@ impl SessionGateway for FakeGateway {
                 request.url == "https://allowed.example.test/" || request.url == LARGE_EGRESS_URL;
             let host = if allowed { "allowed.example.test" } else { "denied.example.test" };
             let verdict = if allowed {
-                GatewayEgressVerdict::Allowed
+                GatewayEgressVerdict::Allowed {
+                    status: TEST_EGRESS_OK_STATUS,
+                    elapsed_ms: TEST_EGRESS_ELAPSED_MS,
+                }
             } else {
                 GatewayEgressVerdict::Denied(EgressDenyReason::HostNotAllowed)
             };
@@ -2806,6 +2812,45 @@ impl SessionGateway for FakeGateway {
 struct SlowCompleteGateway {
     inner: FakeGateway,
     started: Arc<Notify>,
+}
+
+struct TimedOutGateway {
+    inner: FakeGateway,
+}
+
+impl SessionGateway for TimedOutGateway {
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&shared_types::account_registry::AccountId>,
+    ) -> Result<Vec<u8>> {
+        self.inner.issue(session, nonce, revision, account_id)
+    }
+
+    fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
+        self.inner.revoke(session)
+    }
+
+    fn request(
+        &self,
+        session: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async move {
+            match tokio::time::timeout(TEST_GATEWAY_TIMEOUT, std::future::pending::<()>()).await {
+                Ok(()) => self.inner.request(session, nonce, revision, request).await,
+                Err(_) => Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Egress,
+                    session_id: session,
+                    cause: None,
+                }),
+            }
+        })
+    }
 }
 
 impl SessionGateway for SlowCompleteGateway {
@@ -2876,7 +2921,10 @@ impl SessionGateway for StreamingGateway {
             Ok(GatewayEgressOutcome {
                 decisions: vec![GatewayEgressDecision {
                     host: EgressHost::try_from("allowed.example.test".to_owned())?,
-                    verdict: GatewayEgressVerdict::Allowed,
+                    verdict: GatewayEgressVerdict::Allowed {
+                        status: TEST_EGRESS_OK_STATUS,
+                        elapsed_ms: TEST_EGRESS_ELAPSED_MS,
+                    },
                 }],
                 response: Ok(GatewayEgressResponse { status: 200, body }),
             })
@@ -7326,7 +7374,60 @@ async fn unavailable_gateway_replies_without_stopping_session() {
     let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
     assert_eq!(frames.len(), REPLY_FRAMES);
     assert_eq!(&frames[0][..STATUS_BYTES], &UNAVAILABLE_STATUS.to_be_bytes());
-    assert!(events.try_recv().is_err());
+    let event = events.recv().await.expect("gateway failure event");
+    assert!(matches!(
+        event,
+        SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. }
+    ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn timed_out_gateway_replies_before_stopping_session() {
+    const UNAVAILABLE_STATUS: u16 = 503;
+    const REQUEST_ID: u64 = 1;
+    const REPLY_FRAMES: usize = 1;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": "https://allowed.example.test/",
+        "method": "GET",
+        "body": [],
+    }))
+    .expect("request");
+    let mut fixture = Fixture::new_with_egress_payloads(
+        None,
+        0,
+        OUTPUT_BYTES,
+        Vec::new(),
+        vec![egress_json_with_credit(payload, TEST_EGRESS_MAILBOX_CREDITS)],
+    );
+    fixture.gateway_service = Arc::new(TimedOutGateway {
+        inner: FakeGateway {
+            log: Arc::clone(&fixture.log),
+            request_failure: false,
+            expected_account: None,
+        },
+    });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
+    assert_eq!(frames.len(), REPLY_FRAMES);
+    assert_eq!(&frames[0][..STATUS_BYTES], &UNAVAILABLE_STATUS.to_be_bytes());
+    let event = events.recv().await.expect("gateway timeout event");
+    assert!(matches!(
+        event,
+        SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. }
+    ));
     session.stop(STOP_GRACE).await.expect("stop");
 }
 

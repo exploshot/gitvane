@@ -5,7 +5,8 @@ use agents::read_selected_cli_credential;
 use gitvane_core::agent_run_egress::ProviderSessionGateway;
 use gitvane_core::model_providers::model_provider_profile_root;
 use providers::egress::{
-    EgressBody, EgressRequest, HttpFuture, HttpResponse, HttpTransport, PinnedDestination, Resolver,
+    AllowedHost, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressMethod, EgressPolicy, EgressRequest,
+    HttpFuture, HttpResponse, HttpTransport, NoCredentials, PinnedDestination, Resolver,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage};
 use shared_types::account_registry::{
@@ -30,6 +31,8 @@ const PACKAGE_URL: &str = "https://registry.npmjs.org/gitvane";
 const DEEP_PACKAGE_URL: &str = "https://deep.registry.npmjs.org/gitvane";
 const PACKAGE_WILDCARD: &str = "*.npmjs.org";
 const PUBLIC_ADDRESS: &str = "8.8.8.8";
+const TEST_EXCHANGE_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const TEST_EGRESS_OK_STATUS: u16 = 200;
 
 #[derive(Clone)]
 struct PublicResolver(Arc<AtomicUsize>);
@@ -46,6 +49,103 @@ impl Resolver for PublicResolver {
 }
 
 struct OkTransport;
+
+struct ErrorTransport;
+
+impl HttpTransport for ErrorTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async {
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Egress,
+                reason: MicroVmRefusal::EgressDenied,
+            })
+        })
+    }
+}
+
+struct PendingTransport(Arc<tokio::sync::Notify>);
+
+impl HttpTransport for PendingTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            self.0.notify_one();
+            std::future::pending().await
+        })
+    }
+}
+
+fn gateway_with_transport(transport: Arc<dyn HttpTransport>) -> ProviderSessionGateway {
+    ProviderSessionGateway::with_components(
+        EgressPolicy::new(vec![
+            AllowedHost::new(PACKAGE_HOST, vec![EgressMethod::Get]).expect("allowed host"),
+        ]),
+        Arc::new(NoCredentials),
+        Arc::new(PublicResolver(Arc::new(AtomicUsize::new(0)))),
+        transport,
+    )
+}
+
+#[tokio::test]
+async fn gateway_execute_error_returns_failed_decision_and_response() {
+    let gateway = gateway_with_transport(Arc::new(ErrorTransport));
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let outcome = gateway
+        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("gateway outcome");
+    assert_eq!(outcome.decisions.len(), 1);
+    assert!(matches!(
+        outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
+    ));
+    assert!(matches!(
+        outcome.response,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. })
+    ));
+}
+
+#[tokio::test]
+async fn gateway_execute_timeout_returns_failed_decision_and_response() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let gateway =
+        Arc::new(gateway_with_transport(Arc::new(PendingTransport(Arc::clone(&entered)))));
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let task = tokio::spawn(async move {
+        gateway.request(session, nonce, EGRESS_REVISION, package_request(&capability)).await
+    });
+    tokio::time::timeout(TEST_EXCHANGE_START_TIMEOUT, entered.notified())
+        .await
+        .expect("exchange started");
+    tokio::time::pause();
+    tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT).await;
+    tokio::time::resume();
+    let outcome = task.await.expect("gateway task").expect("gateway outcome");
+    assert_eq!(outcome.decisions.len(), 1);
+    assert!(matches!(
+        outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
+    ));
+    assert!(matches!(
+        outcome.response,
+        Err(Error::MicroVmFailed { stage: MicroVmStage::Egress, .. })
+    ));
+}
 
 impl HttpTransport for OkTransport {
     fn exchange<'a>(
@@ -233,7 +333,7 @@ async fn repository_host_set_requires_durable_digest_approval_before_egress() {
         .expect("approved decision");
     assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
         &decision.verdict,
-        GatewayEgressVerdict::Allowed
+        GatewayEgressVerdict::Allowed { status: TEST_EGRESS_OK_STATUS, .. }
     )));
     assert_eq!(approved.response.expect("approved response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);
@@ -300,7 +400,7 @@ async fn setup_hosts_require_durable_approval_without_credentials() {
         .expect("approved decision");
     assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
         &decision.verdict,
-        GatewayEgressVerdict::Allowed
+        GatewayEgressVerdict::Allowed { .. }
     )));
     assert_eq!(approved.response.expect("response").status, 200);
     assert_eq!(calls.load(Ordering::Acquire), 2);
@@ -335,7 +435,7 @@ async fn one_approval_covers_both_phases_and_a_changed_phase_requires_reapproval
             .expect("approved decision");
         assert!(matches!(approved.decisions.as_slice(), [decision] if matches!(
             &decision.verdict,
-            GatewayEgressVerdict::Allowed
+            GatewayEgressVerdict::Allowed { .. }
         )));
     }
     assert_eq!(calls.load(Ordering::Acquire), 4);

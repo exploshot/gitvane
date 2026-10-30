@@ -39,6 +39,17 @@ pub struct AgentRunDetail {
     pub next_artifact_id: Option<String>,
     pub egress_denials: Vec<AgentEgressDenial>,
     pub egress_denial_overflow: u64,
+    pub egress_allowed: Vec<AgentEgressAllowed>,
+    pub egress_allowed_overflow: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEgressAllowed {
+    pub host: String,
+    pub status: u16,
+    pub elapsed_ms: u64,
+    pub observed_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

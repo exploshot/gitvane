@@ -311,6 +311,8 @@ pub enum SessionEvent {
     EgressAllowed {
         sequence: u64,
         host: EgressHost,
+        status: u16,
+        elapsed_ms: u64,
     },
     Exited {
         sequence: u64,

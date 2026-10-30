@@ -229,6 +229,66 @@ class GuestEgressTests(unittest.TestCase):
                              bytes((module.EGRESS_CANCEL,)) +
                              request[66:module.HEADER_BYTES])
 
+    def test_origin_tcp_disconnect_releases_pending_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            host, remote = socket.socketpair()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as http, \
+                    host, remote:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(ROUTING_DEADLINE_SECONDS)
+                remote.settimeout(ROUTING_DEADLINE_SECONDS)
+                bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+                slots = threading.BoundedSemaphore(1)
+
+                def serve_one():
+                    client = listener.accept()[0]
+                    self.assertTrue(slots.acquire(blocking=False))
+                    module.serve_local_client(client, bridge, slots)
+
+                local_worker = threading.Thread(target=serve_one)
+                http_worker = threading.Thread(target=http.handle_request)
+                with mock.patch.object(module, 'SOCKET_PATH', path):
+                    local_worker.start()
+                    http_worker.start()
+                    origin = socket.create_connection(http.server_address)
+                    origin.sendall(b'GET /package/cache.nixos.org/nix/store HTTP/1.1\r\n'
+                                   b'Host: localhost\r\n\r\n')
+                    request = module.read_message(remote)
+                    self.assertEqual(request[module.HEADER_BYTES], module.EGRESS_REQUEST)
+                    origin.shutdown(socket.SHUT_RDWR)
+                    origin.close()
+                    cancel = module.read_message(remote)
+                    local_worker.join(ROUTING_DEADLINE_SECONDS)
+                    http_worker.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(local_worker.is_alive())
+                self.assertFalse(http_worker.is_alive())
+                self.assertEqual(cancel[module.HEADER_BYTES:],
+                                 bytes((module.EGRESS_CANCEL,)) +
+                                 request[66:module.HEADER_BYTES])
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+
+    def test_full_pending_pool_answers_framed_503(self):
+        host, remote = socket.socketpair()
+        first, first_peer = socket.socketpair()
+        second, second_peer = socket.socketpair()
+        with host, remote, first, first_peer, second, second_peer:
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            second_peer.settimeout(ROUTING_DEADLINE_SECONDS)
+            listener = mock.Mock()
+            listener.accept.side_effect = [(first, None), (second, None), StopIteration]
+            with mock.patch.object(module, 'MAX_PENDING_REQUESTS', 1):
+                with self.assertRaises(StopIteration):
+                    module.serve_local_clients(listener,
+                                               module.EgressBridge(host, IDENTITY, CAPABILITY))
+            reply = module.read_message(second_peer)
+            self.assertEqual(reply, struct.pack('>HI', module.HTTP_SERVICE_UNAVAILABLE, 0))
+            self.assertEqual(listener.accept.call_count, 3)
+            first_peer.close()
+
     def test_idle_response_deadline_sends_cancel(self):
         host, remote = socket.socketpair()
         client, peer = socket.socketpair()

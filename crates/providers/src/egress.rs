@@ -82,6 +82,7 @@ const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(2);
+pub const EGRESS_FIRST_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_CONCURRENT_DNS_RESOLUTIONS: usize = 16;
 static DNS_RESOLUTION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
 const DNS_POLICY_PROBE_ADDRESS: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
@@ -276,12 +277,11 @@ impl HttpTransport for PinnedHttpsTransport {
     ) -> HttpFuture<'a> {
         Box::pin(async move {
             let timeouts = egress_timeout_contract()?;
-            let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
             let client = reqwest::Client::builder()
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
-                .connect_timeout(inter_chunk_timeout)
+                .connect_timeout(EGRESS_FIRST_REPLY_TIMEOUT)
                 .resolve(destination.tls_host(), destination.address())
                 .build()
                 .map_err(|_| refused())?;
@@ -315,7 +315,7 @@ impl HttpTransport for PinnedHttpsTransport {
                 let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
                 builder = builder.header(name, value);
             }
-            let response = tokio::time::timeout(inter_chunk_timeout, builder.send())
+            let response = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, builder.send())
                 .await
                 .map_err(|_| refused())?
                 .map_err(|_| refused())?;

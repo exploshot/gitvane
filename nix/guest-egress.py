@@ -124,6 +124,35 @@ def read_message(stream, deadline=None):
     return exact(stream, length, deadline)
 
 
+def read_message_while_connected(stream, client):
+    deadline = time.monotonic() + FIRST_REPLY_TIMEOUT_SECONDS
+
+    def receive(length):
+        result = bytearray()
+        while len(result) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("egress response deadline elapsed")
+            readable, _, _ = select.select((client, stream), (), (),
+                                           min(remaining, CLIENT_POLL_SECONDS))
+            if client in readable:
+                client.settimeout(CLIENT_POLL_SECONDS)
+                if client.recv(DISCONNECT_PEEK_BYTES):
+                    raise ValueError("egress client sent unexpected data")
+                raise ConnectionError("egress client disconnected")
+            if stream in readable:
+                chunk = stream.recv(length - len(result))
+                if not chunk:
+                    raise ValueError("egress channel closed")
+                result.extend(chunk)
+        return bytes(result)
+
+    length = struct.unpack(">I", receive(LENGTH_BYTES))[0]
+    if length > MAX_PAYLOAD + HEADER_BYTES:
+        raise ValueError("egress frame too large")
+    return receive(length)
+
+
 def write_message(stream, payload):
     stream.sendall(struct.pack(">I", len(payload)) + payload)
 
@@ -480,7 +509,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if self.response_started:
                 self.close_connection = True
             else:
-                self.send_error(HTTP_SERVICE_UNAVAILABLE)
+                try:
+                    self.send_error(HTTP_SERVICE_UNAVAILABLE)
+                except OSError:
+                    self.close_connection = True
 
     def forward(self, method):
         target = urlsplit(self.path)
@@ -549,7 +581,7 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
             channel.connect(SOCKET_PATH)
             write_message(channel, payload)
-            reply = read_message(channel)
+            reply = read_message_while_connected(channel, self.connection)
             channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             if len(reply) < STATUS_BYTES + LENGTH_BYTES:
                 raise ValueError("invalid egress response")
@@ -657,7 +689,12 @@ def serve_local_clients(local, bridge):
     while True:
         client = local.accept()[0]
         if not slots.acquire(blocking=False):
-            client.close()
+            with client:
+                try:
+                    client.settimeout(CLIENT_TIMEOUT_SECONDS)
+                    write_message(client, struct.pack(">HI", HTTP_SERVICE_UNAVAILABLE, 0))
+                except OSError:
+                    pass
             continue
         worker = threading.Thread(target=serve_local_client, args=(client, bridge, slots), daemon=True)
         try:

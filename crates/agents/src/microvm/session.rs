@@ -98,6 +98,7 @@ const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
 const FLOW_LIMIT_EVENT_RESERVATION: usize = MAX_PENDING_EGRESS_REFUSALS + 1;
 const EGRESS_WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const EGRESS_EVENT_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_QUEUED_EGRESS_REPLY_FRAMES: usize = 64;
 const EGRESS_REQUEST: u8 = 0;
 const EGRESS_CREDIT: u8 = 1;
@@ -1462,7 +1463,7 @@ pub enum GatewayEgressBody {
 }
 
 pub enum GatewayEgressVerdict {
-    Allowed,
+    Allowed { status: u16, elapsed_ms: u64 },
     Denied(EgressDenyReason),
 }
 
@@ -3049,10 +3050,9 @@ impl SessionInner {
     }
 
     async fn emit_egress(&self, decision: GatewayEgressDecision) -> Result<()> {
-        let permit = self
-            .event_tx
-            .reserve()
+        let permit = tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve())
             .await
+            .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?
             .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?;
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
         if self.stopping.load(Ordering::Acquire) {
@@ -3060,8 +3060,8 @@ impl SessionInner {
         }
         let sequence = self.next_sequence()?;
         let event = match decision.verdict {
-            GatewayEgressVerdict::Allowed => {
-                SessionEvent::EgressAllowed { sequence, host: decision.host }
+            GatewayEgressVerdict::Allowed { status, elapsed_ms } => {
+                SessionEvent::EgressAllowed { sequence, host: decision.host, status, elapsed_ms }
             }
             GatewayEgressVerdict::Denied(reason) => {
                 SessionEvent::EgressDenied { sequence, host: decision.host, reason }
@@ -3391,13 +3391,15 @@ async fn accept_egress(
     flow: &EgressFlow,
 ) -> Result<()> {
     let request_id = frame.sequence();
-    let outcome = match frame
+    let mut outcome = match frame
         .payload()
         .get(EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES..)
         .filter(|_| egress_initial_credit(frame.payload()).is_ok())
         .and_then(|payload| serde_json::from_slice::<GatewayEgressRequest>(payload).ok())
     {
-        Some(request) => tokio::select! {
+        Some(request) => {
+            let host = egress_event_host(&request.url)?;
+            tokio::select! {
             biased;
             () = flow.cancelled() => return Ok(()),
             result = inner.services.gateway.request(
@@ -3407,9 +3409,16 @@ async fn accept_egress(
                 request,
             ) => match result {
                 Ok(outcome) => outcome,
-                Err(error) => return send_egress_response(inner, request_id, Err(error), flow).await,
+                Err(error) => GatewayEgressOutcome {
+                    decisions: vec![GatewayEgressDecision {
+                        host,
+                        verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+                    }],
+                    response: Err(error),
+                },
             },
-        },
+            }
+        }
         None => GatewayEgressOutcome {
             decisions: vec![GatewayEgressDecision {
                 host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
@@ -3418,10 +3427,38 @@ async fn accept_egress(
             response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
         },
     };
+    if outcome.response.is_err()
+        && !outcome
+            .decisions
+            .iter()
+            .any(|decision| matches!(&decision.verdict, GatewayEgressVerdict::Denied(_)))
+    {
+        let host = match outcome.decisions.first() {
+            Some(decision) => decision.host.clone(),
+            None => EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
+        };
+        outcome.decisions.push(GatewayEgressDecision {
+            host,
+            verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+        });
+    }
     for decision in outcome.decisions {
-        inner.emit_egress(decision).await?;
+        if let Err(error) = inner.emit_egress(decision).await {
+            return send_egress_response(inner, request_id, Err(error), flow).await;
+        }
     }
     send_egress_response(inner, request_id, outcome.response, flow).await
+}
+
+fn egress_event_host(raw: &str) -> Result<EgressHost> {
+    let host = match url::Url::parse(raw) {
+        Ok(url) => match url.host_str() {
+            Some(host) if EgressHost::try_from(host.to_owned()).is_ok() => host.to_owned(),
+            _ => INVALID_EGRESS_HOST.to_owned(),
+        },
+        Err(_) => INVALID_EGRESS_HOST.to_owned(),
+    };
+    EgressHost::try_from(host)
 }
 
 async fn send_egress_response(
@@ -3439,10 +3476,13 @@ async fn send_egress_response(
             stage: MicroVmStage::Egress,
             reason: MicroVmRefusal::EgressDnsTimedOut,
         }) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
-        Err(error @ Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
-            return Err(error);
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }) => {
+            (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new()))
         }
-        Err(_) => (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new())),
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Egress, .. }) => {
+            (EGRESS_DENIED_STATUS, GatewayEgressBody::Complete(Vec::new()))
+        }
+        Err(_) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
     match body {
         GatewayEgressBody::Complete(body) => {

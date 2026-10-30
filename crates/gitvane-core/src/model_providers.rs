@@ -13,6 +13,7 @@ use shared_types::model_pool_history::ModelPoolObservability;
 use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::future::Future;
 use std::io::Read;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -526,14 +527,35 @@ pub async fn tool_availabilities_for_backend(
     backend: Option<IsolationClass>,
     guest_layer_root: Option<&Path>,
 ) -> Result<(Option<bool>, Option<bool>)> {
+    tool_availabilities_for_backend_with_guest_status(
+        backend,
+        guest_layer_root,
+        |data_dir| async move { guest_layer_status(&data_dir).await },
+    )
+    .await
+}
+
+pub async fn tool_availabilities_for_backend_with_guest_status<F, Fut>(
+    backend: Option<IsolationClass>,
+    guest_layer_root: Option<&Path>,
+    guest_status: F,
+) -> Result<(Option<bool>, Option<bool>)>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: Future<Output = Result<Vec<GuestLayerStatus>>>,
+{
     match backend {
         Some(IsolationClass::MicroVm) => {
             let Some(data_dir) = guest_layer_root else {
                 return Ok((None, None));
             };
-            let statuses = match guest_layer_status(data_dir).await {
+            let statuses = match guest_status(data_dir.to_path_buf()).await {
                 Ok(statuses) => statuses,
-                Err(Error::MicroVmRefused { .. }) => return Ok((None, None)),
+                Err(Error::MicroVmRefused {
+                    reason:
+                        MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::WrongArchitecture,
+                    ..
+                }) => return Ok((None, None)),
                 Err(error) => return Err(error),
             };
             guest_cli_availabilities(&statuses)

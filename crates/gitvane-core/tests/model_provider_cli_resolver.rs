@@ -11,6 +11,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use workspace_runtime::guest_layers::{CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus};
 
+const GUEST_INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
+
 #[test]
 fn resolver_requires_an_absolute_executable_regular_file() {
     let fixture = tempfile::tempdir().expect("fixture");
@@ -184,4 +186,20 @@ async fn micro_vm_availability_reads_the_guest_root() {
             .await
             .expect("empty guest root");
     assert_eq!(reported, (Some(false), Some(false)));
+}
+
+#[tokio::test]
+async fn micro_vm_availability_propagates_an_invalid_guest_cache_index() {
+    let root = tempfile::tempdir().expect("guest root");
+    let cache_root = root.path().join("guest-layers");
+    fs::create_dir(&cache_root).expect("cache root");
+    fs::write(root.path().join(GUEST_INSTALLED_INDEX), b"invalid index")
+        .expect("invalid cache index");
+    assert!(matches!(
+        tool_availabilities_for_backend(Some(IsolationClass::MicroVm), Some(root.path())).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
 }

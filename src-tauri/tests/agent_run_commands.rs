@@ -29,6 +29,8 @@ use shared_types::agent_runtime::{
 #[cfg(target_os = "linux")]
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 #[cfg(target_os = "linux")]
+use shared_types::guest_artifact::GuestArtifactPin;
+#[cfg(target_os = "linux")]
 use shared_types::repository_configuration::EffectiveConfiguration;
 #[cfg(target_os = "linux")]
 use std::fs;
@@ -56,6 +58,8 @@ use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_li
 #[cfg(target_os = "linux")]
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+#[cfg(target_os = "linux")]
+use workspace_runtime::guest_layers::{host_architecture, status_against_pin};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -68,6 +72,8 @@ const AUTHOR_TITLE: &str = "Sandbox change";
 const FIXTURE_KERNEL: &[u8] = b"fixture-kernel";
 #[cfg(target_os = "linux")]
 const FIXTURE_ROOTFS: &[u8] = b"fixture-rootfs";
+#[cfg(target_os = "linux")]
+const FIXTURE_GUEST_LAYER_STATUS_COUNT: usize = 5;
 #[cfg(target_os = "linux")]
 const FIXTURE_SIDECAR: &[u8] = b"#!/bin/sh\nexit 0\n";
 #[cfg(target_os = "linux")]
@@ -269,6 +275,7 @@ struct InitializedFixture {
     _scratch: tempfile::TempDir,
     store: Arc<store::SqlStore>,
     services: Arc<RunServices>,
+    app_data: PathBuf,
     binaries: PathBuf,
 }
 
@@ -379,7 +386,7 @@ fn initialized_fixture_with_resource_resolution(
         },
     )
     .expect("run services");
-    InitializedFixture { _scratch: scratch, store, services, binaries }
+    InitializedFixture { _scratch: scratch, store, services, app_data, binaries }
 }
 
 #[cfg(target_os = "linux")]
@@ -760,6 +767,34 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
         let expected_backend = expected_reason.is_none().then_some(IsolationClass::MicroVm);
         assert_eq!(status.effective_backend, expected_backend);
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installed_guest_cli_layer_is_available_through_the_backend_resolver() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, true, false);
+    let manifest =
+        fs::read(fixture.app_data.join("guest-image/manifest.json")).expect("installed manifest");
+    let reference =
+        format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{}", fixture_digest(FIXTURE_ROOTFS));
+    let pin = GuestArtifactPin::new(&reference, &fixture_digest(&manifest), manifest.len() as u64)
+        .expect("fixture pin");
+    let architecture = host_architecture().expect("host architecture");
+    let guest_root = fixture.services.guest_layer_root().expect("guest root");
+    assert_eq!(guest_root, fixture.app_data.as_path());
+    let available =
+        gitvane_core::model_providers::tool_availabilities_for_backend_with_guest_status(
+            Some(IsolationClass::MicroVm),
+            Some(guest_root),
+            |root| async move {
+                let statuses = status_against_pin(&root, architecture, &pin)?;
+                assert_eq!(statuses.len(), FIXTURE_GUEST_LAYER_STATUS_COUNT);
+                Ok(statuses)
+            },
+        )
+        .await
+        .expect("installed guest CLI status");
+    assert_eq!(available, (Some(true), Some(false)));
 }
 
 #[cfg(target_os = "linux")]

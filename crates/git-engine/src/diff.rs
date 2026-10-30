@@ -1247,7 +1247,49 @@ fn attach_selected_context(
     selected: Option<usize>,
     retained_paths: Option<&HashSet<Vec<u8>>>,
 ) -> Result<(), Error> {
-    let mut snapshot_batch = crate::image_blob::begin_snapshot_batch()?;
+    let mut snapshot_batch = crate::image_blob::begin_snapshot_batch();
+    let attached = attach_working_blobs(
+        repo,
+        diff,
+        files,
+        target,
+        selected,
+        retained_paths,
+        &mut snapshot_batch,
+    );
+    let released = snapshot_batch.release();
+    attached?;
+    released?;
+    match (requested, selected) {
+        (Some(_), None) => Ok(()),
+        (_, Some(index)) => {
+            let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
+            let file = files.first_mut().ok_or_else(missing_diff_file)?;
+            let old = if file.status == DiffFileStatus::Added {
+                None
+            } else {
+                delta.old_file().path_bytes().map(<[u8]>::to_vec)
+            };
+            let new = if file.status == DiffFileStatus::Deleted {
+                None
+            } else {
+                delta.new_file().path_bytes().map(<[u8]>::to_vec)
+            };
+            crate::diff_context::attach_context_for_file(repo, file, target, old, new)
+        }
+        (None, None) => crate::diff_context::attach_context(repo, diff, files, target),
+    }
+}
+
+fn attach_working_blobs(
+    repo: &Repository,
+    diff: &Diff<'_>,
+    files: &mut [DiffFile],
+    target: &DiffTarget,
+    selected: Option<usize>,
+    retained_paths: Option<&HashSet<Vec<u8>>>,
+    snapshot_batch: &mut crate::image_blob::SnapshotBatch<'_>,
+) -> Result<(), Error> {
     for (position, file) in files.iter_mut().enumerate() {
         let delta = match selected {
             Some(index) => diff.get_delta(index),
@@ -1271,8 +1313,7 @@ fn attach_selected_context(
         let oid = if image_path {
             if size <= crate::image_blob::MAX_IMAGE_BLOB_BYTES as u64 {
                 let name = file.new_path.as_deref().ok_or_else(missing_diff_file)?;
-                match crate::working_file::snapshot_working_image(repo, name, &mut snapshot_batch)?
-                {
+                match crate::working_file::snapshot_working_image(repo, name, snapshot_batch)? {
                     crate::working_file::WorkingImageHash::Ready { oid, size: actual } => {
                         size = actual;
                         Some(oid)
@@ -1290,26 +1331,7 @@ fn attach_selected_context(
         };
         file.new_blob = Some(DiffBlob { oid, bytes: size });
     }
-    drop(snapshot_batch);
-    match (requested, selected) {
-        (Some(_), None) => Ok(()),
-        (_, Some(index)) => {
-            let delta = diff.get_delta(index).ok_or_else(missing_diff_file)?;
-            let file = files.first_mut().ok_or_else(missing_diff_file)?;
-            let old = if file.status == DiffFileStatus::Added {
-                None
-            } else {
-                delta.old_file().path_bytes().map(<[u8]>::to_vec)
-            };
-            let new = if file.status == DiffFileStatus::Deleted {
-                None
-            } else {
-                delta.new_file().path_bytes().map(<[u8]>::to_vec)
-            };
-            crate::diff_context::attach_context_for_file(repo, file, target, old, new)
-        }
-        (None, None) => crate::diff_context::attach_context(repo, diff, files, target),
-    }
+    Ok(())
 }
 
 pub(crate) fn head_tree(repo: &Repository) -> Result<Option<Tree<'_>>, Error> {

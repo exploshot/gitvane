@@ -10,6 +10,9 @@ export const CREDENTIAL_STORE_PENDING_CODE = 'credential_store_pending'
 export const CREDENTIAL_STORE_LOCKED_CODE = 'credential_store_locked'
 export const CREDENTIAL_STORE_DENIED_CODE = 'credential_store_denied'
 export const CREDENTIAL_STORE_UNKNOWN_CODE = 'credential_store_unknown'
+export const CREDENTIAL_STORE_SERVICE_MISSING_CODE = 'credential_store_service_missing'
+export const CREDENTIAL_STORE_UNRECOGNISED_CODE = 'credential_store_unrecognised'
+export const CREDENTIAL_STORE_CAUSE_KEY_PREFIX = 'provider-account:credential-cause:'
 
 export const CREDENTIAL_STORE_COPY = {
   warningSource: 'Git credential helper',
@@ -17,6 +20,10 @@ export const CREDENTIAL_STORE_COPY = {
   unavailable: 'Keychain access is waiting for approval.',
   locked: 'Keychain access is locked. Unlock the keychain and retry.',
   denied: 'Keychain access was denied. Allow access and retry.',
+  serviceMissing: 'No credential service is running. Start a Secret Service provider such as GNOME Keyring or KWallet, then reconnect.',
+  unrecognised: 'The credential service failed for an unrecognised reason. Retry saved accounts.',
+  affectedAccounts: 'Affected accounts: ',
+  reconnect: 'Reconnect to credential service',
   detail: 'Approve access in macOS, then retry.',
   retryAccounts: 'Retry saved accounts',
   openAccountSettings: 'Open account settings',

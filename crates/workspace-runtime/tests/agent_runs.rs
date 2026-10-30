@@ -5203,6 +5203,26 @@ async fn guest_exit_one_then_relay_eof_records_cli_failure_and_recovery_tails() 
 }
 
 #[tokio::test]
+async fn guest_exit_diagnostic_precedes_output_artifact_persistence() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let output_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::RelayClosesWithVmError(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+        false,
+        Some(output_gate),
+        false,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
 async fn relay_close_after_guest_terminal_keeps_relay_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
@@ -6387,27 +6407,24 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
             .collect();
         assert!(!serial_artifacts.is_empty());
-        let mut expected_serial_tail = GUEST_SERIAL_TEST_TAIL.to_vec();
+        assert_eq!(serial_artifacts.len(), 1);
+        let chunk = history
+            .artifact_chunk(
+                serial_artifacts[0].id.clone(),
+                0,
+                (GUEST_SERIAL_TEST_TAIL.len() + GUEST_SERIAL_STOP_TAIL.len()) as u32,
+            )
+            .await
+            .expect("guest serial artifact");
+        assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
+        assert!(chunk.eof);
         if matches!(
             send_failure.as_ref(),
             Some(
-                DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _)
+                DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                    | DoorbellFailure::StderrDuringStop(_)
             )
         ) {
-            expected_serial_tail.extend_from_slice(GUEST_SERIAL_STOP_TAIL);
-        }
-        let mut matching_serial_artifacts = 0;
-        for artifact in &serial_artifacts {
-            let chunk = history
-                .artifact_chunk(artifact.id.clone(), 0, expected_serial_tail.len() as u32)
-                .await
-                .expect("guest serial artifact");
-            if chunk.bytes.as_slice() == expected_serial_tail {
-                matching_serial_artifacts += 1;
-            }
-        }
-        assert!(matching_serial_artifacts >= 1);
-        if matches!(send_failure.as_ref(), Some(DoorbellFailure::StderrDuringStop(_))) {
             let stderr_artifacts: Vec<_> = detail
                 .artifacts
                 .iter()

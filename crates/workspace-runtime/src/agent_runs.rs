@@ -482,7 +482,7 @@ async fn guest_exit_failure(
     tokio::pin!(notified);
     notified.as_mut().enable();
     let diagnostic_ready = signal.diagnostic_ready.load(Ordering::Acquire)
-        || tokio::time::timeout(MCP_RELAY_EXIT_GRACE, &mut notified).await.is_ok();
+        || tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, &mut notified).await.is_ok();
     let output_diagnostic =
         if diagnostic_ready { signal.diagnostic.lock().await.clone() } else { None };
     let diagnostic = match output_diagnostic {
@@ -754,13 +754,14 @@ async fn failure_artifacts(
     slot: &OutputSlot,
     handle: &RunHandle,
     run_id: AgentRunId,
+    persisted_kinds: &HashSet<String>,
 ) -> Result<Option<(PathBuf, Vec<AgentArtifactWriteInput>)>> {
     let Some(root) = &slot.artifact_root else {
         return Ok(None);
     };
     let mut artifacts = Vec::new();
     let stderr = slot.stderr_tail.lock().await.clone();
-    if !stderr.is_empty() {
+    if !stderr.is_empty() && !persisted_kinds.contains(&slot.stderr_artifact_kind) {
         let mut text = String::new();
         for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
             let body = line.trim_end_matches('\n');
@@ -773,8 +774,10 @@ async fn failure_artifacts(
             created_at_ms: now_ms()?,
         });
     }
-    if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
-        artifacts.push(serial);
+    if !persisted_kinds.contains(&slot.serial_artifact_kind) {
+        if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
+            artifacts.push(serial);
+        }
     }
     if artifacts.is_empty() {
         return Ok(None);
@@ -1386,9 +1389,30 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        let artifacts =
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id)
-                .await?;
+        let mut persisted_kinds = HashSet::new();
+        if current.run.state == RunState::RecoveryBlocked
+            && entry.output_slot.artifact_root.is_some()
+        {
+            let mut cursor = None;
+            loop {
+                let detail = self
+                    .store
+                    .get_agent_run_detail(current.run.run_id, None, cursor, AGENT_RUN_PAGE_LIMIT)
+                    .await?;
+                persisted_kinds.extend(detail.artifacts.into_iter().map(|artifact| artifact.kind));
+                match detail.next_artifact_id {
+                    Some(next) => cursor = Some(next),
+                    None => break,
+                }
+            }
+        }
+        let artifacts = failure_artifacts(
+            &entry.output_slot,
+            entry.handle.as_ref(),
+            current.run.run_id,
+            &persisted_kinds,
+        )
+        .await?;
         self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
             .await
     }
@@ -1478,7 +1502,13 @@ impl RunServices {
         ) {
             None
         } else {
-            failure_artifacts(&entry.output_slot, entry.handle.as_ref(), current.run.run_id).await?
+            failure_artifacts(
+                &entry.output_slot,
+                entry.handle.as_ref(),
+                current.run.run_id,
+                &HashSet::new(),
+            )
+            .await?
         };
         self.lifecycle
             .settle_with_failure_artifacts(
@@ -1509,6 +1539,7 @@ impl RunServices {
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
+                    &HashSet::new(),
                 )
                 .await?;
                 match self
@@ -3659,6 +3690,20 @@ impl RunServices {
                         .await
                     }
                     .await;
+                    let diagnostic_error = match &result {
+                        Ok((Ok(output), _, _, _)) => {
+                            match last_turn_failed_message(run_id, output) {
+                                Ok(diagnostic) => {
+                                    *diagnostic_signal.diagnostic.lock().await = diagnostic;
+                                    None
+                                }
+                                Err(error) => Some(error),
+                            }
+                        }
+                        _ => None,
+                    };
+                    diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
+                    diagnostic_signal.diagnostic_notify.notify_waiters();
                     #[cfg(feature = "test-support")]
                     if let Some(gate) = output_before_finish {
                         gate.reached.notify_one();
@@ -3720,18 +3765,10 @@ impl RunServices {
                         Ok(None) => output,
                         Err(error) => Err(error),
                     };
-                    let output = match output {
-                        Ok(output) => match last_turn_failed_message(run_id, &output) {
-                            Ok(diagnostic) => {
-                                *diagnostic_signal.diagnostic.lock().await = diagnostic;
-                                Ok(output)
-                            }
-                            Err(error) => Err(error),
-                        },
-                        Err(error) => Err(error),
+                    let output = match diagnostic_error {
+                        Some(error) => Err(error),
+                        None => output,
                     };
-                    diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
-                    diagnostic_signal.diagnostic_notify.notify_waiters();
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
                             let output =

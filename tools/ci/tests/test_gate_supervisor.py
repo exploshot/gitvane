@@ -1367,6 +1367,36 @@ class GateSupervisorTests(unittest.TestCase):
             stderr.write.assert_called()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
 
+    def test_silence_timeout_does_not_wait_for_detached_pipe_holders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / 'descendant.pid'
+            script = (
+                'import pathlib,subprocess,sys,time; '
+                'child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"],'
+                'start_new_session=True); '
+                'pathlib.Path(sys.argv[1]).write_text(str(child.pid)); '
+                'time.sleep(30)'
+            )
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=0.2, stream=False,
+                             preserve_stderr=True,
+                             command=[sys.executable, '-c', script, str(marker)])
+            try:
+                started = time.monotonic()
+                self.assertEqual(gate.run(args), 1)
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertTrue(marker.exists())
+                verdict = args.log.read_text()
+                self.assertEqual(verdict.splitlines()[0], gate.RED)
+                self.assertIn('No command output', verdict)
+            finally:
+                if marker.exists():
+                    try:
+                        os.killpg(int(marker.read_text()), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
     def test_term_ignoring_child_writes_red_within_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

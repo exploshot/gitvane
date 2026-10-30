@@ -9885,7 +9885,7 @@ async fn invalid_ids_paths_and_pause_refuse() {
         fixture.services.list("relative".to_owned(), None, PAGE_LIMIT).await,
         Err(Error::AgentRun {
             reason: AgentRunError::InvalidRequest {
-                site: InvalidRequestSite::AgentRunDtoValidation
+                site: InvalidRequestSite::RepositoryPathInvalid
             }
         })
     ));

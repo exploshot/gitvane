@@ -2934,19 +2934,25 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
     assert!(matches!(
         AgentRunRepository::insert(&mut connection, &invalid),
         Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
         })
     ));
     assert!(matches!(
         AgentRunRepository::list(&mut connection, "\n", None, 1),
         Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
         })
     ));
     assert!(matches!(
         AgentRunRepository::events_since(&mut connection, "\n", 0, 1),
         Err(Error::AgentRun {
-            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::StoredRunRecord }
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::AgentRunDtoValidation
+            }
         })
     ));
     assert!(matches!(

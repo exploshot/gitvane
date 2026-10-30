@@ -1233,6 +1233,7 @@ const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const MONITOR_TEST_POLL: Duration = Duration::from_millis(20);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const CONFIRMED_VM_STOP_AT: u64 = 1_700_000_000_000;
 const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
@@ -3755,8 +3756,16 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
                 .to_owned(),
         )
         .expect("record VM");
+    store
+        .confirm_preview_vm_stopped(
+            fixture.identity.clone(),
+            session.generation,
+            CONFIRMED_VM_STOP_AT,
+        )
+        .expect("confirm VM stop");
     let pending = store.list_preview_recovery_vms().expect("pending ownership");
     assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_VM_STOP_AT));
     assert_eq!(Arc::strong_count(&fixture.store), 3);
     drop(store);
     drop(fixture.service);
@@ -3878,6 +3887,24 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
                 .to_owned(),
         )
         .expect("record healthy VM");
+    store
+        .confirm_preview_vm_stopped(
+            healthy_identity.clone(),
+            healthy_session.generation,
+            CONFIRMED_VM_STOP_AT,
+        )
+        .expect("confirm healthy VM stop");
+    let recorded = store.list_preview_recovery_vms().expect("recorded VMs");
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded.iter().any(|vm| {
+        vm.identity == healthy_identity
+            && vm.liveness == GuestLiveness::ConfirmedStopped(CONFIRMED_VM_STOP_AT)
+    }));
+    assert!(
+        recorded
+            .iter()
+            .any(|vm| { vm.identity == missing_identity && vm.liveness == GuestLiveness::Unknown })
+    );
 
     let service = PreviewService::new(Arc::clone(&store));
     assert_eq!(

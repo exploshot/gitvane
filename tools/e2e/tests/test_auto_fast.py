@@ -533,6 +533,36 @@ else:
                         self.assertEqual(app_runner.scan_runner_processes(token),
                                          [app_runner.ProcessIdentity(99999991, '123')])
 
+    def test_linux_process_scan_ignores_child_that_dies_before_environment_read(self):
+        token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '99999993'
+            child.mkdir()
+            process_stat = child / 'stat'
+            denied_environment = child / 'environ'
+            original_read = Path.read_bytes
+            states = iter((b'S', b'Z'))
+            observed = []
+
+            def read_bytes(path):
+                if path == process_stat:
+                    state = next(states)
+                    observed.append(state)
+                    return b'99999993 (child) ' + b' '.join([
+                        state, str(os.getpid()).encode(), *([b'0'] * 17), b'456',
+                    ])
+                if path == denied_environment:
+                    observed.append(b'environ')
+                    raise PermissionError(13, 'Permission denied', str(path))
+                return original_read(path)
+
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(Path, 'read_bytes', autospec=True, side_effect=read_bytes):
+                        self.assertEqual(app_runner.scan_runner_processes(token), [])
+            self.assertEqual(observed, [b'S', b'environ', b'Z'])
+
     def test_linux_process_scan_discards_pid_reused_while_reading_token(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         with tempfile.TemporaryDirectory() as directory:

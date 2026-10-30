@@ -316,6 +316,47 @@ class CliInstallTests(unittest.TestCase):
         self.assertEqual(len(self.retained_releases()), 2)
         self.assertFalse((releases / held).exists())
 
+    def test_direct_gv_starting_after_prune_scan_keeps_its_helper(self):
+        self.set_unleased_gv(self.source / 'gv')
+        held, _ = self.install_versions(range(2))
+        releases = self.destination / install_cli.RELEASES
+        executable = releases / held / 'gv'
+        ready = self.root / 'late-direct-ready'
+        running = None
+        scanned = Event()
+        original = install_cli.unleased_process_uses_release
+
+        def start_after_scan(directory, process_root=Path('/proc')):
+            nonlocal running
+            active = original(directory, process_root)
+            if directory == executable.parent and not active and running is None:
+                running = subprocess.Popen([str(executable), str(UNLEASED_PROCESS_SECONDS)],
+                                           env=dict(os.environ, GV_PRELEASE_READY=str(ready)))
+                self.addCleanup(self.stop_process, running)
+                if sys.platform == 'darwin':
+                    deadline = time.monotonic() + 5
+                    while not ready.exists() and running.poll() is None and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(ready.exists())
+                self.assertIsNone(running.poll())
+                scanned.set()
+            return active
+
+        (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
+        with patch.object(install_cli, 'unleased_process_uses_release', side_effect=start_after_scan):
+            install_cli.install(self.source, self.destination)
+        self.assertTrue(scanned.is_set())
+        self.assertIsNotNone(running)
+        self.assertIsNone(running.poll())
+        self.assertTrue((releases / held / HELPER).is_file())
+        self.assertEqual(self.retained_releases(),
+                         {held, os.readlink(releases / install_cli.CURRENT),
+                          os.readlink(releases / install_cli.PREVIOUS)})
+        self.stop_process(running)
+        self.install_versions(range(3, 4))
+        self.assertFalse((releases / held).exists())
+        self.assertEqual(len(self.retained_releases()), 2)
+
     def test_active_regular_legacy_pair_is_not_migrated(self):
         self.set_unleased_gv(self.destination / 'gv')
         (self.destination / HELPER).write_text('legacy helper')

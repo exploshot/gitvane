@@ -67,10 +67,21 @@ pub fn hold_release(executable: &Path) -> Result<File> {
         reason: RELEASE_UNAVAILABLE,
     };
     let release = executable.parent().ok_or_else(unavailable)?;
+    let releases = release.parent().ok_or_else(unavailable)?;
+    let install_guard = if releases.file_name() == Some(OsStr::new(RELEASES_NAME)) {
+        let guard: OwnedFd =
+            open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+                .map_err(|_| unavailable())?;
+        flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+        Some(guard)
+    } else {
+        None
+    };
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    drop(install_guard);
     Ok(File::from(directory))
 }
 

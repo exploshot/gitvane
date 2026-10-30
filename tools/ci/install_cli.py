@@ -159,6 +159,9 @@ def retire_releases(releases: Path, keep: set[str | None]):
                         retired = retirement / entry.name
                         os.replace(entry, retired)
                         moved.append((retired, entry))
+                        if unleased_process_uses_release(retired):
+                            os.replace(retired, entry)
+                            moved.pop()
                 except OSError as error:
                     raise ValueError(f'cannot prune gv release {entry}: {error}') from error
             yield

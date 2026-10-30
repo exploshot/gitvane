@@ -185,17 +185,7 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
-                    continue
-                try:
-                    environment = (entry / 'environ').read_bytes()
-                except PermissionError:
-                    after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                    if (before[LINUX_PROC_START_FIELD] != after[LINUX_PROC_START_FIELD]
-                            or after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
-                        continue
-                    raise
-                if assignment in environment.split(b'\0'):
+                if assignment in (entry / 'environ').read_bytes().split(b'\0'):
                     after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
                     if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
                         offenders.append(ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode()))
@@ -263,11 +253,8 @@ def reap_owned_child(identity, deadline=None):
 
 def wait_for_owned_process(identity, token, deadline):
     while True:
-        if sys.platform.startswith('linux'):
-            reap_owned_child(identity, deadline)
         if not process_is_owned(identity, token):
-            if not sys.platform.startswith('linux'):
-                reap_owned_child(identity, deadline)
+            reap_owned_child(identity, deadline)
             return False
         remaining = deadline - time.monotonic()
         if remaining <= 0:

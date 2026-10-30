@@ -1641,6 +1641,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_bus_network_mount_refused" => Ok(IpcErrorCode::AgentBusNetworkMountRefused),
         "agent_bus_gui_owner_busy" => Ok(IpcErrorCode::AgentBusGuiOwnerBusy),
         "agent_run_invalid_request" => Ok(IpcErrorCode::AgentRunInvalidRequest),
+        "agent_run_invalid_request_field" => Ok(IpcErrorCode::AgentRunInvalidRequestField),
         "agent_run_model_required" => Ok(IpcErrorCode::AgentRunModelRequired),
         "agent_run_not_found" => Ok(IpcErrorCode::AgentRunNotFound),
         "agent_run_invalid_transition" => Ok(IpcErrorCode::AgentRunInvalidTransition),

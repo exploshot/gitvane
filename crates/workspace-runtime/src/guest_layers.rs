@@ -224,6 +224,7 @@ fn status_against_pin_with_probe(
     probe: Option<&VerificationProbe>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
+    let _base_view = cache.lease_base_view()?;
     let _snapshot = cache.snapshot_lease()?;
     let installed = cache.installed()?;
     let (base, base_corrupt) = current_base_view(&cache, architecture, pin)?;

@@ -44,12 +44,23 @@ function remapLines(lines: HunkLineSelection, previous: DiffHunk, next: DiffHunk
   if (lines.kind === 'wholeHunk') return sameKeys(changedKeys(previous), changedKeys(next))
     ? { kind: 'matched', lineIndices: [] } : { kind: 'missing' }
   const nextIndices = changedIndices(next)
-  const mapped = lines.lineIndices.map(index => nextIndices.filter(nextIndex =>
-    lineKey(next.lines[nextIndex]!) === lineKey(previous.lines[index]!)
-    && oldAnchor(next, nextIndex) === oldAnchor(previous, index)))
-  if (mapped.some(indices => indices.length === 0)) return { kind: 'missing' }
-  if (mapped.some(indices => indices.length > 1)) return { kind: 'ambiguous' }
-  const lineIndices = mapped.map(indices => indices[0]!)
+  const previousIndices = changedIndices(previous)
+  const lineIndices: number[] = []
+  for (const index of lines.lineIndices) {
+    const selected = previous.lines[index]
+    if (selected === undefined || selected.origin === 'context') return { kind: 'missing' }
+    const key = lineKey(selected)
+    const anchor = oldAnchor(previous, index)
+    const originalMatches = previousIndices.filter(candidate =>
+      lineKey(previous.lines[candidate]!) === key && oldAnchor(previous, candidate) === anchor)
+    const refreshedMatches = nextIndices.filter(candidate =>
+      lineKey(next.lines[candidate]!) === key && oldAnchor(next, candidate) === anchor)
+    if (refreshedMatches.length === 0) return { kind: 'missing' }
+    if (originalMatches.length !== refreshedMatches.length) return { kind: 'ambiguous' }
+    const nextIndex = refreshedMatches[originalMatches.indexOf(index)]
+    if (nextIndex === undefined) return { kind: 'missing' }
+    lineIndices.push(nextIndex)
+  }
   return new Set(lineIndices).size === lineIndices.length
     ? { kind: 'matched', lineIndices } : { kind: 'ambiguous' }
 }

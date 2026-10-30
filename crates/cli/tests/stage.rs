@@ -4,10 +4,14 @@ use common::{TRACKED, gv_in, json_in, repository};
 use gitvane_cli::commands::stage::retry_stale_selection;
 use serde_json::Value;
 use shared_errors::Error;
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
+};
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use workspace_runtime::hunk_id::list_hunks;
 use workspace_runtime::mutations::MutationResult;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
@@ -1305,38 +1309,147 @@ fn escaped_trailing_space_pathspec_matches_the_file_without_double_escaping() {
     assert!(gv_staged.iter().any(|path| path == "a "), "{gv_staged:?}");
 }
 
+fn hunk_snapshot(selection_id: &str, header: &str, addition: &str) -> DiffFile {
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: Some(TRACKED.to_owned()),
+        new_path: Some(TRACKED.to_owned()),
+        status: DiffFileStatus::Modified,
+        binary: false,
+        old_blob: None,
+        new_blob: None,
+        hunks: vec![DiffHunk {
+            selection: Some(HunkSelection {
+                id: selection_id.to_owned(),
+                lines: HunkLineSelection::WholeHunk,
+            }),
+            header: header.to_owned(),
+            old_start: 1,
+            old_lines: 1,
+            new_start: 1,
+            new_lines: 1,
+            lines: vec![
+                DiffLine {
+                    origin: DiffLineOrigin::Deletion,
+                    old_lineno: Some(1),
+                    new_lineno: None,
+                    content: "before\n".to_owned(),
+                    raw_content: b"before\n".to_vec(),
+                },
+                DiffLine {
+                    origin: DiffLineOrigin::Addition,
+                    old_lineno: None,
+                    new_lineno: Some(1),
+                    content: addition.to_owned(),
+                    raw_content: addition.as_bytes().to_vec(),
+                },
+            ],
+        }],
+    }
+}
+
+fn snapshot_id(file: &DiffFile) -> String {
+    list_hunks(&[file.clone()]).unwrap()[0].id.clone()
+}
+
 #[tokio::test]
-async fn stale_selection_is_retried_once_against_a_fresh_resolution() {
-    let mut attempts = 0_usize;
-    let outcome = retry_stale_selection(|| {
-        attempts += 1;
-        let stale = attempts == 1;
-        async move { if stale { Err(Error::StaleHunkSelection.into()) } else { Ok(attempts) } }
-    })
+async fn stale_selection_retries_with_the_refreshed_hunk_selection() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    assert_ne!(id, snapshot_id(&refreshed));
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            let stale = selection.id == "old-selection";
+            applied.push(selection.id);
+            async move { if stale { Err(Error::StaleHunkSelection.into()) } else { Ok(()) } }
+        },
+    )
     .await;
-    assert_eq!(outcome.unwrap(), 2);
+    assert!(result.is_ok());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection", "fresh-selection"]);
+}
+
+#[tokio::test]
+async fn changed_hunk_refuses_a_second_mutation() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1 +1 @@", "edited\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdStale { id }.code());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection"]);
 }
 
 #[tokio::test]
 async fn persistently_stale_selection_is_surfaced_after_one_retry() {
-    let mut attempts = 0_usize;
-    let outcome: Result<(), _> = retry_stale_selection(|| {
-        attempts += 1;
-        async { Err(Error::StaleHunkSelection.into()) }
-    })
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            let file = if reads == 0 { previous.clone() } else { refreshed.clone() };
+            reads += 1;
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
     .await;
-    assert_eq!(outcome.unwrap_err().code(), "stale_hunk_selection");
-    assert_eq!(attempts, 2);
+    assert_eq!(result.unwrap_err().code(), "stale_hunk_selection");
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["old-selection", "fresh-selection"]);
 }
 
 #[tokio::test]
 async fn non_stale_failures_are_not_retried() {
-    let mut attempts = 0_usize;
-    let outcome: Result<(), _> = retry_stale_selection(|| {
-        attempts += 1;
-        async { Err(Error::HunkIdInvalid.into()) }
-    })
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = 0_usize;
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = previous.clone();
+            async move { Ok(file) }
+        },
+        |_| {
+            applied += 1;
+            async { Err(Error::HunkIdInvalid.into()) }
+        },
+    )
     .await;
-    assert_eq!(outcome.unwrap_err().code(), Error::HunkIdInvalid.code());
-    assert_eq!(attempts, 1);
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdInvalid.code());
+    assert_eq!(reads, 1);
+    assert_eq!(applied, 1);
 }

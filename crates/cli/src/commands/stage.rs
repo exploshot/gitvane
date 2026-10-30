@@ -5,7 +5,7 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::DiffTarget;
+use shared_types::{DiffFile, DiffHunk, DiffLineOrigin, DiffTarget, HunkSelection};
 use std::future::Future;
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -20,7 +20,6 @@ pub const EXACT_HELP: &str = "Treat one path as a literal file name";
 const EXACT_PATH_REQUIRED: &str = "--exact requires exactly one path";
 const STAGE_PATHSPEC_UNMATCHED_CODE: &str = "stage_pathspec_unmatched";
 const STALE_SELECTION_CODE: &str = "stale_hunk_selection";
-const STALE_SELECTION_RETRIES: usize = 1;
 const EMBEDDED_REPOSITORY_WARNING: &str = "adding embedded git repository";
 
 #[derive(Debug, Args, PartialEq, Eq)]
@@ -134,19 +133,19 @@ async fn apply_exact(paths: &[String], target: &Target, unstage: bool) -> Result
 async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output, Failure> {
     let parsed = parse_hunk_id(&id)?;
     let path = parsed.path.to_owned();
-    retry_stale_selection(|| resolve_and_apply_hunk(&id, &path, target, staged)).await?;
+    retry_stale_selection(
+        &id,
+        || read_hunk_file(&path, target, staged),
+        |selection| apply_hunk_selection(selection, target, staged),
+    )
+    .await?;
     let paths = vec![path];
     let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
     let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
     Output::new(command, &StageOutcome { paths }, text)
 }
 
-async fn resolve_and_apply_hunk(
-    id: &str,
-    path: &str,
-    target: &Target,
-    staged: bool,
-) -> Result<(), Failure> {
+async fn read_hunk_file(path: &str, target: &Target, staged: bool) -> Result<DiffFile, Failure> {
     let diff_target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
     let result =
         target.read(ReadOperation::DiffFile { target: diff_target, path: path.to_owned() }).await?;
@@ -154,7 +153,14 @@ async fn resolve_and_apply_hunk(
     let ReadResult::DiffFile(file) = result else {
         return Err(crate::reply::result_mismatch(command));
     };
-    let selection = resolve_selection(id, &file)?;
+    Ok(file)
+}
+
+async fn apply_hunk_selection(
+    selection: HunkSelection,
+    target: &Target,
+    staged: bool,
+) -> Result<(), Failure> {
     let operation = if staged {
         MutationOperation::UnstageHunk { selection }
     } else {
@@ -164,19 +170,60 @@ async fn resolve_and_apply_hunk(
     validate_hunk_result(&result, staged)
 }
 
-pub async fn retry_stale_selection<T, Attempt, Pending>(mut attempt: Attempt) -> Result<T, Failure>
+fn same_changed_lines(left: &DiffHunk, right: &DiffHunk) -> bool {
+    left.lines
+        .iter()
+        .filter(|line| line.origin != DiffLineOrigin::Context)
+        .map(|line| (line.origin, line.raw_content.as_slice()))
+        .eq(right
+            .lines
+            .iter()
+            .filter(|line| line.origin != DiffLineOrigin::Context)
+            .map(|line| (line.origin, line.raw_content.as_slice())))
+}
+
+fn refreshed_selection(
+    id: &str,
+    previous: &DiffFile,
+    next: &DiffFile,
+) -> Result<HunkSelection, Failure> {
+    let parsed = parse_hunk_id(id)?;
+    if next.new_path.as_deref().or(next.old_path.as_deref()) != Some(parsed.path) {
+        return Err(Error::HunkIdStale { id: id.to_owned() }.into());
+    }
+    let original =
+        previous.hunks.get(parsed.index).ok_or_else(|| Error::HunkIdStale { id: id.to_owned() })?;
+    let mut matches = next
+        .hunks
+        .iter()
+        .filter(|hunk| hunk.old_start == original.old_start && same_changed_lines(original, hunk));
+    let matched = matches.next().ok_or_else(|| Error::HunkIdStale { id: id.to_owned() })?;
+    if matches.next().is_some() {
+        return Err(Error::HunkIdStale { id: id.to_owned() }.into());
+    }
+    matched.selection.clone().ok_or_else(|| Error::HunkIdStale { id: id.to_owned() }.into())
+}
+
+pub async fn retry_stale_selection<Read, ReadPending, Apply, ApplyPending>(
+    id: &str,
+    mut read: Read,
+    mut apply: Apply,
+) -> Result<(), Failure>
 where
-    Attempt: FnMut() -> Pending,
-    Pending: Future<Output = Result<T, Failure>>,
+    Read: FnMut() -> ReadPending,
+    ReadPending: Future<Output = Result<DiffFile, Failure>>,
+    Apply: FnMut(HunkSelection) -> ApplyPending,
+    ApplyPending: Future<Output = Result<(), Failure>>,
 {
-    let mut remaining = STALE_SELECTION_RETRIES;
-    loop {
-        match attempt().await {
-            Err(failure) if remaining > 0 && failure.code() == STALE_SELECTION_CODE => {
-                remaining -= 1;
-            }
-            outcome => return outcome,
+    let previous = read().await?;
+    let selection = resolve_selection(id, &previous)?;
+    match apply(selection).await {
+        Err(failure) if failure.code() == STALE_SELECTION_CODE => {
+            let next = read().await?;
+            let selection = refreshed_selection(id, &previous, &next)?;
+            apply(selection).await
         }
+        outcome => outcome,
     }
 }
 

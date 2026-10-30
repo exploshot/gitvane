@@ -1836,11 +1836,12 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration || isSuperseded(result)) { tasks.abandon(task); return }
         if (result.status === 'error') {
-          live.state.stagingError = result.error
+          const busy = isTransientBusy(result.error) && !isSchedulerSaturated(result.error)
+          if (!busy) live.state.stagingError = result.error
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             transitionRepositoryUnavailable(live.state, result.error)
           }
-          tasks.fail(task, result.error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), true, result.error.code)
+          tasks.fail(task, result.error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), !busy, result.error.code)
         } else if (!isRepositoryStatus(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.stagingError = error
@@ -1854,11 +1855,12 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration) { tasks.abandon(task); return }
         const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
-        live.state.stagingError = error
+        const busy = isTransientBusy(error) && !isSchedulerSaturated(error)
+        if (!busy) live.state.stagingError = error
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           transitionRepositoryUnavailable(live.state, error)
         }
-        tasks.fail(task, error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), true, error.code)
+        tasks.fail(task, error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), !busy, error.code)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
         if (entries.get(taskKey) === task) entries.delete(taskKey)

@@ -521,6 +521,22 @@ describe('NGG-2057 stale hunk refresh', () => {
 })
 
 describe('NGG-2057 busy repository lease', () => {
+  it.each(['returned', 'rejected'] as const)('keeps a %s busy status refresh after staging in Background jobs', async outcome => {
+    const store = readyStore()
+    if (outcome === 'returned') commands.getRepositoryStatus.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
+    else commands.getRepositoryStatus.mockRejectedValue(BUSY_ERROR)
+
+    expect(await store.mutateFile('after.ts', 'stage')).toBe(true)
+
+    expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    const failures = useBackgroundTasksStore().failures
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.message).toBe(BUSY_ERROR.message)
+    expect(failures[0]?.retry).not.toBeNull()
+  })
+
   it.each(['list', 'file'] as const)('retries a busy stale diff %s read without a staging failure', async kind => {
     const store = readyStore()
     const read = kind === 'list' ? commands.listDiffFiles : commands.getDiffFile

@@ -438,6 +438,35 @@ impl CredentialAttachment for NoCredentials {
     }
 }
 
+pub struct HostScopedCredentials {
+    credentials: Arc<dyn CredentialAttachment>,
+    credential_hosts: Vec<&'static str>,
+}
+
+impl HostScopedCredentials {
+    pub fn new(
+        credentials: Arc<dyn CredentialAttachment>,
+        credential_hosts: Vec<&'static str>,
+    ) -> Self {
+        Self { credentials, credential_hosts }
+    }
+}
+
+impl CredentialAttachment for HostScopedCredentials {
+    fn authorization(
+        &self,
+        host: &str,
+        account_id: &str,
+        url: &Url,
+    ) -> Result<Option<(HeaderName, HeaderValue)>> {
+        if self.credential_hosts.contains(&host) {
+            self.credentials.authorization(host, account_id, url)
+        } else {
+            Ok(None)
+        }
+    }
+}
+
 struct ProfileCredential {
     host: String,
     scope: AccountScope,

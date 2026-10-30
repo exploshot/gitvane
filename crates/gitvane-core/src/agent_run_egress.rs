@@ -6,8 +6,8 @@ use agents::microvm::session::{
 use providers::egress::{
     AllowedHost, CredentialAttachment, EgressBody, EgressDecision, EgressExchange, EgressMethod,
     EgressPolicy, EgressRefusal, EgressRequest, EgressService, Gateway, GatewayCapability,
-    HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver,
-    SystemResolver,
+    HostScopedCredentials, HttpTransport, NoCredentials, PinnedHttpsTransport, ProfileCredentials,
+    Resolver, SystemResolver,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
@@ -296,7 +296,10 @@ impl SessionGateway for ProviderSessionGateway {
         record.egress = Arc::new(SessionEgress {
             service: EgressService::new(EgressPolicy::new(policy_hosts)),
             credentials: if credentials_enabled {
-                Arc::clone(&record.credentials)
+                Arc::new(HostScopedCredentials::new(
+                    Arc::clone(&record.credentials),
+                    model_hosts.clone(),
+                ))
             } else {
                 Arc::new(NoCredentials)
             },

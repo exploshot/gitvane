@@ -30,7 +30,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 use shared_types::repository_configuration::EffectiveConfiguration;
 use std::future::Future;
-use std::os::unix::fs::PermissionsExt;
+#[cfg(target_os = "macos")]
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -555,9 +555,7 @@ fn subscription_dispatch_uses_model_provider_profile_root() {
 
 struct TestMcpHost;
 
-struct TestIsolationProbe {
-    search_paths: Vec<PathBuf>,
-}
+struct TestIsolationProbe;
 
 struct AvailableIsolationProbe;
 
@@ -573,10 +571,6 @@ impl RunServiceIsolationProbe for AvailableIsolationProbe {
     ) -> Result<Option<MicroVmBundle>> {
         locate_installed_bundle(resource_dir, app_data_dir)
     }
-
-    fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
-        Some(Vec::new())
-    }
 }
 
 impl RunServiceIsolationProbe for TestIsolationProbe {
@@ -590,10 +584,6 @@ impl RunServiceIsolationProbe for TestIsolationProbe {
         app_data_dir: &std::path::Path,
     ) -> Result<Option<MicroVmBundle>> {
         locate_installed_bundle(resource_dir, app_data_dir)
-    }
-
-    fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
-        Some(self.search_paths.clone())
     }
 }
 
@@ -718,14 +708,8 @@ async fn desktop_setup_wires_empty_account_lanes_and_refuses_without_vm() {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
-async fn unusable_packaged_resources_do_not_advertise_bare_cli_as_worker() {
+async fn unusable_packaged_resources_do_not_advertise_worker() {
     let directory = tempfile::tempdir().expect("temporary directory");
-    let binaries = directory.path().join("bin");
-    std::fs::create_dir(&binaries).expect("CLI directory");
-    let codex = binaries.join("codex");
-    std::fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("CLI executable");
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o555))
-        .expect("CLI permissions");
     let resources = directory.path().join("resources");
     std::fs::create_dir_all(&resources).expect("resource directory");
     std::fs::write(resources.join("guest-image"), b"not a directory").expect("guest file");
@@ -772,9 +756,7 @@ async fn unusable_packaged_resources_do_not_advertise_bare_cli_as_worker() {
             RunServiceIntegrations {
                 mcp_host: Arc::new(TestMcpHost),
                 bus: Some(bus),
-                isolation_probe: Some(Arc::new(TestIsolationProbe {
-                    search_paths: vec![binaries.clone()],
-                })),
+                isolation_probe: Some(Arc::new(TestIsolationProbe)),
             },
         )
         .expect("run services survive an unreadable guest image");

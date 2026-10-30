@@ -640,8 +640,8 @@ class GuestProfileControlTests(unittest.TestCase):
                         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                             client.settimeout(2)
                             client.connect(str(root / 'listener.sock'))
-                            client.sendall(record(b'T' + bytes(19)))
                             self.assertEqual(client.recv(1), b'')
+                            self.assertIsNone(guest.poll())
                     finally:
                         guest.terminate()
                         guest.communicate(timeout=2)

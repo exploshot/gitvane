@@ -125,4 +125,12 @@ describe('GcListRow', () => {
     expect(link.element.tagName).toBe('A')
     expect(link.attributes('href')).toBe('/history')
   })
+  it('lets the meta slot shrink only when the row opts in', () => {
+    const slots = { title: 'origin', meta: 'Provider unknown' }
+    const fixed = mount(GcListRow, { props: { fullTitle: 'origin' }, slots })
+    const shrinking = mount(GcListRow, { props: { fullTitle: 'origin', metaShrink: true }, slots })
+    expect(fixed.get('span.max-w-full').classes()).toContain('shrink-0')
+    expect(shrinking.get('span.max-w-full').classes()).toContain('shrink')
+    expect(shrinking.get('span.max-w-full').classes()).not.toContain('shrink-0')
+  })
 })

@@ -47,6 +47,8 @@ use workspace_runtime::repository_leases::RepositoryLeaseDiagnosis;
 const AGENT_MODEL_ONLY: &str = "model accounts do not require a repository target";
 const AGENT_REMOTE_UNAVAILABLE: &str = "remote agent runtime";
 const REPOSITORY_PATH_INVALID: &str = "repository path is not UTF-8";
+const ARTIFACT_NOT_UTF8: &str = "artifact content is not valid UTF-8 at byte offset";
+const ARTIFACT_CONTINUATION_INVALID: &str = "artifact continuation is invalid";
 const REPOSITORY_MISMATCH: &str = "agent run request targets a different repository";
 const REQUEST_INVALID: &str = "agent run request is invalid";
 const FAILURE_LABEL: &str = "\tfailure=";
@@ -57,6 +59,7 @@ const RETENTION_INVALID: &str = "model pool history retention settings are inval
 const RETENTION_UNSET: &str = "unset";
 const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
 const ARTIFACT_CHUNK_BYTES: u32 = workspace_runtime::agent_runs::AGENT_ARTIFACT_CHUNK_BYTES;
+const ARTIFACT_UTF8_LOOKAHEAD_BYTES: u32 = 4;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
 const MAX_HUMAN_FIELD_CHARS: usize = 160;
 const MAX_HUMAN_OUTPUT_BYTES: usize = 1024;
@@ -512,7 +515,7 @@ pub enum RetentionCommand {
     },
 }
 
-pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failure> {
+pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<Output, Failure> {
     let command = match command {
         AgentCommand::Env { command } => return run_env(command, target).await,
         AgentCommand::Run { command } => command,
@@ -526,7 +529,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
     };
     let local = match target {
         Target::Local(local) => local.as_ref(),
-        Target::Remote(_) => return run_remote(command, target).await,
+        Target::Remote(_) => return run_remote(command, target, json).await,
     };
     if matches!(
         &command,
@@ -556,7 +559,9 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
             Err(error) => return Err(error),
         };
         match discovered {
-            Some(remote) => return run_remote(command, &Target::Remote(Box::new(remote))).await,
+            Some(remote) => {
+                return run_remote(command, &Target::Remote(Box::new(remote)), json).await;
+            }
             None if matches!(&command, RunCommand::Stats) => {
                 return stats_unavailable();
             }
@@ -643,7 +648,7 @@ pub async fn run(command: AgentCommand, target: &Target) -> Result<Output, Failu
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
-    run_with_services(command, local, store, root, &services).await
+    run_with_services_mode(command, local, store, root, &services, json).await
 }
 
 fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
@@ -654,7 +659,7 @@ fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunReq
     Ok(request)
 }
 
-async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Failure> {
+async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<Output, Failure> {
     let (name, operation) = match command {
         RunCommand::Start { request, model } => {
             (START_COMMAND, AgentRunOperation::Start(Box::new(parse_run_request(&request, model)?)))
@@ -728,6 +733,10 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
             },
         ),
     };
+    let artifact_run_id = match &operation {
+        AgentRunOperation::Artifact { run_id, .. } => Some(*run_id),
+        _ => None,
+    };
     let result = match target.agent_run(operation).await {
         Ok(result) => result,
         Err(error) if name == STATS_COMMAND && stats_loss(&error) => return stats_unavailable(),
@@ -742,7 +751,27 @@ async fn run_remote(command: RunCommand, target: &Target) -> Result<Output, Fail
         AgentRunResult::List(page) => list_output(page),
         AgentRunResult::Stats(stats) => stats_output(&stats),
         AgentRunResult::Replay(replay) => replay_output(&replay),
-        AgentRunResult::Artifact(chunk) => artifact_output(&chunk),
+        AgentRunResult::Artifact(chunk) => {
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
+            let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
+                let run_id = artifact_run_id.ok_or_else(artifact_continuation_invalid)?;
+                let operation = AgentRunOperation::Artifact {
+                    run_id,
+                    artifact_id: chunk.artifact_id.clone(),
+                    offset,
+                    max_bytes: ARTIFACT_UTF8_LOOKAHEAD_BYTES,
+                };
+                match target.agent_run(operation).await? {
+                    AgentRunResult::Artifact(next) => Some(next),
+                    _ => return Err(artifact_continuation_invalid()),
+                }
+            } else {
+                None
+            };
+            artifact_output(&chunk, continuation.as_ref())
+        }
         AgentRunResult::Author(artifact) => author_output(&artifact),
         AgentRunResult::Publish(outcome) => publish_output(&outcome),
         AgentRunResult::Session(session) => session_output(&session),
@@ -868,6 +897,17 @@ pub async fn run_with_services(
     root: PathBuf,
     services: &RunServices,
 ) -> Result<Output, Failure> {
+    run_with_services_mode(command, local, store, root, services, false).await
+}
+
+async fn run_with_services_mode(
+    command: RunCommand,
+    local: &Local,
+    store: Arc<SqlStore>,
+    root: PathBuf,
+    services: &RunServices,
+    json: bool,
+) -> Result<Output, Failure> {
     let repository = repository_path(local)?;
     let history = AgentHistoryService::new(Arc::clone(&store), root);
     match command {
@@ -918,7 +958,24 @@ pub async fn run_with_services(
             admit_run(local, store.as_ref(), run_id).await?;
             let chunk =
                 services.read_artifact_chunk(run_id, artifact_id, offset, max_bytes).await?;
-            artifact_output(&chunk)
+            if json {
+                return bounded_output(ARTIFACT_COMMAND, &chunk, String::new());
+            }
+            let continuation = if let Some(offset) = artifact_continuation_offset(&chunk)? {
+                Some(
+                    services
+                        .read_artifact_chunk(
+                            run_id,
+                            chunk.artifact_id.clone(),
+                            offset,
+                            ARTIFACT_UTF8_LOOKAHEAD_BYTES,
+                        )
+                        .await?,
+                )
+            } else {
+                None
+            };
+            artifact_output(&chunk, continuation.as_ref())
         }
         RunCommand::Author { run_id } => {
             let run_id = run_id_value(run_id)?;
@@ -1195,14 +1252,86 @@ fn run_output(name: &'static str, run: &AgentRun) -> Result<Output, Failure> {
     bounded_output(name, run, run_line(run))
 }
 
-fn artifact_output(chunk: &AgentArtifactChunk) -> Result<Output, Failure> {
-    let text = format!(
+fn artifact_continuation_offset(chunk: &AgentArtifactChunk) -> Result<Option<u64>, Failure> {
+    match std::str::from_utf8(&chunk.bytes) {
+        Err(error) if error.error_len().is_none() && !chunk.eof => chunk
+            .offset
+            .checked_add(error.valid_up_to() as u64)
+            .map(Some)
+            .ok_or_else(artifact_continuation_invalid),
+        _ => Ok(None),
+    }
+}
+
+fn artifact_text<'a>(
+    chunk: &'a AgentArtifactChunk,
+    continuation: Option<&AgentArtifactChunk>,
+) -> Result<&'a str, Failure> {
+    match std::str::from_utf8(&chunk.bytes) {
+        Ok(text) => Ok(text),
+        Err(error) if error.error_len().is_none() && !chunk.eof => {
+            let valid_up_to = error.valid_up_to();
+            let next = continuation.ok_or_else(artifact_continuation_invalid)?;
+            let offset = chunk
+                .offset
+                .checked_add(valid_up_to as u64)
+                .ok_or_else(artifact_continuation_invalid)?;
+            if next.offset != offset
+                || next.artifact_id != chunk.artifact_id
+                || next.bytes.len() > ARTIFACT_UTF8_LOOKAHEAD_BYTES as usize
+                || !next.bytes.starts_with(&chunk.bytes[valid_up_to..])
+            {
+                return Err(artifact_continuation_invalid());
+            }
+            let valid_character = match std::str::from_utf8(&next.bytes) {
+                Ok(text) => !text.is_empty(),
+                Err(error) => error.valid_up_to() > 0,
+            };
+            if !valid_character {
+                return Err(artifact_not_utf8(chunk, valid_up_to));
+            }
+            std::str::from_utf8(&chunk.bytes[..valid_up_to])
+                .map_err(|_| artifact_not_utf8(chunk, valid_up_to))
+        }
+        Err(error) => Err(artifact_not_utf8(chunk, error.valid_up_to())),
+    }
+}
+
+fn artifact_continuation_invalid() -> Failure {
+    Error::Validation { reason: ARTIFACT_CONTINUATION_INVALID.to_owned() }.into()
+}
+
+fn artifact_not_utf8(chunk: &AgentArtifactChunk, valid_up_to: usize) -> Failure {
+    let position = chunk.offset.saturating_add(valid_up_to as u64);
+    Error::Validation { reason: format!("{ARTIFACT_NOT_UTF8} {position}") }.into()
+}
+
+fn artifact_output(
+    chunk: &AgentArtifactChunk,
+    continuation: Option<&AgentArtifactChunk>,
+) -> Result<Output, Failure> {
+    let content = artifact_text(chunk, continuation)?;
+    let mut rendered = String::new();
+    let mut displayed_bytes = 0;
+    for character in content.chars() {
+        let escaped = views::sanitize(&character.to_string());
+        if rendered.len() + escaped.len() > ARTIFACT_CHUNK_BYTES as usize {
+            break;
+        }
+        rendered.push_str(&escaped);
+        displayed_bytes += character.len_utf8();
+    }
+    let header = format!(
         "{}\t{}\t{} bytes\teof={}",
         field(&chunk.artifact_id),
         chunk.offset,
-        chunk.bytes.len(),
-        chunk.eof
+        displayed_bytes,
+        chunk.eof && displayed_bytes == chunk.bytes.len()
     );
+    let text = if rendered.is_empty() { header } else { format!("{header}\n{rendered}") };
+    if text.len() > ARTIFACT_CHUNK_BYTES as usize + MAX_HUMAN_OUTPUT_BYTES {
+        return Err(result_too_large());
+    }
     bounded_output(ARTIFACT_COMMAND, chunk, text)
 }
 

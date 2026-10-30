@@ -1,8 +1,11 @@
 import argparse
+import fcntl
 import hashlib
 import os
 from pathlib import Path
 import shutil
+import stat
+import sys
 import tempfile
 
 
@@ -10,6 +13,7 @@ BINARIES = ('gv', 'gitvane-structural-helper')
 RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
+INSTALL_LOCK = '.gv-install.lock'
 
 
 def validate_pair(directory: Path) -> None:
@@ -62,6 +66,76 @@ def replace_link(path: Path, target: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def writable_directories(path: Path) -> None:
+    pending = [path]
+    while pending:
+        directory = pending.pop()
+        directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
+        pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
+
+
+def remove_tree(path: Path) -> None:
+    writable_directories(path)
+    shutil.rmtree(path)
+
+
+def restore_tree(source: Path, target: Path) -> None:
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        writable_directories(target)
+    for path in sorted(source.rglob('*'), key=lambda entry: len(entry.relative_to(source).parts)):
+        existing = target / path.relative_to(source)
+        if existing.is_symlink():
+            existing.unlink()
+    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
+
+
+def release_routes(path: Path) -> set[Path]:
+    routes = set()
+    pending = [path]
+    visited = set()
+    while pending:
+        candidate = pending.pop()
+        if candidate in visited:
+            continue
+        visited.add(candidate)
+        for prefix in (candidate, *candidate.parents):
+            routes.add(prefix.resolve())
+            if prefix.is_symlink():
+                pending.append(prefix.parent / os.readlink(prefix) / candidate.relative_to(prefix))
+    return routes
+
+
+def prune_releases(releases: Path, *retained: Path) -> None:
+    paths = [path.parent / os.readlink(path) for path in (releases / CURRENT, releases / PREVIOUS)
+             if path.is_symlink()]
+    paths.extend(retained)
+    try:
+        linked = {path.resolve() for path in paths}
+        routes = set().union(*(release_routes(path) for path in paths))
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f'cannot inspect gv release links: {error}') from error
+
+    def prune_entry(entry: Path) -> None:
+        if entry.is_symlink() or not entry.is_dir():
+            return
+        resolved = entry.resolve()
+        if resolved in linked:
+            return
+        try:
+            if resolved in routes:
+                entry.chmod(entry.lstat().st_mode | stat.S_IRWXU)
+                for child in sorted(entry.iterdir()):
+                    prune_entry(child)
+                return
+            remove_tree(entry)
+        except OSError as error:
+            raise ValueError(f'cannot prune gv release {entry}: {error}') from error
+    for entry in sorted(releases.iterdir()):
+        prune_entry(entry)
+
+
 def link_target(path: Path) -> str | None:
     return os.readlink(path) if path.is_symlink() else None
 
@@ -76,11 +150,18 @@ def release_source(source: Path) -> Path:
 
 
 def install(source: Path, destination: Path) -> None:
-    source = release_source(source)
-    validate_pair(source)
+    validate_pair(release_source(source))
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
+    with (releases / INSTALL_LOCK).open('a+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install_locked(source, destination, releases)
+
+
+def install_locked(source: Path, destination: Path, releases: Path) -> None:
+    source = release_source(source)
+    validate_pair(source)
     new = add_release(source, releases)
     current = releases / CURRENT
     previous = releases / PREVIOUS
@@ -94,8 +175,10 @@ def install(source: Path, destination: Path) -> None:
         raise ValueError('current gv release is unavailable')
     original_current = old
     old_previous = link_target(previous)
+    retained = (releases / old_previous,) if old_previous is not None else ()
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         backups = {}
+        saved_releases = {}
         if not managed:
             for name, path in aliases.items():
                 if path.exists() or path.is_symlink():
@@ -122,7 +205,23 @@ def install(source: Path, destination: Path) -> None:
                 replace_link(current, new)
             if old is not None and old != new:
                 replace_link(previous, old)
+            prune_releases(releases, *retained)
+            if old_previous is not None:
+                root = releases.resolve()
+                for route in release_routes(releases / old_previous):
+                    if not route.is_relative_to(root) or route == root:
+                        continue
+                    entry = releases / route.relative_to(root).parts[0]
+                    if entry in saved_releases or not entry.is_dir() or entry.is_symlink():
+                        continue
+                    backup = Path(temporary) / RELEASES / entry.name
+                    shutil.copytree(entry, backup, symlinks=True)
+                    writable_directories(backup)
+                    saved_releases[entry] = backup
+            prune_releases(releases)
         except Exception:
+            for entry, backup in saved_releases.items():
+                restore_tree(backup, entry)
             if original_current is None:
                 current.unlink(missing_ok=True)
             elif link_target(current) != original_current:
@@ -152,7 +251,11 @@ def main() -> None:
     parser.add_argument('source', type=Path)
     parser.add_argument('destination', type=Path)
     arguments = parser.parse_args()
-    install(arguments.source, arguments.destination)
+    try:
+        install(arguments.source, arguments.destination)
+    except ValueError as error:
+        print(f'install_cli: {error}', file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == '__main__':

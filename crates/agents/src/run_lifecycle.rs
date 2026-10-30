@@ -1105,7 +1105,7 @@ impl AgentRunner for DirectProcessRunner {
             let attempt = context.attempt;
             let fence = context.lease_fence;
             let RunLaunch::HostProcess(mut launch) = context.launch else {
-                return Err(run_error(AgentRunError::InvalidRequest));
+                return Err(Error::invalid_agent_run(InvalidRequestSite::LaunchContextMismatch));
             };
             if isolation == IsolationClass::OsSandbox {
                 let worktree = context.worktree.canonical_path.clone();

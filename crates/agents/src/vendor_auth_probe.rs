@@ -25,9 +25,9 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
-const SETTLEMENT_FILE: &str = "pending";
 const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
+const PRIVATE_SETTLEMENT_MODE: u32 = 0o300;
 
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
@@ -176,8 +176,8 @@ fn read_displaced(directory: &File, name: &str) -> Displaced {
     }
 }
 
-fn exchange(directory: &File, pending: &str, credential: &OsStr) -> Result<()> {
-    renameat_with(directory, pending, directory, credential, RenameFlags::EXCHANGE)
+fn exchange(settlement: &File, pending: &str, directory: &File, credential: &OsStr) -> Result<()> {
+    renameat_with(settlement, pending, directory, credential, RenameFlags::EXCHANGE)
         .map_err(|_| unavailable())
 }
 
@@ -262,21 +262,44 @@ fn replace_selected_cli_credential_with_interleaving(
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
     let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    getrandom::fill(&mut random).map_err(|_| unavailable())?;
+    let settlement_suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let name = format!("{TEMPORARY_CREDENTIAL_PREFIX}{suffix}");
     let preserved_name = format!("{PRESERVED_LOGIN_PREFIX}{suffix}");
-    let settlement_name = format!("{SETTLEMENT_DIRECTORY_PREFIX}{suffix}");
+    let settlement_name = format!("{SETTLEMENT_DIRECTORY_PREFIX}{settlement_suffix}");
     let mode = Mode::RUSR.union(Mode::WUSR);
-    let mut pending = File::from(
-        openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
-    );
+    mkdirat(&directory, settlement_name.as_str(), Mode::RWXU).map_err(|_| unavailable())?;
+    let settlement =
+        match openat(&directory, settlement_name.as_str(), DIRECTORY_FLAGS, Mode::empty()) {
+            Ok(settlement) => File::from(settlement),
+            Err(_) => {
+                unlinkat(&directory, settlement_name.as_str(), AtFlags::REMOVEDIR)
+                    .map_err(|_| unavailable())?;
+                return Err(unavailable());
+            }
+        };
+    if settlement.set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE)).is_err()
+    {
+        unlinkat(&directory, settlement_name.as_str(), AtFlags::REMOVEDIR)
+            .map_err(|_| unavailable())?;
+        return Err(unavailable());
+    }
+    let mut pending = match openat(&settlement, name.as_str(), CREATE_FLAGS, mode) {
+        Ok(pending) => File::from(pending),
+        Err(_) => {
+            unlinkat(&directory, settlement_name.as_str(), AtFlags::REMOVEDIR)
+                .map_err(|_| unavailable())?;
+            return Err(unavailable());
+        }
+    };
     let publication = PendingPublication {
         directory: &directory,
+        settlement: &settlement,
         name: name.as_str(),
-        temporary_path: profile.join(name.as_str()),
+        temporary_path: profile.join(settlement_name.as_str()).join(name.as_str()),
         preserved_name: preserved_name.as_str(),
         preserved_path: profile.join(preserved_name.as_str()),
         settlement_name: settlement_name.as_str(),
-        settlement_path: profile.join(settlement_name.as_str()).join(SETTLEMENT_FILE),
         credential,
         expected,
         expected_identity,
@@ -300,12 +323,12 @@ fn replace_selected_cli_credential_with_interleaving(
 
 struct PendingPublication<'a> {
     directory: &'a File,
+    settlement: &'a File,
     name: &'a str,
     temporary_path: PathBuf,
     preserved_name: &'a str,
     preserved_path: PathBuf,
     settlement_name: &'a str,
-    settlement_path: PathBuf,
     credential: &'a OsStr,
     expected: &'a [u8],
     expected_identity: FileIdentity,
@@ -313,59 +336,28 @@ struct PendingPublication<'a> {
 }
 
 impl PendingPublication<'_> {
-    fn quarantine_pending(&self) -> Result<Option<File>> {
-        let preserved =
-            || Error::CredentialPublicationPreserved { path: self.temporary_path.clone() };
-        mkdirat(self.directory, self.settlement_name, Mode::RWXU).map_err(|_| preserved())?;
-        let settlement =
-            match openat(self.directory, self.settlement_name, DIRECTORY_FLAGS, Mode::empty()) {
-                Ok(settlement) => File::from(settlement),
-                Err(_) => {
-                    unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
-                        .map_err(|_| preserved())?;
-                    return Err(preserved());
-                }
-            };
-        match renameat_with(
-            self.directory,
-            self.name,
-            &settlement,
-            SETTLEMENT_FILE,
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => Ok(Some(settlement)),
-            Err(error) => {
-                unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
-                    .map_err(|_| preserved())?;
-                if error == rustix::io::Errno::NOENT { Ok(None) } else { Err(preserved()) }
-            }
-        }
-    }
-
     fn finish_settlement(&self) -> Result<()> {
         unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
             .map_err(|_| unavailable())?;
         self.directory.sync_all().map_err(|_| unavailable())
     }
 
-    fn remove_quarantined(&self, settlement: &File) -> Result<()> {
-        unlinkat(settlement, SETTLEMENT_FILE, AtFlags::empty()).map_err(|_| {
-            Error::CredentialPublicationPreserved { path: self.settlement_path.clone() }
+    fn remove_quarantined(&self) -> Result<()> {
+        unlinkat(self.settlement, self.name, AtFlags::empty()).map_err(|_| {
+            Error::CredentialPublicationPreserved { path: self.temporary_path.clone() }
         })?;
         self.finish_settlement()
     }
 
-    fn preserve_quarantined(&self, settlement: &File) -> Result<PathBuf> {
+    fn preserve_quarantined(&self) -> Result<PathBuf> {
         renameat_with(
-            settlement,
-            SETTLEMENT_FILE,
+            self.settlement,
+            self.name,
             self.directory,
             self.preserved_name,
             RenameFlags::NOREPLACE,
         )
-        .map_err(|_| Error::CredentialPublicationPreserved {
-            path: self.settlement_path.clone(),
-        })?;
+        .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path.clone() })?;
         self.finish_settlement().map_err(|_| Error::CredentialPublicationPreserved {
             path: self.preserved_path.clone(),
         })?;
@@ -373,17 +365,13 @@ impl PendingPublication<'_> {
     }
 
     fn settle_created(&self, created: FileIdentity) -> Result<()> {
-        let settlement = match self.quarantine_pending()? {
-            Some(settlement) => settlement,
-            None => return Ok(()),
-        };
-        let displaced = read_displaced(&settlement, SETTLEMENT_FILE);
+        let displaced = read_displaced(self.settlement, self.name);
         if matches!(displaced, Displaced::Regular { identity, ref bytes }
             if identity == created && self.bytes.starts_with(bytes))
         {
-            self.remove_quarantined(&settlement)
+            self.remove_quarantined()
         } else {
-            let path = self.preserve_quarantined(&settlement)?;
+            let path = self.preserve_quarantined()?;
             Err(Error::CredentialPublicationPreserved { path })
         }
     }
@@ -404,40 +392,31 @@ impl PendingPublication<'_> {
         outcome: Result<CredentialPublication>,
         before_cleanup: impl FnOnce(),
     ) -> Result<CredentialPublication> {
-        let settlement = match self.quarantine_pending()? {
-            Some(settlement) => settlement,
-            None => {
-                return match outcome {
-                    Err(error) => Err(error),
-                    Ok(_) => Err(unavailable()),
-                };
-            }
-        };
         before_cleanup();
-        let displaced = read_displaced(&settlement, SETTLEMENT_FILE);
+        let displaced = read_displaced(self.settlement, self.name);
         match outcome {
             Ok(CredentialPublication::Published)
                 if displaced.is_unchanged(self.expected_identity, self.expected) =>
             {
-                self.remove_quarantined(&settlement)?;
+                self.remove_quarantined()?;
                 Ok(CredentialPublication::Published)
             }
             Ok(CredentialPublication::ConcurrentLoginRestored)
                 if displaced.is_unchanged(refreshed, self.bytes) =>
             {
-                self.remove_quarantined(&settlement)?;
+                self.remove_quarantined()?;
                 Ok(CredentialPublication::ConcurrentLoginRestored)
             }
             Ok(CredentialPublication::ConcurrentWritesPreserved { .. }) => {
-                let path = self.preserve_quarantined(&settlement)?;
+                let path = self.preserve_quarantined()?;
                 Ok(CredentialPublication::ConcurrentWritesPreserved { path })
             }
             Err(error) if displaced.is_unchanged(refreshed, self.bytes) => {
-                self.remove_quarantined(&settlement)?;
+                self.remove_quarantined()?;
                 Err(error)
             }
             _ => {
-                let path = self.preserve_quarantined(&settlement)?;
+                let path = self.preserve_quarantined()?;
                 Err(Error::CredentialPublicationPreserved { path })
             }
         }
@@ -450,16 +429,16 @@ impl PendingPublication<'_> {
         before_restore: impl FnOnce(),
     ) -> Result<CredentialPublication> {
         before_publish();
-        exchange(self.directory, self.name, self.credential)?;
-        if read_displaced(self.directory, self.name).holds(self.expected) {
+        exchange(self.settlement, self.name, self.directory, self.credential)?;
+        if read_displaced(self.settlement, self.name).holds(self.expected) {
             return Ok(CredentialPublication::Published);
         }
         before_restore();
-        exchange(self.directory, self.name, self.credential)?;
-        if read_displaced(self.directory, self.name).is_unchanged(refreshed, self.bytes) {
+        exchange(self.settlement, self.name, self.directory, self.credential)?;
+        if read_displaced(self.settlement, self.name).is_unchanged(refreshed, self.bytes) {
             return Ok(CredentialPublication::ConcurrentLoginRestored);
         }
-        exchange(self.directory, self.name, self.credential)?;
+        exchange(self.settlement, self.name, self.directory, self.credential)?;
         self.directory.sync_all().map_err(|_| unavailable())?;
         Ok(CredentialPublication::ConcurrentWritesPreserved { path: self.preserved_path.clone() })
     }

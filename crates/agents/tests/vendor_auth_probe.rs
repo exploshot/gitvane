@@ -19,7 +19,10 @@ const STAGED_LOGIN_FILE: &str = "auth.json.login";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
-const SETTLEMENT_FILE: &str = "pending";
+const SETTLEMENT_INSPECTION_MODE: u32 = 0o700;
+const PRIVATE_SETTLEMENT_MODE: u32 = 0o300;
+const BLOCKED_WRITE_MODE: u32 = 0o500;
+const PERMISSION_BITS: u32 = 0o777;
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -204,6 +207,24 @@ fn uncontended_refresh_is_published_without_leftovers() {
 }
 
 #[test]
+fn host_login_during_private_cleanup_survives() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish_with_cleanup(
+        &root,
+        &profile,
+        || {},
+        || {},
+        || {},
+        || std::fs::write(&path, HOST_LOGIN).expect("concurrent host login"),
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert_eq!(effective(&root, &profile), HOST_LOGIN);
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+}
+
+#[test]
 fn in_place_login_between_compare_and_publish_is_restored() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
@@ -241,12 +262,33 @@ fn renamed_login_between_compare_and_publish_is_restored() {
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
 }
 
-fn preserved_entries(profile: &Path) -> Vec<String> {
-    profile_entries(profile)
+fn preserved_entries(profile: &Path) -> Vec<PathBuf> {
+    let mut entries = Vec::new();
+    for name in profile_entries(profile) {
+        let directory = profile.join(&name);
+        if name.starts_with(SETTLEMENT_DIRECTORY_PREFIX) {
+            let permissions =
+                std::fs::metadata(&directory).expect("settlement metadata").permissions();
+            std::fs::set_permissions(
+                &directory,
+                std::fs::Permissions::from_mode(SETTLEMENT_INSPECTION_MODE),
+            )
+            .expect("inspect settlement");
+            for entry in profile_entries(&directory) {
+                entries.push(PathBuf::from(&name).join(entry));
+            }
+            std::fs::set_permissions(&directory, permissions).expect("restore settlement");
+        } else {
+            entries.push(PathBuf::from(name));
+        }
+    }
+    entries
         .into_iter()
         .filter(|entry| {
-            entry.strip_prefix(TEMPORARY_CREDENTIAL_PREFIX).is_some_and(|suffix| {
-                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            entry.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.strip_prefix(TEMPORARY_CREDENTIAL_PREFIX).is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
             })
         })
         .collect()
@@ -303,25 +345,52 @@ fn cleanup_failure_names_the_credential_left_in_settlement() {
             let settlements = settlement_entries(&profile);
             assert_eq!(settlements.len(), 1);
             let directory = profile.join(&settlements[0]);
-            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
-                .expect("block cleanup");
+            std::fs::set_permissions(
+                &directory,
+                std::fs::Permissions::from_mode(BLOCKED_WRITE_MODE),
+            )
+            .expect("block cleanup");
         },
     );
     let preserved = match outcome {
         Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
         other => panic!("unexpected outcome: {other:?}"),
     };
-    assert_eq!(preserved.file_name().expect("file name").to_str(), Some(SETTLEMENT_FILE));
+    assert!(
+        preserved
+            .file_name()
+            .expect("file name")
+            .to_str()
+            .expect("utf-8 name")
+            .starts_with(TEMPORARY_CREDENTIAL_PREFIX)
+    );
     assert_eq!(std::fs::read(&preserved).expect("preserved credential"), ORIGINAL_SESSION);
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
     assert_eq!(profile_entries(&profile).len(), 2);
-    assert!(preserved_entries(&profile).is_empty());
-    assert_eq!(settlement_entries(&profile).len(), 1);
     std::fs::set_permissions(
         preserved.parent().expect("settlement directory"),
-        std::fs::Permissions::from_mode(0o700),
+        std::fs::Permissions::from_mode(SETTLEMENT_INSPECTION_MODE),
     )
     .expect("restore settlement permissions");
+    assert_eq!(preserved_entries(&profile).len(), 1);
+    assert_eq!(settlement_entries(&profile).len(), 1);
+}
+
+#[test]
+fn settlement_creation_failure_does_not_stage_credential() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(BLOCKED_WRITE_MODE))
+        .expect("block settlement creation");
+    let outcome = publish(&root, &profile, || {}, || {}, || {});
+    std::fs::set_permissions(&profile, std::fs::Permissions::from_mode(SETTLEMENT_INSPECTION_MODE))
+        .expect("restore profile permissions");
+    assert!(outcome.is_err());
+    assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    assert!(preserved_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
 }
 
 #[test]
@@ -336,6 +405,14 @@ fn login_during_restore_keeps_both_host_logins_without_temporary_files() {
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
         || std::fs::write(&path, LATER_HOST_LOGIN).expect("later concurrent login"),
         || {
+            let settlements = settlement_entries(&profile);
+            assert_eq!(settlements.len(), 1);
+            let mode = std::fs::metadata(profile.join(&settlements[0]))
+                .expect("settlement metadata")
+                .permissions()
+                .mode();
+            assert_eq!(mode & PERMISSION_BITS, PRIVATE_SETTLEMENT_MODE);
+            assert_eq!(profile_entries(&profile).len(), 2);
             let preserved = preserved_entries(&profile);
             let bytes = preserved
                 .iter()

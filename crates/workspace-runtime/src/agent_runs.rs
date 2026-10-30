@@ -2047,6 +2047,10 @@ impl RunServices {
         result
     }
 
+    pub fn guest_layer_root(&self) -> Option<&Path> {
+        self.history_root.as_deref()
+    }
+
     pub fn with_history_root(mut self, root: PathBuf) -> Self {
         self.history_root = Some(root);
         self

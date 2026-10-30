@@ -2038,8 +2038,12 @@ export const useRepositoryStore = defineStore('repository', {
       return null
     },
     async refreshStaleHunk(scope: TabId | null, source: StaleHunkSource): Promise<RefreshedHunk> {
-      await this.loadDiff(true, scope, source.path)
+      const busy: { error: IpcError | null } = { error: null }
+      await this.loadDiff(true, scope, source.path, error => { busy.error = error })
       const live = this.resolveTab(scope)
+      if (busy.error !== null && live !== null && live.state.diffLoadState === 'idle') {
+        return { kind: 'busy', error: busy.error }
+      }
       if (live === null || live.state.diffLoadState !== 'ready') {
         return { kind: 'unresolved', reason: STALE_HUNK_REASON.refreshFailed }
       }
@@ -2706,7 +2710,8 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.workingDiffPath = path
       await this.hydrateDiffFile('working', scope)
     },
-    async hydrateDiffFile(kind: 'working' | 'commit', tabId: TabId | null, preserve = false): Promise<void> {
+    async hydrateDiffFile(kind: 'working' | 'commit', tabId: TabId | null, preserve = false,
+      onBusy?: (error: IpcError) => void): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
@@ -2747,8 +2752,10 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live !== null) {
           live.state[loadStateKey] = 'idle'
-          setTimeout(() => { if (current() !== null) void this.hydrateDiffFile(kind, scope, preserve) },
-            REPOSITORY_REFRESH.watchRetryInitialMs)
+          if (onBusy === undefined) {
+            setTimeout(() => { if (current() !== null) void this.hydrateDiffFile(kind, scope, preserve) },
+              REPOSITORY_REFRESH.watchRetryInitialMs)
+          } else onBusy(error)
         }
         return true
       }
@@ -2911,7 +2918,8 @@ export const useRepositoryStore = defineStore('repository', {
       tab.handles.diffReadOwner = markRaw({ ...tab.handles.diffReadOwner, workingFile: Symbol() })
       tab.state.diffTarget = { ...target }
     },
-    async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null): Promise<void> {
+    async loadDiff(preserve = false, tabId: TabId | null = null, preferredPath: string | null = null,
+      onBusy?: (error: IpcError) => void): Promise<void> {
       const tasks = useBackgroundTasksStore()
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
@@ -2947,8 +2955,10 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live !== null) {
           live.state.diffLoadState = 'idle'
-          setTimeout(() => { if (current() !== null) void this.loadDiff(true, scope) },
-            REPOSITORY_REFRESH.watchRetryInitialMs)
+          if (onBusy === undefined) {
+            setTimeout(() => { if (current() !== null) void this.loadDiff(true, scope) },
+              REPOSITORY_REFRESH.watchRetryInitialMs)
+          } else onBusy(error)
         }
         return true
       }
@@ -2990,7 +3000,7 @@ export const useRepositoryStore = defineStore('repository', {
           resolveDiffFailure(repoPath, target, null)
           if (live.state.workingDiffPath === null) live.state.diffFiles = []
           else if (live.handles.diffFileGeneration === initialFileGeneration || live.state.workingDiffPath !== wantedPath) {
-            pendingHydration.promise = this.hydrateDiffFile('working', scope, preserve)
+            pendingHydration.promise = this.hydrateDiffFile('working', scope, preserve, onBusy)
           }
         } catch (reason: unknown) {
           const live = current()

@@ -11,6 +11,7 @@ export interface StaleHunkSource {
 export type RefreshedHunk =
   | { kind: 'resolved'; selection: HunkSelection }
   | { kind: 'unresolved'; reason: StaleHunkReason }
+  | { kind: 'busy'; error: IpcError }
 
 function changedIndices(hunk: DiffHunk): number[] {
   return hunk.lines.flatMap((line, index) => line.origin === 'context' ? [] : [index])
@@ -18,6 +19,14 @@ function changedIndices(hunk: DiffHunk): number[] {
 
 function lineKey(line: DiffLine): string {
   return JSON.stringify([line.origin, line.content, line.rawContent])
+}
+
+function oldAnchor(hunk: DiffHunk, index: number): number {
+  for (let candidate = index; candidate >= 0; candidate -= 1) {
+    const line = hunk.lines[candidate]
+    if (line !== undefined && line.oldLineno !== null) return line.oldLineno
+  }
+  return hunk.oldStart - 1
 }
 
 function changedKeys(hunk: DiffHunk): string[] {
@@ -31,11 +40,13 @@ function sameKeys(left: string[], right: string[]): boolean {
 type LineRemap = { kind: 'matched'; lineIndices: number[] } | { kind: 'missing' } | { kind: 'ambiguous' }
 
 function remapLines(lines: HunkLineSelection, previous: DiffHunk, next: DiffHunk): LineRemap {
+  if (previous.oldStart !== next.oldStart) return { kind: 'missing' }
   if (lines.kind === 'wholeHunk') return sameKeys(changedKeys(previous), changedKeys(next))
     ? { kind: 'matched', lineIndices: [] } : { kind: 'missing' }
   const nextIndices = changedIndices(next)
   const mapped = lines.lineIndices.map(index => nextIndices.filter(nextIndex =>
-    lineKey(next.lines[nextIndex]!) === lineKey(previous.lines[index]!)))
+    lineKey(next.lines[nextIndex]!) === lineKey(previous.lines[index]!)
+    && oldAnchor(next, nextIndex) === oldAnchor(previous, index)))
   if (mapped.some(indices => indices.length === 0)) return { kind: 'missing' }
   if (mapped.some(indices => indices.length > 1)) return { kind: 'ambiguous' }
   const lineIndices = mapped.map(indices => indices[0]!)
@@ -80,6 +91,7 @@ export async function applyWithStaleRefresh(
   const first = await apply(source.selection)
   if (!isStale(first)) return first
   const refreshed = await refresh()
+  if (refreshed.kind === 'busy') return { status: 'error', error: refreshed.error }
   if (refreshed.kind === 'unresolved') return staleFailure(source, refreshed.reason)
   const second = await apply(refreshed.selection)
   return isStale(second) ? staleFailure(source, STALE_HUNK_REASON.persistent) : second

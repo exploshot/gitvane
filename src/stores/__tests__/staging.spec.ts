@@ -455,6 +455,22 @@ describe('NGG-2057 stale hunk refresh', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
+  it('never stages a selected line from an unrelated hunk after the source line changes', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValue({ status: 'error', error: STALE_ERROR })
+    const edited = editedFile('edited-selection', 'rewritten\n')
+    const unrelated = { ...mixedHunk, oldStart: 40, newStart: 40,
+      selection: { id: 'unrelated-selection', lines: { kind: 'wholeHunk' as const } } }
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [{ ...edited, hunks: [...edited.hunks, unrelated] }] })
+
+    await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: [2] })
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(store.stagingError).toEqual({ code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.hunkChanged](diffFile.newPath ?? '') })
+    expect(useMessagesStore().items).toHaveLength(1)
+  })
+
   it('retries a stale discard against the refreshed hunk', async () => {
     const store = readyStore()
     commands.discardHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
@@ -505,6 +521,44 @@ describe('NGG-2057 stale hunk refresh', () => {
 })
 
 describe('NGG-2057 busy repository lease', () => {
+  it.each(['list', 'file'] as const)('retries a busy stale diff %s read without a staging failure', async kind => {
+    const store = readyStore()
+    const read = kind === 'list' ? commands.listDiffFiles : commands.getDiffFile
+    let readsBeforeFreshApply = 0
+    commands.stageHunk.mockImplementation(async (_repo: string, selection: { id: string }) => {
+      if (selection.id !== FRESH_ID) return { status: 'error', error: STALE_ERROR }
+      readsBeforeFreshApply = read.mock.calls.length
+      return { status: 'ok', data: null }
+    })
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [editedFile(FRESH_ID)] })
+    for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      read.mockResolvedValueOnce({ status: 'error', error: BUSY_ERROR })
+    }
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(readsBeforeFreshApply).toBe(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(commands.stageHunk).toHaveBeenCalledTimes(3)
+    expect(commands.stageHunk).toHaveBeenLastCalledWith('/repo', { id: FRESH_ID, lines: { kind: 'wholeHunk' } })
+    expect(store.stagingError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps an exhausted stale diff busy lease in Background jobs', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValue({ status: 'error', error: STALE_ERROR })
+    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: BUSY_ERROR })
+
+    await store.mutateHunk('opaque-selection', 'stage')
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts ** 2)
+    expect(store.stagingError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().failures).toMatchObject([{ message: STAGING_COPY.leaseBusy }])
+  })
+
   it('retries a busy lease and succeeds without any failure', async () => {
     const store = readyStore()
     commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: BUSY_ERROR })

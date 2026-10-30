@@ -21,8 +21,15 @@ function fileWith(...hunks: DiffHunk[]): DiffFile {
 }
 
 describe('resolveRefreshedHunk', () => {
-  it('finds the same change at a shifted position', () => {
+  it('refuses a matching change when its old-file position shifts', () => {
     const shifted = hunkWith('new-id', { oldStart: SHIFTED_START, newStart: SHIFTED_START })
+    expect(resolveRefreshedHunk([fileWith(shifted)], source)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged,
+    })
+  })
+
+  it('finds the same change after the workdir position shifts', () => {
+    const shifted = hunkWith('new-id', { newStart: SHIFTED_START })
     expect(resolveRefreshedHunk([fileWith(shifted)], source)).toEqual({
       kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'wholeHunk' } },
     })
@@ -51,6 +58,27 @@ describe('resolveRefreshedHunk', () => {
     const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
     expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
       kind: 'unresolved', reason: STALE_HUNK_REASON.ambiguous,
+    })
+  })
+
+  it('refuses an identical selected line in another hunk after the source line changes', () => {
+    const edited = hunkWith('edited-id', { lines: mixedHunk.lines.map(line => line.origin === 'addition'
+      ? { ...line, content: 'rewritten\n', rawContent: [119] } : line) })
+    const unrelated = hunkWith('unrelated-id', { oldStart: SHIFTED_START, newStart: SHIFTED_START })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(edited, unrelated)], lineSource)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged,
+    })
+  })
+
+  it('refuses a matching line at a different old-file anchor in the same hunk', () => {
+    const rewritten = { ...mixedHunk.lines[2]!, content: 'rewritten\n', rawContent: [119] }
+    const relocated = { ...mixedHunk.lines[2]!, newLineno: 11 }
+    const next = hunkWith('new-id', { lines: [...mixedHunk.lines.slice(0, 2), rewritten,
+      mixedHunk.lines[3]!, relocated] })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged,
     })
   })
 
@@ -108,5 +136,13 @@ describe('applyWithStaleRefresh', () => {
     expect(apply).toHaveBeenCalledTimes(2)
     expect(result).toEqual({ status: 'error', error: { code: STALE_HUNK_ERROR_CODE,
       message: STALE_HUNK_COPY[STALE_HUNK_REASON.persistent](PATH) } })
+  })
+
+  it('returns a busy refresh to the staging lease retry', async () => {
+    const apply = vi.fn().mockResolvedValue(stale)
+    const busy = { code: 'repository_scope_busy', message: 'Repository busy' } as const
+    const result = await applyWithStaleRefresh(source, apply, async () => ({ kind: 'busy', error: busy }))
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ status: 'error', error: busy })
   })
 })

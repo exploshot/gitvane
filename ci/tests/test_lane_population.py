@@ -19,8 +19,9 @@ SPEC.loader.exec_module(population)
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 GATED_SOURCE = ROOT / 'crates/daemon/tests/ssh_owned_process.rs'
 MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
-LANE_TEST_DIRECTORIES = (('CI_TEST_SOURCE', 'ci/tests'),
-                         ('HOOK_SOURCE', '.claude/hooks/tests'))
+LANE_TEST_DIRECTORIES = (('CI_TEST_SOURCE', 'ci/tests', 'Makefile'),
+                         ('HOOK_SOURCE', '.claude/hooks/tests', 'Makefile'),
+                         ('CI_TEST_SOURCE', 'docs/tests', 'README.md'))
 MIN_EXPLICIT_TEST_PAIRS = 30
 
 
@@ -870,8 +871,8 @@ class LaneWiring(unittest.TestCase):
                 self.assertIn(f"'{path}'", mounted)
 
     def test_each_python_lane_mounts_every_repository_file_its_tests_read(self):
-        self.assertEqual(len(LANE_TEST_DIRECTORIES), 2)
-        for constant, directory in LANE_TEST_DIRECTORIES:
+        self.assertEqual(len(LANE_TEST_DIRECTORIES), 3)
+        for constant, directory, anchor in LANE_TEST_DIRECTORIES:
             with self.subTest(lane=constant):
                 declaration = re.search(
                     r'const %s = (\[[^\]]*\])' % constant, self.text)
@@ -880,7 +881,7 @@ class LaneWiring(unittest.TestCase):
                 self.assertGreater(len(patterns), 0)
                 reads = repository_reads(directory)
                 self.assertGreater(len(reads), 0)
-                self.assertIn('Makefile', reads)
+                self.assertIn(anchor, reads)
                 for path, reader in sorted(reads.items()):
                     with self.subTest(path=path, reader=reader):
                         self.assertTrue(mounted_by(path, patterns))

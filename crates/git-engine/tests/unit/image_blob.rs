@@ -2,12 +2,13 @@ use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use git2::Repository;
+use git2::{Oid, Repository};
 use shared_types::ImageBlobRead;
 
 use super::{
     MAX_IMAGE_SNAPSHOT_BYTES, MAX_IMAGE_SNAPSHOT_ENTRIES, MAX_IMAGE_SNAPSHOT_LOCATORS,
-    SNAPSHOT_FILE_PREFIX, SnapshotBatch, SnapshotDirectory, SnapshotStore, read_image_blob_in,
+    SNAPSHOT_FILE_PREFIX, SnapshotBatch, SnapshotDirectory, SnapshotRead, SnapshotStore,
+    read_image_blob_in, repository_key,
 };
 
 const SNAPSHOT_POPULATION_FLOOR: usize = 2;
@@ -141,6 +142,36 @@ fn image_read_completes_while_a_batch_is_still_attaching() {
             read.expect("read completes without waiting for the batch").expect("snapshot preview");
         assert!(matches!(read, ImageBlobRead::Ready { bytes, .. } if bytes == first));
     });
+}
+
+#[test]
+fn snapshot_read_survives_concurrent_eviction_after_open() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let repo = Repository::init(directory.path()).expect("repository");
+    let store = new_store();
+    let mut batch = SnapshotBatch::new(&store);
+    let expected = image_bytes(0, SMALL_IMAGE_BYTES);
+    let oid = batch.snapshot_working_image(&repo, "image.png", &expected).expect("snapshot");
+    batch.release().expect("release batch");
+    let key = (repository_key(&repo).expect("repository key"), Oid::from_str(&oid).expect("oid"));
+    let source = store.lock().expect("store").source(&key).expect("open snapshot");
+    let removed_path = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let mut guard = store.lock().expect("store");
+                let removed =
+                    guard.evict_oldest_unpinned().expect("eviction").expect("retained snapshot");
+                let path = removed.path.to_path_buf();
+                drop(removed);
+                path
+            })
+            .join()
+            .expect("eviction thread")
+    });
+    assert!(!removed_path.exists());
+    assert!(
+        matches!(source.read().expect("snapshot read"), SnapshotRead::Bytes(bytes) if bytes == expected)
+    );
 }
 
 #[test]

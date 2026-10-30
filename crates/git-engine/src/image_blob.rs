@@ -58,9 +58,23 @@ enum SnapshotRead {
 }
 
 enum SnapshotSource {
-    File { path: PathBuf, size: usize },
+    File { file: File, size: usize },
     Locator(String),
     Missing,
+}
+
+impl SnapshotSource {
+    fn read(self) -> Result<SnapshotRead, Error> {
+        match self {
+            Self::File { mut file, size } => {
+                let mut bytes = vec![0; size];
+                file.read_exact(&mut bytes).map_err(snapshot_error)?;
+                Ok(SnapshotRead::Bytes(bytes))
+            }
+            Self::Locator(path) => Ok(SnapshotRead::Path(path)),
+            Self::Missing => Ok(SnapshotRead::Missing),
+        }
+    }
 }
 
 pub(crate) struct SnapshotBatch<'store> {
@@ -290,13 +304,17 @@ impl SnapshotStore {
         Ok(true)
     }
 
-    fn source(&self, key: &SnapshotKey) -> SnapshotSource {
+    fn source(&self, key: &SnapshotKey) -> Result<SnapshotSource, Error> {
         if let Some(entry) = self.entries.get(key) {
-            return SnapshotSource::File { path: entry.path.to_path_buf(), size: entry.size };
+            return match File::open(&entry.path) {
+                Ok(file) => Ok(SnapshotSource::File { file, size: entry.size }),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(SnapshotSource::Missing),
+                Err(error) => Err(snapshot_error(error)),
+            };
         }
         match self.locator_paths.get(key) {
-            Some(path) => SnapshotSource::Locator(path.clone()),
-            None => SnapshotSource::Missing,
+            Some(path) => Ok(SnapshotSource::Locator(path.clone())),
+            None => Ok(SnapshotSource::Missing),
         }
     }
 }
@@ -362,20 +380,8 @@ fn read_snapshot(
     oid: Oid,
 ) -> Result<SnapshotRead, Error> {
     let key = (repository_key(repo)?, oid);
-    let source = store.lock().map_err(snapshot_error)?.source(&key);
-    match source {
-        SnapshotSource::File { path, size } => match File::open(&path) {
-            Ok(mut file) => {
-                let mut bytes = vec![0; size];
-                file.read_exact(&mut bytes).map_err(snapshot_error)?;
-                Ok(SnapshotRead::Bytes(bytes))
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(SnapshotRead::Missing),
-            Err(error) => Err(snapshot_error(error)),
-        },
-        SnapshotSource::Locator(path) => Ok(SnapshotRead::Path(path)),
-        SnapshotSource::Missing => Ok(SnapshotRead::Missing),
-    }
+    let source = store.lock().map_err(snapshot_error)?.source(&key)?;
+    source.read()
 }
 
 pub(crate) fn is_image_path(path: &[u8]) -> bool {

@@ -6,16 +6,20 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 
 
 BINARIES = ('gv', 'gitvane-structural-helper')
+CLI_BINARY, HELPER_BINARY = BINARIES
 RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
 LAUNCHER = 'launcher'
 INSTALL_LOCK = '.install.lock'
+LAUNCHER_LEASE_FD = 63
+ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LAUNCHER_SCRIPT = f'''#!/usr/bin/env python3
 import fcntl
 import os
@@ -28,8 +32,25 @@ with (releases / '{INSTALL_LOCK}').open('rb') as guard:
     release = releases / os.readlink(releases / '{CURRENT}')
     descriptor = os.open(release, os.O_RDONLY | os.O_DIRECTORY)
     fcntl.flock(descriptor, fcntl.LOCK_SH)
+    os.dup2(descriptor, {LAUNCHER_LEASE_FD}, inheritable=True)
+    if descriptor != {LAUNCHER_LEASE_FD}:
+        os.close(descriptor)
+os.execv(release / '{CLI_BINARY}', [str(release / '{CLI_BINARY}'), *sys.argv[1:]])
+'''
+LEGACY_LAUNCHER_SCRIPT = f'''#!/usr/bin/env python3
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+releases = Path(__file__).resolve().parent
+with (releases / '{INSTALL_LOCK}').open('rb') as guard:
+    fcntl.flock(guard, fcntl.LOCK_EX)
+    release = releases / os.readlink(releases / '{CURRENT}')
+    descriptor = os.open(release, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(descriptor, fcntl.LOCK_SH)
     os.set_inheritable(descriptor, True)
-os.execv(release / '{BINARIES[0]}', [str(release / '{BINARIES[0]}'), *sys.argv[1:]])
+os.execv(release / '{CLI_BINARY}', [str(release / '{CLI_BINARY}'), *sys.argv[1:]])
 '''
 
 
@@ -107,6 +128,35 @@ def idle_release(directory: Path):
         os.close(descriptor)
 
 
+def unleased_process_uses_release(directory: Path) -> bool:
+    binary = directory / CLI_BINARY
+    if not binary.is_file():
+        return False
+    if sys.platform == 'darwin':
+        result = subprocess.run(['/usr/sbin/lsof', '-t', '--', str(binary)],
+                                capture_output=True, text=True, check=False)
+        if result.returncode == 0:
+            return True
+        if result.returncode == 1:
+            return False
+        raise ValueError(f'cannot inspect active gv processes for {directory}: {result.stderr}')
+    if sys.platform == 'linux':
+        identity = binary.stat()
+        for process in Path('/proc').iterdir():
+            if not process.name.isdecimal():
+                continue
+            try:
+                executable = (process / 'exe').stat()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except PermissionError as error:
+                raise ValueError(f'cannot inspect active gv processes for {directory}: {error}') from error
+            if (executable.st_dev, executable.st_ino) == (identity.st_dev, identity.st_ino):
+                return True
+        return False
+    raise ValueError(f'cannot inspect active gv processes on {sys.platform}')
+
+
 @contextlib.contextmanager
 def installation_lock(releases: Path):
     with (releases / INSTALL_LOCK).open('a+b') as guard:
@@ -130,7 +180,7 @@ def retire_releases(releases: Path, keep: set[str | None]):
                     continue
                 try:
                     idle = leases.enter_context(idle_release(entry))
-                    if idle:
+                    if idle and not unleased_process_uses_release(entry):
                         make_tree_writable(entry)
                         retired = retirement / entry.name
                         os.replace(entry, retired)
@@ -154,9 +204,13 @@ def retire_releases(releases: Path, keep: set[str | None]):
 def ensure_launcher(releases: Path) -> None:
     launcher = releases / LAUNCHER
     if launcher.exists():
-        if launcher.is_symlink() or launcher.read_text() != LAUNCHER_SCRIPT:
+        if launcher.is_symlink() or not launcher.is_file():
             raise ValueError(f'{launcher} is not the gv launcher')
-        return
+        contents = launcher.read_text()
+        if contents == LAUNCHER_SCRIPT:
+            return
+        if contents != LEGACY_LAUNCHER_SCRIPT:
+            raise ValueError(f'{launcher} is not the gv launcher')
     descriptor, name = tempfile.mkstemp(prefix='.launcher-', dir=releases)
     os.close(descriptor)
     staged = Path(name)
@@ -173,8 +227,8 @@ def link_target(path: Path) -> str | None:
 
 
 def release_source(source: Path) -> Path:
-    links = {'gv': f'{RELEASES}/{LAUNCHER}',
-             'gitvane-structural-helper': f'{RELEASES}/{CURRENT}/gitvane-structural-helper'}
+    links = {CLI_BINARY: f'{RELEASES}/{LAUNCHER}',
+             HELPER_BINARY: f'{RELEASES}/{CURRENT}/{HELPER_BINARY}'}
     old_links = {name: f'{RELEASES}/{CURRENT}/{name}' for name in BINARIES}
     if not any(all(link_target(source / name) == targets[name] for name in BINARIES)
                for targets in (links, old_links)):
@@ -196,13 +250,17 @@ def install(source: Path, destination: Path) -> None:
 
 
 def install_locked(source: Path, destination: Path, releases: Path) -> None:
+    legacy_executable = destination / CLI_BINARY
+    if (legacy_executable.is_file() and not legacy_executable.is_symlink()
+            and unleased_process_uses_release(destination)):
+        raise ValueError(ACTIVE_LEGACY_EXECUTABLE)
     new = add_release(source, releases)
     ensure_launcher(releases)
     current = releases / CURRENT
     previous = releases / PREVIOUS
     aliases = {name: destination / name for name in BINARIES}
-    links = {'gv': f'{RELEASES}/{LAUNCHER}',
-             'gitvane-structural-helper': f'{RELEASES}/{CURRENT}/gitvane-structural-helper'}
+    links = {CLI_BINARY: f'{RELEASES}/{LAUNCHER}',
+             HELPER_BINARY: f'{RELEASES}/{CURRENT}/{HELPER_BINARY}'}
     managed = all(link_target(path) == links[name] for name, path in aliases.items())
     old_managed = all(link_target(path) == f'{RELEASES}/{CURRENT}/{name}'
                       for name, path in aliases.items())

@@ -20,6 +20,7 @@ async fn main() -> Result<ExitCode, Error> {
         reason: EXECUTABLE_UNAVAILABLE,
     })?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
+    gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
     gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
     match run().await {

@@ -18,6 +18,7 @@ from tools.ci import install_cli
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / 'tools/ci/install_cli.py'
 HELPER = 'gitvane-structural-helper'
+UNLEASED_PROCESS_SECONDS = 30
 
 
 class CliInstallTests(unittest.TestCase):
@@ -224,6 +225,32 @@ class CliInstallTests(unittest.TestCase):
         releases = self.destination / install_cli.RELEASES
         return {path.name for path in releases.iterdir() if path.is_dir() and not path.is_symlink()}
 
+    def set_unleased_gv(self, executable):
+        if sys.platform == 'darwin':
+            executable.write_text(f'#!{sys.executable}\n'
+                                  'import os\n'
+                                  'from pathlib import Path\n'
+                                  'import time\n'
+                                  'descriptor = os.open(__file__, os.O_RDONLY)\n'
+                                  'Path(os.environ["GV_PRELEASE_READY"]).touch()\n'
+                                  f'time.sleep({UNLEASED_PROCESS_SECONDS})\n')
+        else:
+            shutil.copyfile('/bin/sleep', executable)
+        executable.chmod(0o755)
+
+    def start_unleased_gv(self):
+        ready = self.root / 'prelease-ready'
+        running = subprocess.Popen([str(self.destination / 'gv'), str(UNLEASED_PROCESS_SECONDS)],
+                                   env=dict(os.environ, GV_PRELEASE_READY=str(ready)))
+        self.addCleanup(self.stop_process, running)
+        if sys.platform == 'darwin':
+            deadline = time.monotonic() + 5
+            while not ready.exists() and running.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists())
+        self.assertIsNone(running.poll())
+        return running
+
     def test_release_held_by_a_running_gv_survives_two_rotations(self):
         held = self.install_versions(range(1))[0]
         ready = self.root / 'running'
@@ -256,6 +283,38 @@ class CliInstallTests(unittest.TestCase):
         self.assertEqual(len(self.retained_releases()), 2)
         self.assertFalse((releases / held).exists())
 
+    def test_prelease_gv_survives_two_rotations(self):
+        self.set_unleased_gv(self.source / 'gv')
+        held = self.install_versions(range(1))[0]
+        install_cli.replace_link(self.destination / 'gv',
+                                 f'{install_cli.RELEASES}/{install_cli.CURRENT}/gv')
+        running = self.start_unleased_gv()
+        rotated = self.install_versions(range(1, 4))
+        releases = self.destination / install_cli.RELEASES
+        self.assertEqual(len({held, *rotated}), 4)
+        self.assertIsNone(running.poll())
+        self.assertEqual(self.retained_releases(), {held, *rotated[-2:]})
+        self.assertTrue((releases / held / HELPER).is_file())
+        self.stop_process(running)
+        self.install_versions(range(4, 5))
+        self.assertEqual(len(self.retained_releases()), 2)
+        self.assertFalse((releases / held).exists())
+
+    def test_active_regular_legacy_pair_is_not_migrated(self):
+        self.set_unleased_gv(self.destination / 'gv')
+        (self.destination / HELPER).write_text('legacy helper')
+        (self.destination / HELPER).chmod(0o755)
+        running = self.start_unleased_gv()
+
+        result = self.install()
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(install_cli.ACTIVE_LEGACY_EXECUTABLE, result.stderr)
+        self.assertFalse((self.destination / 'gv').is_symlink())
+        self.assertEqual((self.destination / HELPER).read_text(), 'legacy helper')
+        self.stop_process(running)
+        self.assertEqual(self.install().returncode, 0)
+
     def test_launcher_waits_for_install_lock_before_selecting_release(self):
         self.install_versions(range(1))
         ready = self.root / 'ready'
@@ -276,7 +335,11 @@ class CliInstallTests(unittest.TestCase):
 
     def test_main_holds_the_release_for_direct_binary_invocations(self):
         main = (ROOT / 'crates/cli/src/main.rs').read_text()
+        release_lease = (ROOT / 'crates/cli/src/release_lease.rs').read_text()
         self.assertIn('gitvane_cli::release_lease::hold_release(&executable)?', main)
+        self.assertIn('gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?', main)
+        self.assertIn(f'pub const LAUNCHER_LEASE_FD: i32 = {install_cli.LAUNCHER_LEASE_FD};',
+                      release_lease)
 
     def test_prune_preparation_failure_preserves_current(self):
         self.install_versions(range(2))

@@ -48,6 +48,23 @@ class InstallCliTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install_cli.install(source, root / 'bin')
 
+    def test_existing_launcher_is_upgraded(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            launcher = destination / install_cli.RELEASES / install_cli.LAUNCHER
+            launcher.write_text(install_cli.LEGACY_LAUNCHER_SCRIPT)
+            self.pair(source, 'second')
+
+            install_cli.install(source, destination)
+
+            self.assertEqual(launcher.read_text(), install_cli.LAUNCHER_SCRIPT)
+            self.assertEqual((destination / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_text(),
+                             'second:gv')
+
     def test_legacy_executable_and_helper_move_together(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

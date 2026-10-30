@@ -12,7 +12,7 @@ pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
 mod agent_run;
-pub use agent_run::AgentRunError;
+pub use agent_run::{AgentRunError, AgentRunRequestField};
 mod agent_history;
 pub use agent_history::AgentHistoryRejection;
 mod agent_tooling;

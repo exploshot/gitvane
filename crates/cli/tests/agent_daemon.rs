@@ -355,6 +355,21 @@ async fn call_remote_output(
     .unwrap()
 }
 
+async fn wait_for_running(fixture: &Fixture, run_id: AgentRunId) -> AgentRun {
+    tokio::time::timeout(RUN_SETTLEMENT_DEADLINE, async {
+        loop {
+            let run = fixture.services.get(run_id).await.unwrap();
+            if run.state == RunState::Running {
+                break run;
+            }
+            assert!(matches!(run.state, RunState::Queued | RunState::Preparing), "{run:?}");
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("run launch deadline")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_artifact_and_ownership_reads_are_bounded() {
     let fixture = fixture().await;
@@ -374,7 +389,10 @@ async fn remote_artifact_and_ownership_reads_are_bounded() {
     )
     .await;
     assert_eq!(started["status"], "success");
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     let history = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&fixture.store),
         fixture.repository.temp.path().join("data"),
@@ -530,7 +548,10 @@ async fn remote_microvm_author_and_session_reads_succeed() {
     )
     .await;
     assert_eq!(started["status"], "success");
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     assert_eq!(running.required_isolation, IsolationClass::MicroVm);
     assert_eq!(running.actual_isolation, Some(IsolationClass::MicroVm));
 
@@ -724,7 +745,10 @@ async fn remote_detail_pages_steps_and_artifacts_and_refuses_without_a_run_host(
     )
     .await;
     assert_eq!(started["status"], "success");
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     let history = workspace_runtime::agent_history::AgentHistoryService::new(
         Arc::clone(&fixture.store),
         fixture.repository.temp.path().join("data"),
@@ -1187,8 +1211,11 @@ async fn daemon_socket_starts_lists_replays_pauses_resumes_and_cancels_cli_run()
         &["start".to_owned(), "--request".to_owned(), serde_json::to_string(&request).unwrap()],
     )
     .await;
-    let running: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
-    assert_eq!(running.state, RunState::Running);
+    assert_eq!(started["status"], "success");
+    let admitted: AgentRun = serde_json::from_value(started["result"].clone()).unwrap();
+    assert_eq!(admitted.run_id, run_id);
+    assert_eq!(admitted.state, RunState::Queued);
+    let running = wait_for_running(&fixture, run_id).await;
     assert_eq!(fixture.store.get_agent_run(run_id).await.unwrap().run, running);
     let shown = call_bare(&fixture, &["show".to_owned(), run_id.to_hex()]).await;
     assert_eq!(shown["result"]["runId"], run_id.to_hex());

@@ -245,7 +245,7 @@ class GateSupervisorTests(unittest.TestCase):
                           mock.call(group.pid, signal.SIGKILL)])
         self.assertEqual(group.wait.call_args_list,
                          [mock.call(timeout=gate.POST_VERDICT_TERM_SECONDS),
-                          mock.call(timeout=gate.KILL_WAIT_SECONDS)])
+                          mock.call(timeout=gate.STOP_SECONDS)])
 
     def test_stop_timeout_reports_stalled_lane(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -303,6 +303,26 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
+
+    def test_probe_timeout_excludes_process_launch_time(self):
+        now = [0]
+        process = mock.Mock(returncode=0, stdout=None, stderr=None)
+        process.communicate.return_value = (b'output', b'')
+
+        def launch(*_args, **_kwargs):
+            now[0] = 5
+            return process
+
+        token = gate.SILENCE_DEADLINE.set(10)
+        try:
+            with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '20'}):
+                with mock.patch.object(gate.time, 'monotonic', side_effect=lambda: now[0]):
+                    with mock.patch.object(gate, 'start_child', side_effect=launch):
+                        result = gate.probe_command(['fixture'])
+        finally:
+            gate.SILENCE_DEADLINE.reset(token)
+        self.assertEqual(result.stdout, b'output')
+        process.communicate.assert_called_once_with(timeout=5)
 
     def test_term_ignoring_docker_probe_writes_red_before_kill(self):
         with tempfile.TemporaryDirectory() as temporary:

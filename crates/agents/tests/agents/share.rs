@@ -23,7 +23,7 @@ use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
@@ -1488,6 +1488,8 @@ const STAGED_BLOB_FILL: u8 = 0xA5;
 const STAGED_PATH: &str = "src/lib.rs";
 const STAGED_INSTRUCTIONS: &str = "Resolve the conflict";
 const TAMPERED_DIGEST_CHARACTER: char = '0';
+const EXISTING_BUNDLE_BYTES: &[u8] = b"worktree bundle bytes";
+const ATOMIC_BUNDLE_BYTES: &[u8] = b"verified bundle bytes";
 
 fn staged_blob() -> Vec<u8> {
     vec![STAGED_BLOB_FILL; MAX_INPUT_BYTES * STAGED_BLOB_MULTIPLE]
@@ -1562,16 +1564,91 @@ fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
 }
 
 #[test]
-fn restaging_a_conflict_bundle_replaces_the_previous_staged_file() {
+fn restaging_the_same_conflict_bundle_preserves_the_published_file() {
     let fixture = Fixture::new();
     let mut share = fixture.share();
     let input = staged_input();
     let stdin = guest_stdin_bytes(&input).expect("guest stdin");
     stage_for_launch(&mut share, &input, &stdin).expect("first staging");
-    stage_for_launch(&mut share, &input, &stdin).expect("second staging");
     let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let original_inode = fs::metadata(&staged).expect("staged metadata").ino();
+    stage_for_launch(&mut share, &input, &stdin).expect("second staging");
     assert!(staged.is_file());
+    assert_eq!(fs::metadata(&staged).expect("staged metadata").ino(), original_inode);
     share.revalidate().expect("share still valid");
+}
+
+#[test]
+fn staging_refuses_an_existing_worktree_bundle_without_removing_it() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    fs::write(&staged, EXISTING_BUNDLE_BYTES).expect("existing worktree file");
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    assert_unsafe(stage_for_launch(&mut share, &input, &stdin), MicroVmStage::Mount);
+    assert_eq!(fs::read(&staged).expect("existing file"), EXISTING_BUNDLE_BYTES);
+    drop(share);
+    assert_eq!(fs::read(&staged).expect("retained worktree file"), EXISTING_BUNDLE_BYTES);
+}
+
+#[test]
+fn staged_bundle_is_published_after_verification() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
+    share
+        .stage_file(
+            STAGED_CONFLICT_BUNDLE_FILE,
+            STAGED_BUNDLE_MODE,
+            &digest,
+            ATOMIC_BUNDLE_BYTES.len(),
+            |file| {
+                assert!(!staged.exists());
+                file.write_all(ATOMIC_BUNDLE_BYTES)?;
+                assert!(!staged.exists());
+                Ok(())
+            },
+        )
+        .expect("atomic staging");
+    assert_eq!(fs::read(&staged).expect("published bytes"), ATOMIC_BUNDLE_BYTES);
+    assert_eq!(
+        fs::metadata(&staged).expect("published metadata").permissions().mode() & 0o777,
+        STAGED_BUNDLE_MODE
+    );
+    assert_unsafe(
+        share.stage_file(
+            STAGED_CONFLICT_BUNDLE_FILE,
+            STAGED_BUNDLE_MODE,
+            "invalid digest",
+            ATOMIC_BUNDLE_BYTES.len(),
+            |_| Ok(()),
+        ),
+        MicroVmStage::Mount,
+    );
+    assert_eq!(fs::read(&staged).expect("retained bytes"), ATOMIC_BUNDLE_BYTES);
+}
+
+#[test]
+fn failed_staged_bundle_cleanup_remains_retryable() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let displaced = fixture.identity.canonical_path.join("displaced-conflict-bundle");
+    fs::rename(&staged, &displaced).expect("displace staged bundle");
+    symlink(&displaced, &staged).expect("replacement symlink");
+    assert_unsafe(share.remove_staged_files(), MicroVmStage::Mount);
+    assert!(share.has_staged_file(STAGED_CONFLICT_BUNDLE_FILE));
+    assert!(fs::symlink_metadata(&staged).expect("replacement entry").file_type().is_symlink());
+    fs::remove_file(&staged).expect("remove replacement");
+    fs::rename(&displaced, &staged).expect("restore staged bundle");
+    share.remove_staged_files().expect("retry cleanup");
+    assert!(!share.has_staged_file(STAGED_CONFLICT_BUNDLE_FILE));
+    assert!(!staged.exists());
 }
 
 #[test]

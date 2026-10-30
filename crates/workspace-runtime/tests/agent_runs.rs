@@ -7292,12 +7292,33 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         }],
     )
     .expect("large conflict bundle");
-    let large_input = request(&fixture.path)
+    let mut large = request(&fixture.path);
+    large.kind = RunKind::Conflict;
+    large.required_isolation = IsolationClass::MicroVm;
+    large.input = large
         .input
         .with_conflict_bundle(large_bundle)
         .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
         .with_selected_cli(AgentCli::Codex);
-    agents::validate_guest_run_input(&large_input).expect("bundle above the old stdin limit");
+    let large_id = large.run_id;
+    let mut queued_large = large.clone();
+    queued_large.run_id = AgentRunId::generate().expect("queued run ID");
+    agents::validate_guest_run_input(&large.input).expect("bundle above the old stdin limit");
+    assert!(matches!(
+        fixture.services.submit(large).await,
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable })
+    ));
+    let failed = fixture.services.get(large_id).await.expect("settled large run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(failed.failure, Some(RunFailure::ModelUnavailable));
+    assert_account_available(&subscription_pool);
+    tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
+    assert_eq!(fixture.services.get(large_id).await.expect("terminal run"), failed);
+    let queued =
+        fixture.services.admit_queued_for_test(queued_large).await.expect("queued large run");
+    let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
+    assert_eq!(queued_failed.failure, Some(RunFailure::ModelUnavailable));
+    assert_account_available(&subscription_pool);
     std::fs::remove_dir(&profile_directory).expect("remove subscription profile directory");
     std::os::unix::fs::symlink(fixture._scratch.path(), &profile_directory)
         .expect("reject symlinked profile directory");

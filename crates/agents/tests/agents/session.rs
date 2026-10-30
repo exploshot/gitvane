@@ -13,6 +13,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 
+use agents::conflict_delivery::{
+    STAGED_CONFLICT_BUNDLE_FILE, describe_conflict_bundle, guest_stdin_bytes,
+};
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
@@ -40,7 +43,7 @@ use agents::microvm::session::{
 
 #[cfg(target_os = "macos")]
 use agents::ContainedVmLaunch;
-use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
+use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, write_request};
 use agents::{
     AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
@@ -74,6 +77,10 @@ use shared_types::remote_workers::{WorkerOutcome, WorkerOutputUpdate, WorkerStre
 use shared_types::repository_configuration::{
     EffectiveConfiguration, McpDecision, McpPolicy, McpPolicyEntry, McpServerDefinition,
     McpServerTransport, REPOSITORY_CONFIGURATION_SCHEMA_VERSION,
+};
+use shared_types::{
+    ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
+    ConflictBlob, StackId, StackOperationId,
 };
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
@@ -5351,6 +5358,9 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     let fixture = Fixture::new(None);
     const LAYER_BYTES: &[u8] = b"subscription codex layer";
     const TOOLCHAIN_BYTES: &[u8] = b"subscription rust layer";
+    const CONFLICT_BLOB_BYTE: u8 = b'x';
+    const STAGED_BUNDLE_MODE: u32 = 0o444;
+    const FILE_PERMISSION_MASK: u32 = 0o777;
     let layer_path = fixture._root.path().join("codex-layer");
     fs::write(&layer_path, LAYER_BYTES).expect("codex layer");
     let toolchain_path = fixture._root.path().join("rust-layer");
@@ -5388,7 +5398,34 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
         Vec::new(),
     )
-    .expect("task input");
+    .expect("task input")
+    .with_conflict_bundle(
+        ConflictAgentBundle::seal(
+            ConflictAgentNodeIdentity {
+                stack_id: StackId::new("stack-2074".to_owned()),
+                operation_id: StackOperationId::new("operation-2074".to_owned()),
+                branch_name: "feature/conflict".to_owned(),
+            },
+            vec![ConflictAgentPath {
+                path: "src/lib.rs".to_owned(),
+                stages: ConflictAgentStages {
+                    ancestor: Some(ConflictBlob {
+                        oid: "ancestor".to_owned(),
+                        mode: 0o100644,
+                        content: vec![CONFLICT_BLOB_BYTE; MAX_INPUT_BYTES + 1],
+                    }),
+                    ours: None,
+                    theirs: None,
+                },
+            }],
+        )
+        .expect("conflict bundle"),
+    );
+    let bundle_reference =
+        describe_conflict_bundle(input.conflict_bundle().expect("bundle")).expect("reference");
+    let bounded_stdin = guest_stdin_bytes(&input).expect("bounded guest stdin");
+    assert!(bounded_stdin.len() < MAX_INPUT_BYTES);
+    assert!(bundle_reference.bytes > MAX_INPUT_BYTES);
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
     let request = AgentLaunchRequest::new(
@@ -5447,8 +5484,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
-        stdin: b"{\"instructions\":\"contained-task\",\"contextRefs\":[],\"providerModel\":null,\"accountPin\":null}"
-            .to_vec(),
+        stdin: bounded_stdin,
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
         resume_session: Some(session_id.clone()),
@@ -5564,6 +5600,15 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         Box::pin(async move { Ok(layer) })
     }));
     let handle = runner.start(context).await.expect("run start");
+    let staged_bundle = fixture.worktree.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let staged_bytes = fs::read(&staged_bundle).expect("staged bundle from launch");
+    assert_eq!(staged_bytes.len(), bundle_reference.bytes);
+    assert_eq!(format!("{:x}", sha2::Sha256::digest(&staged_bytes)), bundle_reference.sha256);
+    assert_eq!(
+        fs::metadata(&staged_bundle).expect("staged metadata").permissions().mode()
+            & FILE_PERMISSION_MASK,
+        STAGED_BUNDLE_MODE
+    );
     assert_eq!(layer_loads.load(Ordering::SeqCst), 1);
     {
         let profiles = fixture.profile_frames.lock().expect("profile frames");

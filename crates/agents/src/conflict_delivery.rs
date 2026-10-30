@@ -21,7 +21,8 @@ const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
 const BASE64_ENCODED_BLOCK_BYTES: usize = 4;
 const FRAMING_BYTES_PER_PATH: usize = 64 * 1024;
 const NODE_FRAMING_BYTES: usize = 64 * 1024;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_BYTES
+const MAX_JSON_ESCAPED_BYTE_WIDTH: usize = 6;
+pub const BASE_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_BYTES
     .div_ceil(BASE64_PLAIN_BLOCK_BYTES)
     * BASE64_ENCODED_BLOCK_BYTES
     + MAX_CONFLICT_AGENT_PATHS * FRAMING_BYTES_PER_PATH
@@ -179,8 +180,33 @@ fn checked_size(bytes: usize, limit_bytes: usize) -> Result<()> {
     Ok(())
 }
 
+pub fn max_staged_conflict_bundle_bytes(bundle: &ConflictAgentBundle) -> usize {
+    let node = bundle.node();
+    let mut framing_bytes = node
+        .stack_id
+        .as_str()
+        .len()
+        .saturating_add(node.operation_id.as_str().len())
+        .saturating_add(node.branch_name.len());
+    for entry in bundle.paths() {
+        framing_bytes = framing_bytes.saturating_add(entry.path.len());
+        for blob in [
+            entry.stages.ancestor.as_ref(),
+            entry.stages.ours.as_ref(),
+            entry.stages.theirs.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            framing_bytes = framing_bytes.saturating_add(blob.oid.len());
+        }
+    }
+    BASE_STAGED_CONFLICT_BUNDLE_BYTES
+        .saturating_add(framing_bytes.saturating_mul(MAX_JSON_ESCAPED_BYTE_WIDTH))
+}
+
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
-    describe_conflict_bundle_within(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
+    describe_conflict_bundle_within(bundle, max_staged_conflict_bundle_bytes(bundle))
 }
 
 pub fn describe_conflict_bundle_within(
@@ -212,34 +238,24 @@ pub fn stage_conflict_bundle(
     if expected.path != guest_path() {
         return Err(digest_mismatch());
     }
-    let mut produced = None;
-    share.stage_file(STAGED_CONFLICT_BUNDLE_FILE, STAGED_CONFLICT_BUNDLE_MODE, |file| {
-        let mut writer =
-            DigestWriter::new(BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file));
-        serialize_guest_bundle(bundle, &mut writer)?;
-        produced = Some(writer.finish()?);
-        Ok(())
-    })?;
-    let verified = match produced {
-        Some((sha256, bytes)) if sha256 == expected.sha256 && bytes == expected.bytes => {
-            share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)
-        }
-        _ => Err(digest_mismatch()),
-    }
-    .and_then(|(sha256, bytes)| {
+    if share.has_staged_file(STAGED_CONFLICT_BUNDLE_FILE) {
+        let (sha256, bytes) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)?;
         if sha256 == expected.sha256 && bytes == expected.bytes {
-            Ok(())
-        } else {
-            Err(digest_mismatch())
+            return Ok(());
         }
-    });
-    if let Err(error) = verified {
-        return Err(match share.remove_staged_files() {
-            Ok(()) => error,
-            Err(cleanup) => error.with_cleanup(cleanup),
-        });
+        return Err(digest_mismatch());
     }
-    Ok(())
+    share.stage_file(
+        STAGED_CONFLICT_BUNDLE_FILE,
+        STAGED_CONFLICT_BUNDLE_MODE,
+        &expected.sha256,
+        expected.bytes,
+        |file| {
+            let mut writer = BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file);
+            serialize_guest_bundle(bundle, &mut writer)?;
+            writer.flush()
+        },
+    )
 }
 
 pub fn stage_for_launch(

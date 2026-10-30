@@ -1,6 +1,6 @@
 use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, describe_conflict_bundle, describe_conflict_bundle_within,
-    guest_stdin_bytes,
+    BASE_STAGED_CONFLICT_BUNDLE_BYTES, describe_conflict_bundle, describe_conflict_bundle_within,
+    guest_stdin_bytes, max_staged_conflict_bundle_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
@@ -83,7 +83,7 @@ fn bundle_above_the_old_stdin_limit_is_described_by_size_and_digest() {
     let described = describe_conflict_bundle(&bundle).expect("described bundle");
     let expected = reference_serialization(&bundle);
     assert!(described.bytes > MAX_INPUT_BYTES);
-    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+    assert!(described.bytes <= BASE_STAGED_CONFLICT_BUNDLE_BYTES);
     assert_eq!(described.bytes, expected.len());
     assert_eq!(described.sha256.len(), SHA256_HEX_BYTES);
 }
@@ -141,7 +141,37 @@ fn staged_bundle_limit_is_derived_from_the_shared_types_bundle_limits() {
         MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH * MAX_CONFLICT_AGENT_BLOB_BYTES
     );
     const {
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_CONFLICT_AGENT_CONTENT_BYTES);
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
+        assert!(BASE_STAGED_CONFLICT_BUNDLE_BYTES > MAX_CONFLICT_AGENT_CONTENT_BYTES);
+        assert!(BASE_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
     }
+}
+
+#[test]
+fn unbounded_node_ids_and_blob_oids_expand_the_bundle_ceiling() {
+    let long_id = "i".repeat(MAX_INPUT_BYTES);
+    let long_oid = "o".repeat(MAX_INPUT_BYTES);
+    let bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new(long_id),
+            operation_id: StackOperationId::new("operation-2074".to_owned()),
+            branch_name: "feature/conflict".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: BUNDLE_PATH.to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: long_oid,
+                    mode: 0o100644,
+                    content: vec![BLOB_FILL; MAX_INPUT_BYTES],
+                }),
+                ours: None,
+                theirs: None,
+            },
+        }],
+    )
+    .expect("sealed bundle");
+    let limit = max_staged_conflict_bundle_bytes(&bundle);
+    assert!(limit > BASE_STAGED_CONFLICT_BUNDLE_BYTES);
+    let described = describe_conflict_bundle(&bundle).expect("described bundle");
+    assert!(described.bytes < limit);
 }

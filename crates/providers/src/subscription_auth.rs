@@ -1,4 +1,7 @@
-use agents::{read_selected_cli_credential, replace_selected_cli_credential_if_unchanged};
+use agents::{
+    CredentialPublication, read_selected_cli_credential,
+    replace_selected_cli_credential_if_unchanged,
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{SecondsFormat, Utc};
 use reqwest::{Method, Request, StatusCode, Url, header::CONTENT_TYPE};
@@ -56,6 +59,14 @@ fn refresh_failed() -> Error {
 
 fn unavailable() -> Error {
     Error::AgentTooling { reason: AgentToolingRejection::ModelUnavailable }
+}
+
+fn require_published(publication: CredentialPublication) -> Result<()> {
+    match publication {
+        CredentialPublication::Published => Ok(()),
+        CredentialPublication::ConcurrentLoginRestored
+        | CredentialPublication::ConcurrentWritesPreserved => Err(refresh_failed()),
+    }
 }
 
 fn now_seconds() -> Result<u64> {
@@ -311,7 +322,8 @@ pub fn settle_guest_codex_refresh(
         &pending.original,
         &persisted,
     )
-    .map_err(|_| refresh_failed())?;
+    .map_err(|_| refresh_failed())
+    .and_then(require_published)?;
     let mut guest_response = json!({
         "access_token": response.get("access_token").ok_or_else(refresh_failed)?,
         "refresh_token": pending.guest_handle,
@@ -361,7 +373,8 @@ pub async fn prepare_guest_subscription_credential(
             &bytes,
             &persisted,
         )
-        .map_err(|_| refresh_failed())?;
+        .map_err(|_| refresh_failed())
+        .and_then(require_published)?;
     }
     if expiration > now.saturating_add(CODEX_ACCESS_REFRESH_WINDOW_SECONDS) {
         credential["last_refresh"] =

@@ -18,6 +18,7 @@ const FRESH_ACCESS: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5h
 const EXPIRED_ACCESS_WITHOUT_ACCOUNT: &str = "e30.eyJleHAiOjk0NjY4NDgwMH0.c2ln";
 const OLD_REFRESH: &str = "fixture-old-refresh";
 const NEW_REFRESH: &str = "fixture-new-refresh";
+const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
 const PRIVATE_FILE_MODE: u32 = 0o600;
 
 struct RefreshTransport {
@@ -74,7 +75,7 @@ fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Vec<u8>) {
 }
 
 #[tokio::test]
-async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
+async fn expired_codex_profile_refreshes_managed_copy_before_guest_staging() {
     let (_root, profile_root, directory, original) = fixture();
     let (network, mock) = transport(
         StatusCode::OK,
@@ -108,10 +109,12 @@ async fn expired_codex_profile_refreshes_on_host_before_guest_staging() {
         &std::fs::read(directory.join("auth.json")).expect("base credential"),
     )
     .expect("direct auth JSON");
-    assert_eq!(direct, disk);
-    assert_ne!(serde_json::to_vec(&direct).expect("direct JSON"), original);
+    assert_eq!(serde_json::to_vec(&direct).expect("direct JSON"), original);
     assert_eq!(
-        std::fs::metadata(directory.join("auth.json")).expect("metadata").permissions().mode()
+        std::fs::metadata(directory.join(MANAGED_CREDENTIAL_FILE))
+            .expect("managed credential metadata")
+            .permissions()
+            .mode()
             & 0o777,
         PRIVATE_FILE_MODE
     );
@@ -163,7 +166,7 @@ async fn near_expiry_codex_profile_refreshes_before_staging() {
 }
 
 #[tokio::test]
-async fn guest_codex_renewal_rotates_the_host_refresh_token() {
+async fn guest_codex_renewal_rotates_the_managed_refresh_token() {
     let (_root, profile_root, directory, original) = fixture();
     let mut credential: Value = serde_json::from_slice(&original).expect("credential");
     credential["tokens"]["access_token"] = Value::String(FRESH_ACCESS.to_owned());
@@ -208,11 +211,11 @@ async fn guest_codex_renewal_rotates_the_host_refresh_token() {
     .expect("settled renewal");
     let guest_response: Value = serde_json::from_slice(&guest_response).expect("guest response");
     assert_eq!(guest_response["refresh_token"], guest_handle);
-    let host = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
-        .expect("host credential");
-    let host: Value = serde_json::from_slice(&host).expect("host JSON");
-    assert_eq!(host["tokens"]["refresh_token"], NEW_REFRESH);
-    assert_ne!(std::fs::read(directory.join("auth.json")).expect("base credential"), current);
+    let managed = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
+        .expect("managed credential");
+    let managed: Value = serde_json::from_slice(&managed).expect("managed JSON");
+    assert_eq!(managed["tokens"]["refresh_token"], NEW_REFRESH);
+    assert_eq!(std::fs::read(directory.join("auth.json")).expect("base credential"), current);
     assert_eq!(mock.requests.lock().expect("requests").len(), 0);
     let pending = begin_guest_codex_refresh(&profile_root, &directory, &request)
         .await

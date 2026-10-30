@@ -1,8 +1,10 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 
 import { retryCredentialStore } from '@/api/credentialStore'
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useMessagesStore } from '@/stores/messages'
@@ -96,4 +98,73 @@ it('publishes one focus retry failure from the provider action with the inbox mo
   const failures = useMessagesStore().items.filter(item => item.key === 'credential-store:focus-retry')
   expect(failures).toHaveLength(1)
   expect(failures[0]?.count).toBe(1)
+})
+
+function mountWaitingSurface(reload: () => Promise<void>, waiting: () => boolean = () => true) {
+  return mount(defineComponent({ setup() {
+    useCredentialStoreFocusRetry(waiting, reload)
+    return () => h('div')
+  } }))
+}
+
+async function focusAndDebounce(): Promise<void> {
+  window.dispatchEvent(new Event('focus'))
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+}
+
+it('replays a surface that starts waiting during an active credential retry', async () => {
+  let finishAccounts!: () => void
+  vi.mocked(useProvidersStore().loadAccounts).mockImplementationOnce(() => new Promise<void>(resolve => {
+    finishAccounts = resolve
+  }))
+  let trackerWaiting = false
+  const initialReload = vi.fn(async () => {})
+  const trackerReload = vi.fn(async () => { trackerWaiting = false })
+  mountWaitingSurface(initialReload)
+  mountWaitingSurface(trackerReload, () => trackerWaiting)
+  await focusAndDebounce()
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
+  expect(initialReload).not.toHaveBeenCalled()
+  trackerWaiting = true
+  finishAccounts()
+  await flushPromises()
+  expect(initialReload).toHaveBeenCalledOnce()
+  expect(trackerReload).toHaveBeenCalledOnce()
+  expect(trackerWaiting).toBe(false)
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
+})
+
+it('runs one more retry for a focus that arrives while a retry is still pending', async () => {
+  let finishReload: (() => void) | undefined
+  const reload = vi.fn<() => Promise<void>>()
+    .mockImplementationOnce(() => new Promise<void>(resolve => { finishReload = resolve }))
+    .mockResolvedValue()
+  mountWaitingSurface(reload)
+  await focusAndDebounce()
+  expect(reload).toHaveBeenCalledOnce()
+  await focusAndDebounce()
+  await focusAndDebounce()
+  expect(reload).toHaveBeenCalledOnce()
+  finishReload?.()
+  await flushPromises()
+  expect(reload).toHaveBeenCalledTimes(2)
+  expect(retryCredentialStore).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS * 10)
+  await flushPromises()
+  expect(reload).toHaveBeenCalledTimes(2)
+})
+
+it('does not repeat a retry that settles still pending without a new focus', async () => {
+  let finishReload: (() => void) | undefined
+  const reload = vi.fn<() => Promise<void>>()
+    .mockImplementationOnce(() => new Promise<void>(resolve => { finishReload = resolve }))
+    .mockResolvedValue()
+  mountWaitingSurface(reload)
+  await focusAndDebounce()
+  finishReload?.()
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS * 10)
+  await flushPromises()
+  expect(reload).toHaveBeenCalledOnce()
+  expect(retryCredentialStore).toHaveBeenCalledOnce()
 })

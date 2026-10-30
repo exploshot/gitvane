@@ -65,7 +65,6 @@ function prefixes(connectionId: string): void {
   <section class="issue-settings" :aria-label="copy.title" :aria-busy="tracker.loading || tracker.pending">
     <h3>{{ copy.title }}</h3>
 
-    
     <div v-if="tracker.recovery"><GcButton :disabled="tracker.pending" @click="tracker.disconnect(tracker.recovery.connection)">{{ copy.cleanup }}</GcButton></div>
     <form @submit.prevent="connect">
       <GcSelect :value="selectedId" :disabled="tracker.pending" :label="copy.title" @update:model-value="edit(tracker.connections.find(connection => connection.connectionId === $event))">

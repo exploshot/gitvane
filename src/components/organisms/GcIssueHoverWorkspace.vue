@@ -9,6 +9,7 @@ import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueReposi
 import { useIssueHovercard } from '@/composables/useIssueHovercard'
 import { isAnchorAvailable } from '@/composables/anchorVisibility'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
+import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFocusRetry'
 import type { IssueProviderContext } from '@/composables/issueReferences'
 import type { IssueHoverReference, IssueHoverTarget } from '@/composables/useIssueHovercard'
 import { ISSUE_HOVER, ISSUE_HOVER_COPY } from '@/constants/issueHover'
@@ -23,6 +24,7 @@ import type { ProviderRepository, RepositoryTrackerBinding } from '@/types/gener
 const props = defineProps<{ view: string }>()
 const workspace = useWorkspaceStore()
 const tracker = useIssueTrackerStore()
+useCredentialStoreFocusRetry(() => tracker.credentialWaiting, () => tracker.replayCredentialWaiting())
 const hoverStore = useIssueHoverStore()
 const backgroundTasks = useBackgroundTasksStore()
 const { bindings } = storeToRefs(tracker)

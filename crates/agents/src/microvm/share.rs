@@ -378,7 +378,7 @@ impl WorktreeShare {
 
     fn remove_staged_file(directory: &File, staged: &StagedFile) -> Result<()> {
         match statat(directory, staged.name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(found) if found.st_dev as u64 == staged.device && found.st_ino == staged.inode => {}
+            Ok(found) if found.st_dev == staged.device && found.st_ino == staged.inode => {}
             Err(rustix::io::Errno::NOENT) => return Ok(()),
             _ => return Err(unsafe_worktree(MicroVmStage::Mount)),
         }

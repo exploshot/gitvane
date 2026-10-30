@@ -64,10 +64,8 @@ fn unavailable() -> Error {
 fn require_published(publication: CredentialPublication) -> Result<()> {
     match publication {
         CredentialPublication::Published => Ok(()),
-        CredentialPublication::ConcurrentLoginRestored => Err(refresh_failed()),
-        CredentialPublication::ConcurrentWritesPreserved { path } => {
-            Err(Error::CredentialPublicationPreserved { path })
-        }
+        CredentialPublication::ConcurrentLoginRestored
+        | CredentialPublication::ConcurrentWritesPreserved => Err(refresh_failed()),
     }
 }
 

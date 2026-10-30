@@ -21,6 +21,27 @@ MCP_CHANNEL = 5
 STDIN_CHANNEL = 3
 TASK_REQUEST_BYTES = 20
 SOCKET_TIMEOUT_SECONDS = 5
+DISABLED_POLL_FD = -1
+POLL_FD_BYTES = struct.calcsize('=i')
+POLL_OBSERVER_SOURCE = '''#include <poll.h>
+#include <unistd.h>
+static int observed_stdin_hangup;
+static int observing_poll(struct pollfd *streams, nfds_t count, int timeout)
+{
+    if (observed_stdin_hangup) {
+        int stdin_fd = streams[0].fd;
+        if (write(POLL_STATUS_FD, &stdin_fd, sizeof(stdin_fd))
+            != (ssize_t)sizeof(stdin_fd)) { _exit(70); }
+        observed_stdin_hangup = 0;
+    }
+    int ready = poll(streams, count, timeout);
+    if (ready > 0 && (streams[0].revents & POLLHUP)) {
+        observed_stdin_hangup = 1;
+    }
+    return ready;
+}
+#define poll observing_poll
+'''
 
 
 def read_socket_line(stream):
@@ -56,6 +77,25 @@ def read_pipe_line(stream):
     return bytes(line)
 
 
+def build_relay(case, compiler, root, relay_program, extra_arguments=()):
+    mcp_header = profile.MCP_HEADER.read_text().replace(
+        'gitvane-mcp-channel', f'gitvane-mcp-{root.name}')
+    inbox_header = INBOX_HEADER.read_text()
+    case.assertEqual(inbox_header.count('gitvane-inbox-doorbell'), 1)
+    mcp_include = root / 'mcp.h'
+    inbox_include = root / 'inbox.h'
+    mcp_include.write_text(mcp_header)
+    inbox_include.write_text(
+        inbox_header.replace('gitvane-inbox-doorbell', f'gitvane-inbox-{root.name}'))
+    built = subprocess.run(
+        [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+         '-include', str(mcp_include), '-include', str(inbox_include),
+         *extra_arguments, str(RELAY), '-o', str(relay_program)],
+        capture_output=True, text=True, check=False,
+    )
+    case.assertEqual(built.returncode, 0, built.stderr)
+
+
 @unittest.skipUnless(sys.platform.startswith('linux'), 'guest sockets require Linux')
 class GuestMcpProtocolTests(unittest.TestCase):
     def test_guest_service_and_relay_forward_hello_and_tool_messages(self):
@@ -79,22 +119,7 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 capture_output=True, check=False,
             )
             self.assertEqual(built.returncode, 0, built.stderr)
-            inbox_name = f'gitvane-inbox-{root.name}'
-            mcp_header = profile.MCP_HEADER.read_text().replace(
-                'gitvane-mcp-channel', f'gitvane-mcp-{root.name}')
-            inbox_header = INBOX_HEADER.read_text()
-            self.assertEqual(inbox_header.count('gitvane-inbox-doorbell'), 1)
-            mcp_include = root / 'mcp.h'
-            inbox_include = root / 'inbox.h'
-            mcp_include.write_text(mcp_header)
-            inbox_include.write_text(inbox_header.replace('gitvane-inbox-doorbell', inbox_name))
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-include', str(mcp_include), '-include', str(inbox_include),
-                 str(RELAY), '-o', str(relay_program)],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
+            build_relay(self, compiler, root, relay_program)
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
                 listener.bind(str(root / 'task.sock'))
                 listener.listen(4)
@@ -166,6 +191,62 @@ class GuestMcpProtocolTests(unittest.TestCase):
                 host.sendall(response)
                 self.assertEqual(read_pipe_line(guest.stdout), response)
                 self.assertIsNone(guest.poll())
+
+    def test_relay_does_not_spin_after_stdin_hangup(self):
+        compiler = shutil.which('cc')
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relay_program = root / 'guest-mcp-relay'
+            observer_include = root / 'poll-observer.h'
+            observer_include.write_text(POLL_OBSERVER_SOURCE)
+            hello = b'{"runId":"hangup"}'
+            channel_name = b'\0' + f'gitvane-mcp-{root.name}'.encode()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.settimeout(SOCKET_TIMEOUT_SECONDS)
+                listener.bind(channel_name)
+                listener.listen(1)
+                report_read, report_write = os.pipe()
+                try:
+                    build_relay(
+                        self, compiler, root, relay_program,
+                        ('-include', str(observer_include),
+                         f'-DPOLL_STATUS_FD={report_write}'),
+                    )
+                    with subprocess.Popen(
+                        [str(relay_program)], stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        pass_fds=(report_write,),
+                    ) as relay:
+                        os.close(report_write)
+                        report_write = -1
+                        try:
+                            self.exercise_hangup(listener, relay, hello, report_read)
+                        finally:
+                            if relay.poll() is None:
+                                relay.kill()
+                finally:
+                    os.close(report_read)
+                    if report_write >= 0:
+                        os.close(report_write)
+
+    def exercise_hangup(self, listener, relay, hello, report_read):
+        peer, _ = listener.accept()
+        with peer:
+            peer.settimeout(SOCKET_TIMEOUT_SECONDS)
+            peer.sendall(struct.pack('>I', len(hello)) + hello)
+            self.assertEqual(read_socket_line(peer), hello + b'\n')
+            relay.stdin.close()
+            self.assertEqual(peer.recv(1), b'')
+            ready, _, _ = select.select([report_read], [], [], SOCKET_TIMEOUT_SECONDS)
+            self.assertTrue(ready, 'relay did not poll after stdin hangup')
+            reported_fd = os.read(report_read, POLL_FD_BYTES)
+            self.assertEqual(len(reported_fd), POLL_FD_BYTES)
+            self.assertEqual(struct.unpack('=i', reported_fd)[0], DISABLED_POLL_FD)
+            reply = b'{"jsonrpc":"2.0","id":2,"result":{}}\n'
+            peer.sendall(reply)
+            self.assertEqual(read_pipe_line(relay.stdout), reply)
+        self.assertEqual(relay.wait(timeout=SOCKET_TIMEOUT_SECONDS), 0)
 
 
 if __name__ == '__main__':

@@ -232,7 +232,7 @@ EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'eb83a17c366f580ef7567c2717a2350aef7369e7417a2d699b6dd03f5299214a',
     'git-engine': '89aaefed2a40dd69e24d65592bb91a5eb1d3a5ec667ed33cd5f1c4ce6ebe73ff',
     'agents': '8bbce47dd599673ab843b2b7bab8ac6351288b264372117922d07a890af4c0d7',
-    'ngg': '9c9c436f6052f838313164e9c3692903ebd4794c612666f8302b08347cbd2ca6',
+    'ngg': '09182de149493e18064aad92fc978314f926379e1cfa12f841df273ddf35a169',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',

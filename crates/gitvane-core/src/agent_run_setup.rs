@@ -3,13 +3,11 @@ use crate::model_providers::model_provider_profile_root;
 use agents::microvm::session::{MicroVmRunner, SelectedCliProfile, SelectedCliProfileLoader};
 use agents::{ContainedWorkerBackend, LeaseService};
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
-use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use store::SqlStore;
@@ -23,7 +21,6 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
-const MAX_GUEST_MANIFEST_BYTES: u64 = 1024 * 1024;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
@@ -277,65 +274,26 @@ impl MicroVmDetector {
         if let Some(refusal) = virtualization_refusal(self.isolation_probe.as_ref()) {
             return MicroVmDetection::Refused(refusal);
         }
-        if let Some(current_digest) = current_digest {
-            let manifest = self.app_data_dir.join(GUEST_MANIFEST_PATH);
-            match std::fs::symlink_metadata(&manifest) {
-                Ok(metadata) if !metadata.file_type().is_file() => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::InvalidGuestDigest);
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage);
-                }
-                Err(error) => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::GuestImageUnreadable(
-                        error.kind().into(),
-                    ));
-                }
-            }
-            let bytes = std::fs::File::open(manifest).and_then(|file| {
-                let mut bytes = Vec::new();
-                file.take(MAX_GUEST_MANIFEST_BYTES + 1).read_to_end(&mut bytes)?;
-                Ok(bytes)
-            });
-            match bytes {
-                Ok(bytes) if bytes.len() as u64 > MAX_GUEST_MANIFEST_BYTES => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::InvalidGuestDigest);
-                }
-                Ok(bytes) if format!("{:x}", Sha256::digest(&bytes)) == current_digest => {
-                    return MicroVmDetection::Unchanged;
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage);
-                }
-                Err(error) => {
-                    return MicroVmDetection::Refused(MicroVmRefusal::GuestImageUnreadable(
-                        error.kind().into(),
-                    ));
-                }
-            }
-        }
         let located = match self.isolation_probe.as_ref() {
             Some(probe) => probe.locate_bundle(&self.resource_dir, &self.app_data_dir),
             None => locate_installed_bundle(&self.resource_dir, &self.app_data_dir),
         };
-        let runner = located.and_then(|bundle| {
-            bundle
-                .map(|bundle| {
-                    runner_for_bundle(
-                        bundle,
-                        Arc::clone(&self.store),
-                        Arc::clone(&self.gateway),
-                        self.scheduler.clone(),
-                        Arc::clone(&self.profile_loader),
-                    )
-                })
-                .transpose()
-        });
-        match runner {
-            Ok(Some(runner)) => MicroVmDetection::Available(runner),
-            Ok(None) => MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage),
+        let bundle = match located {
+            Ok(Some(bundle)) => bundle,
+            Ok(None) => return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage),
+            Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+        };
+        if current_digest == Some(bundle.manifest_digest()) {
+            return MicroVmDetection::Unchanged;
+        }
+        match runner_for_bundle(
+            bundle,
+            Arc::clone(&self.store),
+            Arc::clone(&self.gateway),
+            self.scheduler.clone(),
+            Arc::clone(&self.profile_loader),
+        ) {
+            Ok(runner) => MicroVmDetection::Available(runner),
             Err(error) => MicroVmDetection::Refused(refusal_for(error)),
         }
     }

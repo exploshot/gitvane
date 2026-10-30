@@ -589,6 +589,10 @@ impl MicroVmBundle {
         self.limits
     }
 
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+
     pub fn locate_with_limits(
         resource_dir: &Path,
         app_data_dir: &Path,

@@ -1,7 +1,6 @@
 use agents::conflict_delivery::{
-    BASE_STAGED_CONFLICT_BUNDLE_BYTES, MAX_STAGED_CONFLICT_BUNDLE_BYTES,
-    STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle, describe_conflict_bundle_within,
-    guest_stdin_bytes,
+    BASE_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX,
+    describe_conflict_bundle, describe_conflict_bundle_within, guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
@@ -153,7 +152,7 @@ fn staged_bundle_limit_is_derived_from_the_shared_types_bundle_limits() {
 }
 
 #[test]
-fn oversized_sealed_identifiers_are_refused_by_the_production_limit() {
+fn sealed_identifiers_above_the_old_aggregate_cap_are_deliverable() {
     let operation_id = "operation-2074";
     let long_id = "i".repeat(MAX_CONFLICT_AGENT_PATH_BYTES - operation_id.len());
     let long_oid = "o".to_owned();
@@ -177,16 +176,11 @@ fn oversized_sealed_identifiers_are_refused_by_the_production_limit() {
         }],
     )
     .expect("sealed bundle");
-    let error = describe_conflict_bundle(&bundle).expect_err("oversized metadata");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == MAX_CONFLICT_AGENT_PATH_BYTES + 1
-            && limit_bytes == MAX_CONFLICT_AGENT_PATH_BYTES
-    ));
-    const {
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > BASE_STAGED_CONFLICT_BUNDLE_BYTES);
-    }
+    let identifier_bytes = bundle.node().stack_id.as_str().len()
+        + bundle.node().operation_id.as_str().len()
+        + bundle.paths()[0].stages.ancestor.as_ref().expect("ancestor").oid.len();
+    let described = describe_conflict_bundle(&bundle).expect("described bundle");
+    assert!(identifier_bytes > MAX_CONFLICT_AGENT_PATH_BYTES);
+    assert_eq!(described.bytes, reference_serialization(&bundle).len());
+    assert!(described.bytes > MAX_INPUT_BYTES);
 }

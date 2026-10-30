@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunInput;
-use shared_types::conflict_agent::{
-    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
-};
+use shared_types::conflict_agent::{MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob,
@@ -18,7 +16,6 @@ use std::io::{self, BufWriter, Write};
 
 pub const STAGED_CONFLICT_BUNDLE_FILE_PREFIX: &str = ".gitvane-conflict-bundle-";
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
-const MAX_UNBOUNDED_FRAMING_BYTES: usize = MAX_CONFLICT_AGENT_PATH_BYTES;
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
@@ -31,8 +28,6 @@ pub const BASE_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_
     * BASE64_ENCODED_BLOCK_BYTES
     + MAX_CONFLICT_AGENT_PATHS * FRAMING_BYTES_PER_PATH
     + NODE_FRAMING_BYTES;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize =
-    BASE_STAGED_CONFLICT_BUNDLE_BYTES + MAX_UNBOUNDED_FRAMING_BYTES * MAX_JSON_ESCAPED_BYTE_WIDTH;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -210,8 +205,10 @@ fn unbounded_framing_bytes(bundle: &ConflictAgentBundle) -> usize {
 }
 
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
-    checked_size(unbounded_framing_bytes(bundle), MAX_UNBOUNDED_FRAMING_BYTES)?;
-    describe_conflict_bundle_within(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
+    let limit_bytes = BASE_STAGED_CONFLICT_BUNDLE_BYTES.saturating_add(
+        unbounded_framing_bytes(bundle).saturating_mul(MAX_JSON_ESCAPED_BYTE_WIDTH),
+    );
+    describe_conflict_bundle_within(bundle, limit_bytes)
 }
 
 pub fn describe_conflict_bundle_within(

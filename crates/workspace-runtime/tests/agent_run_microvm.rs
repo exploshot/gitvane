@@ -1235,13 +1235,7 @@ fn services_awaiting_guest_image(
 ) -> workspace_runtime::agent_runs::RunServices {
     let scheduler =
         workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
-    let mut launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
-    launch
-        .ensure_local_task_profile_with_executable(
-            shared_types::AgentCli::Codex,
-            Some(PathBuf::from(LAUNCH_EXECUTABLE)),
-        )
-        .expect("typed launch profile");
+    let launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
     let leases = Arc::new(
         agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
             .expect("leases"),

@@ -401,7 +401,7 @@ async fn installed_resource_status(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn installed_guest_image_after_startup_admits_a_run() {
-    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
     fixture.services.reconcile().await.expect("reconcile");
     assert_eq!(
         fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("missing image"),
@@ -452,7 +452,7 @@ async fn installed_guest_image_after_startup_admits_a_run() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn invalid_guest_image_after_startup_keeps_typed_refusal() {
-    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
     install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
     let invalid = fixture.app_data.join("guest-image/invalid-manifest.json");
     fs::write(&invalid, b"invalid manifest").expect("invalid manifest");
@@ -471,7 +471,7 @@ async fn invalid_guest_image_after_startup_keeps_typed_refusal() {
 #[cfg(target_os = "linux")]
 #[test]
 fn valid_guest_image_replacement_remains_available_and_restores_after_corruption() {
-    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
     install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
     let first = fixture.services.select_runner(IsolationClass::MicroVm).expect("first runner");
     let manifest = fixture.app_data.join("guest-image/manifest.json");
@@ -514,7 +514,7 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn queued_sandbox_run_keeps_its_runner_after_micro_vm_attachment() {
-    let mut fixture = initialized_fixture(FixtureBundle::InstallLater, None, true, false);
+    let mut fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
     let services = Arc::try_unwrap(fixture.services).ok().expect("owned services");
     fixture.services = Arc::new(
         services.with_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::OsSandbox))),

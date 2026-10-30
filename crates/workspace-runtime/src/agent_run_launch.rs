@@ -4,7 +4,10 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
-use shared_errors::{AgentRunRequestField, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, MicroVmRefusal, MicroVmStage,
+    Result,
+};
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;

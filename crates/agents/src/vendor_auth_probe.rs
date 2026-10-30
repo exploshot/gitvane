@@ -21,6 +21,7 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
@@ -100,11 +101,11 @@ fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option
     Ok(Some(bytes))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CredentialPublication {
     Published,
     ConcurrentLoginRestored,
-    ConcurrentWritesPreserved,
+    ConcurrentWritesPreserved { path: PathBuf },
 }
 
 pub struct CredentialInterleaving<Publish, Restore, Settle> {
@@ -242,10 +243,9 @@ fn replace_selected_cli_credential_with_interleaving(
     }
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
-    let name = format!(
-        "{TEMPORARY_CREDENTIAL_PREFIX}{}",
-        random.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-    );
+    let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let name = format!("{TEMPORARY_CREDENTIAL_PREFIX}{suffix}");
+    let preserved_name = format!("{PRESERVED_LOGIN_PREFIX}{suffix}");
     let mode = Mode::RUSR.union(Mode::WUSR);
     let mut pending = File::from(
         openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
@@ -253,7 +253,9 @@ fn replace_selected_cli_credential_with_interleaving(
     let publication = PendingPublication {
         directory: &directory,
         name: name.as_str(),
-        preserved_path: profile.join(name.as_str()),
+        temporary_path: profile.join(name.as_str()),
+        preserved_name: preserved_name.as_str(),
+        preserved_path: profile.join(preserved_name.as_str()),
         credential,
         expected,
         bytes,
@@ -272,6 +274,8 @@ fn replace_selected_cli_credential_with_interleaving(
 struct PendingPublication<'a> {
     directory: &'a File,
     name: &'a str,
+    temporary_path: PathBuf,
+    preserved_name: &'a str,
     preserved_path: PathBuf,
     credential: &'a OsStr,
     expected: &'a [u8],
@@ -279,6 +283,21 @@ struct PendingPublication<'a> {
 }
 
 impl PendingPublication<'_> {
+    fn preserve_pending(&self) -> Result<PathBuf> {
+        renameat_with(
+            self.directory,
+            self.name,
+            self.directory,
+            self.preserved_name,
+            RenameFlags::NOREPLACE,
+        )
+        .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path.clone() })?;
+        self.directory.sync_all().map_err(|_| Error::CredentialPublicationPreserved {
+            path: self.preserved_path.clone(),
+        })?;
+        Ok(self.preserved_path.clone())
+    }
+
     fn stage(&self, pending: &mut File) -> Result<FileIdentity> {
         pending
             .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
@@ -295,10 +314,24 @@ impl PendingPublication<'_> {
         outcome: Result<CredentialPublication>,
     ) -> Result<CredentialPublication> {
         let error = match outcome {
-            Ok(publication) => {
+            Ok(CredentialPublication::Published)
+                if read_displaced(self.directory, self.name).holds(self.expected) =>
+            {
                 remove_pending(self.directory, self.name)?;
-                return Ok(publication);
+                return Ok(CredentialPublication::Published);
             }
+            Ok(CredentialPublication::ConcurrentLoginRestored)
+                if read_displaced(self.directory, self.name)
+                    .is_unchanged(refreshed, self.bytes) =>
+            {
+                remove_pending(self.directory, self.name)?;
+                return Ok(CredentialPublication::ConcurrentLoginRestored);
+            }
+            Ok(CredentialPublication::ConcurrentWritesPreserved { .. }) => {
+                let path = self.preserve_pending()?;
+                return Ok(CredentialPublication::ConcurrentWritesPreserved { path });
+            }
+            Ok(_) => unavailable(),
             Err(error) => error,
         };
         match read_displaced(self.directory, self.name) {
@@ -307,7 +340,10 @@ impl PendingPublication<'_> {
                 remove_pending(self.directory, self.name)?;
                 Err(error)
             }
-            _ => Err(Error::CredentialPublicationPreserved { path: self.preserved_path.clone() }),
+            _ => {
+                let path = self.preserve_pending()?;
+                Err(Error::CredentialPublicationPreserved { path })
+            }
         }
     }
 
@@ -329,7 +365,7 @@ impl PendingPublication<'_> {
         exchange(self.directory, self.name, self.credential)?;
         self.directory.sync_all().map_err(|_| unavailable())?;
         (interleaving.before_settle)();
-        Ok(CredentialPublication::ConcurrentWritesPreserved)
+        Ok(CredentialPublication::ConcurrentWritesPreserved { path: self.preserved_path.clone() })
     }
 }
 

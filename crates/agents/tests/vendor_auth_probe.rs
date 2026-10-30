@@ -16,6 +16,7 @@ const HOST_LOGIN: &[u8] = br#"{"session":"host-login"}"#;
 const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
 const STAGED_LOGIN_FILE: &str = "auth.json.login";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -234,7 +235,7 @@ fn preserved_entries(profile: &Path) -> Vec<String> {
 }
 
 #[test]
-fn login_during_restore_keeps_the_latest_and_removes_the_earlier() {
+fn login_during_restore_keeps_both_host_logins_without_temporary_files() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
@@ -253,11 +254,25 @@ fn login_during_restore_keeps_the_latest_and_removes_the_earlier() {
             *preserved_before_settle.borrow_mut() = bytes;
         },
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    let preserved_path = match outcome.expect("publication") {
+        CredentialPublication::ConcurrentWritesPreserved { path } => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert_eq!(preserved_before_settle.borrow().len(), 1);
     assert_eq!(*preserved_before_settle.borrow(), vec![HOST_LOGIN.to_vec()]);
+    assert_eq!(std::fs::read(&preserved_path).expect("earlier host login"), HOST_LOGIN);
+    assert_eq!(preserved_path.parent(), Some(profile.as_path()));
+    assert!(
+        preserved_path
+            .file_name()
+            .expect("preserved file name")
+            .to_str()
+            .expect("utf-8 preserved file name")
+            .starts_with(PRESERVED_LOGIN_PREFIX)
+    );
     assert_eq!(effective(&root, &profile), LATER_HOST_LOGIN);
     assert!(preserved_entries(&profile).is_empty());
-    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    assert_eq!(profile_entries(&profile).len(), 2);
 }
 
 #[test]
@@ -286,17 +301,27 @@ fn restore_failure_keeps_the_host_login_and_names_its_path() {
         &root,
         &profile,
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
-        || std::fs::remove_file(&path).expect("concurrent logout"),
+        || {
+            assert_eq!(preserved_entries(&profile).len(), 1);
+            std::fs::remove_file(&path).expect("concurrent logout");
+        },
         || {},
     );
-    let preserved = preserved_entries(&profile);
-    assert_eq!(preserved.len(), 1);
-    let preserved_path = profile.join(&preserved[0]);
-    assert_eq!(std::fs::read(&preserved_path).expect("preserved bytes"), HOST_LOGIN);
     match outcome {
         Err(shared_errors::Error::CredentialPublicationPreserved { path: named }) => {
-            assert_eq!(named, preserved_path);
+            assert_eq!(named.parent(), Some(profile.as_path()));
+            assert!(
+                named
+                    .file_name()
+                    .expect("preserved file name")
+                    .to_str()
+                    .expect("utf-8 preserved file name")
+                    .starts_with(PRESERVED_LOGIN_PREFIX)
+            );
+            assert_eq!(std::fs::read(&named).expect("preserved bytes"), HOST_LOGIN);
         }
         other => panic!("unexpected outcome: {other:?}"),
     }
+    assert!(preserved_entries(&profile).is_empty());
+    assert_eq!(profile_entries(&profile).len(), 1);
 }

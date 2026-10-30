@@ -899,8 +899,11 @@ def run(args):
                                                 daemon=True))
             for copier in copiers:
                 copier.start()
+            bounded_seconds()
             last_size = 0
-            last_growth = deadline - args.silence_seconds
+            last_growth = time.monotonic()
+            deadline = last_growth + args.silence_seconds
+            SILENCE_DEADLINE.set(deadline)
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:

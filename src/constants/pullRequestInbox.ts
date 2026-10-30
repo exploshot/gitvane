@@ -1,6 +1,9 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
 import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
+import { BACKGROUND_TASK_COPY } from '@/constants/backgroundTasks'
+import { CREDENTIAL_STORE_COPY } from '@/constants/credentialStore'
 import { PROVIDER_POLL } from '@/constants/providerPoll'
+import type { IconName } from '@/constants/shell'
 import { pluralize } from '@/utils/pluralize'
 
 export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
@@ -57,6 +60,23 @@ export function providerFailureCopy(failure: PrInboxProviderFailure): string {
     : `sync failed (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
 }
 
+export type PrInboxEmptyKind = 'credentialPending' | 'noPullRequests'
+
+export const PR_INBOX_EMPTY_STATES: Record<PrInboxEmptyKind, { icon: IconName; line: string; detail: string; dataUi: string }> = {
+  credentialPending: {
+    icon: 'key',
+    line: CREDENTIAL_STORE_COPY.unavailable,
+    detail: `${CREDENTIAL_STORE_COPY.detail} Follow the request in ${BACKGROUND_TASK_COPY.heading}.`,
+    dataUi: 'pr-inbox.approval-pending',
+  },
+  noPullRequests: {
+    icon: 'pullRequests',
+    line: 'No open pull requests in this bucket.',
+    detail: 'Pull requests from every connected account appear here.',
+    dataUi: 'pr-inbox.empty',
+  },
+}
+
 export const PR_INBOX_COPY = {
   pageDescription: 'Review local changes and pull requests from connected providers.',
   localScope: 'Local',
@@ -74,8 +94,8 @@ export const PR_INBOX_COPY = {
   unsupportedFilterChip: 'Other filter conditions',
   removeFilter: (label: string) => `Remove ${label} filter`,
   hiddenByFilter: (count: number) => `${count} hidden by filter`,
-  empty: 'No open pull requests in this bucket.',
-  emptyDetail: 'Pull requests from every connected account appear here.',
+  empty: PR_INBOX_EMPTY_STATES.noPullRequests.line,
+  emptyDetail: PR_INBOX_EMPTY_STATES.noPullRequests.detail,
   unavailable: 'Pull requests are unavailable for this bucket.',
   unavailableDetail: 'Refresh to try loading pull requests again.',
   truncated: 'Only the most recent pull requests are shown. Narrow the filter to see others.',

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
 import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
-import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKET_COPY, PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_EMPTY_STATES, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LOAD_ERROR_TOAST_KEY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -78,7 +78,7 @@ async function mountInbox(attachTo?: Element, openFilters = false) {
 }
 
 describe('GcPullRequestInbox', () => {
-  it('shows first-load status then cached rows before account restoration completes', async () => {
+  it('tracks first load in Background tasks then shows cached rows before account restoration completes', async () => {
     const providers = useProvidersStore()
     providers.accounts = []
     providers.accountsLoaded = false
@@ -90,7 +90,9 @@ describe('GcPullRequestInbox', () => {
 
     const wrapper = mount(GcPullRequestInbox)
     await flushPromises()
-    expect(wrapper.text()).toContain(PR_INBOX_COPY.loading)
+    expect(useBackgroundTasksStore().tasks.filter(task => task.subject === PR_INBOX_COPY.loading)).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.loading)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(PR_INBOX_COPY.noAccounts)
 
     release(ok(inboxPage('authored', rows, statuses)))
@@ -164,9 +166,55 @@ describe('GcPullRequestInbox', () => {
     } })
     const wrapper = await mountInbox()
     expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
-    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([PR_INBOX_EMPTY_STATES.credentialPending.line, PR_INBOX_EMPTY_STATES.credentialPending.detail])
     expect(useMessagesStore().items).toHaveLength(0)
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
+  })
+  it('renders the credential-pending state as a typed empty state with a Background tasks pointer and no inline error', async () => {
+    mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: CREDENTIAL_STORE_COPY.unavailable,
+    } })
+    const wrapper = await mountInbox()
+    const pendingState = wrapper.get('[data-ui="pr-inbox.approval-pending"]')
+    expect(pendingState.classes()).toContain('gc-empty-state')
+    expect(pendingState.findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([PR_INBOX_EMPTY_STATES.credentialPending.line, PR_INBOX_EMPTY_STATES.credentialPending.detail])
+    expect(wrapper.find('[data-ui="pr-inbox.empty"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+  it('renders the no-pull-requests state as a typed empty state distinct from credential approval', async () => {
+    useProvidersStore().accounts = [account]
+    useProvidersStore().accountsLoaded = true
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+    const wrapper = await mountInbox()
+    const emptyState = wrapper.get('[data-ui="pr-inbox.empty"]')
+    expect(emptyState.classes()).toContain('gc-empty-state')
+    expect(emptyState.findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([PR_INBOX_EMPTY_STATES.noPullRequests.line, PR_INBOX_EMPTY_STATES.noPullRequests.detail])
+    expect(wrapper.find('[data-ui="pr-inbox.approval-pending"]').exists()).toBe(false)
+  })
+  it('waits for saved filter restoration before showing an empty inbox result', async () => {
+    const restoredFilter = prInboxFilterFromFields({ title: 'restored', repository: '' }, true)
+    let releaseRestore!: (value: unknown) => void
+    mockCommands.getPrInboxLastUsedFilter.mockImplementationOnce(() => new Promise(resolve => { releaseRestore = resolve }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [])))
+
+    const wrapper = mount(GcPullRequestInbox)
+    await nextTick()
+
+    expect(useProvidersStore().accounts.length).toBeGreaterThan(0)
+    expect(usePullRequestInboxStore().initialLoadPending).toBe(true)
+    expect(usePullRequestInboxStore().loading).toBe(false)
+    expect(mockCommands.listPullRequestInbox).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="pr-inbox.empty"]').exists()).toBe(false)
+
+    releaseRestore(ok({ bucket: 'authored', filter: restoredFilter, savedFilterId: null, updatedAt: 0 }))
+    await flushPromises()
+
+    expect(mockCommands.listPullRequestInbox).toHaveBeenCalledWith(expect.objectContaining({ filter: restoredFilter }))
+    expect(usePullRequestInboxStore().initialLoadPending).toBe(false)
+    expect(wrapper.get('[data-ui="pr-inbox.empty"]').text()).toContain(PR_INBOX_EMPTY_STATES.noPullRequests.line)
   })
   it('keeps inbox retry available when one account is pending and another is available', async () => {
     const providers = useProvidersStore()
@@ -215,7 +263,8 @@ describe('GcPullRequestInbox', () => {
 
     expect(wrapper.findAll('[data-ui="pr-inbox.credential-store-unavailable"]')).toHaveLength(0)
     expect(useMessagesStore().items.some(message => message.text === PR_INBOX_COPY.reconnect)).toBe(false)
-    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').text()).toBe(CREDENTIAL_STORE_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.approval-pending"]').findAll('.gc-empty-state-copy p').map(line => line.text()))
+      .toEqual([PR_INBOX_EMPTY_STATES.credentialPending.line, PR_INBOX_EMPTY_STATES.credentialPending.detail])
     expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', identityKey: 'pull-request-inbox' }])
   })
   it('opens filters from a labelled icon button', async () => {

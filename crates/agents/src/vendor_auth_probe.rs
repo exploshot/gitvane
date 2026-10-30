@@ -1,4 +1,6 @@
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
+use rustix::fs::{
+    AtFlags, Mode, OFlags, RenameFlags, mkdirat, open, openat, renameat_with, unlinkat,
+};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
@@ -22,6 +24,8 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
+const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
+const SETTLEMENT_FILE: &str = "pending";
 const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
@@ -69,9 +73,18 @@ fn read_credential(
     }
     let directory = open_directory(profile)?;
     read_credential_in_directory(&directory, credential_name(tool))
+        .map(|credential| credential.map(|credential| credential.bytes))
 }
 
-fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option<Vec<u8>>> {
+struct CredentialSnapshot {
+    identity: FileIdentity,
+    bytes: Vec<u8>,
+}
+
+fn read_credential_in_directory(
+    directory: &File,
+    name: &OsStr,
+) -> Result<Option<CredentialSnapshot>> {
     let mut credential = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(credential) => File::from(credential),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -98,7 +111,7 @@ fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option
     if !valid {
         return Err(unavailable());
     }
-    Ok(Some(bytes))
+    Ok(Some(CredentialSnapshot { identity: FileIdentity::of(&metadata), bytes }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,10 +121,11 @@ pub enum CredentialPublication {
     ConcurrentWritesPreserved { path: PathBuf },
 }
 
-pub struct CredentialInterleaving<Publish, Restore, Settle> {
+pub struct CredentialInterleaving<Publish, Restore, Settle, Cleanup> {
     pub before_publish: Publish,
     pub before_restore: Restore,
     pub before_settle: Settle,
+    pub before_cleanup: Cleanup,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,14 +181,6 @@ fn exchange(directory: &File, pending: &str, credential: &OsStr) -> Result<()> {
         .map_err(|_| unavailable())
 }
 
-fn remove_pending(directory: &File, pending: &str) -> Result<()> {
-    match unlinkat(directory, pending, AtFlags::empty()) {
-        Ok(()) | Err(rustix::io::Errno::NOENT) => {}
-        Err(_) => return Err(unavailable()),
-    }
-    directory.sync_all().map_err(|_| unavailable())
-}
-
 pub fn replace_selected_cli_credential_if_unchanged(
     tool: AccountToolKind,
     profile_root: &Path,
@@ -192,6 +198,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
             before_publish: || {},
             before_restore: || {},
             before_settle: || {},
+            before_cleanup: || {},
         },
     )
 }
@@ -203,7 +210,12 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    interleaving: CredentialInterleaving<
+        impl FnOnce(),
+        impl FnOnce(),
+        impl FnOnce(),
+        impl FnOnce(),
+    >,
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -221,7 +233,12 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    interleaving: CredentialInterleaving<
+        impl FnOnce(),
+        impl FnOnce(),
+        impl FnOnce(),
+        impl FnOnce(),
+    >,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex
         || profile.parent() != Some(profile_root)
@@ -238,14 +255,16 @@ fn replace_selected_cli_credential_with_interleaving(
     let directory = open_directory(profile)?;
     let credential = credential_name(tool);
     let current = read_credential_in_directory(&directory, credential)?;
-    if !matches!(current, Some(ref current) if current == expected) {
-        return Err(unavailable());
-    }
+    let expected_identity = match current {
+        Some(current) if current.bytes == expected => current.identity,
+        _ => return Err(unavailable()),
+    };
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
     let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let name = format!("{TEMPORARY_CREDENTIAL_PREFIX}{suffix}");
     let preserved_name = format!("{PRESERVED_LOGIN_PREFIX}{suffix}");
+    let settlement_name = format!("{SETTLEMENT_DIRECTORY_PREFIX}{suffix}");
     let mode = Mode::RUSR.union(Mode::WUSR);
     let mut pending = File::from(
         openat(&directory, name.as_str(), CREATE_FLAGS, mode).map_err(|_| unavailable())?,
@@ -256,19 +275,27 @@ fn replace_selected_cli_credential_with_interleaving(
         temporary_path: profile.join(name.as_str()),
         preserved_name: preserved_name.as_str(),
         preserved_path: profile.join(preserved_name.as_str()),
+        settlement_name: settlement_name.as_str(),
+        settlement_path: profile.join(settlement_name.as_str()).join(SETTLEMENT_FILE),
         credential,
         expected,
+        expected_identity,
         bytes,
     };
+    let created = pending.metadata().map(|metadata| FileIdentity::of(&metadata)).map_err(|_| {
+        Error::CredentialPublicationPreserved { path: publication.temporary_path.clone() }
+    })?;
     let refreshed = match publication.stage(&mut pending) {
         Ok(refreshed) => refreshed,
         Err(error) => {
-            remove_pending(&directory, name.as_str())?;
+            publication.settle_created(created)?;
             return Err(error);
         }
     };
-    let outcome = publication.publish(refreshed, interleaving);
-    publication.settle(refreshed, outcome)
+    let outcome =
+        publication.publish(refreshed, interleaving.before_publish, interleaving.before_restore);
+    (interleaving.before_settle)();
+    publication.settle(refreshed, outcome, interleaving.before_cleanup)
 }
 
 struct PendingPublication<'a> {
@@ -277,25 +304,88 @@ struct PendingPublication<'a> {
     temporary_path: PathBuf,
     preserved_name: &'a str,
     preserved_path: PathBuf,
+    settlement_name: &'a str,
+    settlement_path: PathBuf,
     credential: &'a OsStr,
     expected: &'a [u8],
+    expected_identity: FileIdentity,
     bytes: &'a [u8],
 }
 
 impl PendingPublication<'_> {
-    fn preserve_pending(&self) -> Result<PathBuf> {
-        renameat_with(
+    fn quarantine_pending(&self) -> Result<Option<File>> {
+        let preserved =
+            || Error::CredentialPublicationPreserved { path: self.temporary_path.clone() };
+        mkdirat(self.directory, self.settlement_name, Mode::RWXU).map_err(|_| preserved())?;
+        let settlement =
+            match openat(self.directory, self.settlement_name, DIRECTORY_FLAGS, Mode::empty()) {
+                Ok(settlement) => File::from(settlement),
+                Err(_) => {
+                    unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
+                        .map_err(|_| preserved())?;
+                    return Err(preserved());
+                }
+            };
+        match renameat_with(
             self.directory,
             self.name,
+            &settlement,
+            SETTLEMENT_FILE,
+            RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => Ok(Some(settlement)),
+            Err(error) => {
+                unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
+                    .map_err(|_| preserved())?;
+                if error == rustix::io::Errno::NOENT { Ok(None) } else { Err(preserved()) }
+            }
+        }
+    }
+
+    fn finish_settlement(&self) -> Result<()> {
+        unlinkat(self.directory, self.settlement_name, AtFlags::REMOVEDIR)
+            .map_err(|_| unavailable())?;
+        self.directory.sync_all().map_err(|_| unavailable())
+    }
+
+    fn remove_quarantined(&self, settlement: &File) -> Result<()> {
+        unlinkat(settlement, SETTLEMENT_FILE, AtFlags::empty()).map_err(|_| {
+            Error::CredentialPublicationPreserved { path: self.settlement_path.clone() }
+        })?;
+        self.finish_settlement()
+    }
+
+    fn preserve_quarantined(&self, settlement: &File) -> Result<PathBuf> {
+        renameat_with(
+            settlement,
+            SETTLEMENT_FILE,
             self.directory,
             self.preserved_name,
             RenameFlags::NOREPLACE,
         )
-        .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path.clone() })?;
-        self.directory.sync_all().map_err(|_| Error::CredentialPublicationPreserved {
+        .map_err(|_| Error::CredentialPublicationPreserved {
+            path: self.settlement_path.clone(),
+        })?;
+        self.finish_settlement().map_err(|_| Error::CredentialPublicationPreserved {
             path: self.preserved_path.clone(),
         })?;
         Ok(self.preserved_path.clone())
+    }
+
+    fn settle_created(&self, created: FileIdentity) -> Result<()> {
+        let settlement = match self.quarantine_pending()? {
+            Some(settlement) => settlement,
+            None => return Ok(()),
+        };
+        let displaced = read_displaced(&settlement, SETTLEMENT_FILE);
+        if matches!(displaced, Displaced::Regular { identity, ref bytes }
+            if identity == created && self.bytes.starts_with(bytes))
+        {
+            self.remove_quarantined(&settlement)
+        } else {
+            let path = self.preserve_quarantined(&settlement)?;
+            Err(Error::CredentialPublicationPreserved { path })
+        }
     }
 
     fn stage(&self, pending: &mut File) -> Result<FileIdentity> {
@@ -312,36 +402,42 @@ impl PendingPublication<'_> {
         &self,
         refreshed: FileIdentity,
         outcome: Result<CredentialPublication>,
+        before_cleanup: impl FnOnce(),
     ) -> Result<CredentialPublication> {
-        let error = match outcome {
+        let settlement = match self.quarantine_pending()? {
+            Some(settlement) => settlement,
+            None => {
+                return match outcome {
+                    Err(error) => Err(error),
+                    Ok(_) => Err(unavailable()),
+                };
+            }
+        };
+        before_cleanup();
+        let displaced = read_displaced(&settlement, SETTLEMENT_FILE);
+        match outcome {
             Ok(CredentialPublication::Published)
-                if read_displaced(self.directory, self.name).holds(self.expected) =>
+                if displaced.is_unchanged(self.expected_identity, self.expected) =>
             {
-                remove_pending(self.directory, self.name)?;
-                return Ok(CredentialPublication::Published);
+                self.remove_quarantined(&settlement)?;
+                Ok(CredentialPublication::Published)
             }
             Ok(CredentialPublication::ConcurrentLoginRestored)
-                if read_displaced(self.directory, self.name)
-                    .is_unchanged(refreshed, self.bytes) =>
+                if displaced.is_unchanged(refreshed, self.bytes) =>
             {
-                remove_pending(self.directory, self.name)?;
-                return Ok(CredentialPublication::ConcurrentLoginRestored);
+                self.remove_quarantined(&settlement)?;
+                Ok(CredentialPublication::ConcurrentLoginRestored)
             }
             Ok(CredentialPublication::ConcurrentWritesPreserved { .. }) => {
-                let path = self.preserve_pending()?;
-                return Ok(CredentialPublication::ConcurrentWritesPreserved { path });
+                let path = self.preserve_quarantined(&settlement)?;
+                Ok(CredentialPublication::ConcurrentWritesPreserved { path })
             }
-            Ok(_) => unavailable(),
-            Err(error) => error,
-        };
-        match read_displaced(self.directory, self.name) {
-            Displaced::Absent => Err(error),
-            displaced if displaced.is_unchanged(refreshed, self.bytes) => {
-                remove_pending(self.directory, self.name)?;
+            Err(error) if displaced.is_unchanged(refreshed, self.bytes) => {
+                self.remove_quarantined(&settlement)?;
                 Err(error)
             }
             _ => {
-                let path = self.preserve_pending()?;
+                let path = self.preserve_quarantined(&settlement)?;
                 Err(Error::CredentialPublicationPreserved { path })
             }
         }
@@ -350,21 +446,21 @@ impl PendingPublication<'_> {
     fn publish(
         &self,
         refreshed: FileIdentity,
-        interleaving: CredentialInterleaving<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+        before_publish: impl FnOnce(),
+        before_restore: impl FnOnce(),
     ) -> Result<CredentialPublication> {
-        (interleaving.before_publish)();
+        before_publish();
         exchange(self.directory, self.name, self.credential)?;
         if read_displaced(self.directory, self.name).holds(self.expected) {
             return Ok(CredentialPublication::Published);
         }
-        (interleaving.before_restore)();
+        before_restore();
         exchange(self.directory, self.name, self.credential)?;
         if read_displaced(self.directory, self.name).is_unchanged(refreshed, self.bytes) {
             return Ok(CredentialPublication::ConcurrentLoginRestored);
         }
         exchange(self.directory, self.name, self.credential)?;
         self.directory.sync_all().map_err(|_| unavailable())?;
-        (interleaving.before_settle)();
         Ok(CredentialPublication::ConcurrentWritesPreserved { path: self.preserved_path.clone() })
     }
 }
@@ -386,5 +482,7 @@ pub fn read_selected_cli_credential(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
+    read_credential_in_directory(&directory, credential_name(tool))?
+        .map(|credential| credential.bytes)
+        .ok_or_else(unavailable)
 }

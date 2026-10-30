@@ -3,6 +3,7 @@ use agents::{
     replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
 };
 use shared_types::account_registry::AccountToolKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
@@ -17,6 +18,8 @@ const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
 const STAGED_LOGIN_FILE: &str = "auth.json.login";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
+const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
+const SETTLEMENT_FILE: &str = "pending";
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -164,13 +167,24 @@ fn publish(
     before_restore: impl FnOnce(),
     before_settle: impl FnOnce(),
 ) -> shared_errors::Result<CredentialPublication> {
+    publish_with_cleanup(root, profile, before_publish, before_restore, before_settle, || {})
+}
+
+fn publish_with_cleanup(
+    root: &Path,
+    profile: &Path,
+    before_publish: impl FnOnce(),
+    before_restore: impl FnOnce(),
+    before_settle: impl FnOnce(),
+    before_cleanup: impl FnOnce(),
+) -> shared_errors::Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving_for_test(
         AccountToolKind::Codex,
         root,
         profile,
         ORIGINAL_SESSION,
         REFRESHED_SESSION,
-        CredentialInterleaving { before_publish, before_restore, before_settle },
+        CredentialInterleaving { before_publish, before_restore, before_settle, before_cleanup },
     )
 }
 
@@ -232,6 +246,78 @@ fn preserved_entries(profile: &Path) -> Vec<String> {
         .into_iter()
         .filter(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
         .collect()
+}
+
+fn settlement_entries(profile: &Path) -> Vec<String> {
+    profile_entries(profile)
+        .into_iter()
+        .filter(|entry| entry.starts_with(SETTLEMENT_DIRECTORY_PREFIX))
+        .collect()
+}
+
+#[test]
+fn replacement_after_publication_is_preserved_without_deleting_the_host_login() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    let staged = profile.join(STAGED_LOGIN_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
+        &root,
+        &profile,
+        || {},
+        || {},
+        || {
+            let pending = preserved_entries(&profile);
+            assert_eq!(pending.len(), 1);
+            std::fs::write(&staged, HOST_LOGIN).expect("host login");
+            std::fs::rename(&staged, profile.join(&pending[0])).expect("replace pending");
+        },
+    );
+    let preserved = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected outcome: {other:?}"),
+    };
+    assert_eq!(std::fs::read(&preserved).expect("preserved login"), HOST_LOGIN);
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+    assert_eq!(profile_entries(&profile).len(), 2);
+    assert!(preserved_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+}
+
+#[test]
+fn cleanup_failure_names_the_credential_left_in_settlement() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish_with_cleanup(
+        &root,
+        &profile,
+        || {},
+        || {},
+        || {},
+        || {
+            let settlements = settlement_entries(&profile);
+            assert_eq!(settlements.len(), 1);
+            let directory = profile.join(&settlements[0]);
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500))
+                .expect("block cleanup");
+        },
+    );
+    let preserved = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected outcome: {other:?}"),
+    };
+    assert_eq!(preserved.file_name().expect("file name").to_str(), Some(SETTLEMENT_FILE));
+    assert_eq!(std::fs::read(&preserved).expect("preserved credential"), ORIGINAL_SESSION);
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+    assert_eq!(profile_entries(&profile).len(), 2);
+    assert!(preserved_entries(&profile).is_empty());
+    assert_eq!(settlement_entries(&profile).len(), 1);
+    std::fs::set_permissions(
+        preserved.parent().expect("settlement directory"),
+        std::fs::Permissions::from_mode(0o700),
+    )
+    .expect("restore settlement permissions");
 }
 
 #[test]

@@ -58,7 +58,9 @@ ENV_FILES = ('.env.dagger', '.env.dagger.local')
 ENV_READER = ROOT / 'tools/ci/read_dagger_var.py'
 FLAKE = ROOT / 'flake.nix'
 ENGINE_VERSION = re.compile(r'^\s*daggerVersion = "([^"]+)";\s*$', re.MULTILINE)
-PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE, 'verify')
+PINNED_DAGGER = ('dagger', 'call', '--progress', 'plain', '-m', GATE_MODULE)
+CACHE_SLOT_PATTERN = re.compile(r'[a-z0-9]{1,8}')
+CACHE_SLOT_OPTION = '--cache-slot='
 VERIFY_NUMERIC_OPTIONS = ('--cargo-jobs=', '--lane-concurrency=')
 VERIFY_OPTIONAL_FLAGS = ('--run-id=', '--macos-sdk=')
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
@@ -367,7 +369,21 @@ def preflight(args):
     return 0
 
 
+def cache_slot(value):
+    if value and CACHE_SLOT_PATTERN.fullmatch(value) is None:
+        raise ValueError('DAGGER_CACHE_SLOT must be empty or match [a-z0-9]{1,8}')
+    return value
+
+
+def cache_slot_argument(value):
+    try:
+        return cache_slot(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def lock_path(args):
+    slot = cache_slot(args.cache_slot)
     try:
         result = probe_command(['git', 'rev-parse', '--git-common-dir'], text=True, check=True)
     except (OSError, subprocess.SubprocessError) as error:
@@ -380,7 +396,10 @@ def lock_path(args):
     docker_host = args.docker_host if urlparse(args.engine).scheme in {
         'docker-container', 'docker-image',
     } else ''
-    key = hashlib.sha256(f'{args.engine}\0{docker_host}'.encode()).hexdigest()
+    identity = f'{args.engine}\0{docker_host}'
+    if slot:
+        identity += f'\0{slot}'
+    key = hashlib.sha256(identity.encode()).hexdigest()
     print(common_dir / f'gate.{key}.lock')
     return 0
 
@@ -1136,6 +1155,12 @@ def validate_verify_command(args):
     if tuple(command[:len(PINNED_DAGGER)]) != PINNED_DAGGER:
         raise ValueError('Verification requires the pinned Dagger command')
     options = command[len(PINNED_DAGGER):]
+    if options and options[0].startswith(CACHE_SLOT_OPTION):
+        cache_slot(options[0][len(CACHE_SLOT_OPTION):])
+        options = options[1:]
+    if options[:1] != ['verify']:
+        raise ValueError('Verification requires the pinned Dagger command')
+    options = options[1:]
     if options.count(SOURCE_ARGUMENT) != 1:
         raise ValueError('Verification requires exactly one source argument')
     seen = set()
@@ -1158,10 +1183,17 @@ def validate_verify_command(args):
 def canonical_verify_command(command, source=None, fast=False):
     module = GATE_MODULE if source is None else str(source / GATE_MODULE)
     tree = SOURCE_ARGUMENT if source is None else f'--source={source}'
-    expected = ['dagger', 'call', '--progress', 'plain', '-m', module, 'verify', tree]
+    expected = ['dagger', 'call', '--progress', 'plain', '-m', module]
     if command[:len(expected)] != expected:
         raise ValueError('verify requires the canonical Dagger command')
-    remaining = command[len(expected):]
+    position = len(expected)
+    if command[position:position + 1] and command[position].startswith(CACHE_SLOT_OPTION):
+        cache_slot(command[position][len(CACHE_SLOT_OPTION):])
+        position += 1
+    expected = ['verify', tree]
+    if command[position:position + len(expected)] != expected:
+        raise ValueError('verify requires the canonical Dagger command')
+    remaining = command[position + len(expected):]
     if fast and remaining[:1] == ['--tests=false']:
         remaining = remaining[1:]
     elif fast:
@@ -1286,6 +1318,7 @@ def main():
     path = commands.add_parser('lock-path')
     path.add_argument('--engine', required=True)
     path.add_argument('--docker-host', default='')
+    path.add_argument('--cache-slot', default='', type=cache_slot_argument)
     hold = commands.add_parser('locked-shell')
     hold.add_argument('--lock', required=True)
     hold.add_argument('--evidence-lock', required=True)
@@ -1331,6 +1364,13 @@ def main():
             args.command = args.command[1:]
         if not args.command:
             parser.error(f'{args.action} requires a command')
+        if args.command[:2] == ['dagger', 'call']:
+            for argument in args.command:
+                if argument.startswith(CACHE_SLOT_OPTION):
+                    try:
+                        cache_slot(argument[len(CACHE_SLOT_OPTION):])
+                    except ValueError as error:
+                        parser.error(str(error))
     return {'precommand': precommand, 'preflight': preflight, 'owner': owner, 'stale': stale,
             'release': release, 'lock-path': lock_path, 'locked-shell': locked_shell,
             'lock-held': lock_held, 'session-exec': session_exec, 'run': run,

@@ -6,9 +6,9 @@ use agents::microvm::protocol::{
 };
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
-    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunnerControlFrame,
-    RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport, SystemLeaseClock,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
+    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunLaunch,
+    RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport,
+    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, process_identity_json_for_test,
 };
 use diesel::prelude::*;
@@ -150,6 +150,13 @@ fn input(text: &str) -> AgentRunInput {
         .expect("run input")
 }
 
+fn set_host_profile(context: &mut RunContext, profile: WorkerProcessProfile) {
+    let RunLaunch::HostProcess(launch) = &mut context.launch else {
+        panic!("direct runs carry a host launch");
+    };
+    launch.profile = Arc::new(profile);
+}
+
 fn context(path: &Path, text: &str, id: u8) -> RunContext {
     let path = path.canonicalize().expect("canonical worktree");
     let service = Arc::new(
@@ -177,7 +184,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
         task: TASK.to_owned(),
         input: input(text),
         timing: WorkerTiming { ttl: DURATION, heartbeat_interval: HEARTBEAT },
-        launch: WorkerProcessLaunch {
+        launch: RunLaunch::HostProcess(WorkerProcessLaunch {
             profile: Arc::new(
                 WorkerProcessProfile::new(PathBuf::from(EXECUTABLE), Vec::new(), Vec::new())
                     .expect("profile"),
@@ -189,8 +196,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
                 drain_deadline: HEARTBEAT,
                 output_updates: OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: None,
+        }),
         lane_launch: None,
         guest_mcp: None,
         environment: None,
@@ -418,7 +424,8 @@ async fn direct_run_preserves_invalid_utf8_output_bytes() {
     context.worktree_handle =
         service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
     context.required_isolation = IsolationClass::DirectProcess;
-    context.launch.profile = Arc::new(
+    set_host_profile(
+        &mut context,
         WorkerProcessProfile::new(
             PathBuf::from(EXECUTABLE),
             vec![SHELL_COMMAND.into(), INVALID_DIRECT_SCRIPT.into()],
@@ -456,7 +463,8 @@ async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
         context.worktree_handle =
             service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
         context.required_isolation = IsolationClass::DirectProcess;
-        context.launch.profile = Arc::new(
+        set_host_profile(
+            &mut context,
             WorkerProcessProfile::new(
                 PathBuf::from(EXECUTABLE),
                 vec![SHELL_COMMAND.into(), IDENTITY_DIRECT_SCRIPT.into()],
@@ -558,7 +566,8 @@ async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_s
         context.worktree_handle =
             service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
         context.required_isolation = IsolationClass::DirectProcess;
-        context.launch.profile = Arc::new(
+        set_host_profile(
+            &mut context,
             WorkerProcessProfile::new(
                 PathBuf::from(EXECUTABLE),
                 vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
@@ -650,7 +659,8 @@ async fn wait_error_with_leader_outcome_retains_live_process_identity() {
         context.worktree_handle =
             service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
         context.required_isolation = IsolationClass::DirectProcess;
-        context.launch.profile = Arc::new(
+        set_host_profile(
+            &mut context,
             WorkerProcessProfile::new(
                 PathBuf::from(EXECUTABLE),
                 vec![SHELL_COMMAND.into(), REUSED_PID_SCRIPT.into()],
@@ -707,7 +717,8 @@ async fn startup_failure_records_successful_wait_before_returning() {
         context.worktree_handle =
             service.register_worktree(Arc::new(Authority(path))).expect("worktree handle");
         context.required_isolation = IsolationClass::DirectProcess;
-        context.launch.profile = Arc::new(
+        set_host_profile(
+            &mut context,
             WorkerProcessProfile::new(
                 PathBuf::from(EXECUTABLE),
                 vec![SHELL_COMMAND.into(), INVALID_DIRECT_SCRIPT.into()],

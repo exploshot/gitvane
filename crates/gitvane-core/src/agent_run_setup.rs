@@ -197,7 +197,6 @@ pub trait RunServiceIsolationProbe: Send + Sync {
         resource_dir: &Path,
         app_data_dir: &Path,
     ) -> Result<Option<MicroVmBundle>>;
-    fn launch_search_paths(&self) -> Option<Vec<PathBuf>>;
 }
 
 pub async fn selected_cli_profile_for_account(
@@ -270,10 +269,7 @@ pub fn initialize_run_services(
     let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
     let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
-    let launch = match isolation_probe.as_ref().and_then(|probe| probe.launch_search_paths()) {
-        Some(paths) => RunLaunchConfig::from_host_environment().with_search_paths(paths),
-        None => RunLaunchConfig::from_host_environment(),
-    };
+    let launch = RunLaunchConfig::from_host_environment();
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             scope,

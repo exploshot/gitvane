@@ -7122,13 +7122,15 @@ fn existing_run(
 ) -> Result<Option<AgentRun>> {
     match runtime.block_on(store.get_agent_run(request.run_id)) {
         Ok(record) => {
+            if record.run.repository_id != repository_id {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            }
             if record.task_ref != request.task_ref {
                 return Err(run_error(AgentRunError::InvalidRequestField {
                     field: AgentRunRequestField::TaskRef,
                 }));
             }
-            if record.run.repository_id != repository_id
-                || record.run.kind != request.kind
+            if record.run.kind != request.kind
                 || record.run.display_name != request.display_name
                 || record.run.provider != request.provider
                 || record.run.ticket_ref != request.ticket_ref

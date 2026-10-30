@@ -11172,6 +11172,25 @@ async fn reused_run_id_names_changed_task_ref() {
     ));
 }
 
+#[tokio::test]
+async fn reused_run_id_from_another_repository_does_not_name_task_ref() {
+    let fixture = fixture().await;
+    let original = request(&fixture.path);
+    fixture.services.admit_queued_for_test(original.clone()).await.expect("original admission");
+    let foreign = add_repository(&fixture, "foreign-repository");
+    let mut reused = original;
+    reused.repository_path = foreign.to_str().expect("UTF-8 repository").to_owned();
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reused.clone()).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+    reused.task_ref = DIFFERENT_TASK_REF.to_owned();
+    assert!(matches!(
+        fixture.services.admit_queued_for_test(reused).await,
+        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+    ));
+}
+
 #[test]
 fn local_task_ref_registration_names_invalid_field() {
     let mut launch = RunLaunchConfig::default();

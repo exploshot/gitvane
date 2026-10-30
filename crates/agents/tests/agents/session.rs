@@ -46,10 +46,10 @@ use agents::{
     AccountLease, AgentCliDriver, AgentEnvironmentCommand, AgentEnvironmentRun, AgentLaunchRequest,
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
-    GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, start_owned_contained_worker,
+    GuestRunLaunch, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
+    RepositoryLeaseFence, RunContext, RunLaunch, RunnerExitEvidence, RunnerLiveness,
+    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
@@ -5489,22 +5489,18 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         task: CONTAINED_TASK.to_owned(),
         input,
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: GuestLaunchProfile {
+                arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+                ..contained_guest_launch()
+            },
+            environment: Vec::new(),
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(GuestLaunchProfile {
-            arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
-            ..contained_guest_launch()
         }),
         lane_launch: Some(LaneLaunch::Subscription(command)),
         guest_mcp: None,
@@ -5695,30 +5691,22 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         .expect("input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(
-                    PathBuf::from(CONTAINED_PROFILE),
-                    Vec::new(),
-                    vec![(
-                        OsString::from(OVERRIDE_GUEST_ENVIRONMENT),
-                        OsString::from(OVERRIDE_GUEST_VALUE),
-                    )],
-                )
-                .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: GuestLaunchProfile {
+                program: OVERRIDE_GUEST_PROGRAM.to_owned(),
+                arguments: vec![OVERRIDE_GUEST_ARGUMENT.to_owned()],
+                environment_names: vec![OVERRIDE_GUEST_ENVIRONMENT.to_owned()],
+            },
+            environment: vec![(
+                OsString::from(OVERRIDE_GUEST_ENVIRONMENT),
+                OsString::from(OVERRIDE_GUEST_VALUE),
+            )],
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(GuestLaunchProfile {
-            program: OVERRIDE_GUEST_PROGRAM.to_owned(),
-            arguments: vec![OVERRIDE_GUEST_ARGUMENT.to_owned()],
-            environment_names: vec![OVERRIDE_GUEST_ENVIRONMENT.to_owned()],
         }),
         lane_launch: None,
         guest_mcp: None,
@@ -5920,20 +5908,16 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
         .expect("input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: contained_guest_launch(),
+            environment: Vec::new(),
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(contained_guest_launch()),
+        }),
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -6082,20 +6066,16 @@ async fn setup_start_refusal_with_budget(
         .expect("input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: contained_guest_launch(),
+            environment: Vec::new(),
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(contained_guest_launch()),
+        }),
         lane_launch: None,
         guest_mcp: None,
         environment: Some(AgentEnvironmentRun {
@@ -6276,22 +6256,18 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         .expect("task input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: GuestLaunchProfile {
+                arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+                ..contained_guest_launch()
+            },
+            environment: Vec::new(),
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(GuestLaunchProfile {
-            arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
-            ..contained_guest_launch()
         }),
         lane_launch: None,
         guest_mcp: Some(GuestMcpAdmission { effective, activations: vec![activation], grant }),
@@ -6411,20 +6387,16 @@ async fn non_subscription_run_without_fetchable_cli_layer_refuses_at_launch() {
         .expect("task input")
         .with_provider_model(contained_model()),
         timing: contained_timing(),
-        launch: WorkerProcessLaunch {
-            profile: Arc::new(
-                WorkerProcessProfile::new(PathBuf::from(CONTAINED_PROFILE), Vec::new(), Vec::new())
-                    .expect("profile"),
-            ),
-            input: None,
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: contained_guest_launch(),
+            environment: Vec::new(),
             limits: WorkerProcessLimits {
                 max_runtime: CONTAINED_RUNTIME,
                 termination_grace: CONTAINED_WAIT,
                 drain_deadline: CONTAINED_WAIT,
                 output_updates: CONTAINED_OUTPUT_CAPACITY,
             },
-        },
-        guest_launch: Some(contained_guest_launch()),
+        }),
         lane_launch: None,
         guest_mcp: None,
         environment: None,

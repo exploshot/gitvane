@@ -892,14 +892,15 @@ impl RunServices {
         }
         let cli = self.cli_for_run(RunKind::Conflict, None)?;
         match self
-            .validate_guest_launch(IsolationClass::MicroVm, cli)
-            .and_then(|()| self.validate_micro_vm_model(cli, None))
+            .launch
+            .resolve_guest_run(cli)
+            .and_then(|_| self.validate_micro_vm_model(cli, None))
         {
             Ok(_) => {}
             Err(Error::MicroVmRefused { .. }) => return Ok(None),
             Err(error) => return Err(error),
         }
-        Ok(Some(self.launch.resolve_guest_local_task(cli)?.program))
+        Ok(Some(self.launch.resolve_guest_run(cli)?.profile.program))
     }
 
     pub fn new_isolated(
@@ -2289,8 +2290,8 @@ impl RunServices {
             return Ok(Some(MicroVmRefusal::RunnerUnavailable));
         }
         let cli = self.cli_for_run(kind, input)?;
-        match self.validate_guest_launch(IsolationClass::MicroVm, cli) {
-            Ok(()) => Ok(None),
+        match self.launch.resolve_guest_run(cli) {
+            Ok(_) => Ok(None),
             Err(Error::MicroVmRefused { reason, .. }) => Ok(Some(reason)),
             Err(error) => Err(error),
         }
@@ -2328,7 +2329,7 @@ impl RunServices {
     ) -> Result<IsolationClass> {
         let cli = self.cli_for_run(kind, input)?;
         if self.select_runner(IsolationClass::MicroVm).is_ok() {
-            self.validate_guest_launch(IsolationClass::MicroVm, cli)?;
+            self.launch.resolve_guest_run(cli)?;
             self.validate_micro_vm_model(cli, input)?;
             return Ok(IsolationClass::MicroVm);
         }
@@ -2372,14 +2373,6 @@ impl RunServices {
         Ok(input.with_selected_cli(cli))
     }
 
-    fn validate_guest_launch(&self, isolation: IsolationClass, cli: AgentCli) -> Result<()> {
-        if isolation == IsolationClass::MicroVm {
-            self.launch.resolve_local_task(cli)?;
-            self.launch.resolve_guest_local_task(cli)?;
-        }
-        Ok(())
-    }
-
     fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
         if !self.micro_vm_runner_attached || input.and_then(AgentRunInput::provider_model).is_some()
         {
@@ -2399,18 +2392,24 @@ impl RunServices {
         &self,
         isolation: IsolationClass,
         cli: AgentCli,
-    ) -> Result<agents::WorkerProcessLaunch> {
+    ) -> Result<agents::RunLaunch> {
         match isolation {
-            IsolationClass::OsSandbox => self.launch.resolve_explicit_local_task(),
-            IsolationClass::MicroVm => self.launch.resolve_local_task(cli),
-            IsolationClass::DirectProcess => {
-                self.launch.resolve_explicit_local_task().map_err(|error| match error {
+            IsolationClass::OsSandbox => {
+                self.launch.resolve_explicit_local_task().map(agents::RunLaunch::HostProcess)
+            }
+            IsolationClass::MicroVm => {
+                self.launch.resolve_guest_run(cli).map(agents::RunLaunch::Guest)
+            }
+            IsolationClass::DirectProcess => self
+                .launch
+                .resolve_explicit_local_task()
+                .map(agents::RunLaunch::HostProcess)
+                .map_err(|error| match error {
                     Error::MicroVmRefused {
                         reason: MicroVmRefusal::MissingLaunchProfile, ..
                     } => isolation_unavailable(),
                     error => error,
-                })
-            }
+                }),
         }
     }
 
@@ -2494,7 +2493,6 @@ impl RunServices {
         }
         self.select_runner(request.required_isolation)?;
         let cli = self.cli_for_run(request.kind, Some(&request.input))?;
-        self.validate_guest_launch(request.required_isolation, cli)?;
         self.resolve_run_launch(request.required_isolation, cli)?;
         if self.require_account_pool
             && request.required_isolation == IsolationClass::MicroVm
@@ -2718,7 +2716,7 @@ impl RunServices {
     async fn try_dispatch_locked(
         &self,
         run: AgentRun,
-        launch: agents::WorkerProcessLaunch,
+        launch: agents::RunLaunch,
         in_flight_admissions: &HashSet<AgentRunId>,
     ) -> Result<AgentRun> {
         let mut record = self.store.get_agent_run(run.run_id).await?;
@@ -2999,11 +2997,11 @@ impl RunServices {
     async fn dispatch(
         &self,
         run: AgentRun,
-        mut launch: agents::WorkerProcessLaunch,
+        mut launch: agents::RunLaunch,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
-        launch.limits.max_runtime = std::time::Duration::from_secs(
+        launch.limits_mut().max_runtime = std::time::Duration::from_secs(
             crate::operational_settings::app_settings(self.store.as_ref())?
                 .sandboxing
                 .runtime_seconds,
@@ -3052,7 +3050,7 @@ impl RunServices {
     async fn dispatch_with_permit(
         &self,
         run: AgentRun,
-        launch: agents::WorkerProcessLaunch,
+        launch: agents::RunLaunch,
         grant: RunGrant,
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
@@ -4323,7 +4321,7 @@ impl RunServices {
         &self,
         prepared: AgentRunRecord,
         grant: RunGrant,
-        mut launch: agents::WorkerProcessLaunch,
+        mut launch: agents::RunLaunch,
         account_lease: Option<agents::AccountLease>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<(
@@ -4447,8 +4445,11 @@ impl RunServices {
             }
             _ => None,
         };
-        launch.profile =
-            Arc::new(launch.profile.as_ref().clone().with_working_directory(directory.directory()));
+        if let agents::RunLaunch::HostProcess(host) = &mut launch {
+            host.profile = Arc::new(
+                host.profile.as_ref().clone().with_working_directory(directory.directory()),
+            );
+        }
         let common_directory = File::from(
             open(
                 admission.common(),
@@ -4485,7 +4486,7 @@ impl RunServices {
                 &repository_path,
                 &identity.canonical_path,
                 permit.grant().record().fence().get(),
-                launch.limits.max_runtime,
+                launch.limits().max_runtime,
             ))
             .await?
         } else {
@@ -4494,12 +4495,6 @@ impl RunServices {
         let host_mcp = guest_mcp
             .as_ref()
             .map(|admission| (admission.grant.clone(), admission.effective.clone()));
-        let guest_launch = if prepared.run.required_isolation == IsolationClass::MicroVm {
-            let cli = self.cli_for_run(prepared.run.kind, prepared.input.as_ref())?;
-            Some(self.launch.resolve_guest_local_task(cli)?)
-        } else {
-            None
-        };
         let context = RunContext {
             run_id,
             attempt: prepared.run.attempt,
@@ -4517,7 +4512,6 @@ impl RunServices {
             })?,
             timing: self.launch.timing(),
             launch,
-            guest_launch,
             lane_launch,
             guest_mcp,
             environment,
@@ -5318,7 +5312,6 @@ impl RunServices {
         }
         let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
         self.resolve_run_launch(record.run.required_isolation, cli)?;
-        self.validate_guest_launch(record.run.required_isolation, cli)?;
         let _dispatch = self.dispatch_lock.lock().await;
         let unread = self.store.agent_run_has_unread_output(run_id).await?;
         let retain_unread = record.run.state == RunState::Idle && unread;
@@ -5916,16 +5909,6 @@ impl RunServices {
                 }
                 Err(error) => return Err(error),
             };
-            match self.validate_guest_launch(record.run.required_isolation, cli) {
-                Ok(()) => {}
-                Err(Error::MicroVmRefused {
-                    reason: MicroVmRefusal::MissingLaunchProfile, ..
-                }) => {
-                    self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
-                    continue;
-                }
-                Err(error) => return Err(error),
-            }
             let run_id = record.run.run_id;
             match Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions))
                 .await

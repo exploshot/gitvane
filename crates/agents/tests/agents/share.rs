@@ -1533,8 +1533,8 @@ fn staged_conflict_bundle_above_the_stdin_limit_is_read_only_digest_verified_and
     let bytes = fs::read(&staged).expect("staged bytes");
     assert!(bytes.len() > MAX_INPUT_BYTES);
     assert_eq!(
-        fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777,
-        u32::from(STAGED_BUNDLE_MODE)
+        u64::from(fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777),
+        u64::from(STAGED_BUNDLE_MODE)
     );
     let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))
         .expect("described bundle");
@@ -1614,8 +1614,8 @@ fn staged_bundle_is_published_after_verification() {
         .expect("atomic staging");
     assert_eq!(fs::read(&staged).expect("published bytes"), ATOMIC_BUNDLE_BYTES);
     assert_eq!(
-        fs::metadata(&staged).expect("published metadata").permissions().mode() & 0o777,
-        u32::from(STAGED_BUNDLE_MODE)
+        u64::from(fs::metadata(&staged).expect("published metadata").permissions().mode() & 0o777),
+        u64::from(STAGED_BUNDLE_MODE)
     );
     assert_unsafe(
         share.stage_file(

@@ -13,6 +13,7 @@ import tarfile
 import time
 import shutil
 import threading
+from types import SimpleNamespace
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -1397,6 +1398,34 @@ class GateSupervisorTests(unittest.TestCase):
                 started = time.monotonic()
                 self.assertEqual(gate.run(args), 0)
                 self.assertGreater(time.monotonic() - started, args.silence_seconds)
+            self.assertFalse(args.log.exists())
+
+    def test_child_receives_full_silence_window_after_bounded_launch(self):
+        launch_elapsed_seconds = 1.8
+        silence_seconds = 2
+        output_delay_seconds = 0.35
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = f'import time; time.sleep({output_delay_seconds}); print("ready", flush=True)'
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=silence_seconds, stream=False,
+                             command=[sys.executable, '-c', script])
+            clock = {'launch_elapsed_seconds': 0}
+            original_start_child = gate.start_child
+
+            def monotonic():
+                return time.monotonic() + clock['launch_elapsed_seconds']
+
+            def launched_child(*command, **options):
+                process = original_start_child(*command, **options)
+                clock['launch_elapsed_seconds'] = launch_elapsed_seconds
+                return process
+
+            with mock.patch.object(gate, 'time', SimpleNamespace(monotonic=monotonic,
+                                                                 sleep=time.sleep)):
+                with mock.patch.object(gate, 'start_child', side_effect=launched_child):
+                    self.assertEqual(gate.run(args), 0)
+            self.assertEqual(args.raw.read_text(), 'ready\n')
             self.assertFalse(args.log.exists())
 
     def test_noncanonical_supervised_command_cannot_stamp(self):

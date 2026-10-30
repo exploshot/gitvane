@@ -23,6 +23,7 @@ const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
 const BASE64_ENCODED_BLOCK_BYTES: usize = 4;
 const FRAMING_BYTES_PER_PATH: usize = 64 * 1024;
 const NODE_FRAMING_BYTES: usize = 64 * 1024;
+const SHA256_HEX_BYTES: usize = 64;
 pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_BYTES
     .div_ceil(BASE64_PLAIN_BLOCK_BYTES)
     * BASE64_ENCODED_BLOCK_BYTES
@@ -265,6 +266,23 @@ fn stdin_descriptor(stdin: &[u8]) -> Result<ConflictBundleFile> {
         .ok_or_else(protocol_rejected)
 }
 
+pub fn launch_descriptor(
+    input: &AgentRunInput,
+    stdin: &[u8],
+) -> Result<Option<ConflictBundleFile>> {
+    if input.conflict_bundle().is_none() {
+        return Ok(None);
+    }
+    let descriptor = stdin_descriptor(stdin)?;
+    if descriptor.path != guest_path()
+        || descriptor.sha256.len() != SHA256_HEX_BYTES
+        || !descriptor.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(protocol_rejected());
+    }
+    Ok(Some(descriptor))
+}
+
 pub fn stage_for_launch(
     share: &mut WorktreeShare,
     input: &AgentRunInput,
@@ -273,7 +291,8 @@ pub fn stage_for_launch(
     let Some(bundle) = input.conflict_bundle() else {
         return Ok(());
     };
-    stage_conflict_bundle(share, bundle, &stdin_descriptor(stdin)?)
+    let descriptor = launch_descriptor(input, stdin)?.ok_or_else(protocol_rejected)?;
+    stage_conflict_bundle(share, bundle, &descriptor)
 }
 
 pub fn verify_staged_for_launch(
@@ -281,10 +300,9 @@ pub fn verify_staged_for_launch(
     input: &AgentRunInput,
     stdin: &[u8],
 ) -> Result<()> {
-    if input.conflict_bundle().is_none() {
+    let Some(descriptor) = launch_descriptor(input, stdin)? else {
         return Ok(());
-    }
-    let descriptor = stdin_descriptor(stdin)?;
+    };
     let verified = read_staged_conflict_bundle(share, &descriptor);
     discard_staged_on_error(share, verified)
 }

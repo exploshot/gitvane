@@ -4,7 +4,8 @@ use agents::conflict_delivery::{
     stage_conflict_bundle, stage_for_launch, verify_staged_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
-use agents::microvm::task_protocol::MAX_INPUT_BYTES;
+use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, encode_cli_request};
+use agents::{GuestCommandSpec, GuestStdinMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
@@ -21,7 +22,7 @@ use shared_types::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
-use std::io::{self, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
@@ -1629,6 +1630,87 @@ fn staged_conflict_bundle_altered_after_staging_is_refused_naming_path_and_both_
         altered.len(),
     );
     assert!(!staged.exists());
+}
+
+#[test]
+fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
+    const PREFIX_BYTES: usize = 4;
+    const CLI_HEADER_BYTES: usize = 22;
+    const LENGTH_BYTES: usize = 8;
+    const DIGEST_BYTES: usize = 32;
+    const OUTPUT_UPDATES: usize = 3;
+    const RUNTIME: Duration = Duration::from_secs(1);
+    const BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
+    const MISMATCH_FRAME: &[u8] = b"BND1";
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))
+        .expect("described bundle");
+    let command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec!["exec".to_owned(), "-".to_owned()],
+        environment: Vec::new(),
+        stdin: stdin.clone(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
+        input: input.clone(),
+        resume_session: None,
+    };
+    let request =
+        encode_cli_request(&command, RUNTIME, OUTPUT_UPDATES, false).expect("bundle request");
+    assert_eq!(
+        &request[PREFIX_BYTES..PREFIX_BYTES + BUNDLE_REQUEST_MAGIC.len()],
+        BUNDLE_REQUEST_MAGIC
+    );
+    let length_offset = PREFIX_BYTES + CLI_HEADER_BYTES;
+    assert_eq!(
+        &request[length_offset..length_offset + LENGTH_BYTES],
+        &u64::try_from(reference.bytes).expect("bundle size").to_be_bytes(),
+    );
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let staged_digest = Sha256::digest(fs::read(&staged).expect("staged bytes"));
+    assert_eq!(
+        &request[length_offset + LENGTH_BYTES..length_offset + LENGTH_BYTES + DIGEST_BYTES],
+        &staged_digest[..],
+    );
+    let mut altered = fs::read(&staged).expect("staged bytes");
+    let middle = altered.len() / 2;
+    altered[middle] =
+        if altered[middle] == ALTERED_BYTE { ALTERED_REPLACEMENT_BYTE } else { ALTERED_BYTE };
+    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
+        .expect("writable staged bundle");
+    fs::write(&staged, &altered).expect("altered staged bundle");
+    let digest = Sha256::digest(&altered);
+    let actual_sha256 = format!("{digest:x}");
+    assert_eq!(digest.len(), DIGEST_BYTES);
+    let mut payload = MISMATCH_FRAME.to_vec();
+    payload.extend_from_slice(&u64::try_from(altered.len()).expect("altered size").to_be_bytes());
+    payload.extend_from_slice(&digest);
+    let mut frame = u32::try_from(payload.len()).expect("frame size").to_be_bytes().to_vec();
+    frame.extend_from_slice(&payload);
+    let refusal = GuestTaskProtocol::with_output_updates(OUTPUT_UPDATES)
+        .expect("protocol")
+        .with_bundle_descriptor(Some(reference.clone()))
+        .acknowledge(&mut Cursor::new(frame));
+    assert_staged_mismatch(refusal, &reference, &actual_sha256, altered.len());
+}
+
+#[test]
+fn cli_launch_verifies_the_staged_bundle_before_guest_handoff() {
+    const SESSION_SOURCE: &str = include_str!("../../src/microvm/session.rs");
+    let launch = SESSION_SOURCE
+        .split_once("async fn launch_cli(")
+        .expect("CLI launch entry point")
+        .1
+        .split_once("async fn launch_guest_request(")
+        .expect("guest handoff entry point")
+        .0;
+    let stage = launch.find("stage_for_launch(").expect("stage call");
+    let verify = launch.find("verify_staged_for_launch(").expect("verify call");
+    let handoff = launch.find("launch_guest_request(").expect("handoff call");
+    assert!(stage < verify && verify < handoff);
 }
 
 #[test]

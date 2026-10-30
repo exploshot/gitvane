@@ -2848,6 +2848,8 @@ impl MicroVmSession {
         command: &GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<()> {
+        let bundle_descriptor =
+            crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
         lock(&self.inner.share, &self.inner.description.session_id)?
             .as_mut()
             .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
@@ -2871,13 +2873,14 @@ impl MicroVmSession {
                     &command.stdin,
                 )
             })?;
-        self.launch_guest_request(request, command.stdin_mode).await
+        self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
     }
 
     async fn launch_guest_request(
         &self,
         request: Vec<u8>,
         stdin_mode: GuestStdinMode,
+        bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
@@ -2888,7 +2891,8 @@ impl MicroVmSession {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
-                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?;
+                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
+                        .with_bundle_descriptor(bundle_descriptor);
                 protocol.acknowledge_until(
                     &mut stream,
                     Instant::now() + runtime.min(CLI_ACK_DEADLINE),

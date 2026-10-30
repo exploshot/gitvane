@@ -15,6 +15,7 @@ RUNTIME_MS = 1000
 OUTPUT_UPDATES = 8
 PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
+SHA256_BYTES = 32
 
 
 def section(source, start, end):
@@ -25,9 +26,11 @@ def field(value):
     return struct.pack('>H', len(value)) + value
 
 
-def cli_request(command_index, arguments):
-    header = b'GVT2' + bytes([command_index, len(arguments), 0])
+def cli_request(command_index, arguments, bundle=None):
+    header = (b'GVT3' if bundle is not None else b'GVT2') + bytes([command_index, len(arguments), 0])
     header += struct.pack('>IIHHBH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, PROCESS_CAP, 0, len(SESSION))
+    if bundle is not None:
+        header += struct.pack('>Q', bundle[0]) + bundle[1]
     return header + b''.join(field(argument.encode()) for argument in arguments) + SESSION + INPUT
 
 
@@ -52,6 +55,9 @@ def check_guest_cli_resume(test_case):
         '#define MAX_INPUT_BYTES 262144',
         '#define HEADER_BYTES 20',
         '#define CLI_HEADER_BYTES 22',
+        '#define MOUNT_SHA256_BYTES 32',
+        '#define BUNDLE_LENGTH_BYTES 8',
+        '#define BUNDLE_HEADER_BYTES (CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)',
         '#define MAX_PROCESS_CAP 4096',
         '#define PROCESS_CAP_OFFSET 17',
         '#define PREVIEW_FLAG_OFFSET 19',
@@ -75,6 +81,13 @@ def check_guest_cli_resume(test_case):
         '    for (size_t index = 0; index < MAX_ARGUMENTS + 2 && task.arguments[index] != NULL; index++) {',
         '        puts(task.arguments[index]);',
         '    }',
+        '    if (task.bundle_present) {',
+        '        printf("bundle=%llu\\n", (unsigned long long)task.bundle_expected_bytes);',
+        '        for (size_t index = 0; index < MOUNT_SHA256_BYTES; index++) {',
+        '            printf("%02x", task.bundle_expected_sha256[index]);',
+        '        }',
+        '        putchar(\'\\n\');',
+        '    }',
         '    free_task(&task);',
         '    return 0;',
         '}',
@@ -97,3 +110,11 @@ def check_guest_cli_resume(test_case):
                 parsed = subprocess.run([str(program)], input=request, capture_output=True, check=False)
                 test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
                 test_case.assertEqual(parsed.stdout.decode().splitlines(), [path, *rewritten])
+        digest = bytes(range(SHA256_BYTES))
+        request = cli_request(paths.index('/bin/codex') + 1, ['exec', '-'], (len(INPUT), digest))
+        parsed = subprocess.run([str(program)], input=request, capture_output=True, check=False)
+        test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
+        test_case.assertEqual(parsed.stdout.decode().splitlines(), [
+            '/bin/codex', 'exec', 'resume', SESSION.decode(), '-',
+            f'bundle={len(INPUT)}', digest.hex(),
+        ])

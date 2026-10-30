@@ -245,6 +245,7 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   runFailed: 'Agent run failed',
+  stagedBundleMismatch: 'Staged conflict bundle changed',
   modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
   subscriptionRefreshFailed: 'The model account session expired. Sign in to this account again.',
   modelUnavailable: 'The selected model is unavailable for this agent CLI.',
@@ -363,6 +364,10 @@ export const AGENT_RUN_COPY = {
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
+  if (typeof failure === 'object' && 'stagedBundleMismatch' in failure) {
+    const mismatch = failure.stagedBundleMismatch
+    return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+  }
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
     case 'subscriptionRefreshFailed': return AGENT_RUN_COPY.subscriptionRefreshFailed

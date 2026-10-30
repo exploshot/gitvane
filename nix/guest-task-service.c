@@ -15,6 +15,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/mount.h>
+#include <sys/mman.h>
 #include <sys/xattr.h>
 #include <sched.h>
 #include <dirent.h>
@@ -25,6 +26,7 @@
 #include <linux/vm_sockets.h>
 #include <linux/capability.h>
 #include <linux/securebits.h>
+#include <linux/memfd.h>
 #include <sys/syscall.h>
 
 #define TASK_PORT 1024
@@ -39,6 +41,11 @@
 #define MAX_VALUE_BYTES 4096
 #define HEADER_BYTES 20
 #define CLI_HEADER_BYTES 22
+#define BUNDLE_LENGTH_BYTES 8
+#define BUNDLE_HEADER_BYTES (CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)
+#define BUNDLE_REFUSAL_FRAME "BND1"
+#define BUNDLE_REFUSAL_BYTES (sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)
+#define BUNDLE_COPY_BYTES 65536
 #define MAX_PROCESS_CAP 4096
 #define PROCESS_CAP_OFFSET 17
 #define PREVIEW_FLAG_OFFSET 19
@@ -89,6 +96,7 @@
 #define STAGED_CONFLICT_BUNDLE_MODE 0444
 #define STAGED_BUNDLE_MISSING -1
 #define STAGED_BUNDLE_OPEN_FAILED -2
+#define STAGED_BUNDLE_MISMATCH -3
 #define SETUP_STAGE_NAME "GITVANE_SETUP_STAGE"
 #define SETUP_STAGE_PREFIX ".gitvane-setup-"
 #define SETUP_OUTPUT_DIRECTORY "/scratch/agent-setup-output"
@@ -186,6 +194,9 @@ struct task {
     uint8_t setup;
     uint8_t agent_overlay;
     uint8_t agent_setup_overlay;
+    uint8_t bundle_present;
+    uint64_t bundle_expected_bytes;
+    uint8_t bundle_expected_sha256[MOUNT_SHA256_BYTES];
 };
 
 static uint16_t number16(const uint8_t *bytes)
@@ -768,7 +779,9 @@ static int valid_session_id(const uint8_t *bytes, size_t length)
 
 static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
 {
-    int cli = length >= CLI_HEADER_BYTES && memcmp(bytes, "GVT2", 4) == 0;
+    int bundle = length >= BUNDLE_HEADER_BYTES
+        && memcmp(bytes, "GVT3", sizeof("GVT3") - 1) == 0;
+    int cli = bundle || (length >= CLI_HEADER_BYTES && memcmp(bytes, "GVT2", 4) == 0);
     if (length < HEADER_BYTES || (!cli && memcmp(bytes, "GVT1", 4) != 0)
         || bytes[4] == 0 || bytes[4] >= sizeof(commands) / sizeof(commands[0])
         || bytes[5] > MAX_ARGUMENTS || bytes[6] > MAX_ENVIRONMENT) {
@@ -798,7 +811,17 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
     }
     uint16_t resume_length = cli ? number16(bytes + HEADER_BYTES) : 0;
     if (resume_length != 0 && bytes[5] > MAX_ARGUMENTS - RESUME_ARGUMENTS) { return -1; }
-    uint8_t *cursor = bytes + (cli ? CLI_HEADER_BYTES : HEADER_BYTES);
+    uint8_t *cursor = bytes + (bundle ? BUNDLE_HEADER_BYTES
+        : cli ? CLI_HEADER_BYTES : HEADER_BYTES);
+    if (bundle) {
+        task->bundle_present = 1;
+        task->bundle_expected_bytes =
+            ((uint64_t)number32(bytes + CLI_HEADER_BYTES) << 32)
+            | number32(bytes + CLI_HEADER_BYTES + sizeof(uint32_t));
+        memcpy(task->bundle_expected_sha256,
+            bytes + CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES,
+            MOUNT_SHA256_BYTES);
+    }
     const uint8_t *end = bytes + length;
     for (uint8_t index = 0; index < bytes[5]; index++) {
         task->arguments[index + 1] = field(&cursor, end);
@@ -1172,20 +1195,73 @@ static int staged_conflict_bundle_file(void)
         : errno == ENOENT ? STAGED_BUNDLE_MISSING : STAGED_BUNDLE_OPEN_FAILED;
 }
 
-static int protect_staged_conflict_bundle(int file)
+static int protect_staged_conflict_bundle(const struct task *task, int file,
+    uint64_t *actual_bytes, uint8_t actual_sha256[MOUNT_SHA256_BYTES])
 {
-    if (file < 0) { return 0; }
+    *actual_bytes = 0;
+    mount_sha256(NULL, 0, actual_sha256);
+    if (file < 0) {
+        return task->bundle_present ? STAGED_BUNDLE_MISMATCH
+            : file == STAGED_BUNDLE_MISSING ? 0 : -1;
+    }
     struct stat metadata;
-    int valid = fstat(file, &metadata) == 0 && S_ISREG(metadata.st_mode)
+    int inspected = fstat(file, &metadata) == 0;
+    int valid = inspected && S_ISREG(metadata.st_mode)
         && metadata.st_nlink == 1
         && (metadata.st_mode & 0777) == STAGED_CONFLICT_BUNDLE_MODE;
+    if (!inspected || !S_ISREG(metadata.st_mode) || metadata.st_nlink != 1) {
+        close(file);
+        return -1;
+    }
+    int snapshot = memfd_create("gitvane-conflict-bundle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (snapshot < 0) { close(file); return -1; }
+    uint8_t buffer[BUNDLE_COPY_BYTES];
+    for (;;) {
+        ssize_t read_bytes = read(file, buffer, sizeof(buffer));
+        if (read_bytes < 0 && errno == EINTR) { continue; }
+        if (read_bytes < 0 || (uint64_t)read_bytes > UINT64_MAX - *actual_bytes) {
+            close(file); close(snapshot); return -1;
+        }
+        if (read_bytes == 0) { break; }
+        *actual_bytes += (uint64_t)read_bytes;
+        size_t offset = 0;
+        while (offset < (size_t)read_bytes) {
+            ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
+            if (written < 0 && errno == EINTR) { continue; }
+            if (written <= 0) { close(file); close(snapshot); return -1; }
+            offset += (size_t)written;
+        }
+    }
+    size_t mapped_bytes = (size_t)*actual_bytes;
+    if (close(file) != 0 || (uint64_t)mapped_bytes != *actual_bytes) {
+        close(snapshot); return -1;
+    }
+    void *mapped = NULL;
+    if (mapped_bytes > 0) {
+        mapped = mmap(NULL, mapped_bytes, PROT_READ, MAP_SHARED, snapshot, 0);
+        if (mapped == MAP_FAILED) { close(snapshot); return -1; }
+    }
+    mount_sha256(mapped, mapped_bytes, actual_sha256);
+    if (mapped != NULL && munmap(mapped, mapped_bytes) != 0) {
+        close(snapshot); return -1;
+    }
+    if (fcntl(snapshot, F_ADD_SEALS,
+            F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) != 0) {
+        close(snapshot); return -1;
+    }
+    if (task->bundle_present
+        && (task->bundle_expected_bytes != *actual_bytes
+            || memcmp(task->bundle_expected_sha256, actual_sha256,
+                MOUNT_SHA256_BYTES) != 0)) {
+        close(snapshot); return STAGED_BUNDLE_MISMATCH;
+    }
     char source[SETUP_STAGE_PATH_BYTES];
-    int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", file);
+    int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);
     int mounted = valid && length > 0 && (size_t)length < sizeof(source)
         && mount(source, STAGED_CONFLICT_BUNDLE, NULL, MS_BIND, NULL) == 0
         && mount(NULL, STAGED_CONFLICT_BUNDLE, NULL,
             MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0;
-    int closed = close(file);
+    int closed = close(snapshot);
     return mounted && closed == 0 ? 1 : -1;
 }
 
@@ -2071,8 +2147,7 @@ static int execute(int channel, const struct task *task, int input_channel)
         int bundle_file = task->agent_overlay
             ? staged_conflict_bundle_file() : STAGED_BUNDLE_MISSING;
         if (task->agent_overlay
-            && (bundle_file == STAGED_BUNDLE_OPEN_FAILED
-                || prepare_agent_workspace(task) != 0)) {
+            && prepare_agent_workspace(task) != 0) {
             report_step_to(diagnostic, "agent workspace failed");
             send_frame(channel, OVERLAY_FAILED_FRAME, OVERLAY_FAILED_FRAME_BYTES,
                 ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
@@ -2080,8 +2155,25 @@ static int execute(int channel, const struct task *task, int input_channel)
             close(channel);
             _exit(126);
         }
+        uint64_t actual_bundle_bytes = 0;
+        uint8_t actual_bundle_sha256[MOUNT_SHA256_BYTES] = {0};
         int protected_bundle = task->agent_overlay
-            ? protect_staged_conflict_bundle(bundle_file) : 0;
+            ? protect_staged_conflict_bundle(task, bundle_file,
+                &actual_bundle_bytes, actual_bundle_sha256) : 0;
+        if (protected_bundle == STAGED_BUNDLE_MISMATCH) {
+            uint8_t refusal[BUNDLE_REFUSAL_BYTES];
+            memcpy(refusal, BUNDLE_REFUSAL_FRAME,
+                sizeof(BUNDLE_REFUSAL_FRAME) - 1);
+            put64(refusal + sizeof(BUNDLE_REFUSAL_FRAME) - 1,
+                actual_bundle_bytes);
+            memcpy(refusal + sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES,
+                actual_bundle_sha256, MOUNT_SHA256_BYTES);
+            send_frame(channel, refusal, sizeof(refusal),
+                ack_started_ms + (task->runtime_ms < ACK_TIMEOUT_MS
+                    ? task->runtime_ms : ACK_TIMEOUT_MS));
+            close(channel);
+            _exit(126);
+        }
         if (protected_bundle < 0
             || (task->agent_overlay && drop_agent_capabilities() != 0)) {
             report_step_to(diagnostic, "agent mount isolation failed");
@@ -3068,6 +3160,7 @@ int main(int argc, char **argv)
     }
     if (argc != 1) { return 2; }
     if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) { return 1; }
+    if (prctl(PR_SET_DUMPABLE, 0) != 0) { return 1; }
     int listener = socket(AF_VSOCK, SOCK_STREAM, 0);
     if (listener < 0) { return 1; }
     struct sockaddr_vm address = {

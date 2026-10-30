@@ -35,6 +35,21 @@ describe('agent run unavailable state', () => {
   it('reports a generic failure for another nonempty run failure', () => {
     expect(agentRunUnavailableReason('runnerLost' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runFailed)
   })
+  it('shows the staged bundle path and both digests', () => {
+    const failure = { stagedBundleMismatch: {
+      path: '/worktree/.gitvane-conflict-bundle.json',
+      expectedSha256: '1'.repeat(64),
+      actualSha256: '2'.repeat(64),
+      expectedBytes: 17,
+      actualBytes: 19,
+    } } as unknown as AgentRun['failure']
+    const message = agentRunUnavailableReason(failure)
+    expect(message).toContain('/worktree/.gitvane-conflict-bundle.json')
+    expect(message).toContain('1'.repeat(64))
+    expect(message).toContain('2'.repeat(64))
+    expect(message).toContain('17 bytes')
+    expect(message).toContain('19 bytes')
+  })
 })
 
 describe('agent history IPC validation', () => {

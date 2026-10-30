@@ -1405,7 +1405,7 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
-            if current.run.failure != Some(failure) {
+            if current.run.failure.as_ref() != Some(&failure) {
                 return Err(persistence());
             }
             current.clone()
@@ -1478,7 +1478,7 @@ impl RunServices {
             .lock()
             .await
             .iter()
-            .map(|(run_id, failure)| (*run_id, *failure))
+            .map(|(run_id, failure)| (*run_id, failure.clone()))
             .collect::<Vec<_>>();
         pending.sort_unstable_by_key(|(run_id, _)| *run_id);
         let mut first_error = None;
@@ -1537,13 +1537,13 @@ impl RunServices {
                 | RunFailure::InboxRelayUnavailable
                 | RunFailure::InboxRelayExited
                 | RunFailure::InboxProtocolRejected),
-            ) = current.run.failure
+            ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked
             {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
                 };
-                match self.fail_running_inbox_delivery(&current, entry, failure).await {
+                match self.fail_running_inbox_delivery(&current, entry, failure.clone()).await {
                     Ok(_) => self.queue_notify.notify_one(),
                     Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
                 }
@@ -5644,7 +5644,7 @@ impl RunServices {
                 } else if unavailable
                     && !(record.run.state == RunState::RecoveryBlocked
                         && matches!(
-                            record.run.failure,
+                            record.run.failure.as_ref(),
                             Some(
                                 RunFailure::InboxDeliveryFailed
                                     | RunFailure::InboxRelayUnavailable
@@ -5700,9 +5700,9 @@ impl RunServices {
                                 | RunFailure::InboxRelayUnavailable
                                 | RunFailure::InboxRelayExited
                                 | RunFailure::InboxProtocolRejected),
-                            ) = record.run.failure
+                            ) = record.run.failure.as_ref()
                             {
-                                RunTransition::Failed(failure)
+                                RunTransition::Failed(failure.clone())
                             } else {
                                 RunTransition::Failed(RunFailure::RunnerLost)
                             })
@@ -5714,7 +5714,7 @@ impl RunServices {
                         }
                         RunState::RecoveryBlocked
                             if matches!(
-                                record.run.failure,
+                                record.run.failure.as_ref(),
                                 Some(
                                     RunFailure::InboxDeliveryFailed
                                         | RunFailure::InboxRelayUnavailable
@@ -7247,6 +7247,22 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             RunTransition::Failed(RunFailure::InvalidRequest)
         }
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::ConflictAgentRefused {
+            reason:
+                ConflictAgentRefusal::StagedBundleMismatch {
+                    path,
+                    expected_sha256,
+                    actual_sha256,
+                    expected_bytes,
+                    actual_bytes,
+                },
+        } => RunTransition::Failed(RunFailure::StagedBundleMismatch {
+            path: path.clone(),
+            expected_sha256: expected_sha256.clone(),
+            actual_sha256: actual_sha256.clone(),
+            expected_bytes: *expected_bytes,
+            actual_bytes: *actual_bytes,
+        }),
         Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
             RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
         }

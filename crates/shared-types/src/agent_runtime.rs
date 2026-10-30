@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 
 const ID_BYTES: usize = 16;
 const ID_HEX_BYTES: usize = ID_BYTES * 2;
+const SHA256_HEX_BYTES: usize = 64;
 const MAX_RUN_GROUP_ID_BYTES: usize = 128;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_REPOSITORY_ID_BYTES: usize = 4096;
@@ -269,8 +270,8 @@ pub enum WorktreeDisposition {
     Removed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RunFailure {
     Admission,
     ModelRequired,
@@ -311,6 +312,13 @@ pub enum RunFailure {
     InboxRelayExited,
     InboxProtocolRejected,
     UserLayerBaseIncompatible,
+    StagedBundleMismatch {
+        path: String,
+        expected_sha256: String,
+        actual_sha256: String,
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
     RunnerLost,
     RunnerFailed,
     EgressSocketStalled,
@@ -824,6 +832,17 @@ impl AgentRun {
     pub fn validate(&self) -> Result<()> {
         validate_repository_id(&self.repository_id)?;
         validate_origin(&self.display_name, &self.provider, &self.ticket_ref)?;
+        if let Some(RunFailure::StagedBundleMismatch {
+            path, expected_sha256, actual_sha256, ..
+        }) = self.failure.as_ref()
+            && (!valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES)
+                || [expected_sha256, actual_sha256].iter().any(|digest| {
+                    digest.len() != SHA256_HEX_BYTES
+                        || !digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                }))
+        {
+            return Err(invalid_request());
+        }
         if self.worktree_id.is_some() != self.worktree_path.is_some()
             || matches!(
                 (self.required_isolation, self.actual_isolation),

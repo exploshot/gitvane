@@ -112,9 +112,11 @@ fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
     let cases = [
         (Error::AgentLeaseAdvisoryBusy, IpcErrorCode::AgentLeaseAdvisoryBusy),
         (Error::AgentLeaseAdvisoryInvalidFile, IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
+        (Error::AgentLeaseOwnerStale, IpcErrorCode::AgentLeaseOwnerStale),
         (Error::RemoteGrantRevoked, IpcErrorCode::RemoteGrantRevoked),
     ];
 
+    assert!(cases.len() >= 3);
     for (error, expected) in cases {
         let ipc = IpcError::from(&error);
         assert_eq!(ipc.code, expected);

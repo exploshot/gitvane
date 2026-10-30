@@ -536,7 +536,7 @@ async fn cleanup_branches(
     };
     let result = HygieneCleanupResult::from_actions(
         post_report,
-        report_error.as_ref().map(ToString::to_string),
+        report_error.as_ref().map(Failure::message),
         run.actions,
         &run.worktree_logical_bytes,
     );
@@ -549,13 +549,16 @@ async fn cleanup_branches(
             actions: text,
         })),
         (None, Some(error)) => Ok(output.with_partial_failure(Failure::PartialActions {
-            source: Box::new(error.into()),
+            source: Box::new(error),
             actions: text,
         })),
         (Some(error), Some(report_error)) => {
             Ok(output.with_partial_failure(Failure::PartialActions {
                 source: Box::new(error),
-                actions: format!("{text}Post-cleanup report unavailable: {report_error}"),
+                actions: format!(
+                    "{text}Post-cleanup report unavailable: {}",
+                    report_error.message()
+                ),
             }))
         }
     }

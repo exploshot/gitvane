@@ -419,7 +419,10 @@ fn run_refusal_uses_typed_ipc_reason() {
     assert!(field_error.to_string().contains("taskRef"));
     assert_eq!(
         field_refusal,
-        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequestField }
+        IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::InvalidRequestField,
+            micro_vm_refusal: None,
+        }
     );
     assert!(field_refusal.matches_code(field_error.code()));
 }

@@ -1044,17 +1044,14 @@ impl Local {
             self.owner_runtime.as_deref(),
         )
         .await?;
-        match daemon {
-            Some(remote) => {
-                let listed = remote.repository_leases().await;
-                let closed = remote.client.shutdown().await;
-                for lease in Failure::settle(listed, closed)? {
-                    if !leases.iter().any(|known| known.lease_id == lease.lease_id) {
-                        leases.push(lease);
-                    }
+        if let Some(remote) = daemon {
+            let listed = remote.repository_leases().await;
+            let closed = remote.client.shutdown().await;
+            for lease in Failure::settle(listed, closed)? {
+                if !leases.iter().any(|known| known.lease_id == lease.lease_id) {
+                    leases.push(lease);
                 }
             }
-            None => {}
         }
         Ok(leases)
     }

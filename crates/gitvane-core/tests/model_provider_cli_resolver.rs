@@ -1,11 +1,17 @@
 use gitvane_core::model_providers::{
-    cli_search_paths_in, resolve_cli_in, tool_availability_for_settings_from_resolution,
-    tool_available_from_resolution,
+    cli_search_paths_in, guest_cli_availabilities, guest_cli_layer_availability, resolve_cli_in,
+    tool_availabilities_for_backend, tool_availability_for_settings,
+    tool_availability_for_settings_from_resolution, tool_available_from_resolution,
 };
 use shared_errors::{Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmStage};
+use shared_types::account_registry::AccountToolKind;
+use shared_types::agent_runtime::IsolationClass;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use workspace_runtime::guest_layers::{CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus};
+
+const GUEST_INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
 
 #[test]
 fn resolver_requires_an_absolute_executable_regular_file() {
@@ -102,5 +108,98 @@ fn settings_availability_preserves_unknown_other_cli_and_typed_errors() {
     assert!(matches!(
         tool_availability_for_settings_from_resolution(Err(Error::ModelProviderLoginFailed)),
         Err(Error::ModelProviderLoginFailed)
+    ));
+}
+
+fn layer_status(name: &str, installed: bool, corrupt: bool) -> GuestLayerStatus {
+    GuestLayerStatus {
+        name: name.to_owned(),
+        installed,
+        corrupt,
+        fetching: false,
+        sha256: None,
+        bytes: None,
+        version: None,
+        shipped_bytes: None,
+        installed_bytes: None,
+        pinned_digest: String::new(),
+    }
+}
+
+#[test]
+fn guest_availability_follows_each_installed_cli_layer() {
+    let statuses = [
+        layer_status(CODEX_LAYER_NAME, true, false),
+        layer_status(CLAUDE_CODE_LAYER_NAME, false, false),
+    ];
+    let population = statuses.len();
+    assert_eq!(population, 2);
+    let codex = guest_cli_layer_availability(AccountToolKind::Codex, &statuses).expect("codex");
+    let claude =
+        guest_cli_layer_availability(AccountToolKind::ClaudeCode, &statuses).expect("claude");
+    assert_eq!(codex, Some(true));
+    assert_eq!(claude, Some(false));
+    assert_eq!(guest_cli_availabilities(&statuses).expect("snapshot"), (codex, claude));
+}
+
+#[test]
+fn guest_availability_rejects_a_corrupt_layer_and_fails_on_an_absent_one() {
+    let corrupt = [layer_status(CODEX_LAYER_NAME, true, true)];
+    assert_eq!(
+        guest_cli_layer_availability(AccountToolKind::Codex, &corrupt).expect("corrupt codex"),
+        Some(false)
+    );
+    assert!(matches!(
+        guest_cli_layer_availability(AccountToolKind::ClaudeCode, &corrupt),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
+    assert!(matches!(
+        guest_cli_availabilities(&corrupt),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::GuestLayerUnavailable, .. })
+    ));
+}
+
+#[tokio::test]
+async fn host_executable_decides_availability_for_every_host_backend() {
+    let backends = [Some(IsolationClass::OsSandbox), Some(IsolationClass::DirectProcess), None];
+    assert_eq!(backends.len(), 3);
+    let host = (
+        tool_availability_for_settings(AccountToolKind::Codex).expect("host Codex"),
+        tool_availability_for_settings(AccountToolKind::ClaudeCode).expect("host Claude Code"),
+    );
+    for backend in backends {
+        let reported =
+            tool_availabilities_for_backend(backend, None).await.expect("backend status");
+        assert_eq!(reported, host);
+    }
+}
+
+#[tokio::test]
+async fn micro_vm_availability_reads_the_guest_root() {
+    let root = tempfile::tempdir().expect("guest root");
+    let absent = tool_availabilities_for_backend(Some(IsolationClass::MicroVm), None)
+        .await
+        .expect("unknown guest root");
+    assert_eq!(absent, (None, None));
+    let reported =
+        tool_availabilities_for_backend(Some(IsolationClass::MicroVm), Some(root.path()))
+            .await
+            .expect("empty guest root");
+    assert_eq!(reported, (Some(false), Some(false)));
+}
+
+#[tokio::test]
+async fn micro_vm_availability_propagates_an_invalid_guest_cache_index() {
+    let root = tempfile::tempdir().expect("guest root");
+    let cache_root = root.path().join("guest-layers");
+    fs::create_dir(&cache_root).expect("cache root");
+    fs::write(root.path().join(GUEST_INSTALLED_INDEX), b"invalid index")
+        .expect("invalid cache index");
+    assert!(matches!(
+        tool_availabilities_for_backend(Some(IsolationClass::MicroVm), Some(root.path())).await,
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Artifact,
+            reason: MicroVmRefusal::InvalidGuestDigest,
+        })
     ));
 }

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY, PR_INBOX_COUNT_ONLY_LIMIT, PR_INBOX_DELETE_FILTER_ERROR_TOAST_KEY, PR_INBOX_LAST_USED_FILTER_ERROR_TOAST_KEY, PR_INBOX_LIST_LIMIT, PR_INBOX_LOAD_ERROR_TOAST_KEY, PR_INBOX_SAVE_FILTER_ERROR_TOAST_KEY, PR_INBOX_SERVER_STAMPED_AT, PR_INBOX_SYNC_ERROR_TOAST_KEY } from '@/constants/pullRequestInbox'
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES } from '@/utils/credentialCauses'
 import { DASHBOARD_PR_EVENT_ERROR_KEY, DASHBOARD_PR_LOAD_ERROR_KEY } from '@/constants/dashboardPullRequests'
 import { prInboxAccountFailureMessageKey } from '@/constants/pullRequestInboxMessages'
 import { isPrInboxPage } from '@/api/pullRequestInbox'
@@ -1150,5 +1151,23 @@ describe('pull request inbox store', () => {
   it('treats a filter with conditions beyond title and repository as not editable', () => {
     expect(prInboxFieldsFromFilter({ query: { and: [{ titleContains: 'a' }, { titleContains: 'b' }] }, includeDrafts: true })).toBeNull()
     expect(prInboxFieldsFromFilter(prInboxFilterFromFields({ title: 'a', repository: 'b' }, true))).toEqual({ title: 'a', repository: 'b' })
+  })
+
+  it('maps every named credential cause to its copy and recovery action when the inbox load fails', async () => {
+    const causes = CREDENTIAL_CAUSE_KINDS.map(kind => CREDENTIAL_CAUSES[kind])
+    expect(causes.length).toBeGreaterThanOrEqual(4)
+    expect(causes.map(cause => cause.code)).toEqual(expect.arrayContaining(['credential_store_service_missing', 'credential_store_unrecognised']))
+    for (const cause of causes) {
+      setActivePinia(createPinia())
+      mockCommands.listPullRequestInbox.mockResolvedValue({ status: 'error', error: { code: cause.code, message: 'backend detail' } })
+      const store = usePullRequestInboxStore()
+      await store.applyFilter(prInboxFilterFromFields({ title: 'widget', repository: '' }, true))
+      const failure = useMessagesStore().items.filter(item => item.key === PR_INBOX_LOAD_ERROR_TOAST_KEY)
+      expect(failure).toHaveLength(1)
+      expect(failure[0]?.text).toBe(cause.text)
+      expect(failure[0]?.action?.label).toBe(cause.label)
+      expect(store.error).toBe(cause.text)
+      expect(store.errorCode).toBe(cause.code)
+    }
   })
 })

@@ -19,8 +19,11 @@ onMounted(() => { void settings.loadAgentStatus() })
 const cliOptions = computed(() => AGENT_CLI_OPTIONS.map(option => {
   const installed = option.value === 'codex' ? settings.agentStatus?.codexInstalled : settings.agentStatus?.claudeCodeInstalled
   const unknown = installed === null || installed === undefined
+  const guest = settings.agentStatus?.effectiveBackend === 'microVm'
+  const installedLabel = guest ? copy.guestInstalled : copy.installed
+  const missingLabel = guest ? copy.guestMissing : copy.missing
   return { ...option, disabled: installed !== true, status: unknown ? undefined : installed ? 'available' as const : 'missing' as const,
-    statusLabel: unknown ? undefined : installed ? copy.installed : copy.missing }
+    statusLabel: unknown ? undefined : installed ? installedLabel : missingLabel }
 }))
 const ready = computed(() => settings.loaded && !settings.busy)
 const codexModel = ref('')

@@ -200,6 +200,7 @@ export const AGENT_SETTINGS_COPY = {
   endpointAvailable: 'Available for local agent tools.',
   available: 'Available', unavailable: 'Unavailable',
   installed: 'Installed on host', missing: 'Not installed on host',
+  guestInstalled: 'Guest layer installed', guestMissing: 'Guest layer not installed',
   statusFailed: 'Could not read agent runtime state.',
   invalidValue: 'The value is outside the supported range.',
   liveGroup: 'Agent defaults', liveConcurrency: 'Concurrent agents',

@@ -19,6 +19,7 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
+import { sandboxFallbackReason } from '@/constants/settings'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
@@ -454,8 +455,10 @@ async function startAuthor(): Promise<void> {
     if (status.status === 'error') throw status.error
     const isolation = status.data.effectiveBackend
     if (isolation === null) {
+      const reason = sandboxFallbackReason(status.data.fallbackReason)
       backgroundTasks.warn({ kind: 'agentRuns', repoPath: path,
-        subject: AGENT_RUN_COPY.authorTitle, identityKey: 'isolation' }, AGENT_RUN_COPY.authorIsolationUnavailable)
+        subject: AGENT_RUN_COPY.authorTitle, identityKey: 'isolation' },
+      reason === null ? AGENT_RUN_COPY.authorIsolationUnavailable : `${AGENT_RUN_COPY.authorIsolationUnavailable} ${reason}`)
       return
     }
     await startAgentRun({

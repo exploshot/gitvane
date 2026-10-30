@@ -228,6 +228,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   socketPathTooLong: 'The microVM runtime path is too long for Unix sockets.',
   guestLayerUnavailable: 'A required guest layer is unavailable.',
   missingGuestImage: 'The packaged guest image is unavailable.',
+  invalidGuestDigest: 'The packaged guest image does not match this build.',
   runnerUnavailable: 'The microVM runner or packaged resources are unavailable.',
   missingSidecar: 'The packaged Linux microVM sidecar is unavailable.',
   missingLaunchProfile: 'The selected agent CLI launch profile is unavailable.',

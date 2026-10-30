@@ -4,7 +4,10 @@ use daemon_binding::{RepositoryOperation, RepositoryResult};
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use futures_util::{SinkExt, StreamExt};
-use gitvane_cli::{Cli, commands, reply::Reply};
+use gitvane_cli::{
+    Cli, commands,
+    reply::{Failure, Reply},
+};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
@@ -720,8 +723,13 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
     let root = setup();
     let data = root.path().join("app-data");
-    let mut daemon =
-        daemon_command(root.path(), None).env("GITVANE_DATA_DIR", &data).spawn().unwrap();
+    let resources = root.path().join("resources");
+    std::fs::create_dir_all(&resources).unwrap();
+    let mut daemon = daemon_command(root.path(), None)
+        .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+        .env(RESOURCE_DIRECTORY_ENV, &resources)
+        .spawn()
+        .unwrap();
     let stdout = daemon.stdout.take().unwrap();
     let ready = tokio::task::spawn_blocking(move || {
         let mut line = String::new();
@@ -770,9 +778,16 @@ async fn daemon_agent_run_start_without_guest_reports_typed_unavailable() {
     let cli = Cli::try_parse_from(arguments).unwrap();
     let failure = commands::run(cli.command, &cli.global).await.unwrap_err();
     assert_eq!(failure.code(), "agent_run_isolation_unavailable");
+    let Failure::MicroVmRefused { refusal, .. } = failure else {
+        panic!("missing typed microVM refusal");
+    };
     assert!(data.exists());
     daemon.kill().unwrap();
     daemon.wait().unwrap();
+    let mut stderr = String::new();
+    daemon.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    let expected = format!("agent run microVM isolation unavailable: {refusal}");
+    assert_eq!(stderr.lines().filter(|line| *line == expected.as_str()).count(), 1, "{stderr}");
 }
 
 #[tokio::test]

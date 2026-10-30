@@ -717,14 +717,15 @@ fn stale_guest_image_refusal_carries_its_reason() {
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"stale manifest")
         .expect("guest manifest");
-    let Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason: expected }) =
-        locate_installed_bundle(&directory.path().join("resources"), directory.path())
+    let Err(Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
+    }) = locate_installed_bundle(&directory.path().join("resources"), directory.path())
     else {
         panic!("stale guest image refusal");
     };
-    assert_ne!(expected, MicroVmRefusal::MissingGuestImage);
     let services = refusing_run_services(directory.path(), Arc::new(AvailableIsolationProbe));
-    assert_micro_vm_refusal_surfaces(&services, expected);
+    assert_micro_vm_refusal_surfaces(&services, MicroVmRefusal::InvalidGuestDigest);
 }
 
 #[test]

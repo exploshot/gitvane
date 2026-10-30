@@ -292,6 +292,30 @@ describe('GcFlowsView', () => {
     expect(failures).toHaveLength(1)
   })
 
+  it('names a stale guest image refusal in the message centre', async () => {
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    mocks.startFlowExecution.mockRejectedValue(new FlowApiError({
+      code: 'agent_run_isolation_unavailable',
+      message: 'required agent run isolation MicroVm is unavailable: invalid guest digest',
+      refusal: { kind: 'agentRun', reason: 'isolationUnavailable', microVmRefusal: 'invalidGuestDigest' },
+    }))
+    const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
+      repositoryPath: '/tmp/example', targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.run"]').trigger('click')
+    await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
+    await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
+    await flushPromises()
+    const expected = `${FLOW_COPY.isolationUnavailable} ${SANDBOX_FALLBACK_REASONS.invalidGuestDigest}`
+    const failures = useMessagesStore().items.filter(item => item.text === expected)
+    expect(failures).toHaveLength(1)
+  })
+
   it('routes a late isolation refusal to the message centre in plain language', async () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]

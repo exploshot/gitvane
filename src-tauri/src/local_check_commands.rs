@@ -96,6 +96,10 @@ impl Drop for CancelOnDrop {
 }
 
 pub(crate) fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
+    if let Err(error) = agents::microvm::session::native_virtualization_available() {
+        eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+        return None;
+    }
     let located = gitvane_core::agent_run_setup::resolve_gui_resource_directory(
         app.path().resource_dir(),
         gitvane_core::agent_run_setup::discover_daemon_resource_directory,

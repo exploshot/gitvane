@@ -869,6 +869,16 @@ class LaneWiring(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertIn(f"'{path}'", mounted)
 
+    def test_ci_lane_mounts_every_repository_file_its_doc_tests_read(self):
+        declaration = re.search(r'const CI_TEST_SOURCE = (\[[^\]]*\])', self.text)
+        self.assertIsNotNone(declaration)
+        patterns = json.loads(declaration.group(1).replace("'", '"'))
+        reads = repository_reads('docs/tests')
+        self.assertGreater(len(reads), 0)
+        for path, reader in sorted(reads.items()):
+            with self.subTest(path=path, reader=reader):
+                self.assertTrue(mounted_by(path, patterns))
+
     def test_each_python_lane_mounts_every_repository_file_its_tests_read(self):
         self.assertEqual(len(LANE_TEST_DIRECTORIES), 2)
         for constant, directory in LANE_TEST_DIRECTORIES:

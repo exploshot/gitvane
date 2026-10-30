@@ -48,6 +48,12 @@ class HostProcessOrphans(RuntimeError):
         super().__init__(f'E2E host process orphans: {", ".join(details)}')
 
 
+class UnreadableChildProcess(RuntimeError):
+    def __init__(self, pid):
+        self.pid = pid
+        super().__init__(f'Cannot audit E2E child PID {pid}')
+
+
 class Termination:
     def __init__(self):
         self.signum = None
@@ -185,7 +191,19 @@ def scan_runner_processes(token):
                 if entry.stat().st_uid != os.getuid():
                     continue
                 before = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
-                if assignment in (entry / 'environ').read_bytes().split(b'\0'):
+                if before[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                    continue
+                try:
+                    environment = (entry / 'environ').read_bytes()
+                except PermissionError as error:
+                    if int(before[LINUX_PROC_PARENT_FIELD]) == own_pid:
+                        after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+                        if (before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]
+                                and after[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES):
+                            continue
+                        raise UnreadableChildProcess(pid) from error
+                    continue
+                if assignment in environment.split(b'\0'):
                     after = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
                     if before[LINUX_PROC_START_FIELD] == after[LINUX_PROC_START_FIELD]:
                         offenders.append(ProcessIdentity(pid, after[LINUX_PROC_START_FIELD].decode()))
@@ -253,7 +271,19 @@ def reap_owned_child(identity, deadline=None):
 
 def wait_for_owned_process(identity, token, deadline):
     while True:
-        if not process_is_owned(identity, token):
+        try:
+            owned = process_is_owned(identity, token)
+        except UnreadableChildProcess as error:
+            if error.pid != identity.pid:
+                raise
+            try:
+                fields = (Path('/proc') / str(identity.pid) / 'stat').read_bytes().rpartition(b') ')[2].split()
+            except (FileNotFoundError, ProcessLookupError):
+                owned = False
+            else:
+                owned = (fields[LINUX_PROC_START_FIELD].decode() == identity.started
+                         and fields[LINUX_PROC_STATE_FIELD].decode() not in DEAD_PROCESS_STATES)
+        if not owned:
             reap_owned_child(identity, deadline)
             return False
         remaining = deadline - time.monotonic()

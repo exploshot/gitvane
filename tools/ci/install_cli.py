@@ -99,10 +99,11 @@ def release_source(source: Path) -> Path:
 
 
 def install(source: Path, destination: Path) -> None:
+    validate_pair(release_source(source))
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
-    with (destination / INSTALL_LOCK).open('a+b') as lock:
+    with (releases / INSTALL_LOCK).open('a+b') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         install_locked(source, destination, releases)
 

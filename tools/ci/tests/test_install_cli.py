@@ -159,7 +159,7 @@ class InstallCliTests(unittest.TestCase):
                     '        print("unlocked")\n'
                 )
                 completed = subprocess.run(
-                    [sys.executable, '-c', probe, str(destination / install_cli.INSTALL_LOCK)],
+                    [sys.executable, '-c', probe, str(releases / install_cli.INSTALL_LOCK)],
                     capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(completed.stdout.strip(), 'locked')

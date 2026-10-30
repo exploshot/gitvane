@@ -1,11 +1,13 @@
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +44,11 @@ class CliInstallTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(INSTALLER), str(self.source),
                                str(self.destination)], capture_output=True, text=True)
 
+    def stop_process(self, running):
+        if running.poll() is None:
+            running.kill()
+        running.communicate()
+
     def test_installed_gv_runs_its_sibling_helper(self):
         result = self.install()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -49,9 +56,10 @@ class CliInstallTests(unittest.TestCase):
         invocation = subprocess.run([str(self.destination / 'gv')], capture_output=True, text=True)
         self.assertEqual(invocation.returncode, 0, invocation.stderr)
         self.assertEqual(invocation.stdout, 'helper-ran')
-        for name in install_cli.BINARIES:
-            self.assertEqual(os.readlink(self.destination / name),
-                             f'{install_cli.RELEASES}/{install_cli.CURRENT}/{name}')
+        self.assertEqual(os.readlink(self.destination / 'gv'),
+                         f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+        self.assertEqual(os.readlink(self.destination / HELPER),
+                         f'{install_cli.RELEASES}/{install_cli.CURRENT}/{HELPER}')
 
     def test_legacy_regular_pair_migrates_and_switches_together(self):
         for name in install_cli.BINARIES:
@@ -131,6 +139,58 @@ class CliInstallTests(unittest.TestCase):
                                   text=True) for _ in range(8)]
             self.assertEqual({call.result() for call in calls}, {'helper-ran', 'next-release'})
 
+    def test_concurrent_installers_cannot_prune_an_unlinked_release(self):
+        self.install_versions(range(1))
+        (self.source / HELPER).write_text('#!/bin/sh\nprintf version-1\n')
+        second = self.root / 'second'
+        shutil.copytree(self.source, second)
+        (second / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
+        added = Event()
+        second_started = Event()
+        second_added = Event()
+        resume = Event()
+        original = install_cli.add_release
+
+        def pause_after_add(source, releases):
+            digest = original(source, releases)
+            if source == self.source:
+                added.set()
+                if not resume.wait(5):
+                    raise TimeoutError('first installer did not resume')
+            else:
+                second_added.set()
+            return digest
+
+        def install_second():
+            second_started.set()
+            install_cli.install(second, self.destination)
+
+        with patch.object(install_cli, 'add_release', side_effect=pause_after_add):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(install_cli.install, self.source, self.destination)
+                self.assertTrue(added.wait(5))
+                second_install = pool.submit(install_second)
+                self.assertTrue(second_started.wait(5))
+                self.assertFalse(second_added.wait(0.1))
+                resume.set()
+                first.result()
+                second_install.result()
+        releases = self.destination / install_cli.RELEASES
+        self.assertEqual(os.readlink(releases / install_cli.CURRENT),
+                         install_cli.release_digest(second))
+        self.assertEqual(self.retained_releases(),
+                         {install_cli.release_digest(self.source), install_cli.release_digest(second)})
+
+    def test_previous_managed_links_migrate_to_launcher(self):
+        self.install_versions(range(1))
+        install_cli.replace_link(self.destination / 'gv',
+                                 f'{install_cli.RELEASES}/{install_cli.CURRENT}/gv')
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(os.readlink(self.destination / 'gv'),
+                         f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+        self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
+                         'version-0')
+
     def test_only_linked_releases_remain_available_to_gv(self):
         installed = {}
         for version in range(4):
@@ -165,22 +225,85 @@ class CliInstallTests(unittest.TestCase):
         return {path.name for path in releases.iterdir() if path.is_dir() and not path.is_symlink()}
 
     def test_release_held_by_a_running_gv_survives_two_rotations(self):
-        held, *rotated = self.install_versions(range(1))
-        descriptor = os.open(self.destination / install_cli.RELEASES / held, os.O_RDONLY | os.O_DIRECTORY)
-        self.addCleanup(lambda: os.close(descriptor) if descriptor is not None else None)
-        fcntl.flock(descriptor, fcntl.LOCK_SH)
+        held = self.install_versions(range(1))[0]
+        ready = self.root / 'running'
+        resume = self.root / 'resume'
+        executable = self.destination / install_cli.RELEASES / held / 'gv'
+        executable.write_text('#!/bin/sh\n'
+                              'touch "$GV_READY_FILE"\n'
+                              'while [ ! -e "$GV_RESUME_FILE" ]; do sleep 0.01; done\n'
+                              'exec "${0%/*}/gitvane-structural-helper"\n')
+        environment = dict(os.environ, GV_READY_FILE=str(ready), GV_RESUME_FILE=str(resume))
+        running = subprocess.Popen([str(self.destination / 'gv')], env=environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_process, running)
+        deadline = time.monotonic() + 5
+        while not ready.exists() and running.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ready.exists())
         rotated = self.install_versions(range(1, 4))
         releases = self.destination / install_cli.RELEASES
         self.assertEqual(len(set(rotated + [held])), 4)
         self.assertEqual(os.readlink(releases / install_cli.CURRENT), rotated[-1])
         self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), rotated[-2])
         self.assertEqual(self.retained_releases(), {held, *rotated[-2:]})
-        self.assertEqual(subprocess.check_output([str(releases / held / 'gv')], text=True), 'version-0')
-        os.close(descriptor)
-        descriptor = None
+        self.assertTrue((releases / held / HELPER).is_file())
+        resume.touch()
+        stdout, stderr = running.communicate(timeout=5)
+        self.assertEqual(running.returncode, 0, stderr)
+        self.assertEqual(stdout, 'version-0')
         self.install_versions(range(4, 5))
         self.assertEqual(len(self.retained_releases()), 2)
         self.assertFalse((releases / held).exists())
+
+    def test_launcher_waits_for_install_lock_before_selecting_release(self):
+        self.install_versions(range(1))
+        ready = self.root / 'ready'
+        ready.mkdir()
+        environment = dict(os.environ, GV_READY_DIR=str(ready))
+        releases = self.destination / install_cli.RELEASES
+        with (releases / install_cli.INSTALL_LOCK).open('rb') as guard:
+            fcntl.flock(guard, fcntl.LOCK_EX)
+            running = subprocess.Popen([str(self.destination / 'gv')], env=environment,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.stop_process, running)
+            time.sleep(0.1)
+            self.assertEqual(list(ready.iterdir()), [])
+        stdout, stderr = running.communicate(timeout=5)
+        self.assertEqual(running.returncode, 0, stderr)
+        self.assertEqual(stdout, 'version-0')
+        self.assertTrue(any(ready.iterdir()))
+
+    def test_main_holds_the_release_for_direct_binary_invocations(self):
+        main = (ROOT / 'crates/cli/src/main.rs').read_text()
+        self.assertIn('gitvane_cli::release_lease::hold_release(&executable)?', main)
+
+    def test_prune_preparation_failure_preserves_current(self):
+        self.install_versions(range(2))
+        releases = self.destination / install_cli.RELEASES
+        old = os.readlink(releases / install_cli.CURRENT)
+        (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
+        replace = os.replace
+
+        def fail_retirement(source, target):
+            if Path(target).parent.name.startswith('.retired-'):
+                raise OSError('prune preparation failed')
+            replace(source, target)
+
+        with patch.object(install_cli.os, 'replace', side_effect=fail_retirement):
+            with self.assertRaisesRegex(ValueError, 'prune preparation failed'):
+                install_cli.install(self.source, self.destination)
+        self.assertEqual(os.readlink(releases / install_cli.CURRENT), old)
+        self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
+                         'version-1')
+
+    def test_cleanup_failure_reports_success_after_switch(self):
+        self.install_versions(range(2))
+        (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
+        with patch.object(install_cli, 'remove_tree', side_effect=OSError('cleanup failed')):
+            install_cli.install(self.source, self.destination)
+        self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
+                         'version-2')
 
     def test_idle_store_keeps_exactly_two_releases(self):
         digests = self.install_versions(range(5))

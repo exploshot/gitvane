@@ -14,6 +14,23 @@ BINARIES = ('gv', 'gitvane-structural-helper')
 RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
+LAUNCHER = 'launcher'
+INSTALL_LOCK = '.install.lock'
+LAUNCHER_SCRIPT = f'''#!/usr/bin/env python3
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+releases = Path(__file__).resolve().parent
+with (releases / '{INSTALL_LOCK}').open('rb') as guard:
+    fcntl.flock(guard, fcntl.LOCK_EX)
+    release = releases / os.readlink(releases / '{CURRENT}')
+    descriptor = os.open(release, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(descriptor, fcntl.LOCK_SH)
+    os.set_inheritable(descriptor, True)
+os.execv(release / '{BINARIES[0]}', [str(release / '{BINARIES[0]}'), *sys.argv[1:]])
+'''
 
 
 def validate_pair(directory: Path) -> None:
@@ -86,19 +103,64 @@ def idle_release(directory: Path):
         os.close(descriptor)
 
 
-def prune_releases(releases: Path) -> None:
-    linked = {link_target(releases / CURRENT), link_target(releases / PREVIOUS)}
-    for entry in sorted(releases.iterdir()):
-        if entry.name in (CURRENT, PREVIOUS) or entry.name in linked:
-            continue
-        if entry.is_symlink() or not entry.is_dir():
-            continue
+@contextlib.contextmanager
+def installation_lock(releases: Path):
+    with (releases / INSTALL_LOCK).open('a+b') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def retire_releases(releases: Path, keep: set[str | None]):
+    retirement = Path(tempfile.mkdtemp(prefix='.retired-', dir=releases))
+    moved = []
+    committed = False
+    with contextlib.ExitStack() as leases:
         try:
-            with idle_release(entry) as idle:
-                if idle:
-                    remove_tree(entry)
-        except OSError as error:
-            raise ValueError(f'cannot prune gv release {entry}: {error}') from error
+            for entry in sorted(releases.iterdir()):
+                if entry.name in keep or entry.name in (CURRENT, PREVIOUS):
+                    continue
+                if entry.name.startswith(('.staged-', '.retired-')):
+                    continue
+                if entry.is_symlink() or not entry.is_dir():
+                    continue
+                try:
+                    idle = leases.enter_context(idle_release(entry))
+                    if idle:
+                        retired = retirement / entry.name
+                        os.replace(entry, retired)
+                        moved.append((retired, entry))
+                except OSError as error:
+                    raise ValueError(f'cannot prune gv release {entry}: {error}') from error
+            yield
+            committed = True
+        finally:
+            if committed:
+                try:
+                    remove_tree(retirement)
+                except OSError as error:
+                    print(f'install_cli: cannot clean retired gv releases: {error}', file=sys.stderr)
+            else:
+                for retired, original in reversed(moved):
+                    os.replace(retired, original)
+                retirement.rmdir()
+
+
+def ensure_launcher(releases: Path) -> None:
+    launcher = releases / LAUNCHER
+    if launcher.exists():
+        if launcher.is_symlink() or launcher.read_text() != LAUNCHER_SCRIPT:
+            raise ValueError(f'{launcher} is not the gv launcher')
+        return
+    descriptor, name = tempfile.mkstemp(prefix='.launcher-', dir=releases)
+    os.close(descriptor)
+    staged = Path(name)
+    try:
+        staged.write_text(LAUNCHER_SCRIPT)
+        staged.chmod(0o755)
+        os.replace(staged, launcher)
+    finally:
+        staged.unlink(missing_ok=True)
 
 
 def link_target(path: Path) -> str | None:
@@ -106,7 +168,11 @@ def link_target(path: Path) -> str | None:
 
 
 def release_source(source: Path) -> Path:
-    if not all(link_target(source / name) == f'{RELEASES}/{CURRENT}/{name}' for name in BINARIES):
+    links = {'gv': f'{RELEASES}/{LAUNCHER}',
+             'gitvane-structural-helper': f'{RELEASES}/{CURRENT}/gitvane-structural-helper'}
+    old_links = {name: f'{RELEASES}/{CURRENT}/{name}' for name in BINARIES}
+    if not any(all(link_target(source / name) == targets[name] for name in BINARIES)
+               for targets in (links, old_links)):
         return source
     current = link_target(source / RELEASES / CURRENT)
     if current is None or Path(current).name != current:
@@ -120,13 +186,22 @@ def install(source: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
+    with installation_lock(releases):
+        install_locked(source, destination, releases)
+
+
+def install_locked(source: Path, destination: Path, releases: Path) -> None:
     new = add_release(source, releases)
+    ensure_launcher(releases)
     current = releases / CURRENT
     previous = releases / PREVIOUS
     aliases = {name: destination / name for name in BINARIES}
-    managed = all(link_target(path) == f'{RELEASES}/{CURRENT}/{name}'
-                  for name, path in aliases.items())
-    if current.is_symlink() and not managed:
+    links = {'gv': f'{RELEASES}/{LAUNCHER}',
+             'gitvane-structural-helper': f'{RELEASES}/{CURRENT}/gitvane-structural-helper'}
+    managed = all(link_target(path) == links[name] for name, path in aliases.items())
+    old_managed = all(link_target(path) == f'{RELEASES}/{CURRENT}/{name}'
+                      for name, path in aliases.items())
+    if current.is_symlink() and not (managed or old_managed):
         raise ValueError('incomplete gv release links')
     old = link_target(current)
     if old is not None and not (releases / old).is_dir():
@@ -148,19 +223,22 @@ def install(source: Path, destination: Path) -> None:
         if legacy:
             validate_pair(destination)
             legacy_release = Path(tempfile.mkdtemp(prefix='.legacy-', dir=releases))
+        keep = {new, old if old != new else old_previous}
         try:
             if legacy_release is not None:
                 for name, path in aliases.items():
                     os.replace(path, legacy_release / name)
                 old = legacy_release.name
-            if not managed:
-                replace_link(current, old if legacy else new)
-                for name, path in aliases.items():
-                    replace_link(path, f'{RELEASES}/{CURRENT}/{name}')
-            if link_target(current) != new:
-                replace_link(current, new)
-            if old is not None and old != new:
-                replace_link(previous, old)
+                keep.add(old)
+            with retire_releases(releases, keep):
+                if not managed:
+                    replace_link(current, old if legacy else new)
+                    for name, path in aliases.items():
+                        replace_link(path, links[name])
+                if link_target(current) != new:
+                    replace_link(current, new)
+                if old is not None and old != new:
+                    replace_link(previous, old)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
@@ -184,7 +262,6 @@ def install(source: Path, destination: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
-    prune_releases(releases)
 
 
 def main() -> None:

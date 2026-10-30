@@ -15,12 +15,12 @@ const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
 
 #[tokio::main]
 async fn main() -> Result<ExitCode, Error> {
-    gitvane_core::feedback_log::initialize_deferred()?;
     let executable = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
         path: std::path::PathBuf::from(CLI_EXECUTABLE_NAME),
         reason: EXECUTABLE_UNAVAILABLE,
     })?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
+    gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
     match run().await {
         Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),

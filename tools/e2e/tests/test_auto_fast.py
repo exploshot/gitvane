@@ -713,6 +713,48 @@ else:
             slept.assert_called_once_with(app_runner.POLL_SECONDS)
             waitpid.assert_called_once_with(42, os.WNOHANG)
 
+    def test_linux_wait_for_owned_child_retries_unreadable_environment_during_exit(self):
+        identity = app_runner.ProcessIdentity(42, '123')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '42'
+            child.mkdir()
+            (child / 'stat').write_bytes(b'42 (child) ' + b' '.join([
+                b'S', str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+            ]))
+            denied = PermissionError(13, 'Permission denied', str(child / 'environ'))
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(app_runner, 'process_is_owned', side_effect=[denied, False]) as owned:
+                        with patch.object(app_runner.time, 'monotonic', return_value=0):
+                            with patch.object(app_runner.time, 'sleep') as slept:
+                                with patch.object(app_runner, 'reap_owned_child') as reaped:
+                                    self.assertFalse(app_runner.wait_for_owned_process(
+                                        identity, 'token', SIGNAL_TEST_TIMEOUT_SECONDS))
+            self.assertEqual(owned.call_count, 2)
+            slept.assert_called_once_with(app_runner.POLL_SECONDS)
+            reaped.assert_called_once_with(identity, SIGNAL_TEST_TIMEOUT_SECONDS)
+
+    def test_linux_wait_for_owned_child_rejects_unreadable_live_child_at_deadline(self):
+        identity = app_runner.ProcessIdentity(42, '123')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / '42'
+            child.mkdir()
+            (child / 'stat').write_bytes(b'42 (child) ' + b' '.join([
+                b'S', str(os.getpid()).encode(), *([b'0'] * 17), b'123',
+            ]))
+            denied = PermissionError(13, 'Permission denied', str(child / 'environ'))
+            with patch.object(app_runner.sys, 'platform', 'linux'):
+                with patch.object(app_runner, 'Path', side_effect=lambda value: root if value == '/proc' else Path(value)):
+                    with patch.object(app_runner, 'process_is_owned', side_effect=denied) as owned:
+                        with patch.object(app_runner.time, 'monotonic', return_value=0):
+                            with patch.object(app_runner.time, 'sleep') as slept:
+                                with self.assertRaises(PermissionError):
+                                    app_runner.wait_for_owned_process(identity, 'token', 0)
+            owned.assert_called_once_with(identity, 'token')
+            slept.assert_not_called()
+
     def test_host_audit_includes_surviving_group_and_detached_child(self):
         token = 'a' * (2 * app_runner.RUN_TOKEN_BYTES)
         orphan = app_runner.ProcessIdentity(42, 'Wed Oct 7 12:00:00 2026', 'ssh -N example.test')

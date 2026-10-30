@@ -266,7 +266,30 @@ def reap_owned_child(identity, deadline=None):
 
 def wait_for_owned_process(identity, token, deadline):
     while True:
-        if not process_is_owned(identity, token):
+        try:
+            owned = process_is_owned(identity, token)
+        except PermissionError as error:
+            entry = Path('/proc') / str(identity.pid)
+            if not sys.platform.startswith('linux') or error.filename != str(entry / 'environ'):
+                raise
+            try:
+                fields = (entry / 'stat').read_bytes().rpartition(b') ')[2].split()
+            except (FileNotFoundError, ProcessLookupError):
+                reap_owned_child(identity, deadline)
+                return False
+            if fields[LINUX_PROC_START_FIELD].decode() != identity.started:
+                return False
+            if int(fields[LINUX_PROC_PARENT_FIELD]) != os.getpid():
+                raise
+            if fields[LINUX_PROC_STATE_FIELD].decode() in DEAD_PROCESS_STATES:
+                reap_owned_child(identity, deadline)
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(POLL_SECONDS, remaining))
+            continue
+        if not owned:
             reap_owned_child(identity, deadline)
             return False
         remaining = deadline - time.monotonic()

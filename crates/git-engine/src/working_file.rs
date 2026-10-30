@@ -50,7 +50,7 @@ pub(crate) fn inspect_working_image(
 pub(crate) fn snapshot_working_image(
     repo: &Repository,
     path: &str,
-    batch: &mut crate::image_blob::SnapshotBatch,
+    batch: &mut crate::image_blob::SnapshotBatch<'_>,
 ) -> Result<WorkingImageHash, Error> {
     match inspect_working_image(repo, path)? {
         WorkingImageInspection::Ready(inspection) => {

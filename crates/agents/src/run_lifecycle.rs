@@ -8,7 +8,8 @@ use crate::process::{
 use crate::session_event_sequence::is_valid_next_session_event;
 use crate::{
     LeaseService, OwnedProcess, PublicationPermit, RawOutputReceiver, RawOutputUpdate,
-    RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerTiming, WorktreeHandle,
+    RepositoryLeaseFence, RepositoryLeasePermit, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerTiming, WorktreeHandle,
 };
 use git_engine::{
     AgentWorktreeIdentity, agent_worktree_path, create_agent_worktree, identify_agent_worktree,
@@ -31,6 +32,7 @@ use shared_types::microvm::{
 use shared_types::remote_workers::WorkerOutcome;
 use shared_types::remote_workers::{WorkerStream, WorkerTaskInput};
 use shared_types::repository_configuration::EffectiveConfiguration;
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -705,6 +707,34 @@ pub struct GuestLaunchProfile {
     pub environment_names: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct GuestRunLaunch {
+    pub profile: GuestLaunchProfile,
+    pub environment: Vec<(OsString, OsString)>,
+    pub limits: WorkerProcessLimits,
+}
+
+pub enum RunLaunch {
+    HostProcess(WorkerProcessLaunch),
+    Guest(GuestRunLaunch),
+}
+
+impl RunLaunch {
+    pub fn limits(&self) -> WorkerProcessLimits {
+        match self {
+            Self::HostProcess(launch) => launch.limits,
+            Self::Guest(launch) => launch.limits,
+        }
+    }
+
+    pub fn limits_mut(&mut self) -> &mut WorkerProcessLimits {
+        match self {
+            Self::HostProcess(launch) => &mut launch.limits,
+            Self::Guest(launch) => &mut launch.limits,
+        }
+    }
+}
+
 pub struct RunContext {
     pub run_id: AgentRunId,
     pub attempt: RunAttempt,
@@ -719,8 +749,7 @@ pub struct RunContext {
     pub task: String,
     pub input: AgentRunInput,
     pub timing: WorkerTiming,
-    pub launch: WorkerProcessLaunch,
-    pub guest_launch: Option<GuestLaunchProfile>,
+    pub launch: RunLaunch,
     pub lane_launch: Option<LaneLaunch>,
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
@@ -1075,7 +1104,9 @@ impl AgentRunner for DirectProcessRunner {
             let run_id = context.run_id;
             let attempt = context.attempt;
             let fence = context.lease_fence;
-            let mut launch = context.launch;
+            let RunLaunch::HostProcess(mut launch) = context.launch else {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            };
             if isolation == IsolationClass::OsSandbox {
                 let worktree = context.worktree.canonical_path.clone();
                 tokio::task::spawn_blocking({

@@ -14,6 +14,8 @@ const VALID_CREDENTIAL_BYTES: &[u8] = br#"{"session":"present"}"#;
 const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
 const ORIGINAL_SESSION: &[u8] = br#"{"session":"original"}"#;
 const REFRESHED_SESSION: &[u8] = br#"{"session":"refreshed"}"#;
+const COMPETING_REFRESH: &[u8] = br#"{"session":"competing-refresh"}"#;
+const LATER_REFRESH: &[u8] = br#"{"session":"later-refresh"}"#;
 const HOST_LOGIN: &[u8] = br#"{"session":"host-login"}"#;
 const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
 const STAGED_LOGIN_FILE: &str = "auth.json.login";
@@ -204,6 +206,98 @@ fn uncontended_refresh_is_published_without_changing_vendor_file() {
 }
 
 #[test]
+fn first_managed_publish_does_not_replace_a_competing_refresh() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let outcome = publish(
+        &root,
+        &profile,
+        || {
+            let competing = replace_selected_cli_credential_with_interleaving_for_test(
+                AccountToolKind::Codex,
+                &root,
+                &profile,
+                ORIGINAL_SESSION,
+                COMPETING_REFRESH,
+                || {},
+                || {},
+            );
+            assert_eq!(competing.expect("competing publication"), CredentialPublication::Published);
+        },
+        || {},
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
+    assert_eq!(
+        profile_entries(&profile),
+        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+    );
+}
+
+#[test]
+fn existing_managed_refresh_is_published_without_changing_vendor_file() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        COMPETING_REFRESH,
+        || {},
+        || {},
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
+}
+
+#[test]
+fn existing_managed_publish_restores_a_competing_refresh() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {
+            let competing = replace_selected_cli_credential_with_interleaving_for_test(
+                AccountToolKind::Codex,
+                &root,
+                &profile,
+                REFRESHED_SESSION,
+                COMPETING_REFRESH,
+                || {},
+                || {},
+            );
+            assert_eq!(competing.expect("competing publication"), CredentialPublication::Published);
+        },
+        || {},
+    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
+    assert_eq!(
+        profile_entries(&profile),
+        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+    );
+}
+
+#[test]
 fn in_place_login_after_last_comparison_keeps_vendor_file() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
@@ -214,7 +308,7 @@ fn in_place_login_after_last_comparison_keeps_vendor_file() {
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
 }
@@ -234,7 +328,7 @@ fn renamed_login_after_last_comparison_keeps_vendor_file() {
         },
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
 }
@@ -254,7 +348,7 @@ fn host_rename_after_publication_is_not_reported_as_published() {
             std::fs::rename(&staged, &path).expect("concurrent login");
         },
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
 }
@@ -283,6 +377,6 @@ fn removed_credential_before_publish_is_not_recreated() {
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
     let outcome =
         publish(&root, &profile, || std::fs::remove_file(&path).expect("concurrent logout"), || {});
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
     assert_eq!(profile_entries(&profile), vec![MANAGED_CREDENTIAL_FILE.to_owned()]);
 }

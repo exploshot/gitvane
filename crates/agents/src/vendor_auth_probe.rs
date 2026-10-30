@@ -1,4 +1,4 @@
-use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
@@ -121,7 +121,8 @@ fn validate_credential(bytes: &[u8]) -> Result<()> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialPublication {
     Published,
-    ConcurrentLoginObserved,
+    ConcurrentLoginRestored,
+    ConcurrentWritesPreserved,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
@@ -141,6 +142,22 @@ impl FileIdentity {
             changed_nanoseconds: metadata.ctime_nsec(),
         }
     }
+
+    fn same_file(self, other: Self) -> bool {
+        self.device == other.device && self.inode == other.inode
+    }
+}
+
+struct ManagedSnapshot {
+    identity: FileIdentity,
+    bytes: Vec<u8>,
+    credential: ManagedCredential,
+}
+
+impl ManagedSnapshot {
+    fn matches(&self, identity: FileIdentity, bytes: &[u8]) -> bool {
+        self.identity.same_file(identity) && self.bytes.as_slice() == bytes
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -157,9 +174,11 @@ impl ManagedCredential {
     }
 }
 
-fn read_managed(directory: &File) -> Result<Option<ManagedCredential>> {
-    let mut file = match openat(directory, MANAGED_CREDENTIAL_FILE, CREDENTIAL_FLAGS, Mode::empty())
-    {
+fn read_managed_bytes_snapshot(
+    directory: &File,
+    name: &str,
+) -> Result<Option<(FileIdentity, Vec<u8>)>> {
+    let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
         Err(_) => return Err(unavailable()),
@@ -179,9 +198,22 @@ fn read_managed(directory: &File) -> Result<Option<ManagedCredential>> {
     if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
         return Err(unavailable());
     }
-    let managed: ManagedCredential = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-    validate_credential(&managed.refreshed_bytes)?;
-    Ok(Some(managed))
+    Ok(Some((FileIdentity::of(&metadata), bytes)))
+}
+
+fn read_managed_snapshot(directory: &File) -> Result<Option<ManagedSnapshot>> {
+    read_managed_bytes_snapshot(directory, MANAGED_CREDENTIAL_FILE)?
+        .map(|(identity, bytes)| {
+            let credential: ManagedCredential =
+                serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+            validate_credential(&credential.refreshed_bytes)?;
+            Ok(ManagedSnapshot { identity, bytes, credential })
+        })
+        .transpose()
+}
+
+fn read_managed(directory: &File) -> Result<Option<ManagedCredential>> {
+    read_managed_snapshot(directory).map(|snapshot| snapshot.map(|snapshot| snapshot.credential))
 }
 
 fn effective_credential(directory: &File, name: &OsStr) -> Result<Vec<u8>> {
@@ -203,6 +235,27 @@ fn effective_credential(directory: &File, name: &OsStr) -> Result<Vec<u8>> {
 fn discard(directory: &File, pending: &str) -> Result<()> {
     unlinkat(directory, pending, AtFlags::empty()).map_err(|_| unavailable())?;
     directory.sync_all().map_err(|_| unavailable())
+}
+
+fn exchange_managed(directory: &File, pending: &str) -> Result<()> {
+    renameat_with(directory, pending, directory, MANAGED_CREDENTIAL_FILE, RenameFlags::EXCHANGE)
+        .map_err(|_| unavailable())
+}
+
+fn restore_managed_after_conflict(
+    directory: &File,
+    pending: &str,
+    published: FileIdentity,
+    published_bytes: &[u8],
+) -> Result<()> {
+    exchange_managed(directory, pending)?;
+    let displaced = read_managed_bytes_snapshot(directory, pending)?.ok_or_else(unavailable)?;
+    if published.same_file(displaced.0) && published_bytes == displaced.1.as_slice() {
+        discard(directory, pending)
+    } else {
+        exchange_managed(directory, pending)?;
+        directory.sync_all().map_err(|_| unavailable())
+    }
 }
 
 pub fn replace_selected_cli_credential_if_unchanged(
@@ -261,9 +314,12 @@ fn replace_selected_cli_credential_with_interleaving(
     let credential = credential_name(tool);
     let (source, source_bytes) =
         read_credential_snapshot(&directory, credential)?.ok_or_else(unavailable)?;
-    let current = match read_managed(&directory)? {
-        Some(managed) if managed.matches_source(source, &source_bytes) => managed.refreshed_bytes,
-        Some(_) | None => source_bytes.clone(),
+    let previous = read_managed_snapshot(&directory)?;
+    let current = match &previous {
+        Some(managed) if managed.credential.matches_source(source, &source_bytes) => {
+            managed.credential.refreshed_bytes.as_slice()
+        }
+        Some(_) | None => source_bytes.as_slice(),
     };
     if current != expected {
         return Err(unavailable());
@@ -290,11 +346,15 @@ fn replace_selected_cli_credential_with_interleaving(
     let written = pending
         .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
         .and_then(|()| pending.write_all(&record_bytes))
-        .and_then(|()| pending.sync_all());
-    if written.is_err() {
-        discard(&directory, name.as_str())?;
-        return Err(unavailable());
-    }
+        .and_then(|()| pending.sync_all())
+        .and_then(|()| pending.metadata());
+    let published = match written {
+        Ok(metadata) => FileIdentity::of(&metadata),
+        Err(_) => {
+            discard(&directory, name.as_str())?;
+            return Err(unavailable());
+        }
+    };
     let unchanged = match read_credential_snapshot(&directory, credential) {
         Ok(snapshot) => {
             snapshot.is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
@@ -306,21 +366,74 @@ fn replace_selected_cli_credential_with_interleaving(
     };
     if !unchanged {
         discard(&directory, name.as_str())?;
-        return Ok(CredentialPublication::ConcurrentLoginObserved);
+        return Ok(CredentialPublication::ConcurrentLoginRestored);
     }
     before_publish();
-    if renameat(&directory, name.as_str(), &directory, MANAGED_CREDENTIAL_FILE).is_err() {
-        discard(&directory, name.as_str())?;
-        return Err(unavailable());
+    match previous {
+        Some(previous) => {
+            if exchange_managed(&directory, name.as_str()).is_err() {
+                discard(&directory, name.as_str())?;
+                return Err(unavailable());
+            }
+            let displaced = read_managed_bytes_snapshot(&directory, name.as_str());
+            match displaced {
+                Ok(Some((identity, bytes))) if previous.matches(identity, &bytes) => {
+                    discard(&directory, name.as_str())?;
+                }
+                Ok(_) => {
+                    restore_managed_after_conflict(
+                        &directory,
+                        name.as_str(),
+                        published,
+                        &record_bytes,
+                    )?;
+                    return Ok(CredentialPublication::ConcurrentWritesPreserved);
+                }
+                Err(error) => {
+                    restore_managed_after_conflict(
+                        &directory,
+                        name.as_str(),
+                        published,
+                        &record_bytes,
+                    )?;
+                    return Err(error);
+                }
+            }
+        }
+        None => {
+            match renameat_with(
+                &directory,
+                name.as_str(),
+                &directory,
+                MANAGED_CREDENTIAL_FILE,
+                RenameFlags::NOREPLACE,
+            ) {
+                Ok(()) => {}
+                Err(rustix::io::Errno::EXIST) => {
+                    discard(&directory, name.as_str())?;
+                    return Ok(CredentialPublication::ConcurrentWritesPreserved);
+                }
+                Err(_) => {
+                    discard(&directory, name.as_str())?;
+                    return Err(unavailable());
+                }
+            }
+        }
     }
     directory.sync_all().map_err(|_| unavailable())?;
     after_publish();
+    let latest = read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE)?;
+    if !latest
+        .is_some_and(|(identity, bytes)| published.same_file(identity) && bytes == record_bytes)
+    {
+        return Ok(CredentialPublication::ConcurrentWritesPreserved);
+    }
     if read_credential_snapshot(&directory, credential)?
         .is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
     {
         Ok(CredentialPublication::Published)
     } else {
-        Ok(CredentialPublication::ConcurrentLoginObserved)
+        Ok(CredentialPublication::ConcurrentLoginRestored)
     }
 }
 

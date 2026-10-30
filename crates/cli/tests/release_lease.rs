@@ -51,7 +51,7 @@ fn native_launcher_runs_without_python_on_path() {
     let releases = root.path().join(".gv-releases");
     let current = releases.join("build");
     std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(releases.join(".install.lock"), b"").unwrap();
+    std::fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     std::fs::copy(executable, releases.join("launcher")).unwrap();
     std::fs::copy(executable, current.join("gv")).unwrap();

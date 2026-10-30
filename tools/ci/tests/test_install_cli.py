@@ -139,6 +139,33 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((destination / 'gv').read_text(), 'third:gv')
             self.assertEqual(len(self.store_builds(destination)), 2)
 
+    def test_nested_link_target_preserves_its_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            first = (releases / install_cli.CURRENT).resolve()
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            second = (releases / install_cli.CURRENT).resolve()
+            retained = releases / '.staged-retained'
+            retained.mkdir()
+            os.replace(second, retained / second.name)
+            install_cli.replace_link(releases / install_cli.CURRENT,
+                                     f'{retained.name}/{second.name}')
+            self.pair(source, 'third')
+
+            install_cli.install(source, destination)
+
+            self.assertFalse(first.exists())
+            self.assertTrue((retained / second.name).is_dir())
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
     def test_install_holds_lock_through_prune(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -182,6 +209,9 @@ class InstallCliTests(unittest.TestCase):
                 self.pair(leftover, 'stale')
                 (leftover / 'nested').chmod(0)
                 leftover.chmod(0)
+            present_before = {leftover for leftover in leftovers if leftover.is_dir()}
+            self.assertEqual(len(present_before), 3)
+            self.assertEqual(present_before, set(leftovers))
             self.pair(source, 'second')
 
             try:

@@ -80,7 +80,8 @@ def prune_releases(releases: Path) -> None:
     for entry in sorted(releases.iterdir()):
         if entry.is_symlink() or not entry.is_dir():
             continue
-        if entry.resolve() in linked:
+        resolved = entry.resolve()
+        if any(resolved == target or resolved in target.parents for target in linked):
             continue
         try:
             remove_tree(entry)

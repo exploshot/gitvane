@@ -83,9 +83,13 @@ def replace_link(path: Path, target: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def remove_tree(path: Path) -> None:
+def make_tree_writable(path: Path) -> None:
     for directory in [path, *(entry for entry in path.rglob('*') if entry.is_dir() and not entry.is_symlink())]:
         directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
+
+
+def remove_tree(path: Path) -> None:
+    make_tree_writable(path)
     shutil.rmtree(path)
 
 
@@ -120,13 +124,14 @@ def retire_releases(releases: Path, keep: set[str | None]):
             for entry in sorted(releases.iterdir()):
                 if entry.name in keep or entry.name in (CURRENT, PREVIOUS):
                     continue
-                if entry.name.startswith(('.staged-', '.retired-')):
+                if entry.name == retirement.name:
                     continue
                 if entry.is_symlink() or not entry.is_dir():
                     continue
                 try:
                     idle = leases.enter_context(idle_release(entry))
                     if idle:
+                        make_tree_writable(entry)
                         retired = retirement / entry.name
                         os.replace(entry, retired)
                         moved.append((retired, entry))

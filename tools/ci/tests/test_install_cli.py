@@ -30,7 +30,10 @@ class InstallCliTests(unittest.TestCase):
 
             install_cli.install(source, destination)
 
-            self.assertEqual((destination / 'gv').read_text(), 'built:gv')
+            self.assertEqual(os.readlink(destination / 'gv'),
+                             f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+            self.assertEqual((destination / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_text(),
+                             'built:gv')
             self.assertEqual((destination / 'gitvane-structural-helper').read_text(),
                              'built:gitvane-structural-helper')
 
@@ -64,7 +67,9 @@ class InstallCliTests(unittest.TestCase):
                 (previous / 'gitvane-structural-helper').read_text(),
                 'legacy:gitvane-structural-helper',
             )
-            self.assertEqual((destination / 'gv').read_text(), 'new:gv')
+            self.assertEqual(os.readlink(destination / 'gv'),
+                             f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'new:gv')
 
     def test_legacy_release_is_previous_until_the_next_install_replaces_it(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -90,8 +95,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((first / 'gv').read_text(), 'first:gv')
             self.assertEqual((first / 'gitvane-structural-helper').read_text(),
                              'first:gitvane-structural-helper')
-            self.assertEqual((destination / 'gv').resolve().parent,
-                             (releases / install_cli.CURRENT).resolve())
+            self.assertEqual(os.readlink(destination / 'gv'),
+                             f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
 
     def store_builds(self, destination: Path) -> set:
         releases = destination / install_cli.RELEASES
@@ -125,7 +131,8 @@ class InstallCliTests(unittest.TestCase):
             releases = destination / install_cli.RELEASES
             self.pair(source, 'first')
             install_cli.install(source, destination)
-            leftovers = [releases / '.staged-abandoned', releases / '.legacy-abandoned', releases / ('f' * 64)]
+            leftovers = [releases / '.staged-abandoned', releases / '.retired-abandoned',
+                         releases / '.legacy-abandoned', releases / ('f' * 64)]
             for leftover in leftovers:
                 self.pair(leftover / 'nested', 'stale')
                 self.pair(leftover, 'stale')
@@ -145,7 +152,7 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(len(remaining), 2)
             self.assertFalse(any(leftover.exists() for leftover in leftovers))
 
-    def test_failed_delete_exits_nonzero_with_message_on_stderr(self):
+    def test_failed_post_switch_delete_warns_and_keeps_new_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -172,9 +179,15 @@ class InstallCliTests(unittest.TestCase):
                 cwd=Path(install_cli.__file__).parent,
             )
 
-            self.assertNotEqual(completed.returncode, 0)
-            self.assertIn('cannot prune gv release', completed.stderr)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertIn('cannot clean retired gv releases', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gitvane-structural-helper').read_text(),
+                             'third:gitvane-structural-helper')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual(os.readlink(destination / 'gv'),
+                             f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
 
 
 if __name__ == '__main__':

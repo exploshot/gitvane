@@ -3,14 +3,16 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use git2::{Oid, Repository, Signature};
+use git2::{Index, Oid, Repository, Signature};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal};
-use shared_types::AgentRunId;
+use shared_types::{AgentRunId, WorktreeId};
 use tempfile::TempDir;
 
 use git_engine::{
-    AgentSnapshotSession, ObjectSnapshot, create_agent_object_snapshot, harvest_microvm_ref,
+    AgentSnapshotSession, MICROVM_WORKTREE_GIT_DIRECTORY, ObjectSnapshot,
+    create_agent_object_snapshot, discard_unstarted_microvm_worktree_gitdir, harvest_microvm_ref,
+    stage_microvm_worktree_gitdir,
 };
 
 const RUN_BYTES: [u8; 16] = [53; 16];
@@ -22,6 +24,18 @@ const PARENT_CONTENT: &[u8] = b"parent content\n";
 const BASE_CONTENT: &[u8] = b"base content\n";
 const UNREACHABLE_CONTENT: &[u8] = b"unreachable secret\n";
 const GUEST_CONFIG: &str = "[core]\n\thooksPath = hooks\n[filter \"unsafe\"]\n\tclean = echo unsafe\n\tsmudge = echo unsafe\n[include]\n\tpath = /missing/guest-config\n[credential]\n\thelper = echo unsafe\n";
+const CASE_PATHS: [&str; 3] = ["Cargo.lock", "CLAUDE.md", "ci/x"];
+const CASE_CHANGED_PATH: &str = "Cargo.lock";
+const CASE_INITIAL_CONTENT: &[u8] = b"initial index entry\n";
+const CASE_CHANGED_CONTENT: &[u8] = b"changed index entry\n";
+const CASE_CONFIG_KEY: &str = "core.ignorecase";
+const CASE_REPOSITORY_DIRECTORY: &str = "case-host";
+const CASE_COMMIT_MESSAGE: &str = "case index";
+const CASE_RUN_BYTES: [u8; 16] = [54; 16];
+const CASE_WORKTREE_BYTES: [u8; 16] = [55; 16];
+const CASE_INDEX_STAGE: i32 = 0;
+const GUEST_WORKTREE_ROOT: &str = "/worktree";
+const INDEX_FILE: &str = "index";
 
 struct Fixture {
     _root: TempDir,
@@ -370,4 +384,95 @@ fn harvest_refuses_a_missing_parent_object() {
         harvest_microvm_ref(&snapshot, FENCE, &namespace).expect_err("missing parent refused");
     assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::HarvestRefused, .. }));
     assert!(fixture.repo.find_reference(&namespace).is_err());
+}
+
+fn case_insensitive_worktree() -> (TempDir, PathBuf, Vec<Vec<u8>>) {
+    let root = tempfile::tempdir().expect("temporary root");
+    let repository_path = root.path().join(CASE_REPOSITORY_DIRECTORY);
+    let repo = Repository::init(&repository_path).expect("host repository");
+    repo.config()
+        .expect("host config")
+        .set_bool(CASE_CONFIG_KEY, true)
+        .expect("case-insensitive host config");
+    let mut index = repo.index().expect("host index");
+    for path in CASE_PATHS {
+        let file = repository_path.join(path);
+        fs::create_dir_all(file.parent().expect("file parent")).expect("file directory");
+        fs::write(file, CASE_INITIAL_CONTENT).expect("host file");
+        index.add_path(Path::new(path)).expect("stage host file");
+    }
+    index.write().expect("write host index");
+    let tree_id = index.write_tree().expect("host tree id");
+    let tree = repo.find_tree(tree_id).expect("host tree");
+    let author = Signature::now(AUTHOR, EMAIL).expect("host author");
+    repo.commit(Some("HEAD"), &author, &author, CASE_COMMIT_MESSAGE, &tree, &[])
+        .expect("host commit");
+    let identity = git_engine::create_agent_worktree(
+        repository_path.to_str().expect("host path"),
+        AgentRunId::from_bytes(CASE_RUN_BYTES),
+        WorktreeId::from_bytes(CASE_WORKTREE_BYTES),
+    )
+    .expect("linked agent worktree");
+    let byte_order = assert_case_insensitive_index(&identity.canonical_path);
+    (root, identity.canonical_path, byte_order)
+}
+
+fn assert_case_insensitive_index(worktree: &Path) -> Vec<Vec<u8>> {
+    let repo = Repository::open(worktree).expect("linked repository");
+    assert!(repo.config().expect("linked config").get_bool(CASE_CONFIG_KEY).expect("ignorecase"));
+    let paths: Vec<_> =
+        repo.index().expect("linked index").iter().map(|entry| entry.path).collect();
+    assert!(paths.len() >= CASE_PATHS.len());
+    for path in CASE_PATHS {
+        assert!(paths.iter().any(|entry| entry == path.as_bytes()));
+    }
+    let mut byte_order = paths.clone();
+    byte_order.sort();
+    let mut case_insensitive_order = paths.clone();
+    case_insensitive_order.sort_by(|left, right| {
+        left.to_ascii_lowercase().cmp(&right.to_ascii_lowercase()).then_with(|| left.cmp(right))
+    });
+    assert_ne!(byte_order, case_insensitive_order);
+    assert_eq!(paths, case_insensitive_order);
+    byte_order
+}
+
+#[test]
+fn case_insensitive_host_index_stages_reuses_and_discards_guest_gitdir() {
+    let (_root, worktree, byte_order) = case_insensitive_worktree();
+    let guest_path = PathBuf::from(GUEST_WORKTREE_ROOT).join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    assert_eq!(stage_microvm_worktree_gitdir(&worktree).expect("stage guest"), guest_path);
+    let staged = worktree.join(MICROVM_WORKTREE_GIT_DIRECTORY);
+    let guest_index = Index::open(&staged.join(INDEX_FILE)).expect("guest index");
+    let guest_paths: Vec<_> = guest_index.iter().map(|entry| entry.path).collect();
+    assert_eq!(guest_paths, byte_order);
+    assert_eq!(stage_microvm_worktree_gitdir(&worktree).expect("reuse guest"), guest_path);
+    discard_unstarted_microvm_worktree_gitdir(&worktree).expect("discard guest");
+    assert!(!staged.exists());
+}
+
+#[test]
+fn case_insensitive_host_index_change_is_refused_after_staging() {
+    let (_root, worktree, _) = case_insensitive_worktree();
+    stage_microvm_worktree_gitdir(&worktree).expect("stage guest");
+    let repo = Repository::open(&worktree).expect("linked repository");
+    let original = repo
+        .index()
+        .expect("original index")
+        .get_path(Path::new(CASE_CHANGED_PATH), CASE_INDEX_STAGE)
+        .expect("original entry")
+        .id;
+    fs::write(worktree.join(CASE_CHANGED_PATH), CASE_CHANGED_CONTENT).expect("change host file");
+    let mut index = repo.index().expect("changed index");
+    index.add_path(Path::new(CASE_CHANGED_PATH)).expect("stage changed file");
+    index.write().expect("write changed index");
+    let changed =
+        index.get_path(Path::new(CASE_CHANGED_PATH), CASE_INDEX_STAGE).expect("changed entry").id;
+    assert_ne!(original, changed);
+    assert_case_insensitive_index(&worktree);
+    let error = stage_microvm_worktree_gitdir(&worktree).expect_err("changed index refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }));
+    let error = discard_unstarted_microvm_worktree_gitdir(&worktree)
+        .expect_err("changed index discard refused");
+    assert!(matches!(error, Error::MicroVmRefused { reason: MicroVmRefusal::UnsafeWorktree, .. }));
 }

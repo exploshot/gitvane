@@ -748,6 +748,10 @@ impl GuestLayerCache {
         Ok(self.read_index()?.layers)
     }
 
+    pub fn snapshot_lease(&self) -> Result<GuestLayerLease> {
+        Ok(GuestLayerLease { _file: self.shared_lock()? })
+    }
+
     fn read_index(&self) -> Result<InstalledIndex> {
         let current = self.root.file_exists(Path::new(INDEX_FILE))?;
         let path = if current { INDEX_FILE } else { LEGACY_INDEX_FILE };

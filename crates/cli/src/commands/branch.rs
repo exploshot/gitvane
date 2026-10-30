@@ -38,7 +38,6 @@ const DEFAULT_HYGIENE_BASE: &str = "HEAD";
 const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
-const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
 const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
 const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
@@ -358,20 +357,12 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                     None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
                 };
                 workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
-                let local = target.local()?;
-                let path = local.path().to_str().ok_or_else(|| {
-                    shared_errors::Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() }
-                })?;
-                let report = workspace_runtime::branch_hygiene::classify_with_threshold(
-                    path,
-                    &base,
-                    stale_after_days,
-                )?;
+                let report = hygiene_report(target, base, stale_after_days).await?;
                 let grace = match fresh_grace {
                     Some(grace) => grace,
                     None => workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE,
                 };
-                cleanup_branches(target, path, report, dry_run, include_ignored, grace).await
+                cleanup_branches(target, report, dry_run, include_ignored, grace).await
             } else {
                 classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
@@ -404,11 +395,20 @@ async fn classify_hygiene(
         None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
     };
     workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
+    let report = hygiene_report(target, base_ref, stale_after_days).await?;
+    Output::new(command, &report, views::branch_hygiene(&report))
+}
+
+async fn hygiene_report(
+    target: &Target,
+    base_ref: String,
+    stale_after_days: u32,
+) -> Result<shared_types::BranchHygieneReport, Failure> {
     let result = target.read(ReadOperation::BranchHygiene { base_ref, stale_after_days }).await?;
     let ReadResult::BranchHygiene(report) = result else {
-        return Err(result_mismatch(command));
+        return Err(result_mismatch(HYGIENE_COMMAND));
     };
-    Output::new(command, &report, views::branch_hygiene(&report))
+    Ok(report)
 }
 
 fn parse_fresh_grace(value: &str) -> Result<Duration, String> {
@@ -479,7 +479,6 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
 
 async fn cleanup_branches(
     target: &Target,
-    repo_path: &str,
     report: shared_types::BranchHygieneReport,
     dry_run: bool,
     include_ignored: bool,
@@ -524,7 +523,12 @@ async fn cleanup_branches(
     let post_report = if dry_run {
         Ok(report)
     } else {
-        workspace_runtime::branch_hygiene::classify(repo_path, &report.base_ref)
+        hygiene_report(
+            target,
+            report.base_ref.clone(),
+            workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+        )
+        .await
     };
     let (post_report, report_error) = match post_report {
         Ok(report) => (Some(report), None),

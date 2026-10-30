@@ -21,6 +21,8 @@ use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
+const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
+const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const MESSAGE_OVERFLOW_BYTES: u64 = MAX_MESSAGE_BYTES as u64 + 1;
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -348,17 +350,29 @@ impl HostClient {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
-        match std::fs::symlink_metadata(data_dir.join(SOCKET_NAME)) {
-            Ok(metadata) if metadata.file_type().is_socket() => {}
+        let socket = data_dir.join(SOCKET_NAME);
+        match std::fs::symlink_metadata(&socket) {
+            Ok(metadata)
+                if metadata.file_type().is_socket()
+                    && metadata.uid() == unsafe { libc::geteuid() } => {}
             Ok(_) => return Err(unavailable()),
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
         let client = Self { data_dir };
-        match client.ping().await {
-            Ok(()) => Ok(Some(client)),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => Ok(None),
-            Err(error) => Err(error),
+        let mut stream = match tokio::time::timeout(IO_TIMEOUT, UnixStream::connect(socket)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(error))
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
+            {
+                return Ok(None);
+            }
+            Ok(Err(_)) | Err(_) => return Err(unreadable_gui_host()),
+        };
+        write_message(&mut stream, &HostRequest::Ping).await.map_err(|_| unreadable_gui_host())?;
+        match read_message(&mut stream).await.map_err(|_| unreadable_gui_host())? {
+            HostResponse::Alive => Ok(Some(client)),
+            _ => Err(unreadable_gui_host()),
         }
     }
 
@@ -482,4 +496,8 @@ fn unavailable() -> Error {
     Error::AgentRun {
         reason: AgentRunError::IsolationUnavailable { required: HOST_REQUIRED.to_owned() },
     }
+}
+
+fn unreadable_gui_host() -> Error {
+    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: UNREADABLE_GUI_HOST }
 }

@@ -315,6 +315,8 @@ pub enum Error {
     RemotePeerClosed,
     #[error("remote session is unavailable")]
     RemoteSessionUnavailable,
+    #[error("agent lease owner is stale")]
+    AgentLeaseOwnerStale,
     #[error("provider sign-in session is unavailable")]
     OAuthSessionUnavailable,
     #[error("{message}")]

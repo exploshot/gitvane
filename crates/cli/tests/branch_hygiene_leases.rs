@@ -7,6 +7,7 @@ use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,10 +23,12 @@ use workspace_runtime::repository_scope::{
 };
 
 const BRANCHES: [&str; 3] = ["lease-topic-a", "lease-topic-b", "lease-topic-c"];
-const MINIMUM_BRANCH_POPULATION: usize = 3;
+const MINIMUM_BRANCH_POPULATION: usize = 2;
+const MINIMUM_CLEANED_POPULATION: usize = 1;
 const PRIVATE_MODE: u32 = 0o700;
 const UNTRUSTED_MODE: u32 = 0o755;
 const SECRET: [u8; 32] = [91; 32];
+const INVALID_SECRET: &[u8] = b"invalid";
 const LABEL: &str = "Hygiene lease fixture";
 const INCARNATION: &str = "hygiene-lease-fixture";
 const VERSION: &str = "fixture";
@@ -48,7 +51,6 @@ struct Landed {
 }
 
 fn landed() -> Landed {
-    assert!(BRANCHES.len() >= MINIMUM_BRANCH_POPULATION);
     let fixture = common::repository();
     let mut worktrees = Vec::new();
     for name in BRANCHES {
@@ -59,6 +61,7 @@ fn landed() -> Landed {
         assert_eq!(exit, 0, "{reply}");
         worktrees.push(path);
     }
+    assert!(worktrees.len() >= MINIMUM_BRANCH_POPULATION);
     assert_eq!(worktrees.len(), BRANCHES.len());
     Landed { fixture, worktrees }
 }
@@ -92,6 +95,18 @@ fn hygiene_command(
         "--fresh-grace",
         FRESH_GRACE_OFF,
     ]);
+    command
+}
+
+fn remote_hygiene_command(runtime: &Path, data_dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+    command
+        .env(DATA_DIRECTORY_ENV, data_dir)
+        .arg("--remote")
+        .arg(runtime)
+        .arg("--grant")
+        .arg(LABEL)
+        .args(["--json", "branch", "hygiene", "--cleanup", "--fresh-grace", FRESH_GRACE_OFF]);
     command
 }
 
@@ -134,7 +149,7 @@ fn stale_gui_owner_record_is_reclaimed_and_every_landed_worktree_is_cleaned() {
     assert!(reply["result"].get("leaseError").is_none(), "{reply}");
     let removed = removed_branches(&reply);
     assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
-    assert_eq!(removed.len(), BRANCHES.len(), "{reply}");
+    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
     for worktree in &landed.worktrees {
         assert!(!worktree.exists(), "{}", worktree.display());
     }
@@ -151,7 +166,7 @@ fn missing_gui_owner_and_no_daemon_leave_no_lease_to_protect_and_cleanup_proceed
     assert_eq!(exit, 0, "{reply}");
     let removed = removed_branches(&reply);
     assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
-    assert_eq!(removed.len(), BRANCHES.len(), "{reply}");
+    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
 }
 
 #[test]
@@ -168,7 +183,61 @@ fn untrusted_lease_registry_directory_fails_closed_with_a_typed_non_zero_exit() 
     assert!(message.contains(NOT_PRIVATE_TEXT), "{message}");
     assert!(!message.contains(GUI_PROCESS_TEXT), "{message}");
     assert_all_present(&landed.worktrees);
-    assert_eq!(landed.worktrees.len(), BRANCHES.len());
+    assert!(landed.worktrees.len() >= MINIMUM_BRANCH_POPULATION);
+}
+
+#[test]
+fn malformed_gui_ping_fails_closed_without_removing_anything() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "malformed-gui-data", PRIVATE_MODE);
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+    let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
+    let serving = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = Vec::new();
+        stream.read_to_end(&mut request).unwrap();
+        assert!(!request.is_empty());
+        stream.write_all(b"invalid-host-response").unwrap();
+    });
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+    serving.join().unwrap();
+
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "process_state_unavailable", "unavailable");
+    assert!(reply["message"].as_str().unwrap().contains("did not answer"), "{reply}");
+    assert_all_present(&landed.worktrees);
+}
+
+#[test]
+fn untrusted_discovered_daemon_runtime_fails_closed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "daemon-data", PRIVATE_MODE);
+    let runtime_base = directory(landed.fixture.temp.path(), "runtime-base", PRIVATE_MODE);
+    let _runtime = directory(&runtime_base, "gv-untrusted", UNTRUSTED_MODE);
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &runtime_base, None));
+
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "process_state_unavailable", "unavailable");
+    assert_all_present(&landed.worktrees);
+}
+
+#[test]
+fn invalid_discovered_daemon_token_fails_closed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "token-data", PRIVATE_MODE);
+    let runtime_base = directory(landed.fixture.temp.path(), "token-runtime-base", PRIVATE_MODE);
+    let runtime = directory(&runtime_base, "gv-invalid-token", PRIVATE_MODE);
+    let _listener =
+        std::os::unix::net::UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap();
+    std::fs::write(runtime.join("token"), INVALID_SECRET).unwrap();
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &runtime_base, None));
+
+    assert_ne!(exit, 0, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    assert_all_present(&landed.worktrees);
 }
 
 #[test]
@@ -183,16 +252,25 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     let (exit, reply) =
         run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, Some(&runtime)));
 
-    assert_ne!(exit, 0, "{reply}");
-    assert_eq!(reply["status"], "failure", "{reply}");
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
     assert!(reply.get("result").is_none(), "{reply}");
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
-    assert_eq!(landed.worktrees.len(), BRANCHES.len());
+    assert!(landed.worktrees.len() >= MINIMUM_BRANCH_POPULATION);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_owned_registry_protects_a_leased_worktree_and_cleans_the_rest() {
+    assert_daemon_owned_registry_cleanup(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_hygiene_reads_daemon_registry_and_cleans_unleased_worktrees() {
+    assert_daemon_owned_registry_cleanup(true).await;
+}
+
+async fn assert_daemon_owned_registry_cleanup(remote: bool) {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "daemon-gui-data", PRIVATE_MODE);
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
@@ -251,7 +329,11 @@ async fn daemon_owned_registry_protects_a_leased_worktree_and_cleans_the_rest() 
     let repository = landed.fixture.path.clone();
     let command_runtime = runtime.clone();
     let (exit, reply) = tokio::task::spawn_blocking(move || {
-        run(hygiene_command(&repository, &data_dir, &missing_base, Some(&command_runtime)))
+        if remote {
+            run(remote_hygiene_command(&command_runtime, &data_dir))
+        } else {
+            run(hygiene_command(&repository, &data_dir, &missing_base, Some(&command_runtime)))
+        }
     })
     .await
     .unwrap();
@@ -259,8 +341,8 @@ async fn daemon_owned_registry_protects_a_leased_worktree_and_cleans_the_rest() 
 
     assert_eq!(exit, 0, "{reply}");
     let removed = removed_branches(&reply);
-    assert!(removed.len() >= BRANCHES.len() - 1, "{reply}");
-    assert_eq!(removed.len(), BRANCHES.len() - 1, "{reply}");
+    assert!(removed.len() >= MINIMUM_CLEANED_POPULATION, "{reply}");
+    assert_eq!(removed.len(), landed.worktrees.len() - 1, "{reply}");
     assert!(!removed.iter().any(|name| name == BRANCHES[leased_index]), "{reply}");
     let skipped = reply["result"]["skipped"].as_array().unwrap();
     assert!(

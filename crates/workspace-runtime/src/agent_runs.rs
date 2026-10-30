@@ -853,6 +853,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_launch: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
+    fail_before_launch: bool,
+    #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
@@ -1063,6 +1065,8 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_launch: None,
             #[cfg(feature = "test-support")]
+            fail_before_launch: false,
+            #[cfg(feature = "test-support")]
             before_inbox_observe: None,
             #[cfg(feature = "test-support")]
             before_inbox_stop: None,
@@ -1154,6 +1158,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_launch_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_launch = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fail_before_launch_for_test(mut self) -> Self {
+        self.fail_before_launch = true;
         self
     }
 
@@ -2468,8 +2478,57 @@ impl RunServices {
                 Some(dispatch) => dispatch,
                 None => Arc::clone(&services.dispatch_lock).lock_owned().await,
             };
-            Box::pin(services.drain_queue_locked(Some(run_id))).await
+            let result = Box::pin(services.drain_queue_locked(Some(run_id))).await;
+            if let Err(error) = &result {
+                eprintln!("agent run {run_id} dispatch failed: {error}");
+                if let Err(settlement_error) =
+                    services.settle_preparing_dispatch_error(run_id, error).await
+                {
+                    eprintln!("agent run {run_id} dispatch settlement failed: {settlement_error}");
+                    return Err(settlement_error);
+                }
+            }
+            result
         })
+    }
+
+    async fn settle_preparing_dispatch_error(
+        &self,
+        run_id: AgentRunId,
+        error: &Error,
+    ) -> Result<()> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.state != RunState::Preparing {
+            return Ok(());
+        }
+        let failed = match transition_record_async(
+            self.store.as_ref(),
+            &current,
+            launch_error_transition(error),
+        )
+        .await
+        {
+            Ok(failed) => failed,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if failed.state == RunState::Failed {
+            self.store.release_agent_run_pending_output(run_id).await?;
+            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
+                let current = self.store.get_agent_run(run_id).await?;
+                transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await?;
+            }
+        }
+        #[cfg(feature = "test-support")]
+        self.state_notify.notify_waiters();
+        Ok(())
     }
 
     async fn admit_submission(
@@ -3094,7 +3153,13 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch)).await
+        let result =
+            Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch))
+                .await;
+        if let Err(error) = &result {
+            self.settle_preparing_dispatch_error(run_id, error).await?;
+        }
+        result
     }
 
     async fn dispatch_with_permit(
@@ -3170,6 +3235,10 @@ impl RunServices {
         {
             gate.reached.notify_one();
             gate.release.notified().await;
+        }
+        #[cfg(feature = "test-support")]
+        if self.fail_before_launch {
+            return Err(persistence());
         }
         let started = Box::pin(self.start_prepared(
             prepared.clone(),
@@ -4216,60 +4285,7 @@ impl RunServices {
                     self.store.release_agent_run_pending_output(run_id).await?;
                 }
                 let current = self.store.get_agent_run(run_id).await?;
-                let transition = match error.root_cause() {
-                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
-                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => {
-                        RunTransition::Failed(RunFailure::EnvironmentConfigurationInvalid)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => {
-                        RunTransition::Failed(RunFailure::EnvironmentConfigurationVersion)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentRepositoryUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupUnsupported)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupFailed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupTimedOut)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentNetworkUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentLayerUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
-                        RunTransition::Failed(RunFailure::WorktreeChanged)
-                    }
-                    Error::AgentRun { reason: AgentRunError::ModelRequired } => {
-                        RunTransition::Failed(RunFailure::ModelRequired)
-                    }
-                    Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
-                        RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::InvalidRequest }
-                    | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
-                    Error::AgentTooling { reason } => {
-                        RunTransition::Failed(tooling_run_failure(*reason))
-                    }
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::UserLayerBaseIncompatible,
-                        ..
-                    } => RunTransition::Failed(RunFailure::UserLayerBaseIncompatible),
-                    _ => RunTransition::Failed(RunFailure::RunnerLost),
-                };
+                let transition = launch_error_transition(&error);
                 if current.run.state == RunState::Preparing {
                     transition_record_async(self.store.as_ref(), &current, transition).await?;
                     #[cfg(feature = "test-support")]
@@ -7178,6 +7194,64 @@ fn now_ms() -> Result<i64> {
 
 fn run_error(reason: AgentRunError) -> Error {
     Error::AgentRun { reason }
+}
+
+fn launch_error_transition(error: &Error) -> RunTransition {
+    match error.root_cause() {
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
+            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => {
+            RunTransition::Failed(RunFailure::EnvironmentConfigurationInvalid)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => {
+            RunTransition::Failed(RunFailure::EnvironmentConfigurationVersion)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentRepositoryUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupUnsupported)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupFailed)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupTimedOut)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentNetworkUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentLayerUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
+            RunTransition::Failed(RunFailure::WorktreeChanged)
+        }
+        Error::AgentRun { reason: AgentRunError::ModelRequired } => {
+            RunTransition::Failed(RunFailure::ModelRequired)
+        }
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+            RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
+        }
+        Error::AgentRun { reason: AgentRunError::Persistence } => {
+            RunTransition::Failed(RunFailure::Persistence)
+        }
+        Error::AgentRun { reason: AgentRunError::InvalidRequest } | Error::Validation { .. } => {
+            RunTransition::Failed(RunFailure::InvalidRequest)
+        }
+        Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
+            RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
+        }
+        _ => RunTransition::Failed(RunFailure::RunnerLost),
+    }
 }
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {

@@ -11126,6 +11126,38 @@ async fn routed_remote_start_returns_at_admission_while_launch_is_held() {
 }
 
 #[tokio::test]
+async fn detached_remote_launch_error_fails_preparing_run() {
+    let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
+    let run = request(&fixture.path);
+    let run_id = run.run_id;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture
+        .services
+        .clone()
+        .with_before_launch_for_test(Arc::clone(&gate))
+        .with_fail_before_launch_for_test();
+    let admitted = services.submit_external_admitted(run).await.expect("remote admission");
+    assert_eq!(admitted.state, RunState::Queued);
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("launch gate deadline");
+    assert_eq!(services.get(run_id).await.expect("held run").state, RunState::Preparing);
+    gate.release.notify_one();
+    let failed = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
+        loop {
+            let current = services.get(run_id).await.expect("run state");
+            if current.state == RunState::Failed {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("detached failure deadline");
+    assert_eq!(failed.failure, Some(RunFailure::Persistence));
+}
+
+#[tokio::test]
 async fn external_start_admits_another_run_during_the_first_launch() {
     let fixture = fixture_with_launch(process_config(SHORT_PROCESS_ARGUMENT)).await;
     let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });

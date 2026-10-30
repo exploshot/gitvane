@@ -22,6 +22,8 @@ const PINS: &str = include_str!("guest_image_pins.txt");
 const ARCHITECTURES: [&str; 2] = guest_pin_records::ARCHITECTURES;
 const ARTIFACTS: [&str; 5] = guest_pin_records::ARTIFACTS;
 pub const NIX_BUILDER_LAYER_NAME: &str = "nix-builder";
+pub const CODEX_LAYER_NAME: &str = "codex";
+pub const CLAUDE_CODE_LAYER_NAME: &str = "claude-code";
 const MANIFEST_FILE: &str = "manifest.json";
 const LAYER_DISK_FILE: &str = "layer.squashfs";
 const MAX_KERNEL_BYTES: u64 = 1024 * 1024 * 1024;
@@ -215,13 +217,15 @@ pub fn status_against_pin(
     status_against_pin_with_probe(data_dir, architecture, pin, None)
 }
 
-fn status_against_pin_with_probe(
+pub fn status_against_pin_with_probe(
     data_dir: &Path,
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,
     probe: Option<&VerificationProbe>,
 ) -> Result<Vec<GuestLayerStatus>> {
     let cache = GuestLayerCache::new(data_dir)?;
+    let _base_view = cache.lease_base_view()?;
+    let _snapshot = cache.snapshot_lease()?;
     let installed = cache.installed()?;
     let (base, base_corrupt) = current_base_view(&cache, architecture, pin)?;
     let mut statuses = Vec::new();

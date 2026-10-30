@@ -67,8 +67,11 @@ def replace_link(path: Path, target: str) -> None:
 
 
 def remove_tree(path: Path) -> None:
-    for directory in [path, *(entry for entry in path.rglob('*') if entry.is_dir() and not entry.is_symlink())]:
+    pending = [path]
+    while pending:
+        directory = pending.pop()
         directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
+        pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
     shutil.rmtree(path)
 
 
@@ -152,7 +155,6 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                 replace_link(current, new)
             if old is not None and old != new:
                 replace_link(previous, old)
-            prune_releases(releases)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
@@ -176,6 +178,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
+        prune_releases(releases)
 
 
 def main() -> None:

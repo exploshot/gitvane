@@ -180,8 +180,8 @@ class InstallCliTests(unittest.TestCase):
             for leftover in leftovers:
                 self.pair(leftover / 'nested', 'stale')
                 self.pair(leftover, 'stale')
-                (leftover / 'nested').chmod(stat.S_IRUSR | stat.S_IXUSR)
-                leftover.chmod(stat.S_IRUSR | stat.S_IXUSR)
+                (leftover / 'nested').chmod(0)
+                leftover.chmod(0)
             self.pair(source, 'second')
 
             try:
@@ -226,9 +226,47 @@ class InstallCliTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+
+    def test_failed_delete_after_old_previous_is_removed_keeps_links_valid(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            old_previous = (releases / install_cli.PREVIOUS).resolve()
+            (releases / 'zz-stale').mkdir()
+            self.pair(source, 'third')
+            driver = (
+                'import sys\n'
+                'import install_cli\n'
+                'remove_tree = install_cli.remove_tree\n'
+                'def refuse_stale(path):\n'
+                '    if path.name == "zz-stale":\n'
+                '        raise PermissionError("refused " + str(path))\n'
+                '    remove_tree(path)\n'
+                'install_cli.remove_tree = refuse_stale\n'
+                'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
+                'install_cli.main()\n'
+            )
+
+            completed = subprocess.run(
+                [sys.executable, '-c', driver, str(source), str(destination)],
+                capture_output=True, text=True, check=False,
+                cwd=Path(install_cli.__file__).parent,
+            )
+
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('cannot prune gv release', completed.stderr)
+            self.assertFalse(old_previous.exists())
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
 
 
 if __name__ == '__main__':

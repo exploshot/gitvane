@@ -264,6 +264,77 @@ describe('issue tracker waiting mutations', () => {
     expect(store.credentialWaiting).toBe(false)
     expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
+  it('drains every deferred credential replay after an unrelated mutation clears', async () => {
+    let finishDisconnect!: (value: ReturnType<typeof success<null>>) => void
+    ipc.putIssueTrackerBinding
+      .mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+      .mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    ipc.disconnectIssueTracker.mockImplementationOnce(() => new Promise(resolve => { finishDisconnect = resolve }))
+    const store = useIssueTrackerStore()
+    store.setRepository('/old'); await flushPromises()
+    await store.savePrefixes('work', ['OLD'])
+    store.setRepository('/new'); await flushPromises()
+    await store.savePrefixes('work', ['NEW'])
+    const disconnect = store.disconnect({ ...connection, connectionId: 'other' })
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(2)
+    finishDisconnect(success(null))
+    await disconnect
+    await flushPromises()
+    expect(ipc.putIssueTrackerBinding.mock.calls).toEqual([
+      [{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }],
+      [{ repositoryPath: '/new', connectionId: 'work', prefixes: ['NEW'] }],
+      [{ repositoryPath: '/old', connectionId: 'work', prefixes: ['OLD'] }],
+      [{ repositoryPath: '/new', connectionId: 'work', prefixes: ['NEW'] }],
+    ])
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+  it('supersedes waiting prefix writes across repositories when disconnecting', async () => {
+    ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    ipc.removeIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    const store = useIssueTrackerStore()
+    store.setRepository('/old'); await flushPromises()
+    await store.savePrefixes('work', ['OLD'])
+    store.setRepository('/new'); await flushPromises()
+    await store.removePrefixes('work')
+    expect(useBackgroundTasksStore().queued).toHaveLength(2)
+    await store.disconnect(connection)
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(1)
+    expect(ipc.removeIssueTrackerBinding).toHaveBeenCalledTimes(1)
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+  it('discards a late prefix wait after disconnecting its connection', async () => {
+    type BindingOutcome = ReturnType<typeof success<null>> | ReturnType<typeof failure>
+    let finishOld!: (value: BindingOutcome) => void
+    ipc.putIssueTrackerBinding.mockImplementationOnce(() => new Promise<BindingOutcome>(resolve => { finishOld = resolve }))
+    const store = useIssueTrackerStore()
+    store.setRepository('/old'); await flushPromises()
+    const save = store.savePrefixes('work', ['OLD'])
+    store.setRepository('/new'); await flushPromises()
+    await store.disconnect(connection)
+    finishOld(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    await save
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(1)
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
+  it('cancels a scheduled prefix replay after disconnecting its connection', async () => {
+    vi.useFakeTimers()
+    ipc.putIssueTrackerBinding.mockResolvedValue(failure('busy', 'Scheduler busy'))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await vi.advanceTimersByTimeAsync(0)
+    const save = store.savePrefixes('work', ['NGG'])
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * 10)
+    await save
+    expect(useBackgroundTasksStore().queued).toHaveLength(1)
+    await store.disconnect(connection)
+    await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
   it('replays a busy mutation as a waiting job once the scheduler frees up', async () => {
     vi.useFakeTimers()
     ipc.removeIssueTrackerBinding

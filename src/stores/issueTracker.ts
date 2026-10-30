@@ -50,7 +50,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   let mutation = 0
   let nextEpoch = 0
   let bindingMutation = false
-  const activeEpochs = new Map<string, number>()
+  const activeEpochs = new Map<string, { epoch: number; operation: IssueTrackerOperation; subject: string }>()
   const waiting = shallowReactive(new Map<string, WaitingMutation>())
   const runningReplays = new Set<string>()
   const deferredCredentialReplay = new Set<string>()
@@ -152,11 +152,19 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   }
   function drainDeferredCredentialReplay(): void {
     if (pending.value) return
-    for (const key of deferredCredentialReplay) {
+    for (const key of [...deferredCredentialReplay]) {
+      if (pending.value) return
       deferredCredentialReplay.delete(key)
       if (waiting.get(key)?.wait.kind !== 'credential') continue
       void replay(key)
-      return
+    }
+  }
+  function supersedePrefixMutations(connectionId: string): void {
+    for (const [key, active] of activeEpochs) {
+      if (active.subject !== connectionId
+        || (active.operation !== 'save-prefixes' && active.operation !== 'remove-prefixes')) continue
+      activeEpochs.delete(key)
+      dropWaiting(key)
     }
   }
   function scheduleReplay(key: string, entry: WaitingMutation): void {
@@ -222,14 +230,15 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   async function mutate(operation: IssueTrackerOperation, subject: string, action: MutationAction,
     binding: boolean, previous: WaitingMutation | null = null): Promise<void> {
     if (pending.value) return
+    if (operation === 'disconnect') supersedePrefixMutations(subject)
     const owner = previous?.owner ?? repoPath.value
     const key = mutationKey(operation, subject, binding ? owner : null)
     if (previous === null) dropWaiting(key)
     const epoch = previous?.epoch ?? ++nextEpoch
-    activeEpochs.set(key, epoch)
+    activeEpochs.set(key, { epoch, operation, subject })
     const background = previous !== null && binding && owner !== repoPath.value
     const token = background ? mutation : ++mutation
-    const isValid = () => activeEpochs.get(key) === epoch
+    const isValid = () => activeEpochs.get(key)?.epoch === epoch
     const isCurrent = () => isValid() && !background && token === mutation && (!binding || owner === repoPath.value)
     if (!background) {
       bindingMutation = binding

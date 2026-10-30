@@ -236,8 +236,9 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       runs.value[event.runId] = run
       publishRunFailure(run)
     } else if (event.revision >= known.revision) {
-      if (event.state === 'failed' || event.state === 'recoveryBlocked' || known.failure !== null) {
-        const revised = (await getAgentRunDetail(event.runId)).run
+      if (event.revision > known.revision || event.state !== known.state
+        || event.state === 'failed' || event.state === 'recoveryBlocked' || known.failure !== null) {
+        const revised = await getAgentRun(event.runId)
         if (!current(path, epoch)) return
         if (revised.runId !== event.runId || revised.revision < event.revision) throw new Error(AGENT_RUN_COPY.failed)
         const latest = runs.value[event.runId]
@@ -245,8 +246,6 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           runs.value[event.runId] = revised
           publishRunFailure(revised)
         }
-      } else {
-        runs.value[event.runId] = { ...known, state: event.state, revision: event.revision }
       }
     }
   }

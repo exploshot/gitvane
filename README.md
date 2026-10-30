@@ -38,6 +38,8 @@ The desktop frontend uses Vue 3, Vite, Tailwind CSS, and Pinia. The frontend com
 
 ## Getting started
 
+Testers: install a CI-built bundle with [`docs/install-testers.md`](docs/install-testers.md). The rest of this section is the developer path.
+
 Enter the Nix development shell with `nix develop`, or enable direnv with `direnv allow` in a checkout with direnv installed. The flake provides the pinned Rust, Node.js, pnpm, Dagger, and desktop development dependencies for macOS and Linux.
 
 Start the desktop development environment and its MCP bridge from the repository root:
@@ -85,6 +87,7 @@ make verify
 - [`src-tauri/`](src-tauri/) — Tauri shell and IPC commands
 - [`crates/`](crates/) — Rust workspace crates
 - [`ci/`](ci/) — Dagger CI module
+- [`docs/install-testers.md`](docs/install-testers.md) — install CI-built bundles for testing
 - [`tools/ci/desktop-bundles.md`](tools/ci/desktop-bundles.md) — desktop bundle targets and requirements
 - [`crates/cli/README.md`](crates/cli/README.md) — CLI usage and output
 - [`crates/daemon/README.md`](crates/daemon/README.md) — daemon setup and transport

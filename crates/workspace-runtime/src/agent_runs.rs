@@ -777,6 +777,12 @@ pub struct GuestMcpRun {
 }
 
 #[derive(Clone)]
+struct PendingRecoveryProof {
+    runner: Arc<dyn AgentRunner>,
+    proof: RunnerStopProof,
+}
+
+#[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
     reconciliation_repository: Option<String>,
@@ -810,8 +816,7 @@ pub struct RunServices {
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
-    pending_recovery_proofs:
-        Arc<AsyncMutex<HashMap<AgentRunId, (Arc<dyn AgentRunner>, RunnerStopProof)>>>,
+    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -1618,8 +1623,8 @@ impl RunServices {
 
     async fn retry_pending_recovery_proofs(&self) {
         let pending = self.pending_recovery_proofs.lock().await.clone();
-        for (run_id, (runner, proof)) in pending {
-            match runner.complete_recovery(proof).await {
+        for (run_id, pending_proof) in pending {
+            match pending_proof.runner.complete_recovery(pending_proof.proof).await {
                 Ok(()) => {
                     self.pending_recovery_proofs.lock().await.remove(&run_id);
                 }
@@ -5749,7 +5754,7 @@ impl RunServices {
                     self.pending_recovery_proofs
                         .lock()
                         .await
-                        .insert(settled.run_id, (runner, proof));
+                        .insert(settled.run_id, PendingRecoveryProof { runner, proof });
                 }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && settled.worktree_id.is_some()

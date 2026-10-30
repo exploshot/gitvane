@@ -1,6 +1,7 @@
 use agents::conflict_delivery::{
-    BASE_STAGED_CONFLICT_BUNDLE_BYTES, describe_conflict_bundle, describe_conflict_bundle_within,
-    guest_stdin_bytes, max_staged_conflict_bundle_bytes,
+    BASE_STAGED_CONFLICT_BUNDLE_BYTES, MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+    STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle, describe_conflict_bundle_within,
+    guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
@@ -9,7 +10,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::conflict_agent::{
     CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
-    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS,
+    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -101,7 +102,12 @@ fn stdin_for_a_bundle_above_the_old_limit_stays_within_the_stdin_limit() {
     assert!(stdin.len() < MAX_INPUT_BYTES);
     assert_eq!(parsed["conflictBundleFile"]["sha256"], described.sha256);
     assert_eq!(parsed["conflictBundleFile"]["bytes"], described.bytes);
-    assert_eq!(parsed["conflictBundleFile"]["path"], described.path);
+    assert!(
+        parsed["conflictBundleFile"]["path"]
+            .as_str()
+            .expect("path")
+            .contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX)
+    );
 }
 
 #[test]
@@ -147,9 +153,9 @@ fn staged_bundle_limit_is_derived_from_the_shared_types_bundle_limits() {
 }
 
 #[test]
-fn unbounded_node_ids_and_blob_oids_expand_the_bundle_ceiling() {
-    let long_id = "i".repeat(MAX_INPUT_BYTES);
-    let long_oid = "o".repeat(MAX_INPUT_BYTES);
+fn oversized_sealed_identifiers_are_refused_by_the_production_limit() {
+    let long_id = "i".repeat(MAX_CONFLICT_AGENT_PATH_BYTES);
+    let long_oid = "o".repeat(1);
     let bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new(long_id),
@@ -170,8 +176,16 @@ fn unbounded_node_ids_and_blob_oids_expand_the_bundle_ceiling() {
         }],
     )
     .expect("sealed bundle");
-    let limit = max_staged_conflict_bundle_bytes(&bundle);
-    assert!(limit > BASE_STAGED_CONFLICT_BUNDLE_BYTES);
-    let described = describe_conflict_bundle(&bundle).expect("described bundle");
-    assert!(described.bytes < limit);
+    let error = describe_conflict_bundle(&bundle).expect_err("oversized metadata");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes == MAX_CONFLICT_AGENT_PATH_BYTES + 1
+            && limit_bytes == MAX_CONFLICT_AGENT_PATH_BYTES
+    ));
+    const {
+        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > BASE_STAGED_CONFLICT_BUNDLE_BYTES);
+    }
 }

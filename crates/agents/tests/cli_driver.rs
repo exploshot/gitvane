@@ -1,4 +1,6 @@
-use agents::conflict_delivery::{ConflictBundleFile, describe_conflict_bundle};
+use agents::conflict_delivery::{
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
+};
 use agents::microvm::task_protocol::{
     GuestTaskProtocol, MAX_INPUT_BYTES, checked_guest_task_input,
 };
@@ -861,7 +863,9 @@ fn conflict_bundle_above_the_stdin_limit_launches_with_a_bounded_reference() -> 
         assert_eq!(stdin.get("conflictBundle"), None);
         let staged: ConflictBundleFile =
             serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
-        assert_eq!(staged, reference);
+        assert_eq!(staged.sha256, reference.sha256);
+        assert_eq!(staged.bytes, reference.bytes);
+        assert!(staged.path.contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
     }
     Ok(())
 }
@@ -884,7 +888,9 @@ fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
         assert_eq!(stdin.get("conflictBundle"), None);
         let staged: ConflictBundleFile =
             serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
-        assert_eq!(staged, reference);
+        assert_eq!(staged.sha256, reference.sha256);
+        assert_eq!(staged.bytes, reference.bytes);
+        assert!(staged.path.contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
         assert_eq!(command.input, input);
     }
     Ok(())

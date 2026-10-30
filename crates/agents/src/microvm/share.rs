@@ -4,8 +4,12 @@ use git_engine::{
     stage_microvm_worktree_gitdir,
 };
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, RawMode, fchmod, linkat, open, openat, statat, unlinkat,
+    AtFlags, FileType, Mode, OFlags, RawMode, fchmod, open, openat, statat, unlinkat,
 };
+#[cfg(target_os = "linux")]
+use rustix::fs::{CWD, linkat};
+#[cfg(target_os = "macos")]
+use rustix::fs::{CloneFlags, fclonefileat};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use std::collections::BTreeMap;
@@ -13,6 +17,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(target_os = "linux")]
+use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::MetadataExt;
@@ -284,21 +290,35 @@ impl WorktreeShare {
                 }
                 Ok(())
             })
-            .and_then(|()| {
-                linkat(&self.directory, temporary.as_str(), &self.directory, name, AtFlags::empty())
-                    .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
-            });
+            .and_then(|()| self.publish_verified_file(&file, name));
         if let Err(error) = written {
             return Err(match self.remove_staged_files() {
                 Ok(()) => error,
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
         }
-        self.staged_files.push(StagedFile {
-            name: name.to_owned(),
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        });
+        let published = (|| {
+            let mut file = File::from(
+                openat(&self.directory, name, FILE_FLAGS, Mode::empty())
+                    .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+            );
+            let metadata = file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+            let (digest, bytes) = Self::file_digest(&mut file)?;
+            if digest != expected_digest || bytes != expected_bytes {
+                return Err(unsafe_worktree(MicroVmStage::Mount));
+            }
+            Ok(StagedFile { name: name.to_owned(), device: metadata.dev(), inode: metadata.ino() })
+        })();
+        let published = match published {
+            Ok(published) => published,
+            Err(error) => {
+                return Err(match self.remove_staged_files() {
+                    Ok(()) => error,
+                    Err(cleanup) => error.with_cleanup(cleanup),
+                });
+            }
+        };
+        self.staged_files.push(published);
         let temporary_file = self
             .staged_files
             .iter()
@@ -320,6 +340,20 @@ impl WorktreeShare {
             });
         }
         Ok(())
+    }
+
+    fn publish_verified_file(&self, file: &File, name: &str) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let source = format!("/proc/self/fd/{}", file.as_raw_fd());
+            linkat(CWD, source.as_str(), &self.directory, name, AtFlags::SYMLINK_FOLLOW)
+                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            fclonefileat(file, &self.directory, name, CloneFlags::empty())
+                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+        }
     }
 
     pub fn staged_file_digest(&self, name: &str) -> Result<(String, usize)> {

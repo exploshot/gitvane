@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 
 use agents::conflict_delivery::{
-    STAGED_CONFLICT_BUNDLE_FILE, describe_conflict_bundle, guest_stdin_bytes,
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
 };
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
@@ -5423,8 +5423,6 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
     );
     let bundle_reference =
         describe_conflict_bundle(input.conflict_bundle().expect("bundle")).expect("reference");
-    let bounded_stdin = guest_stdin_bytes(&input).expect("bounded guest stdin");
-    assert!(bounded_stdin.len() < MAX_INPUT_BYTES);
     assert!(bundle_reference.bytes > MAX_INPUT_BYTES);
     let session_id =
         CliSessionId::new("550e8400-e29b-41d4-a716-446655440000".to_owned()).expect("CLI session");
@@ -5442,6 +5440,8 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         .await
         .expect("resume command");
     assert_eq!(guest_command.stdin_mode, GuestStdinMode::ClosedAfterPayload);
+    let bounded_stdin = guest_command.stdin.clone();
+    assert!(bounded_stdin.len() < MAX_INPUT_BYTES);
     let expected_command = GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec![
@@ -5484,7 +5484,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
             ("CODEX_CA_CERTIFICATE".to_owned(), "/run/gitvane/egress-ca.pem".to_owned()),
             ("PATH".to_owned(), "/run/gitvane/layers/rust-toolchain/bin:/bin".to_owned()),
         ],
-        stdin: bounded_stdin,
+        stdin: bounded_stdin.clone(),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
         input: input.clone(),
         resume_session: Some(session_id.clone()),
@@ -5596,7 +5596,14 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         Box::pin(async move { Ok(layer) })
     }));
     let handle = runner.start(context).await.expect("run start");
-    let staged_bundle = fixture.worktree.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    let launched_stdin: serde_json::Value =
+        serde_json::from_slice(&bounded_stdin).expect("guest stdin json");
+    let launched_reference: ConflictBundleFile =
+        serde_json::from_value(launched_stdin["conflictBundleFile"].clone())
+            .expect("launched bundle reference");
+    let staged_name = Path::new(&launched_reference.path).file_name().expect("staged name");
+    assert!(staged_name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
+    let staged_bundle = fixture.worktree.canonical_path.join(staged_name);
     let staged_bytes = fs::read(&staged_bundle).expect("staged bundle from launch");
     assert_eq!(staged_bytes.len(), bundle_reference.bytes);
     assert_eq!(format!("{:x}", sha2::Sha256::digest(&staged_bytes)), bundle_reference.sha256);

@@ -1,4 +1,4 @@
-use crate::microvm::protocol::SHARE_MOUNT_POINT;
+use crate::microvm::protocol::{HOST_NONCE_BYTES, SHARE_MOUNT_POINT};
 use crate::microvm::share::WorktreeShare;
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
@@ -7,14 +7,18 @@ use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunInput;
-use shared_types::conflict_agent::{MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS};
+use shared_types::conflict_agent::{
+    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
+};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob,
 };
 use std::io::{self, BufWriter, Write};
 
-pub const STAGED_CONFLICT_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
+pub const STAGED_CONFLICT_BUNDLE_FILE_PREFIX: &str = ".gitvane-conflict-bundle-";
+const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
+const MAX_UNBOUNDED_FRAMING_BYTES: usize = MAX_CONFLICT_AGENT_PATH_BYTES;
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
@@ -27,6 +31,8 @@ pub const BASE_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_
     * BASE64_ENCODED_BLOCK_BYTES
     + MAX_CONFLICT_AGENT_PATHS * FRAMING_BYTES_PER_PATH
     + NODE_FRAMING_BYTES;
+pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize =
+    BASE_STAGED_CONFLICT_BUNDLE_BYTES + MAX_UNBOUNDED_FRAMING_BYTES * MAX_JSON_ESCAPED_BYTE_WIDTH;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,8 +172,13 @@ fn serialize_guest_bundle<W: Write>(bundle: &ConflictAgentBundle, writer: W) -> 
     serde_json::to_writer(writer, &GuestBundle::from(bundle)).map_err(io::Error::other)
 }
 
-fn guest_path() -> String {
-    format!("{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE}")
+fn guest_path() -> Result<String> {
+    let mut nonce = [0_u8; HOST_NONCE_BYTES];
+    getrandom::fill(&mut nonce).map_err(|_| protocol_rejected())?;
+    let suffix: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!(
+        "{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE_PREFIX}{suffix}{STAGED_CONFLICT_BUNDLE_FILE_SUFFIX}"
+    ))
 }
 
 fn checked_size(bytes: usize, limit_bytes: usize) -> Result<()> {
@@ -180,16 +191,10 @@ fn checked_size(bytes: usize, limit_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn max_staged_conflict_bundle_bytes(bundle: &ConflictAgentBundle) -> usize {
+fn unbounded_framing_bytes(bundle: &ConflictAgentBundle) -> usize {
     let node = bundle.node();
-    let mut framing_bytes = node
-        .stack_id
-        .as_str()
-        .len()
-        .saturating_add(node.operation_id.as_str().len())
-        .saturating_add(node.branch_name.len());
+    let mut bytes = node.stack_id.as_str().len().saturating_add(node.operation_id.as_str().len());
     for entry in bundle.paths() {
-        framing_bytes = framing_bytes.saturating_add(entry.path.len());
         for blob in [
             entry.stages.ancestor.as_ref(),
             entry.stages.ours.as_ref(),
@@ -198,15 +203,15 @@ pub fn max_staged_conflict_bundle_bytes(bundle: &ConflictAgentBundle) -> usize {
         .into_iter()
         .flatten()
         {
-            framing_bytes = framing_bytes.saturating_add(blob.oid.len());
+            bytes = bytes.saturating_add(blob.oid.len());
         }
     }
-    BASE_STAGED_CONFLICT_BUNDLE_BYTES
-        .saturating_add(framing_bytes.saturating_mul(MAX_JSON_ESCAPED_BYTE_WIDTH))
+    bytes
 }
 
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
-    describe_conflict_bundle_within(bundle, max_staged_conflict_bundle_bytes(bundle))
+    checked_size(unbounded_framing_bytes(bundle), MAX_UNBOUNDED_FRAMING_BYTES)?;
+    describe_conflict_bundle_within(bundle, MAX_STAGED_CONFLICT_BUNDLE_BYTES)
 }
 
 pub fn describe_conflict_bundle_within(
@@ -222,7 +227,7 @@ pub fn describe_conflict_bundle_within(
     if bytes != counter.bytes {
         return Err(protocol_rejected());
     }
-    Ok(ConflictBundleFile { path: guest_path(), sha256, bytes })
+    Ok(ConflictBundleFile { path: guest_path()?, sha256, bytes })
 }
 
 pub fn guest_stdin_bytes(input: &AgentRunInput) -> Result<Vec<u8>> {
@@ -235,27 +240,30 @@ pub fn stage_conflict_bundle(
     bundle: &ConflictAgentBundle,
     expected: &ConflictBundleFile,
 ) -> Result<()> {
-    if expected.path != guest_path() {
-        return Err(digest_mismatch());
-    }
-    if share.has_staged_file(STAGED_CONFLICT_BUNDLE_FILE) {
-        let (sha256, bytes) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)?;
+    let name = expected
+        .path
+        .strip_prefix(SHARE_MOUNT_POINT)
+        .and_then(|path| path.strip_prefix('/'))
+        .and_then(|path| path.strip_prefix(STAGED_CONFLICT_BUNDLE_FILE_PREFIX))
+        .and_then(|path| path.strip_suffix(STAGED_CONFLICT_BUNDLE_FILE_SUFFIX))
+        .filter(|nonce| {
+            nonce.len() == HOST_NONCE_BYTES * 2
+                && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(|_| &expected.path[SHARE_MOUNT_POINT.len() + 1..])
+        .ok_or_else(digest_mismatch)?;
+    if share.has_staged_file(name) {
+        let (sha256, bytes) = share.staged_file_digest(name)?;
         if sha256 == expected.sha256 && bytes == expected.bytes {
             return Ok(());
         }
         return Err(digest_mismatch());
     }
-    share.stage_file(
-        STAGED_CONFLICT_BUNDLE_FILE,
-        STAGED_CONFLICT_BUNDLE_MODE,
-        &expected.sha256,
-        expected.bytes,
-        |file| {
-            let mut writer = BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file);
-            serialize_guest_bundle(bundle, &mut writer)?;
-            writer.flush()
-        },
-    )
+    share.stage_file(name, STAGED_CONFLICT_BUNDLE_MODE, &expected.sha256, expected.bytes, |file| {
+        let mut writer = BufWriter::with_capacity(STAGE_WRITE_BUFFER_BYTES, file);
+        serialize_guest_bundle(bundle, &mut writer)?;
+        writer.flush()
+    })
 }
 
 pub fn stage_for_launch(

@@ -4650,7 +4650,7 @@ async fn fenced_owner_cannot_launch_after_preparing_record() {
     ));
     let log = fixture.log.lock().expect("log");
     assert!(!log.is_empty());
-    assert!(!log.iter().any(|entry| entry == "launch"));
+    assert!(!log.contains(&"launch"));
     assert_eq!(fixture.records.lock().expect("records").len(), 1);
 }
 

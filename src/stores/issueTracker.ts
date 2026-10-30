@@ -88,15 +88,16 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     return code !== undefined && isIpcErrorCode(code) ? code : 'ipc'
   }
   function publishIssueTrackerFailure(operation: IssueTrackerOperation, code: IpcError['code'], failure: string,
-    subject: string | null = null, owner: string | null = repoPath.value, visible = true): void {
-    if (isNonFailureOperation(code) || isTransientBusy(code)) return
+    subject: string | null = null, owner: string | null = repoPath.value, visible = true,
+    exhaustedTransient = false): void {
+    if (isNonFailureOperation(code)) return
     if (visible) error.value = failure
     const identity = failureIdentity(operation, subject, owner)
     useMessagesStore().add({ key: identity.subject, identity,
       failure: { kind: 'issue-tracker', code, repository: failureScope(operation, owner) },
       severity: 'error', source: copy.title, text: failure,
       action: operation === 'load' ? { label: copy.retry, run: load } : undefined },
-    { replace: true })
+    { replace: true, exhaustedTransient })
   }
   function dismissIssueTrackerFailure(operation: IssueTrackerOperation, subject: string | null = null,
     owner: string | null = repoPath.value): void {
@@ -246,7 +247,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     if (wait.kind === 'busy' && busyResponses > ISSUE_TRACKER_MUTATION_REPLAY.maxReplays) {
       dropWaiting(key)
       publishIssueTrackerFailure(operation, wait.code, message({ code: wait.code, message: wait.message }), subject,
-        owner, visible)
+        owner, visible, true)
       return
     }
     const tasks = useBackgroundTasksStore()

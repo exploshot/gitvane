@@ -75,9 +75,32 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
+def release_routes(path: Path) -> set[Path]:
+    routes = set()
+    pending = [path]
+    visited = set()
+    while pending:
+        candidate = pending.pop()
+        if candidate in visited:
+            continue
+        visited.add(candidate)
+        for prefix in (candidate, *candidate.parents):
+            routes.add(prefix.resolve())
+            if prefix.is_symlink():
+                pending.append(prefix.parent / os.readlink(prefix) / candidate.relative_to(prefix))
+    return routes
+
+
 def prune_releases(releases: Path, *retained: Path) -> None:
-    linked = {path.resolve() for path in (releases / CURRENT, releases / PREVIOUS) if path.is_symlink()}
-    linked.update(retained)
+    paths = [path.parent / os.readlink(path) for path in (releases / CURRENT, releases / PREVIOUS)
+             if path.is_symlink()]
+    paths.extend(retained)
+    try:
+        linked = {path.resolve() for path in paths}
+        routes = set().union(*(release_routes(path) for path in paths))
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f'cannot inspect gv release links: {error}') from error
+
     def prune_entry(entry: Path) -> None:
         if entry.is_symlink() or not entry.is_dir():
             return
@@ -85,7 +108,7 @@ def prune_releases(releases: Path, *retained: Path) -> None:
         if resolved in linked:
             return
         try:
-            if any(resolved in target.parents for target in linked):
+            if resolved in routes:
                 entry.chmod(entry.lstat().st_mode | stat.S_IRWXU)
                 for child in sorted(entry.iterdir()):
                     prune_entry(child)
@@ -136,7 +159,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
         raise ValueError('current gv release is unavailable')
     original_current = old
     old_previous = link_target(previous)
-    retained = (previous.resolve(),) if old_previous is not None else ()
+    retained = (releases / old_previous,) if old_previous is not None else ()
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         backups = {}
         if not managed:
@@ -166,7 +189,6 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
             if old is not None and old != new:
                 replace_link(previous, old)
             prune_releases(releases, *retained)
-            prune_releases(releases)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
@@ -190,6 +212,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
+        prune_releases(releases)
 
 
 def main() -> None:

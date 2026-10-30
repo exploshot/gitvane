@@ -154,12 +154,13 @@ fn staged_bundle_limit_is_derived_from_the_shared_types_bundle_limits() {
 
 #[test]
 fn oversized_sealed_identifiers_are_refused_by_the_production_limit() {
-    let long_id = "i".repeat(MAX_CONFLICT_AGENT_PATH_BYTES);
-    let long_oid = "o".repeat(1);
+    let operation_id = "operation-2074";
+    let long_id = "i".repeat(MAX_CONFLICT_AGENT_PATH_BYTES - operation_id.len());
+    let long_oid = "o".to_owned();
     let bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new(long_id),
-            operation_id: StackOperationId::new("operation-2074".to_owned()),
+            operation_id: StackOperationId::new(operation_id.to_owned()),
             branch_name: "feature/conflict".to_owned(),
         },
         vec![ConflictAgentPath {

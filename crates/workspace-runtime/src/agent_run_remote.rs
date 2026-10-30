@@ -174,7 +174,7 @@ pub async fn execute(
             if Path::new(&request.repository_path) != admission.canonical() {
                 return Err(refused());
             }
-            services.submit_external(*request).await.map(AgentRunResult::Run)
+            services.submit_external_admitted(*request).await.map(AgentRunResult::Run)
         }
         AgentRunOperation::Show { run_id } => {
             admitted_run(services, admission, run_id).await.map(AgentRunResult::Run)

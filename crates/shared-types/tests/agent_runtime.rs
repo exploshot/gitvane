@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
+use shared_errors::AgentRunRequestField;
 use shared_types::agent_runtime::MAX_PAGE_ROWS;
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
@@ -15,6 +16,40 @@ const LIMIT_ATTEMPTS: u64 = 3;
 const DISPLAY_NAME: &str = "Ada Reviewer";
 const PROVIDER: &str = "OpenAI";
 const TICKET_REF: &str = "NGG-1729";
+const AUTHOR_TASK_REF_WITH_NUMBER: &str =
+    "author:ec49b7166617d78af738d6ac002b2ef420d3c5b9:microVM smoke run 10";
+
+#[test]
+fn author_task_ref_with_number_is_valid_and_invalid_task_ref_names_field() {
+    let input =
+        AgentRunInput::new(BoundedText::new("Run task".to_owned()).expect("instructions"), vec![])
+            .expect("run input");
+    let valid = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::Author,
+        AUTHOR_TASK_REF_WITH_NUMBER.to_owned(),
+        IsolationClass::MicroVm,
+        input.clone(),
+    )
+    .expect("numbered author task reference");
+    assert_eq!(valid.task_ref, AUTHOR_TASK_REF_WITH_NUMBER);
+    assert!(matches!(
+        AgentRunRequest::new(
+            run_id(),
+            "/repo".to_owned(),
+            RunKind::Author,
+            " ".to_owned(),
+            IsolationClass::MicroVm,
+            input,
+        ),
+        Err(shared_errors::Error::AgentRun {
+            reason: shared_errors::AgentRunError::InvalidRequestField {
+                field: AgentRunRequestField::TaskRef
+            }
+        })
+    ));
+}
 
 #[test]
 fn run_origin_metadata_serializes_and_validates() {
@@ -397,6 +432,19 @@ fn run_refusal_uses_typed_ipc_reason() {
         serde_json::to_value(value).unwrap(),
         json!({"kind":"agentRun","reason":"invalidRequest"})
     );
+    let field_error = shared_errors::Error::AgentRun {
+        reason: shared_errors::AgentRunError::InvalidRequestField {
+            field: AgentRunRequestField::TaskRef,
+        },
+    };
+    let field_refusal = refusal(&field_error).expect("field refusal");
+    assert_eq!(field_error.code(), "agent_run_invalid_request_field");
+    assert!(field_error.to_string().contains("taskRef"));
+    assert_eq!(
+        field_refusal,
+        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequestField }
+    );
+    assert!(field_refusal.matches_code(field_error.code()));
 }
 
 #[test]
@@ -420,6 +468,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::InvalidRequest {
             site: shared_errors::InvalidRequestSite::AgentRunDtoValidation,
         },
+        AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
         AgentRunError::ModelRequired,
         AgentRunError::NotFound { run_id: RUN_HEX.into() },
         AgentRunError::InvalidTransition { from: "queued".into(), to: "running".into() },

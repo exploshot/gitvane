@@ -3,7 +3,7 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite, Result};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -661,7 +661,9 @@ impl AgentRunRequest {
             return Err(Error::invalid_agent_run(InvalidRequestSite::RunKindUnsupported));
         }
         if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
-            return Err(Error::invalid_agent_run(InvalidRequestSite::TaskRefInvalid));
+            return Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
+            });
         }
         input.validate()?;
         if kind != RunKind::Conflict && input.conflict_bundle().is_some() {

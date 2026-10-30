@@ -130,7 +130,7 @@ int main(int argc, char **argv)
     int input_open = 1;
     for (;;) {
         struct pollfd streams[3] = {
-            { .fd = STDIN_FILENO, .events = input_open ? POLLIN : 0 },
+            { .fd = input_open ? STDIN_FILENO : -1, .events = POLLIN },
             { .fd = channel, .events = POLLIN },
             { .fd = doorbell, .events = POLLIN },
         };

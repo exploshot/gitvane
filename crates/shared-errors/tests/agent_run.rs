@@ -1,8 +1,9 @@
 use shared_errors::{
-    AgentRunError, ERROR_CODES, Error, ErrorClass, InvalidRequestSite, RunHostUnavailableReason,
+    AgentRunError, AgentRunRequestField, ERROR_CODES, Error, ErrorClass, InvalidRequestSite,
+    RunHostUnavailableReason,
 };
 
-const EXPECTED_RUN_ERRORS: usize = 44;
+const EXPECTED_RUN_ERRORS: usize = 45;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -66,6 +67,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
         (
             AgentRunError::InvalidRequest { site: InvalidRequestSite::LaunchContextMismatch },
             "agent_run_invalid_request",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
+            "agent_run_invalid_request_field",
             ErrorClass::InvalidInput,
         ),
         (AgentRunError::ModelRequired, "agent_run_model_required", ErrorClass::InvalidInput),

@@ -177,12 +177,12 @@ const {
 
             <div v-else-if="row.kind === 'remote'" data-ui="explorer-remote-group" :data-remote="row.name" class="flex h-full min-w-0 items-center gap-gc-4 px-gc-4">
               <GcListRow :full-title="remoteDetail(row.name, row.url)" v-bind="treeItem(row) ?? {}" data-ui="explorer-remote-toggle" :aria-expanded="row.expanded" data-tree-focus
-                density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
+                meta-shrink density="compact" class="h-full flex-1 rounded-gc-4 border-0" @click="toggleRow(row.key)">
                 <template #leading><GcIcon name="chevron" size="branch" :class="row.expanded ? '' : '-rotate-90'" /><GcIcon name="remote" size="nav" /></template>
                 <template #title>{{ row.name }}</template>
                 <template #meta><GcStatusPill tone="info" :label="providerLabel(row.url)" /></template>
               </GcListRow>
-              <GcButton size="row" type="button" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
+              <GcButton size="row" type="button" class="shrink-0" data-ui="explorer-remote-fetch" :aria-label="EXPLORER_COPY.fetchRemote(row.name)" :title="EXPLORER_COPY.fetchRemote(row.name)"
                 :disabled="fetchPending || !remoteNames.includes(row.name)"
                
                 @click="void fetchRemotes([row.name])">

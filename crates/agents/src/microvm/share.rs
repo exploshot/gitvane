@@ -377,10 +377,15 @@ impl WorktreeShare {
     }
 
     fn remove_staged_file(directory: &File, staged: &StagedFile) -> Result<()> {
-        match statat(directory, staged.name.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(found) if found.st_dev == staged.device && found.st_ino == staged.inode => {}
+        let file = match openat(directory, staged.name.as_str(), FILE_FLAGS, Mode::empty()) {
+            Ok(file) => File::from(file),
             Err(rustix::io::Errno::NOENT) => return Ok(()),
             _ => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        };
+        let metadata = file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+        if !metadata.is_file() || metadata.dev() != staged.device || metadata.ino() != staged.inode
+        {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
         }
         match unlinkat(directory, staged.name.as_str(), AtFlags::empty()) {
             Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),

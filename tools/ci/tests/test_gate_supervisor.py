@@ -244,7 +244,7 @@ class GateSupervisorTests(unittest.TestCase):
                           mock.call(group.pid, signal.SIGKILL)])
         self.assertEqual(group.wait.call_args_list,
                          [mock.call(timeout=gate.POST_VERDICT_TERM_SECONDS),
-                          mock.call(timeout=gate.KILL_WAIT_SECONDS)])
+                          mock.call(timeout=gate.STOP_SECONDS)])
 
     def test_stop_timeout_reports_stalled_lane(self):
         with tempfile.TemporaryDirectory() as temporary:

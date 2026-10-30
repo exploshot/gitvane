@@ -769,7 +769,8 @@ def stop(group, deadline=None, red_written=False):
             if group.poll() is None:
                 raise
         try:
-            group.wait(timeout=KILL_WAIT_SECONDS if deadline is not None else STOP_SECONDS)
+            group.wait(timeout=STOP_SECONDS if red_written or deadline is None
+                       else KILL_WAIT_SECONDS)
         except subprocess.TimeoutExpired as error:
             raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
         if expired and not red_written:

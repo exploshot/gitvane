@@ -3,7 +3,7 @@
 use agents::microvm::overlay::{BaseImage, ScratchLayer, ScratchQuota, ScratchRoot};
 use agents::{
     AccountPool, AgentRunFuture, AgentRunner, LeaseService, MicroVmBackendHandle, ModelAccount,
-    RunContext, RunHandle, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
+    RunContext, RunHandle, RunLaunch, RunnerLiveness, RunnerStopReport, SystemAccountPoolClock,
     SystemLeaseClock,
 };
 use sha2::{Digest, Sha256};
@@ -25,7 +25,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,6 +44,11 @@ use workspace_runtime::repository_scope::{
 const HOST_PROGRAM: &str = "/bin/sh";
 const HOST_SECRET: &str = "fixture-host-secret";
 const HOST_ENVIRONMENT: &str = "GITVANE_TEST_SECRET";
+const RUNNER_PROFILES_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const CONFIGURED_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_CONFIGURED_PROFILE_CHILD";
+const CONFIGURED_PROFILE_PASS_MARKER: &str = "configured guest launch passed";
+const CONFIGURED_PROFILE_TEST_NAME: &str =
+    "microvm_launch::configured_guest_launch_survives_removed_host_cli";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
@@ -173,10 +178,10 @@ impl AgentRunner for FakeVmRunner {
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
         self.starts.fetch_add(1, Ordering::SeqCst);
-        self.guest_launches
-            .lock()
-            .expect("guest launches")
-            .push(context.guest_launch.clone().expect("guest launch profile"));
+        self.guest_launches.lock().expect("guest launches").push(match &context.launch {
+            RunLaunch::Guest(guest) => guest.profile.clone(),
+            RunLaunch::HostProcess(_) => panic!("guest launch profile"),
+        });
         let stops = Arc::clone(&self.stops);
         let vm_exited = Arc::clone(&self.vm_exited);
         Box::pin(async move {
@@ -222,120 +227,94 @@ fn trusted_profile() -> RunLaunchConfig {
 }
 
 #[test]
-fn local_task_profile_derives_from_typed_cli_without_environment() {
+fn guest_launch_uses_typed_cli_without_host_profile() {
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
     let population = cases.len();
     assert!(population > 0);
     for (cli, expected_guest) in cases {
-        let mut config = RunLaunchConfig::default();
-        config
-            .ensure_local_task_profile_with_executable(cli, Some(PathBuf::from(HOST_PROGRAM)))
-            .expect("derived profile");
-        assert!(config.resolve(LOCAL_TASK_PROFILE).is_ok());
+        let config = RunLaunchConfig::default();
         assert_eq!(
-            config.resolve_local_task(cli).expect("host profile").profile.executable(),
-            Path::new(HOST_PROGRAM)
-        );
-        assert_eq!(
-            config.resolve_guest(LOCAL_TASK_PROFILE).expect("guest profile").program,
+            config.resolve_guest_run(cli).expect("guest launch").profile.program,
             expected_guest
         );
+        assert!(matches!(
+            config.resolve_explicit_local_task(),
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        ));
     }
-    let mut unavailable = RunLaunchConfig::default();
-    assert!(matches!(
-        unavailable.ensure_local_task_profile_with_executable(AgentCli::Codex, None),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
-    ));
-    assert!(matches!(
-        unavailable.ensure_local_task_profile_with_executable(
-            AgentCli::Codex,
-            Some(PathBuf::from("relative/codex")),
-        ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
-    ));
     let mut overridden = trusted_profile();
-    assert!(overridden.resolve_local_task(AgentCli::Codex).is_ok());
     overridden
         .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "claude".to_owned(), vec![], vec![])
         .expect("developer guest override");
-    overridden
-        .ensure_local_task_profile_with_executable(AgentCli::Codex, None)
-        .expect("override retained");
     assert_eq!(
         overridden.resolve_guest(LOCAL_TASK_PROFILE).expect("guest override").program,
         "claude"
     );
     assert!(matches!(
-        overridden.resolve_guest_local_task(AgentCli::Codex),
+        overridden.resolve_guest_run(AgentCli::Codex),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
     ));
     assert_eq!(
-        overridden.resolve_guest_local_task(AgentCli::ClaudeCode).expect("selected guest").program,
+        overridden.resolve_guest_run(AgentCli::ClaudeCode).expect("selected guest").profile.program,
         "claude"
     );
 }
 
 #[test]
-fn local_task_profile_resolves_current_cli_and_propagates_executable_probe_failure() {
+fn configured_guest_launch_survives_removed_host_cli() {
+    if let Some(guest_profile) = std::env::var_os(CONFIGURED_PROFILE_CHILD_ENVIRONMENT) {
+        let config = RunLaunchConfig::from_host_environment();
+        let guest = config.resolve_guest_run(AgentCli::Codex).expect("configured guest launch");
+        assert_eq!(guest.profile.program, GUEST_PROGRAM);
+        let expected_environment = if guest_profile.is_empty() {
+            Vec::new()
+        } else {
+            vec![(OsString::from(HOST_ENVIRONMENT), OsString::from(HOST_SECRET))]
+        };
+        assert_eq!(guest.environment, expected_environment);
+        let expected_names =
+            if guest_profile.is_empty() { Vec::new() } else { vec![HOST_ENVIRONMENT.to_owned()] };
+        assert_eq!(guest.profile.environment_names, expected_names);
+        assert!(matches!(
+            config.resolve_explicit_local_task(),
+            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+        ));
+        println!("{CONFIGURED_PROFILE_PASS_MARKER}");
+        return;
+    }
+
     let scratch = tempfile::tempdir().expect("scratch");
-    let binaries = scratch.path().join("bin");
-    fs::create_dir(&binaries).expect("binaries");
-    let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+    let missing_host = scratch.path().join("removed-host-cli");
+    let cases = [Some(GUEST_PROGRAM), None];
     let population = cases.len();
     assert!(population > 0);
-    for (_, program) in cases {
-        let executable = binaries.join(program);
-        fs::write(&executable, b"#!/bin/sh\nexit 0\n").expect("executable");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o555)).expect("permissions");
-    }
-    let config = RunLaunchConfig::default().with_search_paths(vec![binaries]);
-    for (cli, program) in cases {
-        assert_eq!(
-            config
-                .resolve_local_task(cli)
-                .expect("host profile")
-                .profile
-                .executable()
-                .to_path_buf(),
-            scratch.path().join("bin").join(program).canonicalize().expect("canonical CLI")
+    for guest_program in cases {
+        let guest_environment_names =
+            if guest_program.is_some() { vec![HOST_ENVIRONMENT] } else { Vec::new() };
+        let mut profiles = serde_json::Map::new();
+        profiles.insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            serde_json::json!({
+                "program": missing_host.display().to_string(),
+                "arguments": [],
+                "environment_allowlist": [HOST_ENVIRONMENT],
+                "guest_program": guest_program,
+                "guest_arguments": [],
+                "guest_environment_names": guest_environment_names
+            }),
         );
-        assert_eq!(config.resolve_guest_local_task(cli).expect("guest profile").program, program);
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .arg("--exact")
+            .arg(CONFIGURED_PROFILE_TEST_NAME)
+            .arg("--nocapture")
+            .env(RUNNER_PROFILES_ENVIRONMENT, serde_json::Value::Object(profiles).to_string())
+            .env(CONFIGURED_PROFILE_CHILD_ENVIRONMENT, guest_program.map_or("", |_| GUEST_PROGRAM))
+            .env(HOST_ENVIRONMENT, HOST_SECRET)
+            .output()
+            .expect("configured profile test process");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains(CONFIGURED_PROFILE_PASS_MARKER));
     }
-    let invalid_path = scratch.path().join("not-a-directory");
-    fs::write(&invalid_path, b"file").expect("invalid PATH component");
-    let mut invalid = RunLaunchConfig::default();
-    assert!(matches!(
-        invalid.ensure_local_task_profile_in_paths(AgentCli::Codex, vec![invalid_path.clone()]),
-        Err(Error::MicroVmRefused {
-            reason: MicroVmRefusal::LaunchExecutableUnreadable(
-                GuestImageProbeFailure::NotADirectory
-            ),
-            ..
-        })
-    ));
-    let recovered = RunLaunchConfig::default()
-        .with_search_paths(vec![invalid_path, scratch.path().join("bin")]);
-    assert_eq!(
-        recovered
-            .resolve_local_task(AgentCli::Codex)
-            .expect("later executable")
-            .profile
-            .executable()
-            .to_path_buf(),
-        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
-    );
-    let intermediate = scratch.path().join("intermediate");
-    fs::create_dir(&intermediate).expect("intermediate directory");
-    let non_normal =
-        RunLaunchConfig::default().with_search_paths(vec![intermediate.join("..").join("bin")]);
-    assert_eq!(
-        non_normal
-            .resolve_local_task(AgentCli::Codex)
-            .expect("normalized executable")
-            .profile
-            .executable(),
-        scratch.path().join("bin/codex").canonicalize().expect("canonical CLI")
-    );
 }
 
 #[test]
@@ -365,10 +344,6 @@ fn login_shell_discovery_ignores_startup_output() {
     let first = scratch.path().join("first");
     let second = scratch.path().join("second");
     fs::create_dir(&first).expect("first CLI directory");
-    let codex = first.join("codex");
-    fs::write(&codex, b"#!/bin/sh\nexit 0\n").expect("installed CLI");
-    fs::set_permissions(&codex, fs::Permissions::from_mode(0o555))
-        .expect("installed CLI permissions");
     fs::write(
         &shell,
         b"#!/bin/sh\nprintf 'startup stdout'\nprintf 'startup stderr' >&2\nshift\nshift\neval \"$1\"\n",
@@ -384,14 +359,6 @@ fn login_shell_discovery_ignores_startup_output() {
     .expect("shell PATH");
     assert_eq!(discovered.len(), 2);
     assert_eq!(discovered, [first, second]);
-    let mut launch = RunLaunchConfig::default();
-    launch
-        .ensure_local_task_profile_in_paths(AgentCli::Codex, discovered)
-        .expect("installed CLI discovered");
-    assert_eq!(
-        launch.resolve_local_task(AgentCli::Codex).expect("local task CLI").profile.executable(),
-        codex.canonicalize().expect("canonical CLI")
-    );
 }
 
 #[test]

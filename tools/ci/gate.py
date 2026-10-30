@@ -48,7 +48,11 @@ EXECUTABLE_GIT_MODE = '100755'
 GATE_MODULE = 'ci'
 LINUX_PROC = Path('/proc')
 LINUX_PROC_STATE_FIELD = 0
+LINUX_PROC_PARENT_FIELD = 1
 LINUX_PROC_GROUP_FIELD = 2
+LINUX_PROC_SESSION_FIELD = 3
+LINUX_PROC_NUMERIC_FIELDS = (LINUX_PROC_PARENT_FIELD, LINUX_PROC_GROUP_FIELD,
+                             LINUX_PROC_SESSION_FIELD)
 DEAD_PROCESS_STATES = {b'Z', b'X', b'x'}
 UNKNOWN_LINUX_MEMBER = object()
 MODULE_FLAGS = ('-m', '--mod')
@@ -617,8 +621,13 @@ def linux_member(entry):
         raw = (entry / 'stat').read_bytes()
     except OSError:
         return linux_unknown_or_gone(entry)
-    fields = raw.rpartition(b') ')[2].split()
-    if len(fields) <= LINUX_PROC_GROUP_FIELD:
+    identity, separator, remainder = raw.rpartition(b') ')
+    if not separator or not identity.startswith(entry.name.encode() + b' ('):
+        return linux_unknown_or_gone(entry)
+    fields = remainder.split()
+    if (len(fields) <= LINUX_PROC_SESSION_FIELD or
+            len(fields[LINUX_PROC_STATE_FIELD]) != 1 or
+            any(not fields[index].isdigit() for index in LINUX_PROC_NUMERIC_FIELDS)):
         return linux_unknown_or_gone(entry)
     try:
         return int(fields[LINUX_PROC_GROUP_FIELD]), fields[LINUX_PROC_STATE_FIELD]

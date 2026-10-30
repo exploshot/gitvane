@@ -95,7 +95,12 @@ class GateSupervisorTests(unittest.TestCase):
 
     def test_linux_group_alive_keeps_lock_for_unreadable_or_malformed_stat(self):
         for stat in (None, b'43 (fixture) Z 1\n',
-                     b'43 (fixture) Z 1 notanumber 0\n'):
+                     b'43 (fixture) Z 1 notanumber 0\n',
+                     b'garbage) Z 1 1234 0\n',
+                     b'44 (fixture) Z 1 1234 0\n',
+                     b'43 (fixture) Z nope 1234 0\n',
+                     b'43 (fixture) Z 1 1234 nope\n',
+                     b'43 (fixture) ZZ 1 1234 0\n'):
             with self.subTest(stat=stat), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 proc = root / 'proc'

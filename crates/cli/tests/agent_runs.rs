@@ -92,6 +92,18 @@ const LATE_ARTIFACT_ID: &str = "ffffffffffffffffffffffffffffffff";
 const LATE_ARTIFACT_INSERT: &str = "INSERT INTO agent_artifacts (id, run_id, kind, relative_path, sha256_hex, size_bytes, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)";
 const PAGED_ARTIFACT_KIND: &str = "paged-artifact";
 const PAGED_ARTIFACT_BYTES: &[u8] = b"paged artifact";
+const TEXT_ARTIFACT_RUN_SEED: u8 = 90;
+const TEXT_ARTIFACT_KIND: &str = "text-artifact";
+const TEXT_ARTIFACT_LOG: &str = "first line\nsecond line\n";
+const TEXT_ARTIFACT_ESCAPED: &str = "first line\\nsecond line\\n";
+const ANSI_ARTIFACT_LOG: &str = "\u{1b}[31mred\u{1b}[0m\n";
+const ANSI_ARTIFACT_ESCAPED: &str = "\\u{1b}[31mred\\u{1b}[0m\\n";
+const SPLIT_ARTIFACT_LOG: &str = "a\u{e9}";
+const SPLIT_ARTIFACT_PREFIX_BYTES: u32 = 2;
+const MALFORMED_SPLIT_ARTIFACT_BYTES: &[u8] = &[0xc3, b'('];
+const INVALID_ARTIFACT_BYTES: &[u8] = &[b'a', 0xff, b'b'];
+const INVALID_ARTIFACT_OFFSET: &str = "not valid UTF-8 at byte offset 1";
+const MALFORMED_SPLIT_ARTIFACT_OFFSET: &str = "not valid UTF-8 at byte offset 0";
 const FOREIGN_RUN_SEED: u8 = 41;
 const PAGED_ARTIFACT_RUN_SEED: u8 = 42;
 const LIVE_OWNER_RUN_SEED: u8 = 43;
@@ -1539,7 +1551,8 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
         },
     )
     .await;
-    assert_bounded(&chunk);
+    assert!(serde_json::to_vec(&chunk.result).unwrap().len() <= MAX_JSON_RESULT_BYTES);
+    assert!(chunk.text.len() <= ARTIFACT_CHUNK_BYTES as usize + MAX_HUMAN_OUTPUT_BYTES);
     let chunk: AgentArtifactChunk = serde_json::from_value(chunk.result).unwrap();
     assert_eq!(chunk.bytes.len(), ARTIFACT_CHUNK_BYTES as usize);
     assert!(!chunk.eof);
@@ -2460,4 +2473,160 @@ async fn model_account_order_and_concurrency_persist_through_cli_commands() {
     assert_eq!(registry.accounts()[0].id.as_str(), SECOND_ACCOUNT_ID);
     assert_eq!(registry.accounts()[0].concurrency_cap, INCREASED_CONCURRENCY);
     assert_eq!(registry.accounts()[1].id.as_str(), FIRST_ACCOUNT_ID);
+}
+
+async fn record_text_artifact(fixture: &RunFixture, bytes: &[u8]) -> (AgentRunId, String) {
+    let run_id = AgentRunId::from_bytes([TEXT_ARTIFACT_RUN_SEED; 16]);
+    let run = fixture.services.admit_queued_for_test(request_for(fixture, run_id)).await.unwrap();
+    let history = AgentHistoryService::new(Arc::clone(&fixture.store), fixture.root.clone());
+    let artifact = history
+        .record_artifact(
+            run_id,
+            None,
+            TEXT_ARTIFACT_KIND.to_owned(),
+            bytes.to_vec(),
+            run.created_at_ms,
+        )
+        .await
+        .unwrap();
+    (run_id, artifact.id)
+}
+
+fn artifact_command(run_id: AgentRunId, artifact_id: &str, max_bytes: u32) -> RunCommand {
+    RunCommand::Artifact {
+        run_id: run_id.to_hex(),
+        artifact_id: artifact_id.to_owned(),
+        offset: 0,
+        max_bytes,
+    }
+}
+
+#[tokio::test]
+async fn artifact_text_mode_prints_the_recorded_content() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) = record_text_artifact(&fixture, TEXT_ARTIFACT_LOG.as_bytes()).await;
+    let output =
+        run_command(&fixture, artifact_command(run_id, &artifact_id, ARTIFACT_CHUNK_BYTES)).await;
+    assert_eq!(
+        output.text,
+        format!(
+            "{artifact_id}\t0\t{} bytes\teof=true\n{TEXT_ARTIFACT_ESCAPED}",
+            TEXT_ARTIFACT_LOG.len()
+        )
+    );
+}
+
+#[tokio::test]
+async fn artifact_text_mode_escapes_terminal_control_sequences() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) = record_text_artifact(&fixture, ANSI_ARTIFACT_LOG.as_bytes()).await;
+    let output =
+        run_command(&fixture, artifact_command(run_id, &artifact_id, ARTIFACT_CHUNK_BYTES)).await;
+    assert!(output.text.ends_with(ANSI_ARTIFACT_ESCAPED));
+    assert!(!output.text.contains('\u{1b}'));
+}
+
+#[tokio::test]
+async fn artifact_text_mode_refuses_content_that_is_not_utf8() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) = record_text_artifact(&fixture, INVALID_ARTIFACT_BYTES).await;
+    let refusal = run_with_services(
+        artifact_command(run_id, &artifact_id, ARTIFACT_CHUNK_BYTES),
+        &fixture.local,
+        Arc::clone(&fixture.store),
+        fixture.root.clone(),
+        &fixture.services,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.code(), "validation");
+    assert!(refusal.message().contains(INVALID_ARTIFACT_OFFSET));
+}
+
+#[tokio::test]
+async fn artifact_text_mode_stops_before_a_character_split_by_the_chunk_limit() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) = record_text_artifact(&fixture, SPLIT_ARTIFACT_LOG.as_bytes()).await;
+    let output =
+        run_command(&fixture, artifact_command(run_id, &artifact_id, SPLIT_ARTIFACT_PREFIX_BYTES))
+            .await;
+    assert_eq!(output.text, format!("{artifact_id}\t0\t1 bytes\teof=false\na"));
+    let chunk: AgentArtifactChunk = serde_json::from_value(output.result).unwrap();
+    assert_eq!(chunk.bytes.len(), SPLIT_ARTIFACT_PREFIX_BYTES as usize);
+
+    let partial = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: artifact_id.clone(),
+            offset: 1,
+            max_bytes: 1,
+        },
+    )
+    .await;
+    assert_eq!(partial.text, format!("{artifact_id}\t1\t0 bytes\teof=false"));
+    let partial: AgentArtifactChunk = serde_json::from_value(partial.result).unwrap();
+    assert_eq!(partial.bytes.len(), 1);
+
+    let completed = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: artifact_id.clone(),
+            offset: 1,
+            max_bytes: 2,
+        },
+    )
+    .await;
+    assert_eq!(completed.text, format!("{artifact_id}\t1\t2 bytes\teof=true\n\u{e9}"));
+}
+
+#[tokio::test]
+async fn artifact_text_mode_refuses_malformed_sequence_after_a_chunk_boundary() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) =
+        record_text_artifact(&fixture, MALFORMED_SPLIT_ARTIFACT_BYTES).await;
+    let refusal = run_with_services(
+        artifact_command(run_id, &artifact_id, 1),
+        &fixture.local,
+        Arc::clone(&fixture.store),
+        fixture.root.clone(),
+        &fixture.services,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.code(), "validation");
+    assert!(refusal.message().contains(MALFORMED_SPLIT_ARTIFACT_OFFSET));
+}
+
+#[tokio::test]
+async fn artifact_text_mode_bounds_escaped_content_and_resumes_at_displayed_offset() {
+    let fixture = run_fixture().await;
+    let (run_id, artifact_id) =
+        record_text_artifact(&fixture, &vec![0; ARTIFACT_CHUNK_BYTES as usize]).await;
+    let output =
+        run_command(&fixture, artifact_command(run_id, &artifact_id, ARTIFACT_CHUNK_BYTES)).await;
+    assert!(output.text.len() <= ARTIFACT_CHUNK_BYTES as usize + MAX_HUMAN_OUTPUT_BYTES);
+    let (header, rendered) = output.text.split_once('\n').unwrap();
+    let displayed_bytes: usize =
+        header.split('\t').nth(2).unwrap().strip_suffix(" bytes").unwrap().parse().unwrap();
+    assert!(displayed_bytes > 0);
+    assert!(displayed_bytes < ARTIFACT_CHUNK_BYTES as usize);
+    assert!(header.ends_with("eof=false"));
+    assert_eq!(rendered, "\\u{0}".repeat(displayed_bytes));
+    let chunk: AgentArtifactChunk = serde_json::from_value(output.result).unwrap();
+    assert_eq!(chunk.bytes.len(), ARTIFACT_CHUNK_BYTES as usize);
+    assert!(chunk.eof);
+
+    let resumed = run_command(
+        &fixture,
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id,
+            offset: displayed_bytes as u64,
+            max_bytes: 1,
+        },
+    )
+    .await;
+    assert!(resumed.text.ends_with("\\u{0}"));
 }

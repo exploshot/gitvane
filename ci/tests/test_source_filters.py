@@ -191,7 +191,10 @@ class SourceFilters(unittest.TestCase):
         includes = self.ci_array('CI_TEST_SOURCE')
         required = {
             'CLAUDE.md',
+            'README.md',
+            '.github/workflows/desktop-bundles.yml',
             'docs/architecture-plan.md',
+            'docs/install-testers.md',
             'docs/tests/**',
             'src-tauri/src/lib.rs',
             'crates/store/src/schema.rs',

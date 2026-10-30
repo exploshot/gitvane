@@ -21,6 +21,9 @@ historical and current bindings to be byte-for-byte identical before writing the
 manifest. Generator wrapper, Dagger command, source filter, container, and mount
 changes are therefore evaluated by their respective revision's execution
 definition; the guard infrastructure is not exempted.
+With a non-empty `DAGGER_CACHE_SLOT`, both calls receive `--cache-slot`;
+capture refuses before any Dagger call when the archived module does not
+declare the `cacheSlot` constructor argument (NGG-2113).
 
 ## Generation, checking, and a declared IPC change
 

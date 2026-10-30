@@ -187,6 +187,7 @@ describe('GcAgentsView', () => {
       run: agentRun(), worktreeAvailability: 'none', steps: [], artifacts: [],
       nextStepSequence: null, nextArtifactId: null,
     }).mockResolvedValue(detail)
+    mocks.getAgentRun.mockResolvedValue(detail.run)
     mocks.readAgentArtifactChunk.mockResolvedValue({ artifactId, offset: 0,
       bytes: Array.from(new TextEncoder().encode(payload)), eof: true })
     mocks.getAgentRunReplay.mockResolvedValueOnce(agentReplay()).mockResolvedValue(agentReplay({ events: [agentEvent({
@@ -474,6 +475,9 @@ describe('GcAgentsView', () => {
     await flushPromises()
     await wrapper.get('[data-ui="agent-mailboxes.mode.agentRun"]').setValue('hold')
     const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun({ revision: 5 }),
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    mocks.getAgentRun.mockResolvedValue(agentRun({ revision: 5 }))
     receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
     await flushPromises()
     expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(1)
@@ -630,6 +634,12 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(wrapper.find('[data-ui="agent-mailboxes.mode.agentSession"]').exists()).toBe(false)
     const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ revision: 5 }),
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+      .mockResolvedValue({ run: agentRun({ revision: 6 }), worktreeAvailability: 'none',
+        steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    mocks.getAgentRun.mockResolvedValueOnce(agentRun({ revision: 5 }))
+      .mockResolvedValue(agentRun({ revision: 6 }))
     receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
     await flushPromises()
     expect(busMocks.getAgentBusMailboxes).toHaveBeenCalledTimes(2)
@@ -657,6 +667,9 @@ describe('GcAgentsView', () => {
       state: 'repositoryUnavailable', value: { repositoryPath: AGENT_TEST_REPOSITORY },
     })
     const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    mocks.getAgentRunDetail.mockResolvedValue({ run: agentRun({ revision: 5 }),
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    mocks.getAgentRun.mockResolvedValue(agentRun({ revision: 5 }))
     receive(agentEvent({ state: 'running', revision: 5, sequence: 1 }))
     await flushPromises()
     expect(useAgentRunsStore(pinia).runs[runId]).toBeDefined()
@@ -1326,6 +1339,11 @@ describe('GcAgentsView', () => {
     const subscriptions = mocks.subscribeAgentRuns.mock.calls
     expect(subscriptions.length).toBeGreaterThan(0)
     const receive = subscriptions[0]?.[2] as (event: ReturnType<typeof agentEvent>) => void
+    mocks.getAgentRunDetail.mockResolvedValueOnce({
+      run: agentRun({ state: 'running', revision: run.revision + 1 }),
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+    })
+    mocks.getAgentRun.mockResolvedValue(agentRun({ state: 'running', revision: run.revision + 1 }))
     receive(agentEvent({ runId: run.runId, state: 'running', revision: run.revision + 1, sequence: 1 }))
     await flushPromises()
     expect(wrapper.get(`[data-node-id="run:${run.runId}"]`).attributes('data-state')).toBe('running')
@@ -1475,6 +1493,27 @@ describe('GcAgentsView', () => {
     await wrapper.get('[data-ui="agent-workspace.open-worktree"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.agents-detail [role="alert"]').exists()).toBe(false)
+  })
+
+  it('enables Open Worktree after a same-state worktree creation event', async () => {
+    const preparing = agentRun({ state: 'preparing' })
+    const created = agentRun({ state: 'preparing', revision: preparing.revision + 1,
+      worktreePath: '/work/agent', worktreeId: '00000000000000000000000000000002' })
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [preparing], nextCursor: null })
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: preparing, worktreeAvailability: 'none',
+      steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+      .mockResolvedValue({ run: created, worktreeAvailability: 'available',
+        steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null })
+    mocks.getAgentRun.mockResolvedValue(created)
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.open-worktree"]').attributes('disabled')).toBeDefined()
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ state: 'preparing', revision: created.revision, sequence: 1 }))
+    await flushPromises()
+    const openWorktree = wrapper.get('[data-ui="agent-workspace.open-worktree"]')
+    expect(openWorktree.attributes('disabled')).toBeUndefined()
+    expect(openWorktree.text()).toBe(AGENT_WORKBENCH_COPY.openWorktree)
   })
 
   it('shows the recorded attached layer after the active selection changes', async () => {

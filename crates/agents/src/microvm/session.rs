@@ -5009,9 +5009,10 @@ impl AgentRunner for MicroVmRunner {
                 None => limits,
             };
             context.input.validate()?;
-            let guest_launch = context.guest_launch.clone().ok_or_else(|| {
-                refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile)
-            })?;
+            let crate::RunLaunch::Guest(guest_run) = &context.launch else {
+                return Err(refused(MicroVmStage::Preflight, MicroVmRefusal::MissingLaunchProfile));
+            };
+            let guest_launch = guest_run.profile.clone();
             let (guest_program, guest_cli_layer) = match guest_launch.program.as_str() {
                 CODEX_CLI => (CODEX_PROGRAM, CODEX_CLI),
                 CLAUDE_CLI => (CLAUDE_PROGRAM, CLAUDE_CLI_LAYER),
@@ -5026,10 +5027,8 @@ impl AgentRunner for MicroVmRunner {
                 .environment_names
                 .iter()
                 .map(|name| {
-                    context
-                        .launch
-                        .profile
-                        .environment()
+                    guest_run
+                        .environment
                         .iter()
                         .find(|(key, _)| key.as_os_str() == std::ffi::OsStr::new(name.as_str()))
                         .cloned()

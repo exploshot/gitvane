@@ -3,7 +3,7 @@ use crate::agent_tooling::{valid_tool_oid, valid_tool_text};
 use crate::{AgentProposalDraftRef, Worktree};
 use serde::de::{Error as DeError, IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
@@ -684,8 +684,13 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if kind == RunKind::UserLayerBuild || !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+        if kind == RunKind::UserLayerBuild {
             return Err(invalid_request());
+        }
+        if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+            return Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: AgentRunRequestField::TaskRef },
+            });
         }
         input.validate()?;
         if kind != RunKind::Conflict && input.conflict_bundle().is_some() {

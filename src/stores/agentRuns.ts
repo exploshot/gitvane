@@ -20,11 +20,12 @@ export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 function publishRunFailure(run: AgentRun): void {
   const message = agentRunFailureText(run.failure)
+  const messages = useMessagesStore()
+  messages.dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
   if (message === null) {
-    useMessagesStore().dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
     return
   }
-  useMessagesStore().add({ key: `agent-run:${run.runId}`,
+  messages.add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
     failure: { kind: 'agent-run', code: String(run.failure) },
     source: AGENT_RUN_COPY.runFailed, text: message })

@@ -154,7 +154,8 @@ describe('agent runs store', () => {
     receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
     await flushPromises()
     expect(useMessagesStore().items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ severity: 'error', text: AGENT_RUN_COPY.environmentLayerUnavailable }),
+      expect.objectContaining({ severity: 'error',
+        text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.preflight, AGENT_RUN_COPY.environmentLayerUnavailable) }),
     ]))
   })
 

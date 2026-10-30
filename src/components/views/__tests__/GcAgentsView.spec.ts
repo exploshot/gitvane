@@ -8,7 +8,7 @@ import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
 import { MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
-import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_FAILURE_STAGES, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -130,6 +130,20 @@ function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: str
   if (targetRunId !== null) useShellStore(pinia).openAgentRun(targetRunId)
   const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia], stubs: { teleport: true } } })
   return { wrapper, repository, pinia }
+}
+
+async function publishLiveFailure(failure: AgentRun['failure']) {
+  const view = mountView()
+  await flushPromises()
+  expect(useMessagesStore(view.pinia).items.filter(item => item.failure?.kind === 'agent-run')).toHaveLength(0)
+  mocks.getAgentRunDetail.mockResolvedValueOnce({
+    run: agentRun({ state: 'failed', revision: 5, failure }), worktreeAvailability: 'none',
+    steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+  })
+  const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+  receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+  await flushPromises()
+  return view
 }
 
 function firstEgressArtifactPage() {
@@ -1673,31 +1687,31 @@ describe('GcAgentsView', () => {
   })
 
   it('shows the typed unavailable reason for a missing CLI session', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'sessionUnavailable' as AgentRun['failure'] })], nextCursor: null,
-    })
-    const { wrapper } = mountView()
-    await flushPromises()
+    const failure = 'sessionUnavailable' as AgentRun['failure']
+    const { wrapper, pinia } = await publishLiveFailure(failure)
     expect(wrapper.find('[data-ui="agent-runs.unavailable-reason"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.sessionUnavailable)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.sessionUnavailable),
+    }])
   })
 
   it('reports inbox delivery failure in the message centre', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'inboxDeliveryFailed' as AgentRun['failure'] })], nextCursor: null,
-    })
-    mountView()
-    await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxDeliveryFailed)).toBe(true)
+    const failure = 'inboxDeliveryFailed' as AgentRun['failure']
+    const { pinia } = await publishLiveFailure(failure)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.inboxDeliveryFailed),
+    }])
   })
 
   it('reports malformed inbox frames separately in the message centre', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'inboxProtocolRejected' as AgentRun['failure'] })], nextCursor: null,
-    })
-    mountView()
-    await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxProtocolRejected)).toBe(true)
+    const failure = 'inboxProtocolRejected' as AgentRun['failure']
+    const { pinia } = await publishLiveFailure(failure)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.inboxProtocolRejected),
+    }])
   })
 
   it('shows the durable account wait and reset time with cancel available', async () => {

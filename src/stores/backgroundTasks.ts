@@ -378,8 +378,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           current.progress = null
           const retry = busyRetries.get(current.id)
           if (retry === undefined) return
-          if (!busyRetryTimers.has(current.id)) {
-            const delay = (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now()
+          const scheduleRetry = (): void => {
+            if (busyRetryTimers.has(current.id)) return
+            const delay = Math.max(0, (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now())
             busyRetryTimers.set(current.id, setTimeout(() => {
               busyRetryTimers.delete(current.id)
               const activeJob = find(id)?.job
@@ -388,11 +389,22 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
               try {
                 retry()
               } catch (reason: unknown) {
-                if (isCredentialPending(reason)) return
+                if (isTransientBusy(reason) || isCredentialPending(reason)) {
+                  const backoff = busyPolls.get(id)
+                  if (backoff === undefined) {
+                    fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
+                    return
+                  }
+                  busyPolls.set(id, { attempts: backoff.attempts,
+                    nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** backoff.attempts })
+                  scheduleRetry()
+                  return
+                }
                 fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
               }
             }, delay))
           }
+          scheduleRetry()
           return
         }
         failJobPoll(id, sequence, job, { message: result.data.phase.detail }, code ?? BACKGROUND_TASK_JOB_FAILED_CODE)
@@ -496,6 +508,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     task.queuedAt = Date.now()
     task.queuedWaitMs = null
     task.progress = null
+    reveal(id)
   }
 
   function observeStatus(source: BackgroundStatusSource): () => void {

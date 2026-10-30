@@ -1,8 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { config, enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { h, nextTick } from 'vue'
+import { h, nextTick, ref } from 'vue'
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
+import GcIssueTrackerSettings from '@/components/organisms/GcIssueTrackerSettings.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcIssueHovercard from '@/components/molecules/GcIssueHovercard.vue'
@@ -20,6 +21,7 @@ import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { COMMIT_HOVER } from '@/constants/commitHover'
 import { REPOSITORY_ISSUES_COPY, TRACKER_HOVER_LOOKUP_CONCURRENCY } from '@/constants/repositoryIssues'
 import { ISSUE_TRACKER_COPY } from '@/constants/issueTracker'
+import { CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -52,7 +54,7 @@ function foundTrackerPreviews(): void {
       ...trackerPreview(issueId), connectionId, issueId,
     } } }))
 }
-const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), warmIssueTrackerPreviews: vi.fn(), cancelIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(), getProviderReference: vi.fn(), listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn(), openChangeRequestInBrowser: vi.fn() }))
+const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), connectIssueTracker: vi.fn(), getIssueTrackerPreview: vi.fn(), warmIssueTrackerPreviews: vi.fn(), cancelIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn(), resolveRepositoryProviderLink: vi.fn(), listProviderAccounts: vi.fn(), mapProviderRepository: vi.fn(), getProviderReference: vi.fn(), listProviderIssues: vi.fn(), openProviderIssueInBrowser: vi.fn(), openChangeRequestInBrowser: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc, ISSUE_TRACKER_CONSTANTS: { maxPrefixes: 16 } }))
 vi.mock('@/api/issuePreview', () => ({ getIssueTrackerPreview: ipc.getIssueTrackerPreview, warmIssueTrackerPreviews: ipc.warmIssueTrackerPreviews, cancelIssueTrackerPreview: ipc.cancelIssueTrackerPreview }))
 let visibility: { show: (elements: HTMLElement[]) => void; hide: (elements: HTMLElement[]) => void }
@@ -120,6 +122,60 @@ const validTrackerPreview: TrackerIssuePreview = {
   commentCount: null, latestComment: null,
 }
 describe('workspace issue integration', () => {
+  it('replays a waiting connection after settings is no longer visible', async () => {
+    const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
+    ipc.connectIssueTracker
+      .mockResolvedValueOnce({ status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Approve keychain access' } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'connected', connection } })
+    vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async reloads => {
+      await Promise.all(reloads().map(reload => reload()))
+    })
+    const showSettings = ref(true)
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' },
+      slots: { default: () => showSettings.value ? h(GcIssueTrackerSettings) : null } })
+    await flushPromises()
+    expect(wrapper.find('.issue-settings').exists()).toBe(true)
+    const tracker = useIssueTrackerStore()
+    await tracker.connect(connection, 'private-test-token', '')
+    expect(tracker.credentialWaiting).toBe(true)
+    showSettings.value = false
+    await nextTick()
+    expect(wrapper.find('.issue-settings').exists()).toBe(false)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+    await flushPromises()
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    expect(ipc.connectIssueTracker).toHaveBeenLastCalledWith(connection, 'private-test-token')
+    expect(tracker.credentialWaiting).toBe(false)
+  })
+  it('replays a waiting connection again for a focus that arrives during an active replay', async () => {
+    const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
+    const awaitingApproval = { status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Approve keychain access' } }
+    let finishReplay: ((value: typeof awaitingApproval) => void) | undefined
+    ipc.connectIssueTracker
+      .mockResolvedValueOnce(awaitingApproval)
+      .mockImplementationOnce(() => new Promise(resolve => { finishReplay = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'connected', connection } })
+    vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async reloads => {
+      await Promise.all(reloads().map(reload => reload()))
+    })
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' } })
+    await flushPromises()
+    const tracker = useIssueTrackerStore()
+    await tracker.connect(connection, 'private-test-token', '')
+    expect(tracker.credentialWaiting).toBe(true)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    finishReplay?.(awaitingApproval)
+    await flushPromises()
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(3)
+    expect(ipc.connectIssueTracker).toHaveBeenLastCalledWith(connection, 'private-test-token')
+    expect(tracker.credentialWaiting).toBe(false)
+  })
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
     await flushPromises()

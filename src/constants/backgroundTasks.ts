@@ -18,6 +18,7 @@ export type BackgroundTaskKind =
   | 'user-layer'
   | 'guest-layer'
   | 'credential-approval'
+  | 'issue-tracker-mutation'
 
 export const BACKGROUND_TASK_REVEAL_MS = 400
 export const BACKGROUND_TASK_JOB_POLL_MS = 40
@@ -44,6 +45,7 @@ function taskLabel(kind: BackgroundTaskKind, subject: string | null): string {
     case 'push': return subject === null ? 'Pushing' : `Pushing to ${subject}`
     case 'indexing': return 'Indexing history'
     case 'credential-approval': return 'Waiting for keychain approval'
+    case 'issue-tracker-mutation': return subject === null ? 'Waiting to update issue tracker' : `Waiting to update issue tracker ${subject}`
     case 'history-search': return 'Searching code history'
     case 'worktree-prune': return 'Pruning stale worktrees'
     case 'history-purge': return 'Purging history'

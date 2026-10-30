@@ -163,7 +163,6 @@ def start_child(command, **options):
 
 def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
-    timeout = bounded_seconds()
     process = None
     try:
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -172,7 +171,7 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                                   env=environment, cwd=cwd, text=text)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        stdout, stderr = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(timeout=bounded_seconds())
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         if check:
             result.check_returncode()

@@ -10,10 +10,10 @@ use git2::{Repository, Signature};
 use shared_errors::{AgentBusRejection, Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION,
-    PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
-    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationOutcome, PreviewFailure,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::preview::{PreviewAdapterCapability, PreviewAdapterStatus};
 use shared_types::repository_configuration::ConfigurationScope;
@@ -31,6 +31,7 @@ use workspace_runtime::repository_scope::{
 
 const ADAPTER_SESSION_ID: &str = "preview-session";
 const ADAPTER_REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MANAGED_PREVIEW_TOOLCHAIN: &str = "node";
 
 fn adapter_wire(message: serde_json::Value) -> String {
     adapter_wire_epoch(message, 0)
@@ -1685,6 +1686,72 @@ async fn missing_preview_bundle_returns_typed_guest_unavailable() {
 }
 
 #[tokio::test]
+async fn preview_image_installed_after_startup_enables_configuration_and_launch() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.managed_image.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let installed = Arc::new(AtomicBool::new(false));
+    let available = Arc::clone(&installed);
+    let available_launcher = Arc::clone(&launcher);
+    let resolve = Arc::new(move || {
+        if !available.load(Ordering::SeqCst) {
+            return Err(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+            });
+        }
+        let selected: Arc<dyn PreviewGuestLauncher> = available_launcher.clone();
+        Ok(selected)
+    });
+    let service =
+        PreviewService::with_launcher_resolver_for_test(Arc::clone(&fixture.store), resolve);
+    let repository = Repository::open(fixture._repository.path()).expect("repository");
+    std::fs::write(
+        fixture._repository.path().join("web/package.json"),
+        r#"{"scripts":{"dev":"vite"}}"#,
+    )
+    .expect("package manifest");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("web/package.json")).expect("stage package manifest");
+    let tree_id = index.write_tree().expect("tree id");
+    index.write().expect("index write");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let parent = repository.head().expect("head").peel_to_commit().expect("parent");
+    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
+    let revision = repository
+        .commit(Some("HEAD"), &signature, &signature, "preview marker", &tree, &[&parent])
+        .expect("preview revision");
+    let mut identity = fixture.identity.clone();
+    identity.revision = revision.to_string();
+    let context = shared_types::repository_configuration::ResolutionContext {
+        branch_name: None,
+        worktree_identity: None,
+    };
+    assert_eq!(
+        service.configuration_source(&fixture.request.repository_path, &identity, &context, true),
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(
+        service.start(fixture.request.clone()).await.expect("missing image"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    installed.store(true, Ordering::SeqCst);
+    let configured =
+        service.configuration_source(&fixture.request.repository_path, &identity, &context, true);
+    let PreviewConfigurationOutcome::Draft(draft) = configured else {
+        panic!("installed image did not enable configuration");
+    };
+    assert_eq!(draft.proposal.image, IMAGE);
+    let started = service.start(fixture.request).await.expect("installed image");
+    let PreviewStartOutcome::Session(session) = started else {
+        panic!("installed image did not enable launch");
+    };
+    assert_eq!(session.phase, PreviewPhase::Running);
+    assert_eq!(launcher.launches.lock().expect("launches").len(), 1);
+    service.stop(fixture.identity, session.generation).expect("stop preview");
+}
+
+#[tokio::test]
 async fn invalid_preview_start_is_a_typed_repository_unavailable_outcome() {
     let data = tempfile::tempdir().expect("app data");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
@@ -2681,6 +2748,7 @@ struct PreviewLaunchRecord {
 struct FakeLauncher {
     guest: Arc<FakeGuest>,
     launches: Mutex<Vec<PreviewLaunchRecord>>,
+    managed_image: AtomicBool,
     refused: AtomicBool,
     teardown_after_record: AtomicBool,
     refuse_recovery: AtomicBool,
@@ -2697,6 +2765,7 @@ impl FakeLauncher {
         Self {
             guest: Arc::new(FakeGuest::new()),
             launches: Mutex::new(Vec::new()),
+            managed_image: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             teardown_after_record: AtomicBool::new(false),
             refuse_recovery: AtomicBool::new(false),
@@ -2711,6 +2780,11 @@ impl FakeLauncher {
 }
 
 impl PreviewGuestLauncher for FakeLauncher {
+    fn managed_image(&self, toolchain: &str) -> Option<String> {
+        (self.managed_image.load(Ordering::SeqCst) && toolchain == MANAGED_PREVIEW_TOOLCHAIN)
+            .then(|| IMAGE.to_owned())
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,

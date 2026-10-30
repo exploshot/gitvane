@@ -90,6 +90,8 @@ const FIXTURE_ACCOUNT_TIMESTAMP: i64 = 1;
 const INITIAL_DETECTION_COUNT: usize = 1;
 #[cfg(target_os = "linux")]
 const RACE_DETECTION_COUNT: usize = 3;
+#[cfg(target_os = "linux")]
+const REPLACEMENT_SIDECAR_VERSION: &str = "1.0.1";
 
 #[cfg(target_os = "linux")]
 fn fixture_digest(bytes: &[u8]) -> String {
@@ -540,6 +542,25 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
     );
     let retained = fixture.services.select_runner(IsolationClass::MicroVm).expect("valid runner");
     assert!(Arc::ptr_eq(&first, &retained));
+    let sidecar_manifest = fixture.resources.join("sidecars/manifest.json");
+    let mut sidecar: serde_json::Value =
+        serde_json::from_slice(&fs::read(&sidecar_manifest).expect("sidecar manifest"))
+            .expect("sidecar document");
+    sidecar["binaries"][0]["version"] = serde_json::json!(REPLACEMENT_SIDECAR_VERSION);
+    let next_sidecar_manifest = fixture.resources.join("sidecars/replacement-manifest.json");
+    fs::write(&next_sidecar_manifest, serde_json::to_vec(&sidecar).expect("sidecar bytes"))
+        .expect("replacement sidecar manifest");
+    fs::set_permissions(
+        &next_sidecar_manifest,
+        fs::metadata(&sidecar_manifest).expect("sidecar metadata").permissions(),
+    )
+    .expect("sidecar permissions");
+    fs::rename(next_sidecar_manifest, sidecar_manifest).expect("replace sidecar manifest");
+    let sidecar_runner = fixture
+        .services
+        .select_runner(IsolationClass::MicroVm)
+        .expect("replacement sidecar runner");
+    assert!(!Arc::ptr_eq(&retained, &sidecar_runner));
     fs::write(&replacement, FIXTURE_KERNEL).expect("corrupt replacement");
     fs::set_permissions(&replacement, permissions.clone()).expect("replacement permissions");
     fs::rename(&replacement, &rootfs).expect("replace rootfs");

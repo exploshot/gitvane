@@ -38,6 +38,26 @@ pub trait PreviewClock: Send + Sync {
     fn now(&self) -> Instant;
 }
 
+type PreviewLauncherResolver = dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync;
+
+struct ReloadingPreviewLauncher {
+    resolve: Arc<PreviewLauncherResolver>,
+}
+
+impl PreviewGuestLauncher for ReloadingPreviewLauncher {
+    fn managed_image(&self, toolchain: &str) -> Option<String> {
+        (self.resolve)().ok()?.managed_image(toolchain)
+    }
+
+    fn launch(
+        &self,
+        request: PreviewLaunchRequest<'_>,
+        record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
+    ) -> Result<Arc<dyn PreviewGuest>> {
+        (self.resolve)()?.launch(request, record)
+    }
+}
+
 pub struct SystemPreviewClock;
 
 impl PreviewClock for SystemPreviewClock {
@@ -316,23 +336,32 @@ impl PreviewService {
         app_data_dir: &Path,
         resource_dir: Option<&Path>,
     ) -> Self {
-        let launcher: Arc<dyn PreviewGuestLauncher> = match resource_dir {
-            Some(resource_dir) => {
-                match crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, app_data_dir) {
-                    Ok(bundle) => Arc::new(bundle.replaceable_preview_launcher()),
-                    Err(error) => Arc::new(
-                        agents::microvm::preview::MicroVmPreviewLauncher::unavailable(error),
-                    ),
-                }
-            }
-            None => Arc::new(agents::microvm::preview::MicroVmPreviewLauncher::unavailable(
-                Error::MicroVmRefused {
-                    stage: shared_errors::MicroVmStage::Artifact,
-                    reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-                },
-            )),
-        };
+        let resource_dir = resource_dir.map(Path::to_path_buf);
+        let app_data_dir = app_data_dir.to_path_buf();
+        let resolve: Arc<PreviewLauncherResolver> = Arc::new(move || {
+            let resource_dir = resource_dir.as_deref().ok_or(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+            })?;
+            let bundle =
+                crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &app_data_dir)?;
+            Ok(Arc::new(bundle.replaceable_preview_launcher()))
+        });
+        let launcher: Arc<dyn PreviewGuestLauncher> =
+            Arc::new(ReloadingPreviewLauncher { resolve });
         Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_launcher_resolver_for_test(
+        store: Arc<SqlStore>,
+        resolve: Arc<dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync>,
+    ) -> Self {
+        Self::with_launcher_and_clock(
+            store,
+            Arc::new(ReloadingPreviewLauncher { resolve }),
+            Arc::new(SystemPreviewClock),
+        )
     }
 
     fn drain_recorded_residue_with(

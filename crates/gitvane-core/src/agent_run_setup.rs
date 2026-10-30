@@ -440,19 +440,15 @@ impl MicroVmDetector {
             Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
         };
         let digest = bundle.manifest_digest().to_owned();
-        let detection = if current_digest == Some(digest.as_str()) {
-            MicroVmDetection::Unchanged
-        } else {
-            match runner_for_bundle(
-                bundle,
-                Arc::clone(&self.store),
-                Arc::clone(&self.gateway),
-                self.scheduler.clone(),
-                Arc::clone(&self.profile_loader),
-            ) {
-                Ok(runner) => MicroVmDetection::Available(runner),
-                Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
-            }
+        let detection = match runner_for_bundle(
+            bundle,
+            Arc::clone(&self.store),
+            Arc::clone(&self.gateway),
+            self.scheduler.clone(),
+            Arc::clone(&self.profile_loader),
+        ) {
+            Ok(runner) => MicroVmDetection::Available(runner),
+            Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
         };
         let after = match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir) {
             Ok(after) => after,

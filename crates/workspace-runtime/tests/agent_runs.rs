@@ -181,6 +181,8 @@ const EGRESS_TEST_HOST: &str = "api.example.test";
 const EGRESS_DENIAL_SEQUENCE: u64 = 1;
 const EGRESS_EXIT_SEQUENCE: u64 = 2;
 const PROCESS_PROGRAM: &str = "/bin/sh";
+const DISAPPEARING_PROGRAM_FILE: &str = "runner";
+const PROCESS_COMMAND_FLAG: &str = "-c";
 const PROCESS_ARGUMENT: &str = "read -r task || :; trap 'exit 0' TERM; while :; do sleep 1; done";
 const SHORT_PROCESS_ARGUMENT: &str = "read -r task || :; exit 0";
 const DIRTY_PROCESS_ARGUMENT: &str = "read -r task || :; touch dirty-artifact; exit 0";
@@ -11147,6 +11149,55 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
     assert_eq!(report.examined, 1);
     let completed = wait_for_removed_completion(&restarted, queued.run_id).await;
     assert_eq!(completed.disposition, WorktreeDisposition::Removed);
+}
+
+#[tokio::test]
+async fn disappeared_launch_executable_settles_queued_run_with_profile_site() {
+    let program_directory = tempfile::tempdir().expect("program directory");
+    let executable = program_directory.path().join(DISAPPEARING_PROGRAM_FILE);
+    std::fs::copy(PROCESS_PROGRAM, &executable).expect("temporary executable");
+    std::fs::set_permissions(
+        &executable,
+        std::fs::Permissions::from_mode(DEFINITION_EXECUTABLE_MODE),
+    )
+    .expect("executable permissions");
+    let mut launch = RunLaunchConfig::default();
+    launch.register_local_task_ref(TASK_REF.to_owned()).expect("local task reference");
+    launch
+        .insert(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            executable.clone(),
+            vec![OsString::from(PROCESS_COMMAND_FLAG), OsString::from(SHORT_PROCESS_ARGUMENT)],
+            Vec::new(),
+        )
+        .expect("launch profile");
+    let fixture = fixture_with_launch(launch).await;
+    let gate = Arc::new(RunGate { reached: Default::default(), release: Default::default() });
+    let services = fixture.services.clone().with_submit_gate_for_test(Arc::clone(&gate));
+    let submitted = request(&fixture.path);
+    let run_id = submitted.run_id;
+    let submit = tokio::spawn(async move { services.submit(submitted).await });
+    tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+        .await
+        .expect("admission deadline");
+    assert_eq!(
+        fixture.store.get_agent_run(run_id).await.expect("queued row").run.state,
+        RunState::Queued
+    );
+    std::fs::remove_file(executable).expect("remove executable after admission");
+    gate.release.notify_one();
+    assert!(matches!(
+        submit.await.expect("submitted dispatch").expect_err("invalid launch profile"),
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        }
+    ));
+    let failed = fixture.services.get(run_id).await.expect("settled run");
+    assert_eq!(failed.state, RunState::Failed);
+    assert_eq!(
+        failed.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::CliProfileInvalid))
+    );
 }
 
 #[tokio::test]

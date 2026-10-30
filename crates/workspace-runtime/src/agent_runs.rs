@@ -2490,9 +2490,7 @@ impl RunServices {
             let result = Box::pin(services.drain_queue_locked(Some(run_id))).await;
             if let Err(error) = &result {
                 eprintln!("agent run {run_id} dispatch failed: {error}");
-                if let Err(settlement_error) =
-                    services.settle_preparing_dispatch_error(run_id, error).await
-                {
+                if let Err(settlement_error) = services.settle_dispatch_error(run_id, error).await {
                     eprintln!("agent run {run_id} dispatch settlement failed: {settlement_error}");
                     return Err(settlement_error);
                 }
@@ -2501,13 +2499,9 @@ impl RunServices {
         })
     }
 
-    async fn settle_preparing_dispatch_error(
-        &self,
-        run_id: AgentRunId,
-        error: &Error,
-    ) -> Result<()> {
+    async fn settle_dispatch_error(&self, run_id: AgentRunId, error: &Error) -> Result<()> {
         let current = self.store.get_agent_run(run_id).await?;
-        if current.run.state != RunState::Preparing {
+        if !matches!(current.run.state, RunState::Queued | RunState::Preparing) {
             return Ok(());
         }
         let failed = match transition_record_async(
@@ -3184,7 +3178,7 @@ impl RunServices {
             Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch))
                 .await;
         if let Err(error) = &result {
-            self.settle_preparing_dispatch_error(run_id, error).await?;
+            self.settle_dispatch_error(run_id, error).await?;
         }
         result
     }
@@ -6007,7 +6001,13 @@ impl RunServices {
                     self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                     continue;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
             };
             let run_id = record.run.run_id;
             match Box::pin(self.try_dispatch_locked(record.run, launch, &in_flight_admissions))

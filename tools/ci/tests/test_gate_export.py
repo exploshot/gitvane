@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr
 import importlib.util
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -71,6 +72,11 @@ class GateExportTests(unittest.TestCase):
                 '--raw', str(root / 'gate.raw.log'), '--silence-seconds', SILENCE_SECONDS,
                 '--stream', '--', *self.export_command(destination, script, *arguments)]
 
+    def session_environment(self, root):
+        sessions = root / 'sessions'
+        sessions.touch()
+        return {**os.environ, 'GATE_CHILD_SESSIONS': str(sessions)}
+
     def test_growing_export_keeps_both_watchdogs_alive_and_publishes(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -79,7 +85,7 @@ class GateExportTests(unittest.TestCase):
                                                      str(destination))
             started = time.monotonic()
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=10, check=False)
+                                    timeout=10, check=False, env=self.session_environment(root))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertGreater(time.monotonic() - started, float(SILENCE_SECONDS))
             self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)
@@ -97,7 +103,7 @@ class GateExportTests(unittest.TestCase):
             started = time.monotonic()
             command = self.supervised_export_command(root, destination, STALLED)
             result = subprocess.run(command, cwd=root, capture_output=True, text=True,
-                                    timeout=10, check=False)
+                                    timeout=10, check=False, env=self.session_environment(root))
             self.assertNotEqual(result.returncode, 0)
             self.assertLess(time.monotonic() - started, 5)
             self.assertIn('gate-silence: GATE RED', result.stdout + result.stderr)

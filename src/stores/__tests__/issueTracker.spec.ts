@@ -184,6 +184,26 @@ describe('issue tracker configuration', () => {
 })
 describe('issue tracker waiting mutations', () => {
   afterEach(() => { vi.useRealTimers() })
+  it('keeps a credential-pending write quiet while tracker bindings need credentials', async () => {
+    let credentialBlocked = false
+    ipc.getIssueTrackerBindings.mockImplementation(() => Promise.resolve(credentialBlocked
+      ? failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access') : bindingResult([])))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await flushPromises()
+    credentialBlocked = true
+    ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
+    await store.savePrefixes('work', ['NGG'])
+    expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(1)
+    expect(store.credentialWaiting).toBe(true)
+    expect(store.error).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().queued).toMatchObject([{ kind: 'credential-approval', repoPath: '/repo', subject: 'work' }])
+    credentialBlocked = false
+    await store.replayCredentialWaiting()
+    expect(ipc.getIssueTrackerBindings).toHaveBeenCalledTimes(2)
+    expect(store.credentialWaiting).toBe(false)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
   it('keeps a credential-pending binding write as a waiting job and replays it on retry', async () => {
     ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
     const store = useIssueTrackerStore(); store.setRepository('/repo'); await flushPromises()

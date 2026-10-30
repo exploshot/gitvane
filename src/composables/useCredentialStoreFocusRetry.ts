@@ -21,7 +21,7 @@ async function retryWaitingSurfaces(): Promise<void> {
   if (inFlight !== null) { retryRequested = true; return }
   const waiting = [...surfaces].filter(surface => surface.waiting())
   if (waiting.length === 0) return
-  const request = useProvidersStore().retryWaitingAccounts(() => waiting.filter(surface => surfaces.has(surface))
+  const request = useProvidersStore().retryWaitingAccounts(() => [...surfaces].filter(surface => surface.waiting())
     .map(surface => surface.reload))
   inFlight = request
   await request

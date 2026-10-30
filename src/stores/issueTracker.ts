@@ -258,15 +258,16 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
           subject, owner, visible)
         else if (result === null) dismissIssueTrackerFailure(operation, subject, owner)
         settleWaiting(operation, subject, owner, binding, action, result, previous, epoch, visible)
+        const shouldReload = result === null || result.kind === 'failure'
         if (visible) {
           const actionError = error.value
-          await load()
+          if (shouldReload) await load()
           if (isCurrent()) {
             if (actionError !== null) error.value = actionError
             revision.value += 1; pending.value = false; bindingMutation = false
             drainDeferredCredentialReplay()
           }
-        } else if (binding && owner === repoPath.value && !pending.value) void load()
+        } else if (shouldReload && binding && owner === repoPath.value && !pending.value) void load()
         if (!waiting.has(key) && isValid()) activeEpochs.delete(key)
       }
     }

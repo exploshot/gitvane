@@ -124,11 +124,12 @@ const modelProviders = useModelProvidersStore()
 const selectedRunProvider = computed(() => {
   const run = selectedRun.value
   if (run === null) return ''
-  if (run.provider !== null) return run.provider
   const account = runAccount.value
-  if (account === null || account.runId !== run.runId || account.accountId === null) return ''
-  const tool = modelProviders.snapshot?.accounts.find(candidate => candidate.id === account.accountId)?.tool
-  return tool === undefined ? '' : MODEL_PROVIDER_TOOL_LABELS[tool]
+  if (account !== null && account.runId === run.runId && account.accountId !== null) {
+    const tool = modelProviders.snapshot?.accounts.find(candidate => candidate.id === account.accountId)?.tool
+    return tool === undefined ? '' : MODEL_PROVIDER_TOOL_LABELS[tool]
+  }
+  return run.provider ?? ''
 })
 function recordRunAccount(value: { runId: AgentRunId; accountId: string | null }): void {
   runAccount.value = value

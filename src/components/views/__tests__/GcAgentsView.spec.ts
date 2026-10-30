@@ -340,7 +340,7 @@ describe('GcAgentsView', () => {
     ['codex', MODEL_PROVIDER_TOOL_LABELS.codex],
     ['claude_code', MODEL_PROVIDER_TOOL_LABELS.claude_code],
   ] as const)('shows the %s CLI in the Provider tile for a run pinned to an account', async (tool, label) => {
-    const run = agentRun({ provider: null })
+    const run = agentRun({ provider: ORIGIN_PROVIDER })
     const accountId = 'account-pinned'
     const binding = { runId: run.runId, accountId, generation: 1, lane: null, vendor: null, model: null,
       version: null, takenAtMs: 1, releasedAtMs: null, limitSignal: null, limitOutcome: null }

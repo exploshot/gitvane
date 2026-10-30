@@ -268,7 +268,7 @@ export const AGENT_RUN_COPY = {
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   admission: 'The run was not admitted.',
-  isolationUnavailable: 'The required isolation is unavailable on this host.',
+  isolationUnavailable: 'Required isolation could not be established for this run.',
   leaseOccupied: 'The worktree is leased by another task.',
   leaseFenced: 'The run lost its worktree lease.',
   inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
@@ -385,7 +385,7 @@ export const AGENT_RUN_FAILURE_STAGES = {
 } as const
 export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
 const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureStage>> = {
-  admission: 'microVmPreflight', isolationUnavailable: 'microVmPreflight',
+  admission: 'microVmPreflight', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
   invalidRequest: 'preflight', outputUnread: 'preflight',
   environmentConfigurationInvalid: 'preflight', environmentConfigurationVersion: 'preflight',

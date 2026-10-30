@@ -42,6 +42,11 @@ describe('agent run failure text', () => {
       .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`)
   })
 
+  it('describes isolation refusal without attributing it to a microVM', () => {
+    expect(agentRunFailureText('isolationUnavailable' as AgentRun['failure']))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.isolationUnavailable}`)
+  })
+
   it('has no text for a run without a failure', () => {
     expect(agentRunFailureText(null)).toBeNull()
   })

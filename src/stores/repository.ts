@@ -1044,9 +1044,23 @@ export const useRepositoryStore = defineStore('repository', {
     },
     async operateWorkdirFile(repoPath: string, path: string, action: 'open' | 'reveal', subject: string | null): Promise<IpcError | null> {
       const tasks = useBackgroundTasksStore()
-      const task = tasks.begin({ kind: 'component-progress', repoPath, subject, identityKey: path })
+      let active = true
+      const task = tasks.begin({ kind: 'component-progress', phase: 'running', repoPath, subject,
+        identityKey: path, cancel: () => { active = false } })
       try {
-        const result = await (action === 'open' ? commands.openWorkdirFile(repoPath, path) : commands.revealWorkdirFile(repoPath, path))
+        const result = await retryTransientRead(async () => {
+          tasks.setPhase(task, 'running')
+          try {
+            const response = await (action === 'open'
+              ? commands.openWorkdirFile(repoPath, path) : commands.revealWorkdirFile(repoPath, path))
+            if (response.status === 'error' && isTransientBusy(response.error)) tasks.wait(task)
+            return response
+          } catch (reason: unknown) {
+            if (isTransientBusy(reason)) tasks.wait(task)
+            throw reason
+          }
+        }, { retryRepositoryChange: false, wait: () => active })
+        if (!active) { tasks.abandon(task); return null }
         if (result.status === 'error') {
           tasks.fail(task, result.error.message, null, subject !== null, result.error.code)
           return result.error
@@ -1054,6 +1068,7 @@ export const useRepositoryStore = defineStore('repository', {
         tasks.settle(task)
         return null
       } catch (reason: unknown) {
+        if (!active) { tasks.abandon(task); return null }
         const failure = toIpcError(reason, SHELL_COPY.ipcFailed)
         tasks.fail(task, failure.message, null, subject !== null, failure.code)
         return failure

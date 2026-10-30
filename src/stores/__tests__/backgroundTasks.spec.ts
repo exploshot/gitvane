@@ -233,18 +233,16 @@ describe('background tasks store', () => {
     expect(useToastStore().items).toHaveLength(2)
   })
 
-  it.each([INDEX_BUSY_ERROR_CODE, TRANSIENT_ERROR_CODE.schedulerSaturated])('keeps transient %s out of Messages', code => {
+  it.each([INDEX_BUSY_ERROR_CODE, TRANSIENT_ERROR_CODE.schedulerSaturated])('releases transient %s without a retry or poller', async code => {
     const tasks = useBackgroundTasksStore()
     const id = tasks.begin({ kind: 'indexing', phase: 'running', repoPath: REPO })
     tasks.report(id, 1, 2)
     expect(tasks.fail(id, 'workers busy', null, true, code)).toBeNull()
-    expect(tasks.tasks).toHaveLength(1)
-    expect(tasks.tasks[0]?.phase).toBe('queued')
-    expect(tasks.tasks[0]?.progress).toBeNull()
+    expect(tasks.tasks).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
-    tasks.settle(id)
-    expect(tasks.tasks).toHaveLength(0)
   })
 
   it('retries a queued busy task without recording a failure', async () => {

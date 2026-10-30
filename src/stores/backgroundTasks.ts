@@ -978,6 +978,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         busyPolls.delete(id)
         task.job = null
       }
+      if (retry === null && !jobTimers.has(id) && !busyRetryTimers.has(task.id)) {
+        abandon(id)
+        return null
+      }
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null

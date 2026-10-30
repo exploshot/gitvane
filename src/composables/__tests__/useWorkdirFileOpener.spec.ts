@@ -3,9 +3,12 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { useWorkdirFileOpener } from '@/composables/useWorkdirFileOpener'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { IpcError } from '@/types/generated/bindings'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 
 const { openWorkdirFile, revealWorkdirFile } = vi.hoisted(() => ({
   openWorkdirFile: vi.fn(), revealWorkdirFile: vi.fn(),
@@ -77,5 +80,60 @@ describe('useWorkdirFileOpener', () => {
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.count).toBe(1)
     expect(useMessagesStore().items[0]?.failure?.code).toBe(refusal.code)
+  })
+
+  it.each(['open', 'reveal'] as const)('retries a busy %s operation within its Background task', async action => {
+    vi.useFakeTimers()
+    try {
+      const command = action === 'open' ? openWorkdirFile : revealWorkdirFile
+      if (action === 'open') command.mockResolvedValueOnce({ status: 'error',
+        error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } })
+      else command.mockRejectedValueOnce({ ipcError: {
+        code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Workers busy',
+      } })
+      command.mockResolvedValueOnce({ status: 'ok', data: null })
+      const opener = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
+      const operation = opener[action](REPO_PATH, FILE_PATH)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(command).toHaveBeenCalledTimes(1)
+      expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+      expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+      expect(useMessagesStore().items).toHaveLength(0)
+
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      await operation
+      expect(command).toHaveBeenCalledTimes(2)
+      expect(opener.error.value).toBeNull()
+      expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops retrying a busy file operation after its Background task is cancelled', async () => {
+    vi.useFakeTimers()
+    try {
+      openWorkdirFile.mockResolvedValue({ status: 'error',
+        error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } })
+      const opener = useWorkdirFileOpener(REPOSITORY_STATUS_COPY.heading)
+      const operation = opener.open(REPO_PATH, FILE_PATH)
+      await vi.advanceTimersByTimeAsync(0)
+      const tasks = useBackgroundTasksStore()
+      expect(tasks.tasks).toHaveLength(1)
+      const id = tasks.tasks[0]?.id
+      expect(id).toBeDefined()
+      if (id !== undefined) tasks.cancel(id)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      await operation
+      expect(openWorkdirFile).toHaveBeenCalledTimes(1)
+      expect(opener.error.value).toBeNull()
+      expect(tasks.tasks).toHaveLength(0)
+      expect(tasks.failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

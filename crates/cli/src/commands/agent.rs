@@ -24,7 +24,7 @@ use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};

@@ -611,9 +611,22 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
                 &["start", "--request", &serde_json::to_string(&request).unwrap()],
             )
             .await;
-            assert_eq!(started.state, RunState::Running);
+            assert_eq!(started.run_id, run_id);
+            assert_eq!(started.state, RunState::Queued);
+            let running = tokio::time::timeout(DEADLINE, async {
+                loop {
+                    let run = gv_run(root.path(), &["show", &run_id.to_hex()]).await;
+                    if run.state == RunState::Running {
+                        break run;
+                    }
+                    assert!(matches!(run.state, RunState::Queued | RunState::Preparing), "{run:?}");
+                    tokio::time::sleep(POLL).await;
+                }
+            })
+            .await
+            .expect("run launch deadline");
             let marker =
-                Path::new(started.worktree_path.as_deref().unwrap()).join(GUEST_MARKER_FILE);
+                Path::new(running.worktree_path.as_deref().unwrap()).join(GUEST_MARKER_FILE);
             let guest_input = tokio::time::timeout(DEADLINE, async {
                 loop {
                     match std::fs::read(&marker) {
@@ -632,7 +645,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 
             let paused = gv_run(
                 root.path(),
-                &["pause", &run_id.to_hex(), "--revision", &started.revision.to_string()],
+                &["pause", &run_id.to_hex(), "--revision", &running.revision.to_string()],
             )
             .await;
             assert_eq!(paused.state, RunState::Paused);

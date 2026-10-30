@@ -244,7 +244,11 @@ fn renamed_login_between_compare_and_publish_is_restored() {
 fn preserved_entries(profile: &Path) -> Vec<String> {
     profile_entries(profile)
         .into_iter()
-        .filter(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
+        .filter(|entry| {
+            entry.strip_prefix(TEMPORARY_CREDENTIAL_PREFIX).is_some_and(|suffix| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        })
         .collect()
 }
 

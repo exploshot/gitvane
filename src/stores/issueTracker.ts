@@ -24,7 +24,7 @@ interface WaitingMutation {
   binding: boolean
   owner: string | null
   wait: MutationWait
-  replays: number
+  busyResponses: number
   epoch: number
   taskId: BackgroundTaskId
   timer: ReturnType<typeof setTimeout> | null
@@ -209,8 +209,8 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
       return
     }
     const wait = result
-    const replays = previous === null ? 0 : previous.replays + 1
-    if (wait.kind === 'busy' && replays >= ISSUE_TRACKER_MUTATION_REPLAY.maxReplays) {
+    const busyResponses = (previous?.busyResponses ?? 0) + (wait.kind === 'busy' ? 1 : 0)
+    if (wait.kind === 'busy' && busyResponses > ISSUE_TRACKER_MUTATION_REPLAY.maxReplays) {
       dropWaiting(key)
       publishIssueTrackerFailure(operation, wait.code, message({ code: wait.code, message: wait.message }), subject,
         owner, visible)
@@ -223,7 +223,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
         phase: 'queued', repoPath: binding ? owner : null, subject, identityKey: key })
       tasks.reveal(taskId)
     }
-    const entry: WaitingMutation = { operation, subject, action, binding, owner, wait, replays, epoch, taskId, timer: null }
+    const entry: WaitingMutation = { operation, subject, action, binding, owner, wait, busyResponses, epoch, taskId, timer: null }
     waiting.set(key, entry)
     scheduleReplay(key, entry)
   }

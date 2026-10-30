@@ -147,6 +147,34 @@ describe('workspace issue integration', () => {
     expect(ipc.connectIssueTracker).toHaveBeenLastCalledWith(connection, 'private-test-token')
     expect(tracker.credentialWaiting).toBe(false)
   })
+  it('replays a waiting connection again for a focus that arrives during an active replay', async () => {
+    const connection = { connectionId: 'work', label: 'Work', baseUrl: 'https://tracker.example/', source: 'youTrack' as const }
+    const awaitingApproval = { status: 'error', error: { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Approve keychain access' } }
+    let finishReplay: ((value: typeof awaitingApproval) => void) | undefined
+    ipc.connectIssueTracker
+      .mockResolvedValueOnce(awaitingApproval)
+      .mockImplementationOnce(() => new Promise(resolve => { finishReplay = resolve }))
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'connected', connection } })
+    vi.spyOn(useProvidersStore(), 'retryWaitingAccounts').mockImplementation(async reloads => {
+      await Promise.all(reloads().map(reload => reload()))
+    })
+    mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'repository' } })
+    await flushPromises()
+    const tracker = useIssueTrackerStore()
+    await tracker.connect(connection, 'private-test-token', '')
+    expect(tracker.credentialWaiting).toBe(true)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_STORE_FOCUS_DEBOUNCE_MS)
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(2)
+    finishReplay?.(awaitingApproval)
+    await flushPromises()
+    expect(ipc.connectIssueTracker).toHaveBeenCalledTimes(3)
+    expect(ipc.connectIssueTracker).toHaveBeenLastCalledWith(connection, 'private-test-token')
+    expect(tracker.credentialWaiting).toBe(false)
+  })
   it('warms the visible references once as one bounded tracker batch', async () => {
     const wrapper = render()
     await flushPromises()

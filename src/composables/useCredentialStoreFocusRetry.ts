@@ -8,6 +8,7 @@ type WaitingSurface = { waiting: () => boolean; reload: () => void | Promise<voi
 const surfaces = new Set<WaitingSurface>()
 let timer: ReturnType<typeof setTimeout> | null = null
 let inFlight: Promise<void> | null = null
+let retryRequested = false
 
 function clearTimer(): void {
   if (timer !== null) clearTimeout(timer)
@@ -16,14 +17,19 @@ function clearTimer(): void {
 
 async function retryWaitingSurfaces(): Promise<void> {
   timer = null
-  if (inFlight !== null || document.visibilityState === 'hidden') return
+  if (document.visibilityState === 'hidden') return
+  if (inFlight !== null) { retryRequested = true; return }
   const waiting = [...surfaces].filter(surface => surface.waiting())
   if (waiting.length === 0) return
   const request = useProvidersStore().retryWaitingAccounts(() => waiting.filter(surface => surfaces.has(surface))
     .map(surface => surface.reload))
   inFlight = request
   await request
-  if (inFlight === request) inFlight = null
+  if (inFlight !== request) return
+  inFlight = null
+  if (!retryRequested) return
+  retryRequested = false
+  await retryWaitingSurfaces()
 }
 
 function scheduleRetry(): void {

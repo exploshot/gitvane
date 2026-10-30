@@ -371,6 +371,36 @@ describe('issue tracker waiting mutations', () => {
     await vi.advanceTimersByTimeAsync(ISSUE_TRACKER_MUTATION_REPLAY.delayMs * 10)
     expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
   })
+  it('keeps the busy replay budget independent of credential-pending replays', async () => {
+    vi.useFakeTimers()
+    const awaitingApproval = failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access')
+    ipc.putIssueTrackerBinding.mockResolvedValueOnce(awaitingApproval).mockResolvedValueOnce(awaitingApproval)
+      .mockResolvedValueOnce(awaitingApproval).mockResolvedValue(failure('busy', 'Scheduler busy'))
+    const store = useIssueTrackerStore(); store.setRepository('/repo'); await vi.advanceTimersByTimeAsync(0)
+    const save = store.savePrefixes('work', ['NGG']); await vi.advanceTimersByTimeAsync(0); await save
+    await store.replayCredentialWaiting()
+    await store.replayCredentialWaiting()
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(3)
+    expect(store.credentialWaiting).toBe(true)
+    const busyReplay = store.replayCredentialWaiting()
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * 10); await busyReplay
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(3 + TRANSIENT_READ_RETRY.attempts)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    const replayWindow = ISSUE_TRACKER_MUTATION_REPLAY.delayMs + TRANSIENT_READ_RETRY.initialDelayMs * 10
+    for (let replay = 1; replay < ISSUE_TRACKER_MUTATION_REPLAY.maxReplays; replay += 1) {
+      await vi.advanceTimersByTimeAsync(replayWindow)
+      expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(3 + TRANSIENT_READ_RETRY.attempts * (replay + 1))
+      expect(useMessagesStore().items).toHaveLength(0)
+      expect(useBackgroundTasksStore().tasks).toHaveLength(1)
+    }
+    await vi.advanceTimersByTimeAsync(replayWindow)
+    expect(ipc.putIssueTrackerBinding).toHaveBeenCalledTimes(3 + TRANSIENT_READ_RETRY.attempts * (ISSUE_TRACKER_MUTATION_REPLAY.maxReplays + 1))
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ severity: 'error', failure: { kind: 'issue-tracker', code: 'busy', repository: '/repo' } })
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
+  })
   it('keeps a credential-pending binding write for its original repository after a switch', async () => {
     ipc.putIssueTrackerBinding.mockResolvedValueOnce(failure(CREDENTIAL_STORE_PENDING_CODE, 'Approve keychain access'))
     const store = useIssueTrackerStore(); store.setRepository('/old'); await flushPromises()

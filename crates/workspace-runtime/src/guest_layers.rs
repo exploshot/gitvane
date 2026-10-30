@@ -217,7 +217,7 @@ pub fn status_against_pin(
     status_against_pin_with_probe(data_dir, architecture, pin, None)
 }
 
-fn status_against_pin_with_probe(
+pub fn status_against_pin_with_probe(
     data_dir: &Path,
     architecture: GuestArchitecture,
     pin: &GuestArtifactPin,

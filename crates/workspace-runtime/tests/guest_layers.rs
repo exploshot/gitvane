@@ -7,7 +7,8 @@ use std::fs;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(debug_assertions)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
@@ -15,9 +16,10 @@ use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
 };
 use workspace_runtime::guest_layers::{
-    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
+    VerificationProbe, current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
     layer_name_for_digest_against_pin, pinned_artifact, remove, remove_with_lock_probe,
-    schedule_fetch, schedule_remove, status, status_against_pin, status_with_progress,
+    schedule_fetch, schedule_remove, status, status_against_pin, status_against_pin_with_probe,
+    status_with_progress,
 };
 use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
@@ -27,7 +29,6 @@ mod guest_pin_records;
 
 const KERNEL_BYTES: &[u8] = b"kernel fixture";
 const DISK_BYTES: &[u8] = b"base disk fixture";
-const REPLACEMENT_DISK_BYTES: &[u8] = b"replacement base disk fixture";
 const LAYER_BYTES: &[u8] = b"cli layer fixture";
 const USER_LAYER_BYTES: &[u8] = b"user layer fixture";
 const REBUILT_USER_LAYER_BYTES: &[u8] = b"rebuilt user layer fixture";
@@ -36,7 +37,7 @@ const OTHER_REVISION: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
 const BASE_VIEW_LOCK: &str = "guest-layers/.guest-base-view.lock";
-const STATUS_LOCK_OBSERVATION: Duration = Duration::from_millis(100);
+const INDEX_LOCK: &str = "guest-layers/.guest-layers.lock";
 const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
 const COMMITTED_PIN_COUNT: usize = 10;
@@ -1221,64 +1222,32 @@ fn status_requires_current_usable_pinned_view() {
 }
 
 #[test]
-fn status_waits_for_base_view_and_index_to_agree() {
+fn status_holds_base_view_and_index_leases_during_verification() {
     let root = tempfile::tempdir().expect("root");
     let architecture = host_architecture().expect("architecture");
-    let (cache, pin) = fixture_view(root.path(), architecture);
-    let base_lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(root.path().join(BASE_VIEW_LOCK))
-        .expect("base view lock");
-    rustix::fs::flock(&base_lock, rustix::fs::FlockOperation::LockExclusive)
-        .expect("exclusive base view");
-
-    let replacement = root.path().join("replacement-base");
-    fs::write(&replacement, REPLACEMENT_DISK_BYTES).expect("replacement disk");
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: "base".to_owned(),
-                sha256: digest(REPLACEMENT_DISK_BYTES),
-                bytes: REPLACEMENT_DISK_BYTES.len() as u64,
-                nixpkgs_revision: None,
-            },
-            &replacement,
-        )
-        .expect("replacement index");
-
-    let (started_tx, started_rx) = mpsc::channel();
-    let (result_tx, result_rx) = mpsc::channel();
-    let reader_root = root.path().to_path_buf();
-    let reader = std::thread::spawn(move || {
-        started_tx.send(()).expect("reader start");
-        result_tx
-            .send(status_against_pin(&reader_root, architecture, &pin))
-            .expect("reader result");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    let observed = Arc::new(AtomicUsize::new(0));
+    let probe_root = root.path().to_path_buf();
+    let probe_observed = Arc::clone(&observed);
+    let probe: VerificationProbe = Arc::new(move || {
+        let assert_lock_held = |lock| {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(probe_root.join(lock))
+                .expect("status lock file");
+            assert_eq!(
+                rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+                Err(rustix::io::Errno::AGAIN)
+            );
+        };
+        assert_lock_held(BASE_VIEW_LOCK);
+        assert_lock_held(INDEX_LOCK);
+        probe_observed.fetch_add(1, Ordering::SeqCst);
     });
-    started_rx.recv_timeout(ASYNC_OPERATION_TIMEOUT).expect("reader started");
-    assert!(matches!(
-        result_rx.recv_timeout(STATUS_LOCK_OBSERVATION),
-        Err(mpsc::RecvTimeoutError::Timeout)
-    ));
-
-    let original = root.path().join("original-base");
-    fs::write(&original, DISK_BYTES).expect("original disk");
-    cache
-        .install(
-            InstalledGuestLayer {
-                name: "base".to_owned(),
-                sha256: digest(DISK_BYTES),
-                bytes: DISK_BYTES.len() as u64,
-                nixpkgs_revision: None,
-            },
-            &original,
-        )
-        .expect("original index");
-    rustix::fs::flock(&base_lock, rustix::fs::FlockOperation::Unlock).expect("release base view");
-    let statuses =
-        result_rx.recv_timeout(ASYNC_OPERATION_TIMEOUT).expect("status deadline").expect("status");
-    reader.join().expect("status reader");
+    let statuses = status_against_pin_with_probe(root.path(), architecture, &pin, Some(&probe))
+        .expect("status");
+    assert!(observed.load(Ordering::SeqCst) > 0);
     assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
     assert!(statuses.iter().find(|entry| entry.name == "base").expect("base").installed);
     assert!(statuses.iter().find(|entry| entry.name == "codex").expect("codex").installed);

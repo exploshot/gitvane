@@ -90,6 +90,8 @@ const CODEX_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002032";
 const CLAUDE_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002033";
 #[cfg(target_os = "linux")]
 const FIXTURE_ACCOUNT_TIMESTAMP: i64 = 1;
+#[cfg(target_os = "linux")]
+const HOST_CLI_STATUS_CHILD: &str = "GITVANE_HOST_CLI_STATUS_CHILD";
 
 #[cfg(target_os = "linux")]
 fn fixture_digest(bytes: &[u8]) -> String {
@@ -658,7 +660,7 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn installed_guest_cli_layer_is_available_through_the_backend_resolver() {
+async fn installed_guest_cli_fixture_resolves_with_test_pin() {
     let fixture = initialized_fixture(FixtureBundle::Installed, None, false);
     let manifest =
         fs::read(fixture.app_data.join("guest-image/manifest.json")).expect("installed manifest");
@@ -682,6 +684,65 @@ async fn installed_guest_cli_layer_is_available_through_the_backend_resolver() {
         .await
         .expect("installed guest CLI status");
     assert_eq!(available, (Some(true), Some(false)));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn settings_command_uses_guest_layers_despite_available_host_clis() {
+    if let Some(marker) = std::env::var_os(HOST_CLI_STATUS_CHILD) {
+        assert_eq!(
+            gitvane_core::model_providers::tool_availability_for_settings(AccountToolKind::Codex)
+                .expect("host Codex availability"),
+            Some(true)
+        );
+        assert_eq!(
+            gitvane_core::model_providers::tool_availability_for_settings(
+                AccountToolKind::ClaudeCode
+            )
+            .expect("host Claude availability"),
+            Some(true)
+        );
+        let fixture = initialized_fixture(FixtureBundle::BaseOnly, None, false);
+        let app = tauri::test::mock_app();
+        assert!(app.manage(fixture.services));
+        let status =
+            ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+                .await
+                .expect("settings command");
+        assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+        assert_eq!(status.fallback_reason, None);
+        assert_eq!(status.codex_installed, Some(false));
+        assert_eq!(status.claude_code_installed, Some(false));
+        fs::write(PathBuf::from(marker), b"verified").expect("child completion marker");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("host CLI fixture");
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).expect("host CLI directory");
+    for name in ["codex", "claude"] {
+        let executable = bin.join(name);
+        fs::write(&executable, FIXTURE_SIDECAR).expect("host CLI executable");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("host CLI permissions");
+    }
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
+    let path = std::env::join_paths(paths).expect("child PATH");
+    let marker = root.path().join("child-completed");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "settings_command_uses_guest_layers_despite_available_host_clis"])
+        .env(HOST_CLI_STATUS_CHILD, &marker)
+        .env("PATH", path)
+        .output()
+        .expect("child status test");
+    assert!(
+        output.status.success(),
+        "child stdout: {}\nchild stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.exists());
 }
 
 #[cfg(target_os = "linux")]

@@ -7207,16 +7207,15 @@ async fn active_run_counts(
                 if !in_flight_admissions.contains(&record.run.run_id) {
                     total = total.checked_add(1).ok_or_else(persistence)?;
                 }
-                if record.run.repository_id == candidate.repository_id
+                if repository.is_none()
+                    && record.run.repository_id == candidate.repository_id
                     && !(candidate.kind == RunKind::Author
                         && candidate.required_isolation == IsolationClass::MicroVm
                         && record.run.kind == RunKind::Author
                         && record.run.required_isolation == IsolationClass::MicroVm
                         && matches!(record.run.state, RunState::Preparing | RunState::Running))
                 {
-                    if repository.is_none() {
-                        repository = Some(record.run.run_id);
-                    }
+                    repository = Some(record.run.run_id);
                 }
             }
         }

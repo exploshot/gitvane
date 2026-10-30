@@ -8,8 +8,11 @@ use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountRegistry, AccountToolKind,
 };
 use shared_types::agent_runtime::{AgentRun, AgentRunRequest, IsolationClass};
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use store::SqlStore;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::initialize_model_pool;
@@ -21,6 +24,16 @@ use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const GUEST_MANIFEST_PATH: &str = "guest-image/manifest.json";
+const GUEST_IMAGE_FINGERPRINT_FILES: [&str; 5] = [
+    GUEST_MANIFEST_PATH,
+    "guest-image/kernel",
+    "guest-image/rootfs.squashfs",
+    "guest-layers/installed-v2.json",
+    "guest-layers/installed-v1.json",
+];
+const SIDECAR_FINGERPRINT_FILES: [&str; 3] =
+    ["sidecars/manifest.json", "sidecars/cloud-hypervisor", "sidecars/virtiofsd"];
+const GUEST_OBJECT_DIRECTORY: &str = "guest-layers/sha256";
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
@@ -249,7 +262,7 @@ fn runner_for_bundle(
             &settings.sandboxing,
         )
     });
-    let runner = bundle.runner(
+    let runner = bundle.replaceable_runner(
         store,
         gateway,
         scheduler,
@@ -266,12 +279,138 @@ struct MicroVmDetector {
     scheduler: GitScheduler,
     profile_loader: Arc<SelectedCliProfileLoader>,
     isolation_probe: Option<Arc<dyn RunServiceIsolationProbe>>,
+    verified: Mutex<Option<(String, GuestImageFingerprint)>>,
+}
+
+struct GuestImageFingerprint {
+    files: Vec<Option<GuestFileStamp>>,
+    objects: Vec<(OsString, GuestFileStamp)>,
+}
+
+impl PartialEq for GuestImageFingerprint {
+    fn eq(&self, other: &Self) -> bool {
+        self.files == other.files && self.objects == other.objects
+    }
+}
+
+impl Eq for GuestImageFingerprint {}
+
+struct GuestFileStamp {
+    device: u64,
+    inode: u64,
+    mode: u32,
+    owner: u32,
+    links: u64,
+    bytes: u64,
+    modified_seconds: i64,
+    modified_nanos: i64,
+    changed_seconds: i64,
+    changed_nanos: i64,
+}
+
+impl PartialEq for GuestFileStamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.device == other.device
+            && self.inode == other.inode
+            && self.mode == other.mode
+            && self.owner == other.owner
+            && self.links == other.links
+            && self.bytes == other.bytes
+            && self.modified_seconds == other.modified_seconds
+            && self.modified_nanos == other.modified_nanos
+            && self.changed_seconds == other.changed_seconds
+            && self.changed_nanos == other.changed_nanos
+    }
+}
+
+impl Eq for GuestFileStamp {}
+
+impl GuestFileStamp {
+    fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            mode: metadata.mode(),
+            owner: metadata.uid(),
+            links: metadata.nlink(),
+            bytes: metadata.len(),
+            modified_seconds: metadata.mtime(),
+            modified_nanos: metadata.mtime_nsec(),
+            changed_seconds: metadata.ctime(),
+            changed_nanos: metadata.ctime_nsec(),
+        }
+    }
+}
+
+fn fingerprint_error(error: std::io::Error) -> Error {
+    Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::GuestImageUnreadable(error.kind().into()),
+    }
+}
+
+fn file_stamp(path: &Path) -> Result<Option<GuestFileStamp>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(GuestFileStamp::from_metadata(&metadata))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(fingerprint_error(error)),
+    }
+}
+
+impl GuestImageFingerprint {
+    fn capture(resource_dir: &Path, app_data_dir: &Path) -> Result<Self> {
+        let mut files = Vec::new();
+        for relative in GUEST_IMAGE_FINGERPRINT_FILES {
+            files.push(file_stamp(&app_data_dir.join(relative))?);
+        }
+        for relative in SIDECAR_FINGERPRINT_FILES {
+            files.push(file_stamp(&resource_dir.join(relative))?);
+        }
+        let directory = app_data_dir.join(GUEST_OBJECT_DIRECTORY);
+        let mut objects = Vec::new();
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {
+                files.push(Some(GuestFileStamp::from_metadata(&metadata)));
+                for entry in fs::read_dir(&directory).map_err(fingerprint_error)? {
+                    let entry = entry.map_err(fingerprint_error)?;
+                    let metadata = fs::symlink_metadata(entry.path()).map_err(fingerprint_error)?;
+                    objects.push((entry.file_name(), GuestFileStamp::from_metadata(&metadata)));
+                }
+            }
+            Ok(_) => {
+                return Err(Error::MicroVmRefused {
+                    stage: MicroVmStage::Artifact,
+                    reason: MicroVmRefusal::InvalidGuestDigest,
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => files.push(None),
+            Err(error) => return Err(fingerprint_error(error)),
+        }
+        objects.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(Self { files, objects })
+    }
 }
 
 impl MicroVmDetector {
     fn detect(&self, current_digest: Option<&str>) -> MicroVmDetection {
         if let Some(refusal) = virtualization_refusal(self.isolation_probe.as_ref()) {
             return MicroVmDetection::Refused(refusal);
+        }
+        let fingerprint =
+            match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir) {
+                Ok(fingerprint) => fingerprint,
+                Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+            };
+        if let Some(digest) = current_digest {
+            let verified = match self.verified.lock() {
+                Ok(verified) => verified,
+                Err(_) => return MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable),
+            };
+            if verified.as_ref().is_some_and(|(cached_digest, cached_fingerprint)| {
+                cached_digest == digest && cached_fingerprint == &fingerprint
+            }) {
+                return MicroVmDetection::Unchanged;
+            }
         }
         let located = match self.isolation_probe.as_ref() {
             Some(probe) => probe.locate_bundle(&self.resource_dir, &self.app_data_dir),
@@ -282,19 +421,31 @@ impl MicroVmDetector {
             Ok(None) => return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage),
             Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
         };
-        if current_digest == Some(bundle.manifest_digest()) {
-            return MicroVmDetection::Unchanged;
-        }
-        match runner_for_bundle(
-            bundle,
-            Arc::clone(&self.store),
-            Arc::clone(&self.gateway),
-            self.scheduler.clone(),
-            Arc::clone(&self.profile_loader),
-        ) {
-            Ok(runner) => MicroVmDetection::Available(runner),
-            Err(error) => MicroVmDetection::Refused(refusal_for(error)),
-        }
+        let digest = bundle.manifest_digest().to_owned();
+        let detection = if current_digest == Some(digest.as_str()) {
+            MicroVmDetection::Unchanged
+        } else {
+            match runner_for_bundle(
+                bundle,
+                Arc::clone(&self.store),
+                Arc::clone(&self.gateway),
+                self.scheduler.clone(),
+                Arc::clone(&self.profile_loader),
+            ) {
+                Ok(runner) => MicroVmDetection::Available(runner),
+                Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+            }
+        };
+        let after = match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir) {
+            Ok(after) => after,
+            Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+        };
+        let mut verified = match self.verified.lock() {
+            Ok(verified) => verified,
+            Err(_) => return MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable),
+        };
+        *verified = if after == fingerprint { Some((digest, fingerprint)) } else { None };
+        detection
     }
 }
 
@@ -389,6 +540,7 @@ pub fn initialize_run_services(
             scheduler: scheduler.clone(),
             profile_loader: Arc::clone(&profile_loader),
             isolation_probe: isolation_probe.clone(),
+            verified: Mutex::new(None),
         })),
         Ok(None) => Err(MicroVmRefusal::RunnerUnavailable),
         Err(error) => Err(refusal_for(error)),

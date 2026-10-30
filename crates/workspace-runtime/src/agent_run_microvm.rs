@@ -542,6 +542,16 @@ impl MicroVmBundle {
         )
     }
 
+    pub fn replaceable_preview_launcher(mut self) -> MicroVmPreviewLauncher {
+        self.artifacts.release_base_view_lease();
+        let app_data_dir = self.app_data_dir.clone();
+        self.preview_launcher().with_base_view_lease_loader(Arc::new(move || {
+            let cache = store::guest_layer_cache::GuestLayerCache::new(&app_data_dir)?;
+            let lease: Arc<dyn std::any::Any + Send + Sync> = Arc::new(cache.lease_base_view()?);
+            Ok(lease)
+        }))
+    }
+
     pub fn worker_backend(&self) -> Result<Arc<dyn ContainedWorkerBackend>> {
         Ok(Arc::new(MicroVmWorkerBackend::new(
             self.architecture,
@@ -713,8 +723,8 @@ impl MicroVmBundle {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
         let cache = store::guest_layer_cache::GuestLayerCache::new(app_data_dir)?;
-        let mut artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>> =
-            vec![Arc::new(cache.lease_base_view()?)];
+        let base_view_lease = Arc::new(cache.lease_base_view()?);
+        let mut artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>> = Vec::new();
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
         let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
@@ -826,6 +836,7 @@ impl MicroVmBundle {
         )?)
         .with_layers(layers)
         .with_user_layer(user_layer)
+        .with_base_view_lease(base_view_lease)
         .with_artifact_leases(artifact_leases);
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
@@ -839,6 +850,23 @@ impl MicroVmBundle {
             limits,
             app_data_dir: app_data_dir.to_path_buf(),
         })
+    }
+
+    pub fn replaceable_runner(
+        mut self,
+        store: Arc<SqlStore>,
+        gateway: Arc<dyn SessionGateway>,
+        scheduler: crate::jobs::GitScheduler,
+        fetcher: Arc<dyn GuestLayerFetch<GuestLayerStaging>>,
+    ) -> Result<MicroVmRunner> {
+        self.artifacts.release_base_view_lease();
+        let app_data_dir = self.app_data_dir.clone();
+        let runner = self.runner(store, gateway, scheduler, fetcher)?;
+        Ok(runner.with_base_view_lease_loader(Arc::new(move || {
+            let cache = store::guest_layer_cache::GuestLayerCache::new(&app_data_dir)?;
+            let lease: Arc<dyn std::any::Any + Send + Sync> = Arc::new(cache.lease_base_view()?);
+            Ok(lease)
+        })))
     }
 
     pub fn runner(

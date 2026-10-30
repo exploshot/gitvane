@@ -319,7 +319,7 @@ impl PreviewService {
         let launcher: Arc<dyn PreviewGuestLauncher> = match resource_dir {
             Some(resource_dir) => {
                 match crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, app_data_dir) {
-                    Ok(bundle) => Arc::new(bundle.preview_launcher()),
+                    Ok(bundle) => Arc::new(bundle.replaceable_preview_launcher()),
                     Err(error) => Arc::new(
                         agents::microvm::preview::MicroVmPreviewLauncher::unavailable(error),
                     ),

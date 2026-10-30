@@ -2328,12 +2328,13 @@ impl RunServices {
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<Option<MicroVmRefusal>> {
-        self.refresh_micro_vm()?;
-        if let Some(reason) = self.micro_vm_refusal() {
-            return Ok(Some(reason));
-        }
-        if self.select_runner(IsolationClass::MicroVm).is_err() {
-            return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+        match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+            }
+            Err(error) => return Err(error),
         }
         let cli = self.cli_for_run(kind, input)?;
         match self.launch.resolve_guest_run(cli) {

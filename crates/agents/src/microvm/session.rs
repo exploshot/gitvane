@@ -907,6 +907,7 @@ pub struct SessionArtifacts {
     runtime_directory: PathBuf,
     layers: Vec<GuestLayerDisk>,
     user_layer: Option<UserLayerAttachment>,
+    _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
 }
 
@@ -962,6 +963,15 @@ impl SessionArtifacts {
     ) -> Self {
         self._artifact_leases = leases;
         self
+    }
+
+    pub fn with_base_view_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self._base_view_lease = Some(lease);
+        self
+    }
+
+    pub fn release_base_view_lease(&mut self) {
+        self._base_view_lease = None;
     }
 
     pub fn with_artifact_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
@@ -1099,6 +1109,7 @@ impl SessionArtifacts {
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
+            _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
     }
@@ -4767,7 +4778,11 @@ pub struct MicroVmRunner {
     selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
     layer_loader: Option<Arc<GuestLayerLoader>>,
     limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
+    base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
 }
+
+pub type BaseViewLeaseLoader =
+    dyn Fn() -> Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync;
 
 pub type SelectedCliProfileLoader = dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
     + Send
@@ -4809,6 +4824,7 @@ impl MicroVmRunner {
             selected_cli_profile: None,
             layer_loader: None,
             limits_loader: None,
+            base_view_lease_loader: None,
         })
     }
 
@@ -4827,6 +4843,11 @@ impl MicroVmRunner {
         loader: Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>,
     ) -> Self {
         self.limits_loader = Some(loader);
+        self
+    }
+
+    pub fn with_base_view_lease_loader(mut self, loader: Arc<BaseViewLeaseLoader>) -> Self {
+        self.base_view_lease_loader = Some(loader);
         self
     }
 }
@@ -4994,6 +5015,7 @@ impl AgentRunner for MicroVmRunner {
         let architecture = self.architecture;
         let digest = self.manifest_digest.clone();
         let artifacts = self.artifacts.clone();
+        let base_view_lease_loader = self.base_view_lease_loader.clone();
         let scratch_root = self.scratch_root.clone();
         let limits = self.limits;
         let limits_loader = self.limits_loader.clone();
@@ -5002,6 +5024,16 @@ impl AgentRunner for MicroVmRunner {
         let selected_cli_profile = self.selected_cli_profile.clone();
         let layer_loader = self.layer_loader.clone();
         Box::pin(async move {
+            let artifacts = match base_view_lease_loader {
+                Some(loader) => {
+                    let lease =
+                        tokio::task::spawn_blocking(move || loader()).await.map_err(|_| {
+                            refused(MicroVmStage::Artifact, MicroVmRefusal::RunnerUnavailable)
+                        })??;
+                    artifacts.with_base_view_lease(lease)
+                }
+                None => artifacts,
+            };
             let limits = match limits_loader {
                 Some(loader) => loader()?,
                 None => limits,

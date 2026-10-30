@@ -30,7 +30,8 @@ use super::backend::{
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
 use super::session::{
-    DevicePlanRequest, SessionArtifacts, connect_worker_stream, validate_preview_snapshot_mount,
+    BaseViewLeaseLoader, DevicePlanRequest, SessionArtifacts, connect_worker_stream,
+    validate_preview_snapshot_mount,
 };
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
@@ -217,12 +218,14 @@ pub fn preview_resources(limits: PreviewGuestLimits) -> Result<(GuestResources, 
 
 struct PreviewConfig {
     architecture: GuestArchitecture,
+    manifest_digest: String,
     artifacts: SessionArtifacts,
     scratch_root: ScratchRoot,
 }
 
 pub struct MicroVmPreviewLauncher {
     config: std::result::Result<PreviewConfig, (MicroVmStage, MicroVmRefusal)>,
+    base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
 }
 
 impl MicroVmPreviewLauncher {
@@ -232,15 +235,24 @@ impl MicroVmPreviewLauncher {
         artifacts: SessionArtifacts,
         scratch_root: ScratchRoot,
     ) -> Self {
-        let config = artifacts
-            .verify(architecture, manifest_digest)
-            .map_err(classify)
-            .map(|()| PreviewConfig { architecture, artifacts, scratch_root });
-        Self { config }
+        let config = artifacts.verify(architecture, manifest_digest).map_err(classify).map(|()| {
+            PreviewConfig {
+                architecture,
+                manifest_digest: manifest_digest.to_owned(),
+                artifacts,
+                scratch_root,
+            }
+        });
+        Self { config, base_view_lease_loader: None }
     }
 
     pub fn unavailable(error: Error) -> Self {
-        Self { config: Err(classify(error)) }
+        Self { config: Err(classify(error)), base_view_lease_loader: None }
+    }
+
+    pub fn with_base_view_lease_loader(mut self, loader: Arc<BaseViewLeaseLoader>) -> Self {
+        self.base_view_lease_loader = Some(loader);
+        self
     }
 }
 
@@ -276,6 +288,9 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ..
         } = request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
+        let base_view_lease =
+            self.base_view_lease_loader.as_ref().map(|loader| loader()).transpose()?;
+        config.artifacts.verify(config.architecture, &config.manifest_digest)?;
         let (resources, max_processes) = preview_resources(limits)?;
         supported_preview_command(install)?;
         supported_preview_command(start)?;
@@ -425,6 +440,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let guest = Arc::new(MicroVmPreviewGuest {
             id,
             backend,
+            base_view_lease: Mutex::new(base_view_lease),
             scratch: Mutex::new(Some(scratch)),
             share: Mutex::new(Some(share)),
             state,
@@ -478,6 +494,7 @@ impl PreviewTaskState {
 struct MicroVmPreviewGuest {
     id: MicroVmSessionId,
     backend: Arc<BackendHandle>,
+    base_view_lease: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     scratch: Mutex<Option<ScratchLayer>>,
     share: Mutex<Option<PathBuf>>,
     state: Arc<Mutex<PreviewTaskState>>,
@@ -498,6 +515,11 @@ impl PreviewGuest for MicroVmPreviewGuest {
         if self.backend.stop(DEFAULT_STOP_GRACE).is_err() {
             return PreviewGuestStop::Residue { guest_running: true };
         }
+        let Ok(mut base_view_lease) = self.base_view_lease.lock() else {
+            return PreviewGuestStop::Residue { guest_running: false };
+        };
+        base_view_lease.take();
+        drop(base_view_lease);
         if forwarder_failed {
             return PreviewGuestStop::Residue { guest_running: false };
         }

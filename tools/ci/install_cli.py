@@ -166,6 +166,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
             if old is not None and old != new:
                 replace_link(previous, old)
             prune_releases(releases, *retained)
+            prune_releases(releases)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
@@ -189,7 +190,6 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
-    prune_releases(releases)
 
 
 def main() -> None:

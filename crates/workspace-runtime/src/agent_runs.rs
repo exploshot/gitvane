@@ -36,8 +36,8 @@ use git_engine::{
 };
 use rustix::fs::{Mode, OFlags, open};
 use shared_errors::{
-    AgentHistoryRejection, AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error,
-    MicroVmRefusal, MicroVmStage, Result,
+    AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
+    ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::AccountToolKind;
@@ -851,6 +851,10 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     before_store_admission: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
     #[cfg(feature = "test-support")]
+    before_launch: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
+    #[cfg(feature = "test-support")]
+    fail_before_launch: bool,
+    #[cfg(feature = "test-support")]
     before_inbox_observe: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     before_inbox_stop: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
@@ -1059,6 +1063,10 @@ impl RunServices {
             #[cfg(feature = "test-support")]
             before_store_admission: None,
             #[cfg(feature = "test-support")]
+            before_launch: None,
+            #[cfg(feature = "test-support")]
+            fail_before_launch: false,
+            #[cfg(feature = "test-support")]
             before_inbox_observe: None,
             #[cfg(feature = "test-support")]
             before_inbox_stop: None,
@@ -1144,6 +1152,18 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_before_store_admission_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.before_store_admission = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_before_launch_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.before_launch = Some(Arc::new(AsyncMutex::new(Some(gate))));
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_fail_before_launch_for_test(mut self) -> Self {
+        self.fail_before_launch = true;
         self
     }
 
@@ -2426,6 +2446,100 @@ impl RunServices {
         request: AgentRunRequest,
         automatic_author_isolation: bool,
     ) -> Result<AgentRun> {
+        let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
+        let run = Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
+        if run.state != RunState::Queued {
+            return Ok(run);
+        }
+        self.spawn_submitted_dispatch(run.run_id, Some(dispatch))
+            .await
+            .map_err(|_| persistence())??;
+        Ok(self.store.get_agent_run(run.run_id).await?.run)
+    }
+
+    pub async fn submit_external_admitted(&self, request: AgentRunRequest) -> Result<AgentRun> {
+        if request.kind == RunKind::Conflict {
+            return Err(Error::ConflictAgentRefused {
+                reason: ConflictAgentRefusal::InvalidBundle,
+            });
+        }
+        let run = Box::pin(self.admit_submission(request, false)).await?;
+        if run.state != RunState::Queued {
+            return Ok(run);
+        }
+        self.spawn_submitted_dispatch(run.run_id, None);
+        Ok(run)
+    }
+
+    fn spawn_submitted_dispatch(
+        &self,
+        run_id: AgentRunId,
+        dispatch: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) -> tokio::task::JoinHandle<Result<(bool, bool)>> {
+        let services = self.clone();
+        tokio::spawn(async move {
+            let _dispatch = match dispatch {
+                Some(dispatch) => dispatch,
+                None => Arc::clone(&services.dispatch_lock).lock_owned().await,
+            };
+            let result = Box::pin(services.drain_queue_locked(Some(run_id))).await;
+            if let Err(error) = &result {
+                eprintln!("agent run {run_id} dispatch failed: {error}");
+                if let Err(settlement_error) =
+                    services.settle_preparing_dispatch_error(run_id, error).await
+                {
+                    eprintln!("agent run {run_id} dispatch settlement failed: {settlement_error}");
+                    return Err(settlement_error);
+                }
+            }
+            result
+        })
+    }
+
+    async fn settle_preparing_dispatch_error(
+        &self,
+        run_id: AgentRunId,
+        error: &Error,
+    ) -> Result<()> {
+        let current = self.store.get_agent_run(run_id).await?;
+        if current.run.state != RunState::Preparing {
+            return Ok(());
+        }
+        let failed = match transition_record_async(
+            self.store.as_ref(),
+            &current,
+            launch_error_transition(error),
+        )
+        .await
+        {
+            Ok(failed) => failed,
+            Err(Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }) => {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if failed.state == RunState::Failed {
+            self.store.release_agent_run_pending_output(run_id).await?;
+            if failed.worktree_id.is_some() && failed.disposition == WorktreeDisposition::Active {
+                let current = self.store.get_agent_run(run_id).await?;
+                transition_record_async(
+                    self.store.as_ref(),
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await?;
+            }
+        }
+        #[cfg(feature = "test-support")]
+        self.state_notify.notify_waiters();
+        Ok(())
+    }
+
+    async fn admit_submission(
+        &self,
+        request: AgentRunRequest,
+        automatic_author_isolation: bool,
+    ) -> Result<AgentRun> {
         let mut request =
             if automatic_author_isolation { request } else { self.authorize_request(request)? };
         let stored_input = match self.store.get_agent_run(request.run_id).await {
@@ -2504,7 +2618,6 @@ impl RunServices {
         {
             return Err(run_error(AgentRunError::PoolNoAccounts));
         }
-        let _dispatch = self.dispatch_lock.lock().await;
         self.start_queue_worker();
         let run = self.admit_queued(request).await?;
         if let Some(ids) = &self.command_run_ids {
@@ -2516,11 +2629,7 @@ impl RunServices {
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        if run.state != RunState::Queued {
-            return Ok(run);
-        }
-        Box::pin(self.drain_queue_locked(Some(run.run_id))).await?;
-        Ok(self.store.get_agent_run(run.run_id).await?.run)
+        Ok(run)
     }
 
     pub async fn submit_external(&self, request: AgentRunRequest) -> Result<AgentRun> {
@@ -3048,7 +3157,13 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch)).await
+        let result =
+            Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch))
+                .await;
+        if let Err(error) = &result {
+            self.settle_preparing_dispatch_error(run_id, error).await?;
+        }
+        result
     }
 
     async fn dispatch_with_permit(
@@ -3118,6 +3233,17 @@ impl RunServices {
             Err(error) => return Err(error),
         };
         drop(permit);
+        #[cfg(feature = "test-support")]
+        if let Some(gate) = &self.before_launch
+            && let Some(gate) = gate.lock().await.take()
+        {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+        #[cfg(feature = "test-support")]
+        if self.fail_before_launch {
+            return Err(persistence());
+        }
         let started = Box::pin(self.start_prepared(
             prepared.clone(),
             grant,
@@ -4163,60 +4289,7 @@ impl RunServices {
                     self.store.release_agent_run_pending_output(run_id).await?;
                 }
                 let current = self.store.get_agent_run(run_id).await?;
-                let transition = match error.root_cause() {
-                    Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
-                        RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => {
-                        RunTransition::Failed(RunFailure::EnvironmentConfigurationInvalid)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => {
-                        RunTransition::Failed(RunFailure::EnvironmentConfigurationVersion)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentRepositoryUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupUnsupported)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupFailed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => {
-                        RunTransition::Failed(RunFailure::EnvironmentSetupTimedOut)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentNetworkUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentLayerUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
-                        RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
-                    }
-                    Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
-                        RunTransition::Failed(RunFailure::WorktreeChanged)
-                    }
-                    Error::AgentRun { reason: AgentRunError::ModelRequired } => {
-                        RunTransition::Failed(RunFailure::ModelRequired)
-                    }
-                    Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
-                        RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
-                    }
-                    Error::AgentRun { reason: AgentRunError::InvalidRequest }
-                    | Error::Validation { .. } => RunTransition::Failed(RunFailure::InvalidRequest),
-                    Error::AgentTooling { reason } => {
-                        RunTransition::Failed(tooling_run_failure(*reason))
-                    }
-                    Error::MicroVmRefused {
-                        reason: MicroVmRefusal::UserLayerBaseIncompatible,
-                        ..
-                    } => RunTransition::Failed(RunFailure::UserLayerBaseIncompatible),
-                    _ => RunTransition::Failed(RunFailure::RunnerLost),
-                };
+                let transition = launch_error_transition(&error);
                 if current.run.state == RunState::Preparing {
                     transition_record_async(self.store.as_ref(), &current, transition).await?;
                     #[cfg(feature = "test-support")]
@@ -7069,9 +7142,15 @@ fn existing_run(
 ) -> Result<Option<AgentRun>> {
     match runtime.block_on(store.get_agent_run(request.run_id)) {
         Ok(record) => {
-            if record.run.repository_id != repository_id
-                || record.run.kind != request.kind
-                || record.task_ref != request.task_ref
+            if record.run.repository_id != repository_id {
+                return Err(run_error(AgentRunError::InvalidRequest));
+            }
+            if record.task_ref != request.task_ref {
+                return Err(run_error(AgentRunError::InvalidRequestField {
+                    field: AgentRunRequestField::TaskRef,
+                }));
+            }
+            if record.run.kind != request.kind
                 || record.run.display_name != request.display_name
                 || record.run.provider != request.provider
                 || record.run.ticket_ref != request.ticket_ref
@@ -7119,6 +7198,64 @@ fn now_ms() -> Result<i64> {
 
 fn run_error(reason: AgentRunError) -> Error {
     Error::AgentRun { reason }
+}
+
+fn launch_error_transition(error: &Error) -> RunTransition {
+    match error.root_cause() {
+        Error::AgentRun { reason: AgentRunError::StopUnconfirmed { .. } } => {
+            RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationInvalid } => {
+            RunTransition::Failed(RunFailure::EnvironmentConfigurationInvalid)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentConfigurationVersion } => {
+            RunTransition::Failed(RunFailure::EnvironmentConfigurationVersion)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentRepositoryUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentRepositoryUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupUnsupported } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupUnsupported)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupFailed } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupFailed)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentSetupTimedOut } => {
+            RunTransition::Failed(RunFailure::EnvironmentSetupTimedOut)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentNetworkUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentNetworkUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentLayerUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentLayerUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentRestoreUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentRestoreUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable } => {
+            RunTransition::Failed(RunFailure::EnvironmentOverlayUnavailable)
+        }
+        Error::AgentRun { reason: AgentRunError::WorktreeChanged { .. } } => {
+            RunTransition::Failed(RunFailure::WorktreeChanged)
+        }
+        Error::AgentRun { reason: AgentRunError::ModelRequired } => {
+            RunTransition::Failed(RunFailure::ModelRequired)
+        }
+        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed } => {
+            RunTransition::Failed(RunFailure::SubscriptionRefreshFailed)
+        }
+        Error::AgentRun { reason: AgentRunError::Persistence } => {
+            RunTransition::Failed(RunFailure::Persistence)
+        }
+        Error::AgentRun { reason: AgentRunError::InvalidRequest } | Error::Validation { .. } => {
+            RunTransition::Failed(RunFailure::InvalidRequest)
+        }
+        Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
+            RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
+        }
+        _ => RunTransition::Failed(RunFailure::RunnerLost),
+    }
 }
 
 fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {

@@ -1154,7 +1154,7 @@ describe('GcFlowsView', () => {
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {
-      run, userLayer: null, worktreeAvailability: 'removed',
+      run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'removed',
       steps: [{ runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',

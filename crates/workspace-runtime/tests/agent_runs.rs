@@ -82,7 +82,7 @@ use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult, exe
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
     RunProvenance, RunServices, classify_run_replay, inbox_relay_bind_window_for_test,
-    require_isolation, validate_active_server_definitions,
+    local_run_start_fence_for_test, require_isolation, validate_active_server_definitions,
 };
 use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
@@ -92,7 +92,9 @@ use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_lease_admin::{
+    break_run_repository_lease, hold_repository_lease,
+};
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -3065,6 +3067,38 @@ fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLease
     LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases)
         .acquire_run_lease(admission, OWNER, TASK_REF, &path)
         .expect("run lease")
+}
+
+#[tokio::test]
+async fn late_owner_cannot_publish_after_run_lease_fence_advances() {
+    let fixture = fixture().await;
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let first = Arc::new(hold_run_lease(&fixture, run_id));
+    let old_fence = first.grant().record().fence().get();
+    let lease_id = first.grant().record().holder().lease_id().to_hex();
+    let start_fence = local_run_start_fence_for_test(Arc::clone(&first), Arc::clone(&admission));
+    let launched = AtomicBool::new(false);
+    start_fence
+        .publish(&mut || {
+            launched.store(true, Ordering::Release);
+            Ok(())
+        })
+        .expect("current owner can publish");
+    assert!(launched.swap(false, Ordering::AcqRel));
+    let broken =
+        break_run_repository_lease(Arc::clone(&fixture.scope), admission, run_id, &lease_id)
+            .expect("break old lease");
+    assert_eq!(broken.fence, old_fence);
+    let successor = hold_run_lease(&fixture, run_id);
+    assert!(successor.grant().record().fence().get() > old_fence);
+    let result = start_fence.publish(&mut || {
+        launched.store(true, Ordering::Release);
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::RepositoryLeaseFenced { .. })));
+    assert!(!launched.load(Ordering::Acquire));
+    successor.release().expect("release successor lease");
 }
 
 async fn wait_for_run_lease_release(fixture: &Fixture, run_id: AgentRunId) {

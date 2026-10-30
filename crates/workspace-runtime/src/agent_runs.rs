@@ -149,6 +149,14 @@ impl RunStartFence for LocalRunStartFence {
     }
 }
 
+#[cfg(feature = "test-support")]
+pub fn local_run_start_fence_for_test(
+    permit: Arc<RepositoryLocalLeasePermit>,
+    admission: Arc<RepositoryAdmission>,
+) -> Arc<dyn RunStartFence> {
+    Arc::new(LocalRunStartFence { permit, admission })
+}
+
 fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
     Ok(AgentRunInput::new(BoundedText::new(INBOX_WAKE_PROMPT.to_owned())?, Vec::new())?
         .with_provider_model(model))

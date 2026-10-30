@@ -1095,8 +1095,6 @@ const CODEX_LAYER: &str = "codex";
 #[cfg(target_os = "linux")]
 const CODEX_MODEL: &str = "gpt-4.1-mini";
 #[cfg(target_os = "linux")]
-const LAUNCH_EXECUTABLE: &str = "/bin/sh";
-#[cfg(target_os = "linux")]
 const STATUS_WORKERS: usize = 1;
 
 #[cfg(target_os = "linux")]
@@ -1174,13 +1172,7 @@ async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() 
             Arc::new(RefusingLayerFetcher),
         )
         .expect("base-only runner");
-    let mut launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
-    launch
-        .ensure_local_task_profile_with_executable(
-            shared_types::AgentCli::Codex,
-            Some(PathBuf::from(LAUNCH_EXECUTABLE)),
-        )
-        .expect("typed launch profile");
+    let launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
     let leases = Arc::new(
         agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
             .expect("leases"),

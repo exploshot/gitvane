@@ -54,6 +54,114 @@ class GateSupervisorTests(unittest.TestCase):
                     with mock.patch.object(gate.os, 'killpg'):
                         self.assertTrue(gate.group_alive(1234))
 
+    def linux_group_alive(self, root, pgid):
+        with mock.patch.object(gate.sys, 'platform', 'linux'):
+            with mock.patch.object(gate, 'LINUX_PROC', root):
+                with mock.patch.object(gate.os, 'killpg', side_effect=[None, ProcessLookupError]):
+                    return gate.group_alive(pgid)
+
+    def test_linux_group_alive_handles_comm_with_spaces_and_parentheses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            member = root / '42'
+            member.mkdir()
+            (member / 'stat').write_bytes(b'42 (a) b (c) d) Z 1 1234 0\n')
+            self.assertEqual(len(list(root.iterdir())), 1)
+            self.assertEqual(gate.linux_member(member), (1234, b'Z'))
+            self.assertFalse(self.linux_group_alive(root, 1234))
+            (member / 'stat').write_bytes(b'42 (a) b (c) d) S 1 1234 0\n')
+            self.assertTrue(self.linux_group_alive(root, 1234))
+
+    def test_linux_group_alive_skips_a_pid_that_vanishes_during_scan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            vanished = root / '41'
+            vanished.mkdir()
+            zombie = root / '42'
+            zombie.mkdir()
+            (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+            self.assertEqual(len([entry for entry in root.iterdir() if entry.name.isdecimal()]), 2)
+            read_bytes = Path.read_bytes
+
+            def read_and_vanish(path):
+                if path == vanished / 'stat':
+                    vanished.rmdir()
+                    raise ProcessLookupError()
+                return read_bytes(path)
+
+            with mock.patch.object(Path, 'read_bytes', autospec=True,
+                                   side_effect=read_and_vanish):
+                self.assertFalse(self.linux_group_alive(root, 1234))
+            self.assertFalse(vanished.exists())
+
+    def test_linux_group_alive_keeps_lock_for_unreadable_or_malformed_stat(self):
+        for stat in (None, b'43 (fixture) Z 1\n',
+                     b'43 (fixture) Z 1 notanumber 0\n',
+                     b'garbage) Z 1 1234 0\n',
+                     b'44 (fixture) Z 1 1234 0\n',
+                     b'43 (fixture) Z nope 1234 0\n',
+                     b'43 (fixture) Z 1 1234 nope\n',
+                     b'43 (fixture) ZZ 1 1234 0\n'):
+            with self.subTest(stat=stat), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                proc = root / 'proc'
+                proc.mkdir()
+                zombie = proc / '42'
+                zombie.mkdir()
+                (zombie / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+                unknown = proc / '43'
+                unknown.mkdir()
+                if stat is None:
+                    (unknown / 'stat').mkdir()
+                else:
+                    (unknown / 'stat').write_bytes(stat)
+                self.assertEqual(len([entry for entry in proc.iterdir()
+                                      if entry.name.isdecimal()]), 2)
+                self.assertIs(gate.linux_member(unknown), gate.UNKNOWN_LINUX_MEMBER)
+                self.assertTrue(self.linux_group_alive(proc, 1234))
+                lock = root / 'gate.lock'
+                lock.mkdir()
+                gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+                gate.record_group(lock, 'first', 1234)
+                with mock.patch.object(gate, 'alive', return_value=False):
+                    with mock.patch.object(gate.sys, 'platform', 'linux'):
+                        with mock.patch.object(gate, 'LINUX_PROC', proc):
+                            with mock.patch.object(gate.os, 'killpg'):
+                                self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                self.assertTrue(lock.exists())
+
+    def test_linux_group_alive_with_no_listed_member_defers_to_the_probe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with mock.patch.object(gate.sys, 'platform', 'linux'):
+                with mock.patch.object(gate, 'LINUX_PROC', root):
+                    with mock.patch.object(gate.os, 'killpg', side_effect=[None, None]):
+                        self.assertTrue(gate.group_alive(1234))
+                    with mock.patch.object(gate.os, 'killpg', side_effect=[None, ProcessLookupError]):
+                        self.assertFalse(gate.group_alive(1234))
+
+    def test_zombie_only_group_releases_stale_lock_and_live_group_keeps_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            proc = root / 'proc'
+            proc.mkdir()
+            member = proc / '42'
+            member.mkdir()
+            lock = root / 'gate.lock'
+            lock.mkdir()
+            gate.owner(Arguments(lock=lock, pid=4321, token='first'))
+            gate.record_group(lock, 'first', 1234)
+            with mock.patch.object(gate, 'alive', return_value=False):
+                with mock.patch.object(gate.sys, 'platform', 'linux'):
+                    with mock.patch.object(gate, 'LINUX_PROC', proc):
+                        with mock.patch.object(gate.os, 'killpg'):
+                            (member / 'stat').write_bytes(b'42 (fixture) S 1 1234 0\n')
+                            self.assertEqual(gate.stale(Arguments(lock=lock)), 1)
+                            self.assertTrue(lock.exists())
+                            (member / 'stat').write_bytes(b'42 (fixture) Z 1 1234 0\n')
+                            self.assertEqual(gate.stale(Arguments(lock=lock)), 0)
+            self.assertFalse(lock.exists())
+
     def test_explicit_engine_and_empty_docker_host_use_local_docker(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

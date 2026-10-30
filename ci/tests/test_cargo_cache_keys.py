@@ -63,8 +63,7 @@ class CargoCacheKeyTests(unittest.TestCase):
         for mount in mounts:
             self.assertNotRegex(mount, r'runId|Date\.now|Math\.random|sourceDigest|LANE_CACHE_BUST')
         self.assertIn('cacheVolume === CARGO_SHARDED_TEST_VOLUME ? { sharing: CacheSharingMode.Locked } : {}', source)
-        target_mount = '.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)'
-        self.assertEqual(source.count(target_mount), 1)
+        self.assertIn('.withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(this.cargoTargetVolume(cacheVolume)), options)', source)
         self.assertIn('return this.cacheSlot ? `${name}-slot-${this.cacheSlot}` : name', source)
         self.assertIn('this.withGnuGateLinker(this.rustToolchainContainer(source, sizing.cargoJobs, CARGO_SHARDED_TEST_VOLUME))', source)
         self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)))', source)

@@ -8,7 +8,10 @@ use agents::{
 };
 use clap::Parser;
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::commands::agent::{OwnershipFieldResult, OwnershipPage};
+use gitvane_cli::commands::agent::{
+    OwnershipFieldResult, OwnershipPage, RunCommand, run_with_services,
+};
+use gitvane_cli::target::Local;
 use gitvane_cli::{Cli, commands};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use sha2::{Digest, Sha256};
@@ -54,6 +57,9 @@ const DETAIL_PAGE_LIMIT: u32 = 1;
 const DETAIL_ARTIFACT_COUNT: usize = 2;
 const DETAIL_ARTIFACT_KIND: &str = "remote-detail-test";
 const DETAIL_ARTIFACT_BYTES: &[u8] = b"remote detail";
+const BINARY_ARTIFACT_KIND: &str = "remote-binary-test";
+const BINARY_ARTIFACT_BYTES: &[u8] = &[b'a', 0xff, b'b'];
+const BINARY_ARTIFACT_OFFSET: &str = "not valid UTF-8 at byte offset 1";
 const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 const MICROVM_RUN_SEED: u8 = 85;
 const AUTHOR_RUN_SEED: u8 = 86;
@@ -325,20 +331,28 @@ async fn fixture_with_options(
 }
 
 async fn call_remote(fixture: &Fixture, arguments: &[String]) -> serde_json::Value {
+    let output = call_remote_output(fixture, arguments, true).await;
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+async fn call_remote_output(
+    fixture: &Fixture,
+    arguments: &[String],
+    json: bool,
+) -> std::process::Output {
     let runtime = fixture.runtime.path().to_path_buf();
     let arguments = arguments.to_vec();
-    let output = tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_gv"))
-            .arg("--remote")
-            .arg(runtime)
-            .args(["--grant", LABEL, "--json", "agent", "run"])
-            .args(arguments)
-            .output()
+    tokio::task::spawn_blocking(move || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command.arg("--remote").arg(runtime).args(["--grant", LABEL]);
+        if json {
+            command.arg("--json");
+        }
+        command.args(["agent", "run"]).args(arguments).output()
     })
     .await
     .unwrap()
-    .unwrap();
-    serde_json::from_slice(&output.stdout).unwrap()
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -389,6 +403,64 @@ async fn remote_artifact_and_ownership_reads_are_bounded() {
     assert_eq!(chunk["status"], "success");
     assert_eq!(chunk["command"], "agent.run.artifact");
     assert_eq!(chunk["result"]["bytes"], serde_json::json!(DETAIL_ARTIFACT_BYTES));
+    let artifact_arguments = [
+        "artifact".to_owned(),
+        run_id.to_hex(),
+        artifact.id.clone(),
+        "--max-bytes".to_owned(),
+        DETAIL_ARTIFACT_BYTES.len().to_string(),
+    ];
+    let remote_text = call_remote_output(&fixture, &artifact_arguments, false).await;
+    assert!(remote_text.status.success());
+    let local = Local::open(
+        fixture.repository.path.clone(),
+        fixture.repository.path.clone(),
+        fixture.repository.path.clone(),
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let local_text = run_with_services(
+        RunCommand::Artifact {
+            run_id: run_id.to_hex(),
+            artifact_id: artifact.id.clone(),
+            offset: 0,
+            max_bytes: DETAIL_ARTIFACT_BYTES.len() as u32,
+        },
+        &local,
+        Arc::clone(&fixture.store),
+        fixture.repository.temp.path().join("data"),
+        &fixture.services,
+    )
+    .await
+    .unwrap();
+    assert_eq!(remote_text.stdout, local_text.text.as_bytes());
+    assert!(local_text.text.ends_with(std::str::from_utf8(DETAIL_ARTIFACT_BYTES).unwrap()));
+
+    let binary = history
+        .record_artifact(
+            run_id,
+            None,
+            BINARY_ARTIFACT_KIND.to_owned(),
+            BINARY_ARTIFACT_BYTES.to_vec(),
+            running.created_at_ms,
+        )
+        .await
+        .unwrap();
+    let binary_arguments = [
+        "artifact".to_owned(),
+        run_id.to_hex(),
+        binary.id,
+        "--max-bytes".to_owned(),
+        BINARY_ARTIFACT_BYTES.len().to_string(),
+    ];
+    let binary_json = call_remote(&fixture, &binary_arguments).await;
+    assert_eq!(binary_json["status"], "success");
+    assert_eq!(binary_json["result"]["bytes"], serde_json::json!(BINARY_ARTIFACT_BYTES));
+    let binary_text = call_remote_output(&fixture, &binary_arguments, false).await;
+    assert!(!binary_text.status.success());
+    assert!(String::from_utf8_lossy(&binary_text.stderr).contains(BINARY_ARTIFACT_OFFSET));
     let oversized = call_remote(
         &fixture,
         &[

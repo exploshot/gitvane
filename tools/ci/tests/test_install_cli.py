@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -117,6 +118,56 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
 
+    def test_relative_link_targets_preserve_linked_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            second = (releases / install_cli.CURRENT).resolve().name
+            install_cli.replace_link(releases / install_cli.CURRENT, f'./{second}')
+            self.pair(source, 'third')
+
+            install_cli.install(source, destination)
+
+            self.assertTrue((releases / second).is_dir())
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
+    def test_install_holds_lock_through_prune(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            original_prune = install_cli.prune_releases
+
+            def check_lock(releases):
+                probe = (
+                    'import fcntl, sys\n'
+                    'with open(sys.argv[1], "a+b") as lock:\n'
+                    '    try:\n'
+                    '        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n'
+                    '    except BlockingIOError:\n'
+                    '        print("locked")\n'
+                    '    else:\n'
+                    '        print("unlocked")\n'
+                )
+                completed = subprocess.run(
+                    [sys.executable, '-c', probe, str(destination / install_cli.INSTALL_LOCK)],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(completed.stdout.strip(), 'locked')
+                original_prune(releases)
+
+            with mock.patch.object(install_cli, 'prune_releases', side_effect=check_lock):
+                install_cli.install(source, destination)
+
     def test_leftover_temp_directories_and_read_only_trees_are_pruned(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -175,6 +226,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ BINARIES = ('gv', 'gitvane-structural-helper')
 RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
+INSTALL_LOCK = '.gv-install.lock'
 
 
 def validate_pair(directory: Path) -> None:
@@ -71,11 +73,11 @@ def remove_tree(path: Path) -> None:
 
 
 def prune_releases(releases: Path) -> None:
-    linked = {link_target(releases / CURRENT), link_target(releases / PREVIOUS)}
+    linked = {path.resolve() for path in (releases / CURRENT, releases / PREVIOUS) if path.is_symlink()}
     for entry in sorted(releases.iterdir()):
-        if entry.name in (CURRENT, PREVIOUS) or entry.name in linked:
-            continue
         if entry.is_symlink() or not entry.is_dir():
+            continue
+        if entry.resolve() in linked:
             continue
         try:
             remove_tree(entry)
@@ -97,11 +99,17 @@ def release_source(source: Path) -> Path:
 
 
 def install(source: Path, destination: Path) -> None:
-    source = release_source(source)
-    validate_pair(source)
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
+    with (destination / INSTALL_LOCK).open('a+b') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        install_locked(source, destination, releases)
+
+
+def install_locked(source: Path, destination: Path, releases: Path) -> None:
+    source = release_source(source)
+    validate_pair(source)
     new = add_release(source, releases)
     current = releases / CURRENT
     previous = releases / PREVIOUS
@@ -143,6 +151,7 @@ def install(source: Path, destination: Path) -> None:
                 replace_link(current, new)
             if old is not None and old != new:
                 replace_link(previous, old)
+            prune_releases(releases)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
@@ -166,7 +175,6 @@ def install(source: Path, destination: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
-    prune_releases(releases)
 
 
 def main() -> None:

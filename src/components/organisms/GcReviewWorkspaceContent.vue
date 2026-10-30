@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcStackReviewNavigation from '@/components/organisms/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
@@ -17,6 +18,7 @@ import { useCredentialStoreFocusRetry } from '@/composables/useCredentialStoreFo
 import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
+import { REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { PREVIEW_COMPARISON_WIDTH_PX } from '@/constants/preview'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
@@ -305,9 +307,11 @@ defineExpose({
       </template>
     </div>
     <GcSurface variant="island" v-else-if="!providerCredentialUnavailable">
-      <GcButton @click="emit('back')">
-        {{ PROVIDER_COPY.back }}
-      </GcButton>
+      <GcEmptyState data-ui="review.empty" layout="stage" icon="pullRequests" :line="REVIEW_TAB_COPY.noSelection" :detail="REVIEW_TAB_COPY.noSelectionDetail">
+        <GcButton data-ui="review.empty-back" @click="emit('back')">
+          {{ PROVIDER_COPY.back }}
+        </GcButton>
+      </GcEmptyState>
     </GcSurface>
     <GcPreviewComparisonPanel
       v-if="previewOpen && previewContext"

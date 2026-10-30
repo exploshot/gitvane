@@ -1100,6 +1100,21 @@ describe('GcWorkspaceSidebar Explorer', () => {
     }
   })
 
+  it('keeps the provider chip shrinkable so it never runs under the Fetch button', async () => {
+    const { store, wrapper } = mountSidebar(true)
+    store.branches.push(makeBranch('upstream/main', FEATURE_SHA, 'remoteBranch'))
+    await flushPromises()
+    const groups = wrapper.findAll(ui('explorer-remote-group'))
+    expect(groups.length).toBeGreaterThan(0)
+    for (const group of groups) {
+      const chipSlot = group.get(ui('explorer-remote-toggle')).get('span.max-w-full')
+      expect(chipSlot.text()).toContain(EXPLORER_COPY.providerUnknown)
+      expect(chipSlot.classes()).toContain('shrink')
+      expect(chipSlot.classes()).not.toContain('shrink-0')
+      expect(group.get(ui('explorer-remote-fetch')).classes()).toContain('shrink-0')
+    }
+  })
+
   it('keeps loaded remote refs beside a remote metadata error', async () => {
     const { store, wrapper } = mountSidebar(true)
     store.remoteEntriesError = { code: 'git', message: 'remote config failed' }

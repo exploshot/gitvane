@@ -1,4 +1,4 @@
-import { enableAutoUnmount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, mount, shallowMount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -93,6 +93,25 @@ describe('GcReviewWorkspaceContent', () => {
     })
     expect(wrapper.findComponent(GcReviewAnalysisPanel).exists()).toBe(false)
     expect(wrapper.findComponent(GcReviewConstellation).exists()).toBe(false)
+  })
+
+  it('shows an empty state with a route back to the inbox when no review is open', async () => {
+    const wrapper = mount(GcReviewWorkspaceContent, {
+      props: {
+        tab: null, providerTab: null, localTab: null, localReview: null, record: null, account: null,
+        couplingRepoPath: null, couplingPaths: [], mode: 'files', draftNotice: null,
+        draftSavedAt: null, sessionCommentsPending: false, canAnalyze: false,
+        priorityByPath: {}, stackScope: null, selectedAnchor: null,
+        selectedStackId: null, expansionKeysByStackId: new Map<string, ReadonlySet<string>>(), detailPaneVisible: false,
+        detailReviewNodeId: null, dependencyPaneOpen: false, dependencyReturnFocus: null,
+        previewOpen: false, previewContext: null, shortcutSheetOpen: false,
+      },
+    })
+    const emptyState = wrapper.get('[data-ui="review.empty"]')
+    expect(emptyState.text()).toContain(REVIEW_TAB_COPY.noSelection)
+    expect(emptyState.text()).toContain(REVIEW_TAB_COPY.noSelectionDetail)
+    await emptyState.get('[data-ui="review.empty-back"]').trigger('click')
+    expect(wrapper.emitted('back')).toHaveLength(1)
   })
 
   it('keeps a connected review visible while another account waits for credentials', () => {

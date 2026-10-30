@@ -6,7 +6,11 @@ import GcPullRequestsView from '@/components/views/GcPullRequestsView.vue'
 import { LOCAL_PULL_REQUEST_COPY, LOCAL_PULL_REQUEST_LOAD_MESSAGE_KEY } from '@/constants/localPullRequests'
 import { PULL_REQUEST_ERROR_COPY, PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import {
+  CREDENTIAL_STORE_CAUSE_KEY_PREFIX,
+  CREDENTIAL_STORE_COPY,
+  CREDENTIAL_STORE_UNAVAILABLE_CODE,
+} from '@/constants/credentialStore'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -138,9 +142,9 @@ describe('GcPullRequestsView', () => {
   })
 
   it.each([
-    ['locked', CREDENTIAL_STORE_COPY.locked],
-    ['denied', CREDENTIAL_STORE_COPY.denied],
-  ] as const)('shows %s credential copy without the approval state', async (reason, copy) => {
+    ['locked', 'credentialLocked', CREDENTIAL_STORE_COPY.locked],
+    ['denied', 'credentialDenied', CREDENTIAL_STORE_COPY.denied],
+  ] as const)('shows %s credential copy without the approval state', async (reason, kind, copy) => {
     mockCommands.listProviderAccounts.mockResolvedValue(ok({ accounts: [], unavailable: [{
       connectionId: account.connectionId, detail: `credential store unavailable: ${reason}`,
       canDisconnect: true, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason,
@@ -149,7 +153,7 @@ describe('GcPullRequestsView', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-ui="pr-inbox.credential-store-unavailable"]').exists()).toBe(false)
-    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
+    expect(useMessagesStore().items.filter(item => item.key === `${CREDENTIAL_STORE_CAUSE_KEY_PREFIX}${kind}`))
       .toMatchObject([{ text: copy }])
   })
   it('shows a visible header with creation and refresh actions', async () => {

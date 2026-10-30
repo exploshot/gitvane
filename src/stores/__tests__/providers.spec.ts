@@ -4,11 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as providerMappingCache from '@/composables/providerRepositoryMappingCache'
 import { IpcApiError } from '@/api/ipcResult'
 import { PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_COPY } from '@/constants/providers'
+import { MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { transientRetryDelayMs } from '@/utils/ipcError'
 import {
-  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
-  CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
+  CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_SERVICE_MISSING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  CREDENTIAL_STORE_UNKNOWN_CODE, CREDENTIAL_STORE_UNRECOGNISED_CODE,
 } from '@/constants/credentialStore'
 import { useProvidersStore } from '@/stores/providers'
 import { useMessagesStore } from '@/stores/messages'
@@ -218,13 +220,21 @@ describe('provider accounts', () => {
     },
   )
 
+  const causeKey = (kind: string) => `${CREDENTIAL_STORE_CAUSE_KEY_PREFIX}${kind}`
+  const causeAccount = (index: number, reason: 'locked' | 'denied' | 'serviceMissing' | 'unrecognised') => ({
+    connectionId: `github|account-${index}`, detail: `credential store unavailable: ${reason}`,
+    errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason, canDisconnect: true })
+
   it.each([
-    ['locked', 'credentialLocked', CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_COPY.locked],
-    ['denied', 'credentialDenied', CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_COPY.denied],
-  ] as const)('keeps %s credentials out of the pending state', async (reason, kind, code, copy) => {
+    ['locked', 'credentialLocked', CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_COPY.locked, PROVIDER_COPY.retryAccounts],
+    ['denied', 'credentialDenied', CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_COPY.denied, PROVIDER_COPY.retryAccounts],
+    ['serviceMissing', 'credentialServiceMissing', CREDENTIAL_STORE_SERVICE_MISSING_CODE,
+      CREDENTIAL_STORE_COPY.serviceMissing, CREDENTIAL_STORE_COPY.reconnect],
+    ['unrecognised', 'credentialUnrecognised', CREDENTIAL_STORE_UNRECOGNISED_CODE,
+      CREDENTIAL_STORE_COPY.unrecognised, PROVIDER_COPY.retryAccounts],
+  ] as const)('keeps %s credentials out of the pending state', async (reason, kind, code, copy, label) => {
     const store = useProvidersStore()
-    const unavailable = { connectionId: account.connectionId, detail: `credential store unavailable: ${reason}`,
-      errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE, credentialStoreReason: reason, canDisconnect: true }
+    const unavailable = causeAccount(1, reason)
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
       .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [unavailable] } })
 
@@ -232,46 +242,121 @@ describe('provider accounts', () => {
 
     expect(store.accountStates.map(state => state.kind)).toEqual([kind])
     expect(useBackgroundTasksStore().queued).toHaveLength(0)
-    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
-      .toMatchObject([{ failure: { code }, text: copy, detail: unavailable.detail }])
-    expect(useToastStore().items.filter(item => item.key === `provider-account:${account.connectionId}`))
-      .toMatchObject([{ message: copy }])
-    const failures = useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items.filter(item => item.key === causeKey(kind)))
+      .toMatchObject([{ failure: { code }, text: copy }])
+    expect(useToastStore().items.filter(item => item.key === causeKey(kind))).toMatchObject([{ message: copy }])
+    const failures = useMessagesStore().items.filter(item => item.key === causeKey(kind))
     expect(failures).toHaveLength(1)
-    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
+    expect(failures[0]?.action?.label).toBe(label)
     await failures[0]?.action?.run()
     expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
     expect(commands.listProviderAccounts).toHaveBeenCalledTimes(2)
     expect(store.accountStates.map(state => state.kind)).toEqual([kind])
     await store.loadAccounts()
-    expect(useMessagesStore().items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('keeps one account failure identity and retry when keychain refusal changes', async () => {
+  it('groups saved accounts without a Secret Service into one provider error', async () => {
     const store = useProvidersStore()
-    const messages = useMessagesStore()
-    const unavailable = (reason: 'locked' | 'denied') => ({ connectionId: account.connectionId,
-      detail: `credential store unavailable: ${reason}`, errorCode: CREDENTIAL_STORE_UNAVAILABLE_CODE,
-      credentialStoreReason: reason, canDisconnect: true })
-    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
-      accounts: [], unavailable: [unavailable('locked')],
-    } }).mockResolvedValueOnce({ status: 'ok', data: {
-      accounts: [], unavailable: [unavailable('denied')],
-    } })
+    const saved = [1, 2, 3, 4].map(index => causeAccount(index, 'serviceMissing'))
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: saved } })
 
     await store.loadAccounts()
-    const first = messages.items.find(item => item.key === `provider-account:${account.connectionId}`)
-    expect(first?.failure?.code).toBe(CREDENTIAL_STORE_LOCKED_CODE)
-    await first?.action?.run()
+
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(store.unavailable).toHaveLength(saved.length)
+    const errors = useMessagesStore().items.filter(item => item.severity === 'error')
+    expect(errors).toHaveLength(1)
+    expect(errors[0]?.failure?.code).toBe(CREDENTIAL_STORE_SERVICE_MISSING_CODE)
+    expect(errors[0]?.action?.label).toBe(CREDENTIAL_STORE_COPY.reconnect)
+    for (const entry of saved) expect(errors[0]?.detail).toContain(entry.connectionId)
+    expect(useToastStore().items.filter(item => item.kind === 'error')).toHaveLength(1)
+  })
+
+  it('keeps the same grouped error through reloads beyond the message dedupe window', async () => {
+    vi.useFakeTimers()
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const saved = [1, 2, 3, 4].map(index => causeAccount(index, 'serviceMissing'))
+    commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [], unavailable: saved } })
+
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(store.unavailable).toHaveLength(saved.length)
+    const [first] = messages.items
+    expect(first?.failure?.code).toBe(CREDENTIAL_STORE_SERVICE_MISSING_CODE)
+    expect(messages.items).toHaveLength(1)
+    const firstToastId = useToastStore().items[0]?.id
+
+    await vi.advanceTimersByTimeAsync(MESSAGE_DEDUPE_WINDOW_MS + 1)
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [...saved].reverse() } })
+    await store.loadAccounts()
+    await store.loadAccounts()
+
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(3)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).toBe(first?.id)
+    expect(messages.items[0]?.count).toBe(1)
+    expect(useToastStore().items.filter(item => item.kind === 'error')).toHaveLength(1)
+    expect(useToastStore().items[0]?.id).toBe(firstToastId)
+  })
+
+  it('replaces the group when membership changes and republishes after recovery', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    const initial = [causeAccount(1, 'serviceMissing'), causeAccount(2, 'serviceMissing')]
+    const added = causeAccount(3, 'serviceMissing')
+    const expanded = [...initial, added]
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: initial } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: expanded } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: [] } })
+      .mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: expanded } })
+
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(messages.items).toHaveLength(1)
+    const firstId = messages.items[0]?.id
+    await store.loadAccounts()
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.id).not.toBe(firstId)
+    expect(messages.items[0]?.detail).toContain(added.connectionId)
+    await store.loadAccounts()
+    expect(messages.items).toHaveLength(0)
+    await store.loadAccounts()
+    expect(store.unavailable.length).toBeGreaterThanOrEqual(2)
+    expect(messages.items).toHaveLength(1)
+    expect(messages.items[0]?.failure?.code).toBe(CREDENTIAL_STORE_SERVICE_MISSING_CODE)
+  })
+
+  it('keeps one error per distinct credential cause', async () => {
+    const store = useProvidersStore()
+    const saved = [causeAccount(1, 'locked'), causeAccount(2, 'locked'), causeAccount(3, 'denied'), causeAccount(4, 'denied')]
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [], unavailable: saved } })
+
+    await store.loadAccounts()
+
+    expect(store.unavailable).toHaveLength(saved.length)
+    expect(useMessagesStore().items.map(item => item.failure?.code).sort())
+      .toEqual([CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE])
+  })
+
+  it('moves the grouped credential error when the cause changes and clears it on recovery', async () => {
+    const store = useProvidersStore()
+    const messages = useMessagesStore()
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [causeAccount(1, 'locked'), causeAccount(2, 'locked')],
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      accounts: [], unavailable: [causeAccount(1, 'denied'), causeAccount(2, 'denied')],
+    } }).mockResolvedValueOnce({ status: 'ok', data: { accounts: [account], unavailable: [] } })
+
+    await store.loadAccounts()
+    expect(messages.items.map(item => item.failure?.code)).toEqual([CREDENTIAL_STORE_LOCKED_CODE])
+    await store.loadAccounts()
+    expect(messages.items.map(item => item.failure?.code)).toEqual([CREDENTIAL_STORE_DENIED_CODE])
+    await messages.items[0]?.action?.run()
     expect(retryCredentialStoreMock).toHaveBeenCalledTimes(1)
-    const failures = messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.id).toBe(first?.id)
-    expect(failures[0]?.failure?.code).toBe(CREDENTIAL_STORE_DENIED_CODE)
-    expect(failures[0]?.action?.label).toBe(PROVIDER_COPY.retryAccounts)
-    await failures[0]?.action?.run()
-    expect(retryCredentialStoreMock).toHaveBeenCalledTimes(2)
-    expect(messages.items.filter(item => item.key === `provider-account:${account.connectionId}`)).toHaveLength(0)
+    expect(messages.items).toHaveLength(0)
   })
 
   it('does not call an untyped credential failure pending', async () => {

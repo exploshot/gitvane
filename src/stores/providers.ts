@@ -9,8 +9,9 @@ import { retryCredentialStore } from '@/api/credentialStore'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import {
-  CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
-  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
+  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
+  CREDENTIAL_STORE_SERVICE_MISSING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  CREDENTIAL_STORE_UNKNOWN_CODE, CREDENTIAL_STORE_UNRECOGNISED_CODE,
   CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
   CREDENTIAL_FOCUS_RETRY_FAILURE_KEY,
 } from '@/constants/credentialStore'
@@ -45,6 +46,7 @@ interface ProviderState {
   accountMutationGeneration: number
   accountChangeRevision: number
   accountRestorationRevision: number
+  publishedCredentialCauseMembers: Partial<Record<CredentialCauseKind, string>>
   unavailable: ProviderAccountUnavailable[]
   error: string | null
   accountLoadDetails: string | null
@@ -64,7 +66,31 @@ type AccountState =
   | { kind: 'credentialPending'; account: ProviderAccountUnavailable }
   | { kind: 'credentialLocked'; account: ProviderAccountUnavailable }
   | { kind: 'credentialDenied'; account: ProviderAccountUnavailable }
+  | { kind: 'credentialServiceMissing'; account: ProviderAccountUnavailable }
+  | { kind: 'credentialUnrecognised'; account: ProviderAccountUnavailable }
   | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
+
+const CREDENTIAL_CAUSES = {
+  credentialLocked: { code: CREDENTIAL_STORE_LOCKED_CODE, text: CREDENTIAL_STORE_COPY.locked, label: PROVIDER_COPY.retryAccounts },
+  credentialDenied: { code: CREDENTIAL_STORE_DENIED_CODE, text: CREDENTIAL_STORE_COPY.denied, label: PROVIDER_COPY.retryAccounts },
+  credentialServiceMissing: { code: CREDENTIAL_STORE_SERVICE_MISSING_CODE, text: CREDENTIAL_STORE_COPY.serviceMissing,
+    label: CREDENTIAL_STORE_COPY.reconnect },
+  credentialUnrecognised: { code: CREDENTIAL_STORE_UNRECOGNISED_CODE, text: CREDENTIAL_STORE_COPY.unrecognised,
+    label: PROVIDER_COPY.retryAccounts },
+} as const
+
+type CredentialCauseKind = keyof typeof CREDENTIAL_CAUSES
+type CredentialCauseState = Extract<AccountState, { kind: CredentialCauseKind }>
+
+const CREDENTIAL_CAUSE_KINDS = Object.keys(CREDENTIAL_CAUSES) as CredentialCauseKind[]
+
+function isCredentialCauseState(state: AccountState): state is CredentialCauseState {
+  return (CREDENTIAL_CAUSE_KINDS as string[]).includes(state.kind)
+}
+
+function credentialCauseKey(kind: CredentialCauseKind): string {
+  return `${CREDENTIAL_STORE_CAUSE_KEY_PREFIX}${kind}`
+}
 
 type ProviderFailureOperation = 'connect' | 'sign-in' | 'sign-in-poll' | 'sign-in-cancel' | 'disconnect'
 
@@ -85,6 +111,8 @@ function unavailableAccountState(account: ProviderAccountUnavailable): AccountSt
     if (account.credentialStoreReason === 'promptPending') return { kind: 'credentialPending', account }
     if (account.credentialStoreReason === 'locked') return { kind: 'credentialLocked', account }
     if (account.credentialStoreReason === 'denied') return { kind: 'credentialDenied', account }
+    if (account.credentialStoreReason === 'serviceMissing') return { kind: 'credentialServiceMissing', account }
+    if (account.credentialStoreReason === 'unrecognised') return { kind: 'credentialUnrecognised', account }
   }
   return { kind: 'unavailable', account, code: account.errorCode }
 }
@@ -119,6 +147,7 @@ export const useProvidersStore = defineStore('providers', {
   state: (): ProviderState => ({
     accountStates: [], pendingCredentialTasks: {}, accountLoadPendingTask: null,
     accounts: [], accountsLoading: false, accountsLoaded: false, accountLoadGeneration: 0, accountMutationGeneration: 0, accountChangeRevision: 0, accountRestorationRevision: 0,
+    publishedCredentialCauseMembers: {},
     unavailable: [], error: null, accountLoadDetails: null, accountLoadCode: null,
     busy: false, connecting: false,
     availability: null, signIn: null, signInScope: null, signInGeneration: 0, signInStarting: null, signInCancelling: false,
@@ -250,7 +279,34 @@ export const useProvidersStore = defineStore('providers', {
         })
       }
     },
-    transitionAccount(connectionId: string, next: AccountState | null): void {
+    publishCredentialCauseGroups(): void {
+      const messages = useMessagesStore()
+      for (const kind of CREDENTIAL_CAUSE_KINDS) {
+        const key = credentialCauseKey(kind)
+        const members = this.accountStates.filter(isCredentialCauseState).filter(state => state.kind === kind)
+          .map(state => state.account.connectionId).sort()
+        if (members.length === 0) {
+          delete this.publishedCredentialCauseMembers[kind]
+          messages.dismissKey(key)
+          useToastStore().remove(key)
+          continue
+        }
+        const signature = JSON.stringify(members)
+        if (this.publishedCredentialCauseMembers[kind] === signature) continue
+        this.publishedCredentialCauseMembers[kind] = signature
+        messages.dismissKey(key)
+        const cause = CREDENTIAL_CAUSES[kind]
+        messages.add({
+          key,
+          identity: { kind: 'provider-account', subject: key },
+          failure: { kind: 'provider-account', code: cause.code },
+          severity: 'error', source: PROVIDER_COPY.operationFailedTitle, text: cause.text,
+          detail: `${CREDENTIAL_STORE_COPY.affectedAccounts}${members.join(', ')}`,
+          action: { label: cause.label, identity: key, run: () => retryCredentialStore(() => this.loadAccounts()) },
+        }, { replace: true })
+      }
+    },
+    transitionAccount(connectionId: string, next: AccountState | null, publishGroups = true): void {
       const messages = useMessagesStore()
       const tasks = useBackgroundTasksStore()
       const key = accountMessageKey(connectionId)
@@ -281,22 +337,22 @@ export const useProvidersStore = defineStore('providers', {
         tasks.reveal(id)
         this.pendingCredentialTasks[connectionId] = id
       }
-      const retryCredentials = next?.kind === 'credentialLocked' || next?.kind === 'credentialDenied'
-        || (next?.kind === 'unavailable' && next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE)
-      if (next !== null && next.kind !== 'available' && next.kind !== 'credentialPending') messages.add({
-        key,
-        identity: { kind: 'provider-account', subject: connectionId },
-        failure: { kind: 'provider-account', code: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_LOCKED_CODE
-          : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_DENIED_CODE
-            : next.code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_UNKNOWN_CODE : next.code,
-          provider: connectionId },
-        severity: 'error', source: PROVIDER_COPY.operationFailedTitle,
-        text: next.kind === 'credentialLocked' ? CREDENTIAL_STORE_COPY.locked
-            : next.kind === 'credentialDenied' ? CREDENTIAL_STORE_COPY.denied : PROVIDER_COPY.operationFailed,
-        detail: next.account.detail,
-        action: { label: PROVIDER_COPY.retryAccounts, identity: key,
-          run: () => retryCredentials ? retryCredentialStore(() => this.loadAccounts()) : this.loadAccounts() },
-      }, { replace: true })
+      if (next !== null && isCredentialCauseState(next)) messages.dismissKey(key)
+      if (next?.kind === 'unavailable') {
+        const { code, account } = next
+        const retryCredentials = code === CREDENTIAL_STORE_UNAVAILABLE_CODE
+        messages.add({
+          key,
+          identity: { kind: 'provider-account', subject: connectionId },
+          failure: { kind: 'provider-account', provider: connectionId,
+            code: retryCredentials ? CREDENTIAL_STORE_UNKNOWN_CODE : code },
+          severity: 'error', source: PROVIDER_COPY.operationFailedTitle, text: PROVIDER_COPY.operationFailed,
+          detail: account.detail,
+          action: { label: PROVIDER_COPY.retryAccounts, identity: key,
+            run: () => retryCredentials ? retryCredentialStore(() => this.loadAccounts()) : this.loadAccounts() },
+        }, { replace: true })
+      }
+      if (publishGroups) this.publishCredentialCauseGroups()
     },
     async loadAccounts(): Promise<void> {
       const request = ++this.accountLoadGeneration
@@ -319,10 +375,11 @@ export const useProvidersStore = defineStore('providers', {
         const previousIds = new Set([...this.accountStates.map(state => state.account.connectionId),
           ...this.accounts.map(account => account.connectionId), ...this.unavailable.map(account => account.connectionId)])
         for (const connectionId of previousIds) {
-          if (!listedIds.has(connectionId)) this.transitionAccount(connectionId, null)
+          if (!listedIds.has(connectionId)) this.transitionAccount(connectionId, null, false)
         }
-        for (const account of result.data.accounts) this.transitionAccount(account.connectionId, { kind: 'available', account })
-        for (const account of result.data.unavailable) this.transitionAccount(account.connectionId, unavailableAccountState(account))
+        for (const account of result.data.accounts) this.transitionAccount(account.connectionId, { kind: 'available', account }, false)
+        for (const account of result.data.unavailable) this.transitionAccount(account.connectionId, unavailableAccountState(account), false)
+        this.publishCredentialCauseGroups()
         for (const account of result.data.accounts) for (const capability of account.compatibility?.unavailableCapabilities ?? []) useMessagesStore().add({
           key: `provider-account:${account.connectionId}:${capability}`,
           identity: { kind: 'provider-account', subject: `${account.connectionId}:capability:${capability}` },

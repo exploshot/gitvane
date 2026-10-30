@@ -4,7 +4,9 @@ use agents::{
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, AgentRunRequestField, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::AgentCli;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -179,7 +181,11 @@ impl RunLaunchConfig {
                 .any(|reserved| prefix.eq_ignore_ascii_case(reserved))
             || !self.local_task_refs.insert(task_ref)
         {
-            return Err(invalid_profile());
+            return Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField {
+                    field: AgentRunRequestField::LocalTaskRef,
+                },
+            });
         }
         Ok(())
     }

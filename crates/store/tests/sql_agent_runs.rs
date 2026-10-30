@@ -6,7 +6,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::{AgentRunError, Error, InvalidRequestSite};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, IsolationClass, RunAttempt, RunFailure, RunGroupId,
@@ -2663,6 +2663,55 @@ fn agent_run_cas_rejects_stale_revision() {
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[0].sequence, 1);
     assert_eq!(steps[1].sequence, 2);
+}
+
+#[test]
+fn agent_run_failure_site_and_legacy_code_round_trip() {
+    use store::sql_schema::agent_runs;
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let initial = record(31, REPOSITORY, 30);
+    AgentRunRepository::insert(&mut connection, &initial).expect("queued run");
+    let (mut failed, mut step) = advance(&initial, RunState::Failed, RunStepKind::Reconcile, 2);
+    let failure = RunFailure::InvalidRequestAt(InvalidRequestSite::GuestTaskInputTooLarge);
+    failed.run.failure = Some(failure);
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    step.state = RunStepState::Failed;
+    step.failure = Some(failure);
+    AgentRunRepository::transition(
+        &mut connection,
+        initial.run.run_id,
+        initial.run.revision,
+        &failed,
+        &step,
+    )
+    .expect("persist site-bearing failure");
+    drop(connection);
+
+    let mut reopened = open_in(directory.path());
+    let stored = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("failed run");
+    assert_eq!(stored.run.failure, Some(failure));
+    let steps = AgentRunRepository::steps_since(&mut reopened, initial.run.run_id, Some(0), 10)
+        .expect("failed run steps");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].failure, Some(failure));
+
+    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
+        .set(agent_runs::failure_code.eq(Some("invalidRequest")))
+        .execute(&mut reopened)
+        .expect("legacy failure row");
+    let legacy = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("legacy run");
+    assert_eq!(legacy.run.failure, Some(RunFailure::InvalidRequest));
+
+    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
+        .set(agent_runs::failure_code.eq(Some("{")))
+        .execute(&mut reopened)
+        .expect("malformed failure row");
+    assert!(matches!(
+        AgentRunRepository::get(&mut reopened, initial.run.run_id),
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    ));
 }
 
 #[test]

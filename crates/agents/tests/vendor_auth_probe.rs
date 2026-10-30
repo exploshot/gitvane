@@ -3,6 +3,8 @@ use agents::{
     replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
 };
 use shared_types::account_registry::AccountToolKind;
+use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
@@ -15,7 +17,8 @@ const REFRESHED_SESSION: &[u8] = br#"{"session":"refreshed"}"#;
 const HOST_LOGIN: &[u8] = br#"{"session":"host-login"}"#;
 const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
 const STAGED_LOGIN_FILE: &str = "auth.json.login";
-const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -160,7 +163,7 @@ fn publish(
     root: &Path,
     profile: &Path,
     before_publish: impl FnOnce(),
-    before_restore: impl FnOnce(),
+    after_publish: impl FnOnce(),
 ) -> shared_errors::Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving_for_test(
         AccountToolKind::Codex,
@@ -169,7 +172,7 @@ fn publish(
         ORIGINAL_SESSION,
         REFRESHED_SESSION,
         before_publish,
-        before_restore,
+        after_publish,
     )
 }
 
@@ -178,18 +181,30 @@ fn effective(root: &Path, profile: &Path) -> Vec<u8> {
 }
 
 #[test]
-fn uncontended_refresh_is_published_without_leftovers() {
+fn uncontended_refresh_is_published_without_changing_vendor_file() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
     let outcome = publish(&root, &profile, || {}, || {});
     assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
-    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
+    assert_eq!(
+        std::fs::metadata(profile.join(MANAGED_CREDENTIAL_FILE))
+            .expect("managed credential")
+            .permissions()
+            .mode()
+            & 0o777,
+        PRIVATE_CREDENTIAL_MODE
+    );
+    assert_eq!(
+        profile_entries(&profile),
+        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+    );
 }
 
 #[test]
-fn in_place_login_between_compare_and_publish_is_restored() {
+fn in_place_login_after_last_comparison_keeps_vendor_file() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
@@ -199,13 +214,13 @@ fn in_place_login_between_compare_and_publish_is_restored() {
         || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
-    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
 }
 
 #[test]
-fn renamed_login_between_compare_and_publish_is_restored() {
+fn renamed_login_after_last_comparison_keeps_vendor_file() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     let staged = profile.join(STAGED_LOGIN_FILE);
@@ -219,31 +234,45 @@ fn renamed_login_between_compare_and_publish_is_restored() {
         },
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
-    assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
 }
 
 #[test]
-fn login_during_restore_keeps_the_latest_and_preserves_the_earlier() {
+fn host_rename_after_publication_is_not_reported_as_published() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
+    let staged = profile.join(STAGED_LOGIN_FILE);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
     let outcome = publish(
         &root,
         &profile,
-        || std::fs::write(&path, HOST_LOGIN).expect("concurrent login"),
-        || std::fs::write(&path, LATER_HOST_LOGIN).expect("later concurrent login"),
+        || {},
+        || {
+            std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+            std::fs::rename(&staged, &path).expect("concurrent login");
+        },
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(effective(&root, &profile), HOST_LOGIN);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), HOST_LOGIN);
+}
+
+#[test]
+fn login_through_preopened_vendor_descriptor_after_publish_is_not_lost() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    let mut host = std::fs::OpenOptions::new().write(true).open(&path).expect("host descriptor");
+    let outcome = publish(&root, &profile, || {}, || {});
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    host.set_len(0).expect("truncate through host descriptor");
+    host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
+    host.write_all(LATER_HOST_LOGIN).expect("host login through descriptor");
+    host.sync_all().expect("host login sync");
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), LATER_HOST_LOGIN);
     assert_eq!(effective(&root, &profile), LATER_HOST_LOGIN);
-    let entries = profile_entries(&profile);
-    assert_eq!(entries.len(), 2);
-    let preserved = entries
-        .iter()
-        .find(|entry| entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX))
-        .expect("preserved login");
-    assert_eq!(std::fs::read(profile.join(preserved)).expect("preserved bytes"), HOST_LOGIN);
 }
 
 #[test]
@@ -254,6 +283,6 @@ fn removed_credential_before_publish_is_not_recreated() {
     assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
     let outcome =
         publish(&root, &profile, || std::fs::remove_file(&path).expect("concurrent logout"), || {});
-    assert!(outcome.is_err());
-    assert!(profile_entries(&profile).is_empty());
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginObserved);
+    assert_eq!(profile_entries(&profile), vec![MANAGED_CREDENTIAL_FILE.to_owned()]);
 }

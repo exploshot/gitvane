@@ -1,4 +1,6 @@
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, unlinkat};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
@@ -21,6 +23,9 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const MANAGED_CREDENTIAL_BYTE_CAP: u64 = CREDENTIAL_BYTE_CAP * 4 + 1_024;
+const SOURCE_DIGEST_BYTES: usize = 32;
 const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 
@@ -71,6 +76,13 @@ fn read_credential(
 }
 
 fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option<Vec<u8>>> {
+    read_credential_snapshot(directory, name).map(|snapshot| snapshot.map(|(_, bytes)| bytes))
+}
+
+fn read_credential_snapshot(
+    directory: &File,
+    name: &OsStr,
+) -> Result<Option<(FileIdentity, Vec<u8>)>> {
     let mut credential = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(credential) => File::from(credential),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -91,71 +103,101 @@ fn read_credential_in_directory(directory: &File, name: &OsStr) -> Result<Option
     if bytes.len() as u64 > CREDENTIAL_BYTE_CAP {
         return Err(unavailable());
     }
-    let valid = serde_json::from_slice::<serde_json::Value>(&bytes)
-        .map(|value| value.is_object())
-        .map_err(|_| unavailable())?;
-    if !valid {
+    validate_credential(&bytes)?;
+    Ok(Some((FileIdentity::of(&metadata), bytes)))
+}
+
+fn validate_credential(bytes: &[u8]) -> Result<()> {
+    if bytes.len() > CREDENTIAL_BYTE_CAP as usize
+        || !serde_json::from_slice::<serde_json::Value>(bytes)
+            .map_err(|_| unavailable())?
+            .is_object()
+    {
         return Err(unavailable());
     }
-    Ok(Some(bytes))
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CredentialPublication {
     Published,
-    ConcurrentLoginRestored,
-    ConcurrentWritesPreserved,
+    ConcurrentLoginObserved,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 struct FileIdentity {
     device: u64,
     inode: u64,
+    changed_seconds: i64,
+    changed_nanoseconds: i64,
 }
 
 impl FileIdentity {
     fn of(metadata: &std::fs::Metadata) -> Self {
-        Self { device: metadata.dev(), inode: metadata.ino() }
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            changed_seconds: metadata.ctime(),
+            changed_nanoseconds: metadata.ctime_nsec(),
+        }
     }
 }
 
-enum Displaced {
-    Regular { identity: FileIdentity, bytes: Vec<u8> },
-    Unreadable,
+#[derive(Deserialize, Serialize)]
+struct ManagedCredential {
+    source: FileIdentity,
+    source_digest: [u8; SOURCE_DIGEST_BYTES],
+    refreshed_bytes: Vec<u8>,
 }
 
-impl Displaced {
-    fn holds(&self, expected: &[u8]) -> bool {
-        matches!(self, Self::Regular { bytes, .. } if bytes == expected)
-    }
-
-    fn is_unchanged(&self, identity: FileIdentity, expected: &[u8]) -> bool {
-        matches!(
-            self,
-            Self::Regular { identity: found, bytes } if *found == identity && bytes == expected
-        )
+impl ManagedCredential {
+    fn matches_source(&self, source: FileIdentity, bytes: &[u8]) -> bool {
+        let digest: [u8; SOURCE_DIGEST_BYTES] = Sha256::digest(bytes).into();
+        self.source == source && self.source_digest == digest
     }
 }
 
-fn read_displaced(directory: &File, name: &str) -> Displaced {
-    let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
+fn read_managed(directory: &File) -> Result<Option<ManagedCredential>> {
+    let mut file = match openat(directory, MANAGED_CREDENTIAL_FILE, CREDENTIAL_FLAGS, Mode::empty())
+    {
         Ok(file) => File::from(file),
-        Err(_) => return Displaced::Unreadable,
+        Err(rustix::io::Errno::NOENT) => return Ok(None),
+        Err(_) => return Err(unavailable()),
     };
-    let metadata = match file.metadata() {
-        Ok(metadata) if metadata.is_file() => metadata,
-        _ => return Displaced::Unreadable,
-    };
-    let mut bytes = Vec::new();
-    match Read::by_ref(&mut file).take(CREDENTIAL_BYTE_CAP + 1).read_to_end(&mut bytes) {
-        Ok(_) => Displaced::Regular { identity: FileIdentity::of(&metadata), bytes },
-        Err(_) => Displaced::Unreadable,
+    let metadata = file.metadata().map_err(|_| unavailable())?;
+    if !metadata.is_file()
+        || metadata.len() > MANAGED_CREDENTIAL_BYTE_CAP
+        || metadata.permissions().mode() & 0o777 != PRIVATE_CREDENTIAL_MODE
+    {
+        return Err(unavailable());
     }
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
+        return Err(unavailable());
+    }
+    let managed: ManagedCredential = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
+    validate_credential(&managed.refreshed_bytes)?;
+    Ok(Some(managed))
 }
 
-fn exchange(directory: &File, pending: &str, credential: &OsStr) -> Result<()> {
-    renameat_with(directory, pending, directory, credential, RenameFlags::EXCHANGE)
-        .map_err(|_| unavailable())
+fn effective_credential(directory: &File, name: &OsStr) -> Result<Vec<u8>> {
+    let (identity, bytes) = read_credential_snapshot(directory, name)?.ok_or_else(unavailable)?;
+    match read_managed(directory)? {
+        Some(managed) if managed.matches_source(identity, &bytes) => {
+            let (latest_identity, latest_bytes) =
+                read_credential_snapshot(directory, name)?.ok_or_else(unavailable)?;
+            if managed.matches_source(latest_identity, &latest_bytes) {
+                Ok(managed.refreshed_bytes)
+            } else {
+                Ok(latest_bytes)
+            }
+        }
+        Some(_) | None => Ok(bytes),
+    }
 }
 
 fn discard(directory: &File, pending: &str) -> Result<()> {
@@ -189,7 +231,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
     expected: &[u8],
     bytes: &[u8],
     before_publish: impl FnOnce(),
-    before_restore: impl FnOnce(),
+    after_publish: impl FnOnce(),
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -198,7 +240,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         expected,
         bytes,
         before_publish,
-        before_restore,
+        after_publish,
     )
 }
 
@@ -209,24 +251,30 @@ fn replace_selected_cli_credential_with_interleaving(
     expected: &[u8],
     bytes: &[u8],
     before_publish: impl FnOnce(),
-    before_restore: impl FnOnce(),
+    after_publish: impl FnOnce(),
 ) -> Result<CredentialPublication> {
-    if tool != AccountToolKind::Codex
-        || profile.parent() != Some(profile_root)
-        || bytes.len() > CREDENTIAL_BYTE_CAP as usize
-    {
+    if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
     }
-    let valid = serde_json::from_slice::<serde_json::Value>(bytes)
-        .map(|value| value.is_object())
-        .map_err(|_| unavailable())?;
-    if !valid {
-        return Err(unavailable());
-    }
+    validate_credential(bytes)?;
     let directory = open_directory(profile)?;
     let credential = credential_name(tool);
-    let current = read_credential_in_directory(&directory, credential)?;
-    if !matches!(current, Some(ref current) if current == expected) {
+    let (source, source_bytes) =
+        read_credential_snapshot(&directory, credential)?.ok_or_else(unavailable)?;
+    let current = match read_managed(&directory)? {
+        Some(managed) if managed.matches_source(source, &source_bytes) => managed.refreshed_bytes,
+        Some(_) | None => source_bytes.clone(),
+    };
+    if current != expected {
+        return Err(unavailable());
+    }
+    let record = ManagedCredential {
+        source,
+        source_digest: Sha256::digest(&source_bytes).into(),
+        refreshed_bytes: bytes.to_vec(),
+    };
+    let record_bytes = serde_json::to_vec(&record).map_err(|_| unavailable())?;
+    if record_bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
         return Err(unavailable());
     }
     let mut random = [0_u8; TEMPORARY_NAME_BYTES];
@@ -241,34 +289,39 @@ fn replace_selected_cli_credential_with_interleaving(
     );
     let written = pending
         .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .and_then(|()| pending.write_all(bytes))
-        .and_then(|()| pending.sync_all())
-        .and_then(|()| pending.metadata());
-    let refreshed = match written {
-        Ok(metadata) => FileIdentity::of(&metadata),
-        Err(_) => {
-            discard(&directory, name.as_str())?;
-            return Err(unavailable());
-        }
-    };
-    before_publish();
-    if exchange(&directory, name.as_str(), credential).is_err() {
+        .and_then(|()| pending.write_all(&record_bytes))
+        .and_then(|()| pending.sync_all());
+    if written.is_err() {
         discard(&directory, name.as_str())?;
         return Err(unavailable());
     }
-    if read_displaced(&directory, name.as_str()).holds(expected) {
+    let unchanged = match read_credential_snapshot(&directory, credential) {
+        Ok(snapshot) => {
+            snapshot.is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
+        }
+        Err(error) => {
+            discard(&directory, name.as_str())?;
+            return Err(error);
+        }
+    };
+    if !unchanged {
         discard(&directory, name.as_str())?;
-        return Ok(CredentialPublication::Published);
+        return Ok(CredentialPublication::ConcurrentLoginObserved);
     }
-    before_restore();
-    exchange(&directory, name.as_str(), credential)?;
-    if read_displaced(&directory, name.as_str()).is_unchanged(refreshed, bytes) {
+    before_publish();
+    if renameat(&directory, name.as_str(), &directory, MANAGED_CREDENTIAL_FILE).is_err() {
         discard(&directory, name.as_str())?;
-        return Ok(CredentialPublication::ConcurrentLoginRestored);
+        return Err(unavailable());
     }
-    exchange(&directory, name.as_str(), credential)?;
     directory.sync_all().map_err(|_| unavailable())?;
-    Ok(CredentialPublication::ConcurrentWritesPreserved)
+    after_publish();
+    if read_credential_snapshot(&directory, credential)?
+        .is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
+    {
+        Ok(CredentialPublication::Published)
+    } else {
+        Ok(CredentialPublication::ConcurrentLoginObserved)
+    }
 }
 
 pub fn vendor_auth_probe(
@@ -288,5 +341,10 @@ pub fn read_selected_cli_credential(
         return Err(unavailable());
     }
     let directory = open_directory(profile)?;
-    read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
+    match tool {
+        AccountToolKind::Codex => effective_credential(&directory, credential_name(tool)),
+        AccountToolKind::ClaudeCode => {
+            read_credential_in_directory(&directory, credential_name(tool))?.ok_or_else(unavailable)
+        }
+    }
 }

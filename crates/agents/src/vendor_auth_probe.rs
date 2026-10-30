@@ -26,6 +26,7 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
+const SETTLED_CREDENTIAL_PREFIX: &str = ".settled-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
@@ -191,6 +192,14 @@ fn read_managed_bytes_snapshot(
     directory: &File,
     name: &str,
 ) -> Result<Option<(FileIdentity, Vec<u8>)>> {
+    read_managed_bytes_snapshot_with_mode(directory, name, true)
+}
+
+fn read_managed_bytes_snapshot_with_mode(
+    directory: &File,
+    name: &str,
+    require_private_mode: bool,
+) -> Result<Option<(FileIdentity, Vec<u8>)>> {
     let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -199,7 +208,7 @@ fn read_managed_bytes_snapshot(
     let metadata = file.metadata().map_err(|_| unavailable())?;
     if !metadata.is_file()
         || metadata.len() > MANAGED_CREDENTIAL_BYTE_CAP
-        || metadata.permissions().mode() & 0o777 != PRIVATE_CREDENTIAL_MODE
+        || require_private_mode && metadata.permissions().mode() & 0o777 != PRIVATE_CREDENTIAL_MODE
     {
         return Err(unavailable());
     }
@@ -250,6 +259,7 @@ struct PendingPublication<'a> {
     settlement: File,
     settlement_name: String,
     name: String,
+    settled_name: String,
     preserved_name: String,
     profile: &'a Path,
 }
@@ -261,6 +271,10 @@ impl PendingPublication<'_> {
 
     fn preserved_path(&self) -> PathBuf {
         self.profile.join(&self.preserved_name)
+    }
+
+    fn settled_path(&self) -> PathBuf {
+        self.profile.join(&self.settlement_name).join(&self.settled_name)
     }
 
     fn finish(&self) -> Result<()> {
@@ -277,46 +291,88 @@ impl PendingPublication<'_> {
     }
 
     fn preserve(&self) -> Result<()> {
+        self.preserve_named(self.name.as_str(), self.temporary_path())
+    }
+
+    fn preserve_named(&self, name: &str, path: PathBuf) -> Result<()> {
         renameat_with(
             &self.settlement,
-            self.name.as_str(),
+            name,
             self.directory,
             self.preserved_name.as_str(),
             RenameFlags::NOREPLACE,
         )
-        .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path() })?;
+        .map_err(|_| Error::CredentialPublicationPreserved { path })?;
         self.finish()
             .map_err(|_| Error::CredentialPublicationPreserved { path: self.preserved_path() })?;
         Err(Error::CredentialPublicationPreserved { path: self.preserved_path() })
     }
 
     fn discard(&self, expected: FileIdentity, expected_bytes: &[u8]) -> Result<()> {
-        match read_managed_bytes_snapshot(&self.settlement, self.name.as_str()) {
-            Ok(Some((identity, bytes)))
-                if expected.same_file(identity) && bytes == expected_bytes =>
-            {
-                unlinkat(&self.settlement, self.name.as_str(), AtFlags::empty()).map_err(|_| {
-                    Error::CredentialPublicationPreserved { path: self.temporary_path() }
-                })?;
-                self.finish()
-            }
-            Ok(None) => self.finish(),
-            Ok(Some(_)) | Err(_) => self.preserve(),
-        }
+        self.discard_matching(Some(expected), expected_bytes, false)
     }
 
     fn discard_partial(&self, created: FileIdentity, complete: &[u8]) -> Result<()> {
-        match read_managed_bytes_snapshot(&self.settlement, self.name.as_str()) {
-            Ok(Some((identity, bytes)))
-                if created.same_file(identity) && complete.starts_with(&bytes) =>
-            {
-                unlinkat(&self.settlement, self.name.as_str(), AtFlags::empty()).map_err(|_| {
-                    Error::CredentialPublicationPreserved { path: self.temporary_path() }
-                })?;
-                self.finish()
+        self.discard_matching(Some(created), complete, true)
+    }
+
+    fn discard_empty(&self) -> Result<()> {
+        self.discard_matching(None, &[], false)
+    }
+
+    fn remove_settled(&self) -> Result<()> {
+        match unlinkat(&self.settlement, self.settled_name.as_str(), AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+            Err(_) => {
+                self.settlement
+                    .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
+                    .map_err(|_| Error::CredentialPublicationPreserved {
+                        path: self.settled_path(),
+                    })?;
+                unlinkat(&self.settlement, self.settled_name.as_str(), AtFlags::empty()).map_err(
+                    |_| Error::CredentialPublicationPreserved { path: self.settled_path() },
+                )
             }
-            Ok(None) => self.finish(),
-            Ok(Some(_)) | Err(_) => self.preserve(),
+        }
+    }
+
+    fn discard_matching(
+        &self,
+        expected: Option<FileIdentity>,
+        expected_bytes: &[u8],
+        partial: bool,
+    ) -> Result<()> {
+        self.settlement
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
+            .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path() })?;
+        match renameat_with(
+            &self.settlement,
+            self.name.as_str(),
+            &self.settlement,
+            self.settled_name.as_str(),
+            RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::NOENT) => return self.finish_empty(),
+            Err(_) => return self.preserve(),
+        }
+        match read_managed_bytes_snapshot_with_mode(
+            &self.settlement,
+            self.settled_name.as_str(),
+            false,
+        ) {
+            Ok(Some((identity, bytes)))
+                if expected.is_none_or(|expected| expected.same_file(identity))
+                    && (bytes == expected_bytes
+                        || partial && expected_bytes.starts_with(&bytes)) =>
+            {
+                self.remove_settled()?;
+                self.finish_empty()
+            }
+            Ok(None) => self.finish_empty(),
+            Ok(Some(_)) | Err(_) => {
+                self.preserve_named(self.settled_name.as_str(), self.settled_path())
+            }
         }
     }
 }
@@ -461,6 +517,9 @@ fn replace_selected_cli_credential_with_interleaving(
     let name = format!("{TEMPORARY_CREDENTIAL_PREFIX}{suffix}");
     let preserved_name = format!("{PRESERVED_LOGIN_PREFIX}{suffix}");
     let settlement_name = format!("{SETTLEMENT_DIRECTORY_PREFIX}{settlement_suffix}");
+    getrandom::fill(&mut random).map_err(|_| unavailable())?;
+    let settled_suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let settled_name = format!("{SETTLED_CREDENTIAL_PREFIX}{settled_suffix}");
     mkdirat(&directory, settlement_name.as_str(), Mode::RWXU).map_err(|_| unavailable())?;
     let settlement =
         match openat(&directory, settlement_name.as_str(), DIRECTORY_FLAGS, Mode::empty()) {
@@ -482,6 +541,7 @@ fn replace_selected_cli_credential_with_interleaving(
         settlement,
         settlement_name,
         name,
+        settled_name,
         preserved_name,
         profile,
     };
@@ -494,9 +554,13 @@ fn replace_selected_cli_credential_with_interleaving(
                 return Err(unavailable());
             }
         };
-    let created = pending.metadata().map(|metadata| FileIdentity::of(&metadata)).map_err(|_| {
-        Error::CredentialPublicationPreserved { path: publication.temporary_path() }
-    })?;
+    let created = match pending.metadata() {
+        Ok(metadata) => FileIdentity::of(&metadata),
+        Err(_) => {
+            publication.discard_empty()?;
+            return Err(unavailable());
+        }
+    };
     let written = pending
         .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
         .and_then(|()| pending.write_all(&record_bytes))

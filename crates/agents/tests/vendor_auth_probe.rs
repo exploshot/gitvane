@@ -25,6 +25,7 @@ const STAGED_LOGIN_FILE: &str = "auth.json.login";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
 const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
+const ALTERED_CREDENTIAL_MODE: u32 = 0o400;
 const PUBLICATION_WAIT: Duration = Duration::from_millis(500);
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
@@ -327,6 +328,7 @@ fn existing_managed_refresh_is_published_without_changing_vendor_file() {
 fn existing_managed_publish_restores_a_competing_refresh() {
     let (_temporary, root, profile) = profile();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
+    let staged_count = std::cell::Cell::new(0);
     std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
     assert_eq!(
         publish(&root, &profile, || {}, || {}).expect("first publication"),
@@ -339,6 +341,8 @@ fn existing_managed_publish_restores_a_competing_refresh() {
         REFRESHED_SESSION,
         LATER_REFRESH,
         || {
+            staged_count.set(temporary_entries(&profile).len());
+            assert!(staged_count.get() >= 1);
             let competing = replace_selected_cli_credential_with_interleaving_for_test(
                 AccountToolKind::Codex,
                 &root,
@@ -353,6 +357,8 @@ fn existing_managed_publish_restores_a_competing_refresh() {
         || {},
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert!(staged_count.get() >= 1);
+    assert_eq!(temporary_entries(&profile).len(), 0);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
     assert_eq!(
@@ -601,7 +607,7 @@ fn replaced_displaced_credential_is_preserved_without_temporary_file() {
 }
 
 #[test]
-fn failed_private_cleanup_names_the_remaining_credential() {
+fn private_cleanup_restores_directory_permissions_and_removes_credential() {
     let (_temporary, root, profile) = profile();
     let vendor = profile.join(CODEX_CREDENTIAL_FILE);
     std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
@@ -614,34 +620,24 @@ fn failed_private_cleanup_names_the_remaining_credential() {
             let settlements = settlement_entries(&profile);
             assert_eq!(settlements.len(), 1);
             let directory = profile.join(&settlements[0]);
-            assert_eq!(temporary_entries(&profile).len(), 1);
+            let pending = temporary_entries(&profile);
+            assert_eq!(pending.len(), 1);
+            std::fs::set_permissions(
+                profile.join(&pending[0]),
+                std::fs::Permissions::from_mode(ALTERED_CREDENTIAL_MODE),
+            )
+            .expect("change displaced credential mode");
             std::fs::set_permissions(
                 &directory,
                 std::fs::Permissions::from_mode(BLOCKED_WRITE_MODE),
             )
             .expect("block cleanup");
         });
-    let remaining = match outcome {
-        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
-        other => panic!("unexpected publication: {other:?}"),
-    };
-    assert!(
-        remaining
-            .file_name()
-            .expect("temporary name")
-            .to_str()
-            .expect("utf-8 name")
-            .starts_with(TEMPORARY_CREDENTIAL_PREFIX)
-    );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&vendor).expect("vendor credential"), ORIGINAL_SESSION);
-    std::fs::set_permissions(
-        remaining.parent().expect("settlement directory"),
-        std::fs::Permissions::from_mode(SETTLEMENT_INSPECTION_MODE),
-    )
-    .expect("restore settlement permissions");
-    assert_eq!(temporary_entries(&profile).len(), 1);
-    assert_eq!(settlement_entries(&profile).len(), 1);
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
 }
 
 #[test]

@@ -1746,7 +1746,7 @@ export const useRepositoryStore = defineStore('repository', {
       const tasks = useBackgroundTasksStore()
       const task = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'component-progress', repoPath,
         subject: STAGING_COPY.staging, identityKey: messageOperation })
-      const busy = (code: string): false => {
+      const busy = (code: IpcError['code']): false => {
         const error: IpcError = { code, message: STAGING_COPY.leaseBusy }
         onBusy?.(error)
         if (publishFailure) {
@@ -1794,7 +1794,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (live === null || generation !== live.handles.loadGeneration || repoPath !== live.state.repoPath) return false
         if (isTransientBusy(reason) && !isSchedulerSaturated(reason)) {
           const code = ipcErrorCode(reason)
-          if (code === undefined) throw reason
+          if (code === undefined || !isIpcErrorCode(code)) throw reason
           return busy(code)
         }
         if (isRecord(reason) && typeof reason.code === 'string' && isIpcErrorCode(reason.code)
@@ -2028,10 +2028,11 @@ export const useRepositoryStore = defineStore('repository', {
     },
     staleHunkSource(tab: RepositoryTabSlice, id: string, lines: HunkLineSelection): StaleHunkSource | null {
       for (const file of tab.state.diffFiles) {
-        if (file.binary) continue
+        const path = diffFilePath(file)
+        if (file.binary || path === null) continue
         const hunk = file.hunks.find(item => item.selection?.id === id)
         if (hunk !== undefined && validHunkLines(hunk, lines)) {
-          return { path: diffFilePath(file), hunk: structuredClone(toRaw(hunk)), selection: { id, lines: copyHunkLines(lines) } }
+          return { path, hunk: structuredClone(toRaw(hunk)), selection: { id, lines: copyHunkLines(lines) } }
         }
       }
       return null

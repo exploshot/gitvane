@@ -11,7 +11,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { JobId, RepositoryStatus } from '@/types/generated/bindings'
+import type { IpcError, JobId, RepositoryStatus } from '@/types/generated/bindings'
 
 const { commands } = vi.hoisted(() => ({ commands: {
   stageFile: vi.fn(), unstageFile: vi.fn(), stageHunk: vi.fn(),
@@ -406,7 +406,7 @@ describe('NGG-80 staging', () => {
 })
 
 const STALE_ERROR = { code: STALE_HUNK_ERROR_CODE, message: 'stale' }
-const BUSY_ERROR = { code: 'repository_lease_busy', message: 'busy' }
+const BUSY_ERROR = { code: 'busy', message: 'busy' } satisfies IpcError
 const FRESH_ID = 'fresh-selection'
 
 function editedFile(id: string, changedContent = '<script>unsafe()</script>�\n') {

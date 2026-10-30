@@ -1,5 +1,6 @@
 use crate::lease_validation::{validate_absolute_path, validate_label};
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
@@ -153,6 +154,7 @@ struct Entry {
     status: LeaseStatus,
     common: PathBuf,
     directory: Arc<File>,
+    _cleanup_lock: File,
     authority: Arc<dyn WorktreeAuthority>,
 }
 struct State {
@@ -399,6 +401,8 @@ impl LeaseService {
             return Err(LeaseError::Fenced);
         }
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
+        let cleanup_lock = open_directory(&worktree.path)?;
+        worktree.authority.validate_directory(&cleanup_lock)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         let now = refresh(&self.core, &mut state)?;
         if state.repository_mutations.contains_key(&worktree.common) {
@@ -413,6 +417,17 @@ impl LeaseService {
         }
         if state.entries.len() >= self.core.capacity {
             return Err(LeaseError::Capacity);
+        }
+        match flock(&cleanup_lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(Errno::WOULDBLOCK) => return Err(LeaseError::Occupied),
+            Err(_) => return Err(LeaseError::StateUnavailable),
+        }
+        let locked = cleanup_lock.metadata().map_err(|_| LeaseError::AuthorityRefused)?;
+        let current =
+            std::fs::metadata(&worktree.path).map_err(|_| LeaseError::AuthorityRefused)?;
+        if locked.dev() != current.dev() || locked.ino() != current.ino() {
+            return Err(LeaseError::AuthorityRefused);
         }
         let deadline = now.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
         let fence = state.next_fence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
@@ -429,6 +444,7 @@ impl LeaseService {
                 status: LeaseStatus::Active,
                 common: worktree.common.clone(),
                 directory: Arc::clone(&worktree.directory),
+                _cleanup_lock: cleanup_lock,
                 authority: Arc::clone(&worktree.authority),
             },
         );

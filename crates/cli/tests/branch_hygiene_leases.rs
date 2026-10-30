@@ -3,7 +3,7 @@
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::SystemLeaseClock;
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::reply::{EXIT_BUSY, EXIT_UNAVAILABLE};
+use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
@@ -320,12 +320,12 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn daemon_owned_registry_blocks_cleanup_until_lease_release() {
+async fn daemon_owned_registry_cleans_unleased_worktrees_while_lease_is_held() {
     assert_daemon_owned_registry_cleanup(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remote_hygiene_blocks_cleanup_until_lease_release() {
+async fn remote_hygiene_cleans_unleased_worktrees_while_lease_is_held() {
     assert_daemon_owned_registry_cleanup(true).await;
 }
 
@@ -434,22 +434,27 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
         &runtime,
         false,
     );
-    let (busy_exit, busy_reply) =
+    let (held_exit, held_reply) =
         tokio::task::spawn_blocking(move || run(held_command)).await.unwrap();
-    assert_eq!(busy_exit, i32::from(EXIT_BUSY), "{busy_reply}");
-    assert_eq!(busy_reply["status"], "failure", "{busy_reply}");
-    assert_eq!(busy_reply["code"], "worktree_occupied_by_agent", "{busy_reply}");
-    assert_eq!(busy_reply["class"], "busy", "{busy_reply}");
-    assert!(busy_reply["result"]["removed"].as_array().unwrap().is_empty(), "{busy_reply}");
+    assert_eq!(held_exit, 0, "{held_reply}");
+    let removed_while_held = removed_branches(&held_reply);
+    assert!(removed_while_held.len() >= MINIMUM_BRANCH_POPULATION, "{held_reply}");
+    assert_eq!(removed_while_held.len(), landed.worktrees.len() - 1, "{held_reply}");
     assert!(
-        busy_reply["result"]["skipped"].as_array().unwrap().iter().any(|skip| {
+        held_reply["result"]["skipped"].as_array().unwrap().iter().any(|skip| {
             skip["branchName"] == BRANCHES[leased_index] && skip["skipReason"] == IN_USE_SKIP
         }),
-        "{busy_reply}"
+        "{held_reply}"
     );
-    assert_all_present(&landed.worktrees);
-    for branch in BRANCHES {
-        assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_ok());
+    for (index, branch) in BRANCHES.iter().enumerate() {
+        if index == leased_index {
+            assert!(landed.worktrees[index].exists());
+            assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_ok());
+        } else {
+            assert!(removed_while_held.iter().any(|name| name == branch), "{held_reply}");
+            assert!(!landed.worktrees[index].exists());
+            assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
+        }
     }
 
     drop(held);
@@ -468,12 +473,12 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
 
     assert_eq!(exit, 0, "{reply}");
     let removed = removed_branches(&reply);
-    assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
-    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
-    for branch in BRANCHES {
-        assert!(removed.iter().any(|name| name == branch), "{reply}");
-        assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
-    }
+    assert!(removed_while_held.len() >= MINIMUM_BRANCH_POPULATION, "{held_reply}");
+    assert_eq!(removed.len(), landed.worktrees.len() - removed_while_held.len(), "{reply}");
+    assert_eq!(removed, vec![BRANCHES[leased_index].to_owned()], "{reply}");
+    assert!(
+        landed.fixture.repo.find_branch(BRANCHES[leased_index], git2::BranchType::Local).is_err()
+    );
     for worktree in &landed.worktrees {
         assert!(!worktree.exists(), "{}", worktree.display());
     }

@@ -303,6 +303,72 @@ fn occupied_repository_lease_reports_linked_holder_worktree() {
     held.release().expect("holder lease released");
 }
 
+#[test]
+fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    let tip =
+        repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let main = root.path().canonicalize().unwrap();
+    let branch = "cleanup-target";
+    git_engine::add_worktree(
+        main.to_str().unwrap(),
+        branch,
+        branch,
+        branch,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let target = main.join(branch).canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    for path in [&main, &target] {
+        scope
+            .grant_repository_identity(
+                repository_identity_from_directory(path).unwrap(),
+                path,
+                GrantSource::UserDialog,
+            )
+            .unwrap();
+    }
+    let cleanup_leases =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let worker_leases =
+        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let cleanup_gate = LeaseMutationAdmission::new(Arc::clone(&scope), cleanup_leases);
+    let worker_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&worker_leases));
+    let main_admission = Arc::new(scope.admit(&main).unwrap());
+    let target_admission = Arc::new(scope.admit(&target).unwrap());
+    let worktree = worker_gate.admit_worktree(target_admission).unwrap();
+    let owner = worker_leases.open_session("worker").unwrap();
+    let operation = MutationOperation::CleanupBranch {
+        candidate: git_engine::MergeCleanupCandidate {
+            branch_name: branch.to_owned(),
+            tip_oid: tip.to_string(),
+        },
+        condition: git_engine::BranchCleanupCondition::Head,
+    };
+    let held = worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::AgentLeaseAdvisoryBusy)
+    ));
+    drop(held);
+
+    let cleanup = cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap();
+    assert!(matches!(
+        worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)),
+        Err(LeaseError::Occupied)
+    ));
+    cleanup.release().unwrap();
+    assert!(worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).is_ok());
+}
+
 #[cfg(feature = "lease-test-support")]
 #[test]
 fn created_run_worktree_unlocks_retained_checkout_coordination() {

@@ -825,7 +825,7 @@ async fn transition_to_suspended(
     for &(next_state, kind) in transitions {
         let mut next = current.clone();
         next.run.state = next_state;
-        next.run.failure = if next_state == state { failure } else { None };
+        next.run.failure = if next_state == state { failure.clone() } else { None };
         next.run.revision += 1;
         next.run.updated_at_ms += 1;
         let step = shared_types::agent_runtime::AgentRunStep {
@@ -839,7 +839,7 @@ async fn transition_to_suspended(
             state: RunStepState::Succeeded,
             started_at_ms: next.run.updated_at_ms,
             finished_at_ms: Some(next.run.updated_at_ms),
-            failure: next.run.failure,
+            failure: next.run.failure.clone(),
         };
         store.transition_agent_run(run_id, current.run.revision, next.clone(), step).await.unwrap();
         current = next;

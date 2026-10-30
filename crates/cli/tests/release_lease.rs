@@ -173,6 +173,71 @@ fn vanished_executable_is_a_typed_error() {
     }
 }
 
+#[test]
+fn vanished_managed_executable_retains_its_release_path() {
+    let root = tempfile::tempdir().unwrap();
+    let executable = root.path().join(RELEASES_NAME).join("removed").join(EXECUTABLE_NAME);
+    assert!(!executable.exists());
+    assert_eq!(resolve_running_executable(&executable).unwrap(), executable);
+    let retired = root
+        .path()
+        .join(RELEASES_NAME)
+        .join(".retired-install")
+        .join("removed")
+        .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
+    assert_eq!(resolve_running_executable(&retired).unwrap(), executable);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let old = releases.join("old");
+    let new = releases.join("new");
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir(&new).unwrap();
+    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
+    fs::copy(executable, old.join(EXECUTABLE_NAME)).unwrap();
+    fs::copy(executable, new.join(EXECUTABLE_NAME)).unwrap();
+    std::os::unix::fs::symlink("new", releases.join(CURRENT_NAME)).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let install_lock: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .unwrap();
+    flock(&install_lock, FlockOperation::LockExclusive).unwrap();
+    let old_executable = fs::canonicalize(old.join(EXECUTABLE_NAME)).unwrap();
+    let new_executable = fs::canonicalize(new.join(EXECUTABLE_NAME)).unwrap();
+    let mut running = Command::new(&old_executable)
+        .arg("mcp")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let process_executable = Path::new("/proc").join(running.id().to_string()).join("exe");
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while fs::read_link(&process_executable).unwrap() != old_executable {
+        assert!(Instant::now() < deadline, "direct gv did not start from the old release");
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
+    let retired = releases.join(".retired-old");
+    fs::rename(&old, &retired).unwrap();
+    fs::remove_dir_all(&retired).unwrap();
+    drop(install_lock);
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while fs::read_link(&process_executable).unwrap() != new_executable {
+        assert!(Instant::now() < deadline, "direct gv did not move to the current release");
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
+    assert!(!try_exclusive(&new));
+    drop(running.stdin.take());
+    assert!(running.wait().unwrap().success());
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn launcher_replaced_before_taking_the_install_lock_runs_the_current_release() {

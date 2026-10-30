@@ -16,6 +16,7 @@ const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
 const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
 pub const REPLACED_EXECUTABLE_SUFFIX: &str = " (deleted)";
 const RELEASES_NAME: &str = ".gv-releases";
+const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".install.lock";
 const CURRENT_NAME: &str = "current";
@@ -37,15 +38,47 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
     };
     let located = match std::fs::symlink_metadata(reported) {
         Ok(_) => reported.to_path_buf(),
-        Err(error) if error.kind() == ErrorKind::NotFound => reported
-            .as_os_str()
-            .as_bytes()
-            .strip_suffix(REPLACED_EXECUTABLE_SUFFIX.as_bytes())
-            .map(|path| PathBuf::from(OsStr::from_bytes(path)))
-            .ok_or_else(unavailable)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let bytes = reported.as_os_str().as_bytes();
+            let suffix = REPLACED_EXECUTABLE_SUFFIX.as_bytes();
+            if bytes.ends_with(suffix) {
+                PathBuf::from(OsStr::from_bytes(&bytes[..bytes.len() - suffix.len()]))
+            } else {
+                reported.to_path_buf()
+            }
+        }
         Err(_) => return Err(unavailable()),
     };
-    std::fs::canonicalize(located).map_err(|_| unavailable())
+    let release = located.parent().ok_or_else(unavailable)?;
+    let container = release.parent().ok_or_else(unavailable)?;
+    let located = if container
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.starts_with(RETIRED_PREFIX))
+        && container.parent().and_then(Path::file_name) == Some(OsStr::new(RELEASES_NAME))
+        && located.file_name() == Some(OsStr::new(CLI_NAME))
+    {
+        container
+            .parent()
+            .ok_or_else(unavailable)?
+            .join(release.file_name().ok_or_else(unavailable)?)
+            .join(CLI_NAME)
+    } else {
+        located
+    };
+    match std::fs::canonicalize(&located) {
+        Ok(path) => Ok(path),
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                && located.is_absolute()
+                && located.file_name() == Some(OsStr::new(CLI_NAME))
+                && located.parent().and_then(Path::parent).and_then(Path::file_name)
+                    == Some(OsStr::new(RELEASES_NAME)) =>
+        {
+            Ok(located)
+        }
+        Err(_) => Err(unavailable()),
+    }
 }
 
 pub fn launch_current(executable: &Path) -> Result<()> {
@@ -63,6 +96,14 @@ pub fn launch_current(executable: &Path) -> Result<()> {
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    launch_locked_current(executable, releases)
+}
+
+fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: LAUNCH_UNAVAILABLE,
+    };
     let target = std::fs::read_link(releases.join(CURRENT_NAME)).map_err(|_| unavailable())?;
     if !matches!(target.components().collect::<Vec<_>>().as_slice(), [Component::Normal(_)]) {
         return Err(unavailable());
@@ -106,6 +147,10 @@ pub fn hold_release(executable: &Path) -> Result<File> {
     } else {
         None
     };
+    if install_guard.is_some() && !release.is_dir() {
+        launch_locked_current(executable, releases)?;
+        return Err(unavailable());
+    }
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;

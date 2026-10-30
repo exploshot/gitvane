@@ -136,10 +136,7 @@ async function publishLiveFailure(failure: AgentRun['failure']) {
   const view = mountView()
   await flushPromises()
   expect(useMessagesStore(view.pinia).items.filter(item => item.failure?.kind === 'agent-run')).toHaveLength(0)
-  mocks.getAgentRunDetail.mockResolvedValueOnce({
-    run: agentRun({ state: 'failed', revision: 5, failure }), worktreeAvailability: 'none',
-    steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
-  })
+  mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure }))
   const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
   receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
   await flushPromises()

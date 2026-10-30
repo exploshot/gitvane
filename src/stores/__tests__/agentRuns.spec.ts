@@ -65,7 +65,7 @@ describe('agent runs store', () => {
     const run = agentRun({ state: 'running', failure: null })
     const store = useAgentRunsStore()
     await store.open(AGENT_TEST_REPOSITORY)
-    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun({ state: 'failed', revision: 5, failure: failure as AgentRun['failure'] }) })
+    mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure: failure as AgentRun['failure'] }))
     const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
     receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
     await flushPromises()
@@ -102,7 +102,7 @@ describe('agent runs store', () => {
     it('publishes a live failure once with a count of one', async () => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
-      mocks.getAgentRunDetail.mockResolvedValue({ run: failedRun('admission', 5) })
+      mocks.getAgentRun.mockResolvedValue(failedRun('admission', 5))
       receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
       await flushPromises()
       receiveEvent()(agentEvent({ sequence: 2, state: 'failed', revision: 5 }))
@@ -118,7 +118,7 @@ describe('agent runs store', () => {
     it('does not republish an unchanged failure after a gap refetch', async () => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
-      mocks.getAgentRunDetail.mockResolvedValue({ run: failedRun('runnerLost', 5) })
+      mocks.getAgentRun.mockResolvedValue(failedRun('runnerLost', 5))
       receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
       await flushPromises()
       expect(useMessagesStore().items).toHaveLength(1)
@@ -132,10 +132,10 @@ describe('agent runs store', () => {
     it('publishes again when the failure transitions to a different cause', async () => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
-      mocks.getAgentRunDetail.mockResolvedValueOnce({ run: failedRun('runnerLost', 5) })
+      mocks.getAgentRun.mockResolvedValueOnce(failedRun('runnerLost', 5))
       receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
       await flushPromises()
-      mocks.getAgentRunDetail.mockResolvedValueOnce({ run: failedRun('runnerFailed', 6) })
+      mocks.getAgentRun.mockResolvedValueOnce(failedRun('runnerFailed', 6))
       receiveEvent()(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
       await flushPromises()
       expect(useMessagesStore().items).toHaveLength(1)

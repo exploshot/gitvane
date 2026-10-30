@@ -404,7 +404,6 @@ impl LeaseService {
         let cleanup_lock = open_directory(&worktree.path)?;
         worktree.authority.validate_directory(&cleanup_lock)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
-        let now = refresh(&self.core, &mut state)?;
         if state.repository_mutations.contains_key(&worktree.common) {
             return Err(LeaseError::Occupied);
         }
@@ -429,6 +428,7 @@ impl LeaseService {
         if locked.dev() != current.dev() || locked.ino() != current.ino() {
             return Err(LeaseError::AuthorityRefused);
         }
+        let now = refresh(&self.core, &mut state)?;
         let deadline = now.checked_add(ttl).ok_or(LeaseError::InvalidClock)?;
         let fence = state.next_fence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?;
         let id = LeaseId::create()?;

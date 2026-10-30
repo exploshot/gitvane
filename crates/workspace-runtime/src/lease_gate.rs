@@ -282,6 +282,13 @@ impl MutationAdmission for LeaseMutationAdmission {
             return self.acquire(admission);
         }
         let path = Path::new(&worktree.path);
+        match std::fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return self.acquire(admission);
+            }
+            Err(_) => return Err(Error::RepositoryLeaseStateUnavailable),
+            Ok(_) => {}
+        }
         let lock: File = open(
             path,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,

@@ -260,6 +260,7 @@ impl WorktreeShare {
         let mut nonce = [0_u8; HOST_NONCE_BYTES];
         getrandom::fill(&mut nonce).map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
         let temporary = format!("{STAGED_FILE_PREFIX}{}", hex_bytes(&nonce));
+        let staged_start = self.staged_files.len();
         let mut file = File::from(
             openat(
                 &self.directory,
@@ -292,7 +293,7 @@ impl WorktreeShare {
             })
             .and_then(|()| self.publish_verified_file(&file, name));
         if let Err(error) = written {
-            return Err(match self.remove_staged_files() {
+            return Err(match self.remove_staged_files_since(staged_start) {
                 Ok(()) => error,
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
@@ -312,7 +313,7 @@ impl WorktreeShare {
         let published = match published {
             Ok(published) => published,
             Err(error) => {
-                return Err(match self.remove_staged_files() {
+                return Err(match self.remove_staged_files_since(staged_start) {
                     Ok(()) => error,
                     Err(cleanup) => error.with_cleanup(cleanup),
                 });
@@ -325,7 +326,7 @@ impl WorktreeShare {
             .find(|staged| staged.name == temporary)
             .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
         if let Err(error) = Self::remove_staged_file(&self.directory, temporary_file) {
-            return Err(match self.remove_staged_files() {
+            return Err(match self.remove_staged_files_since(staged_start) {
                 Ok(()) => error,
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
@@ -334,7 +335,7 @@ impl WorktreeShare {
         if let Err(error) =
             self.directory.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))
         {
-            return Err(match self.remove_staged_files() {
+            return Err(match self.remove_staged_files_since(staged_start) {
                 Ok(()) => error,
                 Err(cleanup) => error.with_cleanup(cleanup),
             });
@@ -394,7 +395,11 @@ impl WorktreeShare {
     }
 
     pub fn remove_staged_files(&mut self) -> Result<()> {
-        let names = std::mem::take(&mut self.staged_files);
+        self.remove_staged_files_since(0)
+    }
+
+    fn remove_staged_files_since(&mut self, first: usize) -> Result<()> {
+        let names = self.staged_files.split_off(first);
         let mut failure: Option<Error> = None;
         let mut remaining = Vec::new();
         for staged in names {
@@ -406,7 +411,7 @@ impl WorktreeShare {
                 });
             }
         }
-        self.staged_files = remaining;
+        self.staged_files.extend(remaining);
         failure.map_or(Ok(()), Err)
     }
 

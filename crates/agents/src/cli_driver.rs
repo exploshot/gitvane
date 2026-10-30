@@ -1,5 +1,5 @@
 use crate::AgentRunFuture;
-use crate::conflict_delivery::guest_stdin_bytes;
+use crate::conflict_delivery::{guest_stdin_bytes, staged_bundle_reference};
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
@@ -608,7 +608,9 @@ impl ClaudeCodeDriver {
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CLAUDE_ENV_KEY)?;
-        let arguments = vec![
+        let stdin = guest_stdin(&request.input)?;
+        let staged_bundle = staged_bundle_reference(&stdin)?;
+        let mut arguments = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
             "stream-json".to_owned(),
@@ -632,13 +634,18 @@ impl ClaudeCodeDriver {
             "user".to_owned(),
             "--allowedTools".to_owned(),
             "mcp__gitvane__*".to_owned(),
+        ];
+        if let Some(reference) = &staged_bundle {
+            arguments.push(format!("Read(/{})", reference.path));
+        }
+        arguments.extend([
             "--tools".to_owned(),
-            String::new(),
+            if staged_bundle.is_some() { "Read".to_owned() } else { String::new() },
             "--permission-mode".to_owned(),
             "dontAsk".to_owned(),
             "--permission-prompts".to_owned(),
             "none".to_owned(),
-        ];
+        ]);
         let mut environment = request.environment.clone();
         if let Some(account) = egress_account {
             environment.push((
@@ -650,7 +657,7 @@ impl ClaudeCodeDriver {
             program: CLAUDE_PROGRAM,
             arguments,
             environment,
-            stdin: guest_stdin(&request.input)?,
+            stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
             resume_session: session_id.cloned(),

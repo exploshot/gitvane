@@ -232,6 +232,12 @@ pub fn guest_stdin_bytes(input: &AgentRunInput) -> Result<Vec<u8>> {
     serde_json::to_vec(&input.guest_view(reference.as_ref())).map_err(|_| protocol_rejected())
 }
 
+pub(crate) fn staged_bundle_reference(stdin: &[u8]) -> Result<Option<ConflictBundleFile>> {
+    serde_json::from_slice::<StdinReference>(stdin)
+        .map(|reference| reference.conflict_bundle_file)
+        .map_err(|_| protocol_rejected())
+}
+
 pub fn stage_conflict_bundle(
     share: &mut WorktreeShare,
     bundle: &ConflictAgentBundle,
@@ -271,9 +277,6 @@ pub fn stage_for_launch(
     let Some(bundle) = input.conflict_bundle() else {
         return Ok(());
     };
-    let reference = serde_json::from_slice::<StdinReference>(stdin)
-        .map_err(|_| protocol_rejected())?
-        .conflict_bundle_file
-        .ok_or_else(protocol_rejected)?;
+    let reference = staged_bundle_reference(stdin)?.ok_or_else(protocol_rejected)?;
     stage_conflict_bundle(share, bundle, &reference)
 }

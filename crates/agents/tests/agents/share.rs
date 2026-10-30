@@ -1493,6 +1493,7 @@ const ATOMIC_BUNDLE_BYTES: &[u8] = b"verified bundle bytes";
 const UNVERIFIED_BUNDLE_BYTES: &[u8] = b"unverified replacement bytes";
 const LEGACY_STAGED_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
 const TEST_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-test";
+const SECOND_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-second";
 const TEMPORARY_STAGED_FILE_PREFIX: &str = ".gitvane-staged-";
 const DISPLACED_STAGED_FILE: &str = "displaced-staged-bundle";
 
@@ -1665,6 +1666,40 @@ fn staged_bundle_is_published_after_verification() {
         MicroVmStage::Mount,
     );
     assert_eq!(fs::read(&staged).expect("retained bytes"), ATOMIC_BUNDLE_BYTES);
+}
+
+#[test]
+fn failed_second_staging_preserves_the_first_published_bundle() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let first = fixture.identity.canonical_path.join(TEST_STAGED_BUNDLE_FILE);
+    let second = fixture.identity.canonical_path.join(SECOND_STAGED_BUNDLE_FILE);
+    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
+    share
+        .stage_file(
+            TEST_STAGED_BUNDLE_FILE,
+            STAGED_BUNDLE_MODE,
+            &digest,
+            ATOMIC_BUNDLE_BYTES.len(),
+            |file| file.write_all(ATOMIC_BUNDLE_BYTES),
+        )
+        .expect("first bundle");
+    assert_unsafe(
+        share.stage_file(
+            SECOND_STAGED_BUNDLE_FILE,
+            STAGED_BUNDLE_MODE,
+            "invalid digest",
+            ATOMIC_BUNDLE_BYTES.len(),
+            |file| file.write_all(ATOMIC_BUNDLE_BYTES),
+        ),
+        MicroVmStage::Mount,
+    );
+    assert_eq!(fs::read(&first).expect("first bundle remains"), ATOMIC_BUNDLE_BYTES);
+    assert!(share.has_staged_file(TEST_STAGED_BUNDLE_FILE));
+    assert!(!second.exists());
+    share.revalidate().expect("share still valid");
+    drop(share);
+    assert!(!first.exists());
 }
 
 #[test]

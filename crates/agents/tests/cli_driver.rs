@@ -871,6 +871,28 @@ fn conflict_bundle_above_the_stdin_limit_launches_with_a_bounded_reference() -> 
 }
 
 #[test]
+fn claude_conflict_launch_can_read_only_its_staged_bundle() -> Result<()> {
+    let input = conflict_input(CONFLICT_BLOB.to_vec())?;
+    let request = AgentLaunchRequest::new(input, vec![model(CLAUDE_MODEL)?], vec![])?;
+    let command = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request)?;
+    let stdin: serde_json::Value = serde_json::from_slice(&command.stdin).expect("stdin json");
+    let reference: ConflictBundleFile =
+        serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
+    let allowed = command
+        .arguments
+        .iter()
+        .position(|argument| argument == "--allowedTools")
+        .expect("allowed tools flag");
+    assert_eq!(command.arguments[allowed + 1], "mcp__gitvane__*");
+    assert_eq!(command.arguments[allowed + 2], format!("Read(/{})", reference.path));
+    assert_eq!(command.arguments[allowed + 3], "--tools");
+    assert_eq!(command.arguments[allowed + 4], "Read");
+    assert_eq!(command.arguments[allowed + 5], "--permission-mode");
+    assert_eq!(command.arguments[allowed + 6], "dontAsk");
+    Ok(())
+}
+
+#[test]
 fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
     let input = conflict_input(CONFLICT_BLOB.to_vec())?;
     let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))?;

@@ -662,10 +662,6 @@ impl RunServiceIsolationProbe for VirtualizationRefusedProbe {
     ) -> Result<Option<MicroVmBundle>> {
         locate_installed_bundle(resource_dir, app_data_dir)
     }
-
-    fn launch_search_paths(&self) -> Option<Vec<PathBuf>> {
-        Some(Vec::new())
-    }
 }
 
 fn refusing_run_services(

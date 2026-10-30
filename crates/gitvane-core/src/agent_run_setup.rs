@@ -34,6 +34,7 @@ const GUEST_IMAGE_FINGERPRINT_FILES: [&str; 5] = [
 const SIDECAR_FINGERPRINT_FILES: [&str; 3] =
     ["sidecars/manifest.json", "sidecars/cloud-hypervisor", "sidecars/virtiofsd"];
 const GUEST_OBJECT_DIRECTORY: &str = "guest-layers/sha256";
+const GUEST_IMAGE_DETECTION_ATTEMPTS: usize = 2;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const EXECUTABLE_LOCATION_FAILED: &str = "locate executable for packaged resources";
 const ISOLATION_UNAVAILABLE: &str = "agent run isolation unavailable";
@@ -396,20 +397,37 @@ impl MicroVmDetector {
         if let Some(refusal) = virtualization_refusal(self.isolation_probe.as_ref()) {
             return MicroVmDetection::Refused(refusal);
         }
+        for _ in 0..GUEST_IMAGE_DETECTION_ATTEMPTS {
+            let detection = self.detect_snapshot(current_digest);
+            if let Some(detection) = detection {
+                return detection;
+            }
+        }
+        MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable)
+    }
+
+    fn detect_snapshot(&self, current_digest: Option<&str>) -> Option<MicroVmDetection> {
         let fingerprint =
             match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir) {
                 Ok(fingerprint) => fingerprint,
-                Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+                Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
             };
         if let Some(digest) = current_digest {
             let verified = match self.verified.lock() {
                 Ok(verified) => verified,
-                Err(_) => return MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable),
+                Err(_) => {
+                    return Some(MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable));
+                }
             };
             if verified.as_ref().is_some_and(|(cached_digest, cached_fingerprint)| {
                 cached_digest == digest && cached_fingerprint == &fingerprint
             }) {
-                return MicroVmDetection::Unchanged;
+                return match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir)
+                {
+                    Ok(after) if after == fingerprint => Some(MicroVmDetection::Unchanged),
+                    Ok(_) => None,
+                    Err(error) => Some(MicroVmDetection::Refused(refusal_for(error))),
+                };
             }
         }
         let located = match self.isolation_probe.as_ref() {
@@ -418,8 +436,8 @@ impl MicroVmDetector {
         };
         let bundle = match located {
             Ok(Some(bundle)) => bundle,
-            Ok(None) => return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage),
-            Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+            Ok(None) => return Some(MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage)),
+            Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
         };
         let digest = bundle.manifest_digest().to_owned();
         let detection = if current_digest == Some(digest.as_str()) {
@@ -433,19 +451,22 @@ impl MicroVmDetector {
                 Arc::clone(&self.profile_loader),
             ) {
                 Ok(runner) => MicroVmDetection::Available(runner),
-                Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+                Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
             }
         };
         let after = match GuestImageFingerprint::capture(&self.resource_dir, &self.app_data_dir) {
             Ok(after) => after,
-            Err(error) => return MicroVmDetection::Refused(refusal_for(error)),
+            Err(error) => return Some(MicroVmDetection::Refused(refusal_for(error))),
         };
+        if after != fingerprint {
+            return None;
+        }
         let mut verified = match self.verified.lock() {
             Ok(verified) => verified,
-            Err(_) => return MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable),
+            Err(_) => return Some(MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable)),
         };
-        *verified = if after == fingerprint { Some((digest, fingerprint)) } else { None };
-        detection
+        *verified = Some((digest, fingerprint));
+        Some(detection)
     }
 }
 

@@ -810,7 +810,8 @@ pub struct RunServices {
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
-    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
+    pending_recovery_proofs:
+        Arc<AsyncMutex<HashMap<AgentRunId, (Arc<dyn AgentRunner>, RunnerStopProof)>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -1081,6 +1082,12 @@ impl RunServices {
             self.durable_account_pool = false;
         }
         self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn attach_micro_vm_runner_for_test(&self, runner: Arc<dyn AgentRunner>) {
+        self.backend
+            .send_modify(|backend| backend.attach_micro_vm_runner_for_test(&self.store, runner));
     }
 
     #[cfg(feature = "test-support")]
@@ -1611,8 +1618,8 @@ impl RunServices {
 
     async fn retry_pending_recovery_proofs(&self) {
         let pending = self.pending_recovery_proofs.lock().await.clone();
-        for (run_id, proof) in pending {
-            match self.runner().complete_recovery(proof).await {
+        for (run_id, (runner, proof)) in pending {
+            match runner.complete_recovery(proof).await {
                 Ok(()) => {
                     self.pending_recovery_proofs.lock().await.remove(&run_id);
                 }
@@ -1622,14 +1629,10 @@ impl RunServices {
     }
 
     async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
-        let direct =
-            agents::DirectProcessRunner::new(Arc::clone(&self.leases), Arc::clone(&self.store));
-        let current_runner = self.runner();
-        let runner: &dyn AgentRunner = if current_runner.isolation() != IsolationClass::MicroVm {
-            current_runner.as_ref()
-        } else {
-            &direct
-        };
+        let direct: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::new(
+            Arc::clone(&self.leases),
+            Arc::clone(&self.store),
+        ));
         let mut cursor = None;
         let mut pending = false;
         loop {
@@ -1640,6 +1643,23 @@ impl RunServices {
             let has_more = rows.len() == AGENT_RUN_PAGE_LIMIT as usize;
             for (run_id, attempt, value) in rows {
                 cursor = Some(run_id);
+                let record = self.store.get_agent_run(run_id).await?;
+                let runner = match record.run.required_isolation {
+                    IsolationClass::OsSandbox => {
+                        self.backend.borrow().runner_for(IsolationClass::OsSandbox)
+                    }
+                    IsolationClass::DirectProcess => {
+                        match self.backend.borrow().runner_for(IsolationClass::DirectProcess) {
+                            Some(runner) => Some(runner),
+                            None => Some(Arc::clone(&direct)),
+                        }
+                    }
+                    IsolationClass::MicroVm => return Err(persistence()),
+                };
+                let Some(runner) = runner else {
+                    pending = true;
+                    continue;
+                };
                 let fence = match RepositoryLeaseFence::new(value) {
                     Ok(fence) => fence,
                     Err(error) => {
@@ -1669,9 +1689,9 @@ impl RunServices {
     }
 
     async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
-        if self.runner().isolation() != IsolationClass::MicroVm {
+        let Some(runner) = self.backend.borrow().runner_for(IsolationClass::MicroVm) else {
             return Ok(false);
-        }
+        };
         let records = self.store.list_unsettled_microvms().await?;
         let mut attempted = HashSet::new();
         let mut pending = false;
@@ -1699,11 +1719,11 @@ impl RunServices {
                     continue;
                 }
             };
-            match self.runner().recover_lost(run.run.run_id, run.run.attempt, fence).await {
+            match runner.recover_lost(run.run.run_id, run.run.attempt, fence).await {
                 Ok(Some(proof))
                     if proof.matches_attempt(run.run.run_id, run.run.attempt, fence) =>
                 {
-                    if let Err(error) = self.runner().complete_recovery(proof).await {
+                    if let Err(error) = runner.complete_recovery(proof).await {
                         eprintln!("agent run recovery completion unavailable: {error}");
                         pending = true;
                     }
@@ -3665,7 +3685,7 @@ impl RunServices {
                         && terminal_signal.is_some()
                         && terminal_result.is_ok()
                     {
-                        match services.runner().inspect(entry.handle.as_ref()).await {
+                        match entry.runner.inspect(entry.handle.as_ref()).await {
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
                                 WorkerOutcome::Exited { code },
                             ))) => code != SUCCESS_PROCESS_EXIT_CODE,
@@ -5551,6 +5571,8 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 }
+                let recovery_runner =
+                    self.backend.borrow().runner_for(record.run.required_isolation);
                 let stop = if unavailable
                     || owner_live
                     || recovery_refused
@@ -5573,9 +5595,8 @@ impl RunServices {
                         },
                         None => None,
                     };
-                    match fence {
-                        Some(fence) => match self
-                            .runner()
+                    match (fence, recovery_runner.as_ref()) {
+                        (Some(fence), Some(runner)) => match runner
                             .recover_lost(record.run.run_id, record.run.attempt, fence)
                             .await
                         {
@@ -5594,7 +5615,7 @@ impl RunServices {
                                 None
                             }
                         },
-                        None => None,
+                        _ => None,
                     }
                 };
                 let recovery_permit = if stop.is_some() {
@@ -5721,10 +5742,14 @@ impl RunServices {
                 if stopped
                     && matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && let Some(proof) = stop
-                    && let Err(error) = self.runner().complete_recovery(proof).await
+                    && let Some(runner) = recovery_runner
+                    && let Err(error) = runner.complete_recovery(proof).await
                 {
                     eprintln!("agent run recovery completion unavailable: {error}");
-                    self.pending_recovery_proofs.lock().await.insert(settled.run_id, proof);
+                    self.pending_recovery_proofs
+                        .lock()
+                        .await
+                        .insert(settled.run_id, (runner, proof));
                 }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && settled.worktree_id.is_some()

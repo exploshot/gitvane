@@ -86,6 +86,10 @@ const CODEX_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002032";
 const CLAUDE_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002033";
 #[cfg(target_os = "linux")]
 const FIXTURE_ACCOUNT_TIMESTAMP: i64 = 1;
+#[cfg(target_os = "linux")]
+const INITIAL_DETECTION_COUNT: usize = 1;
+#[cfg(target_os = "linux")]
+const RACE_DETECTION_COUNT: usize = 3;
 
 #[cfg(target_os = "linux")]
 fn fixture_digest(bytes: &[u8]) -> String {
@@ -202,6 +206,7 @@ enum FixtureBundle {
     Missing,
     InstallLater,
     RunnerFailure,
+    CorruptDuringRedetection,
 }
 
 #[cfg(target_os = "linux")]
@@ -229,9 +234,12 @@ impl RunServiceIsolationProbe for FixtureIsolationProbe {
     }
 
     fn locate_bundle(&self, resources: &Path, app_data: &Path) -> Result<Option<MicroVmBundle>> {
-        self.detections.fetch_add(1, Ordering::Relaxed);
+        let detection = self.detections.fetch_add(1, Ordering::Relaxed);
         match self.bundle {
-            FixtureBundle::Installed | FixtureBundle::BaseOnly | FixtureBundle::InstallLater => {
+            FixtureBundle::Installed
+            | FixtureBundle::BaseOnly
+            | FixtureBundle::InstallLater
+            | FixtureBundle::CorruptDuringRedetection => {
                 if matches!(self.bundle, FixtureBundle::InstallLater)
                     && !app_data.join("guest-image/manifest.json").exists()
                 {
@@ -240,14 +248,28 @@ impl RunServiceIsolationProbe for FixtureIsolationProbe {
                 let owner = fs::metadata(resources.join("sidecars/virtiofsd"))
                     .expect("sidecar metadata")
                     .uid();
-                MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
+                let located = MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
                     resources,
                     app_data,
                     configured_resource_limits()?,
                     &self.digest,
                     SidecarOwnerPolicy::trusted_fixture_owner(owner),
-                )
-                .map(Some)
+                );
+                if matches!(self.bundle, FixtureBundle::CorruptDuringRedetection)
+                    && detection == INITIAL_DETECTION_COUNT
+                    && located.is_ok()
+                {
+                    let rootfs = app_data.join("guest-image/rootfs.squashfs");
+                    let replacement = app_data.join("guest-image/corrupt-rootfs.squashfs");
+                    fs::write(&replacement, FIXTURE_KERNEL).expect("corrupt replacement");
+                    fs::set_permissions(
+                        &replacement,
+                        fs::metadata(&rootfs).expect("rootfs metadata").permissions(),
+                    )
+                    .expect("replacement permissions");
+                    fs::rename(replacement, rootfs).expect("replace rootfs");
+                }
+                located.map(Some)
             }
             FixtureBundle::Missing => locate_installed_bundle(resources, app_data),
             FixtureBundle::RunnerFailure => {
@@ -538,6 +560,26 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
         None
     );
     drop(preview);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn image_replaced_during_redetection_keeps_typed_refusal() {
+    let fixture = initialized_fixture(FixtureBundle::CorruptDuringRedetection, None, true);
+    assert_eq!(fixture.detections.load(Ordering::Relaxed), INITIAL_DETECTION_COUNT);
+    let manifest = fixture.app_data.join("guest-image/manifest.json");
+    let replacement = fixture.app_data.join("guest-image/replacement-manifest.json");
+    fs::write(&replacement, fs::read(&manifest).expect("manifest")).expect("replacement manifest");
+    fs::rename(replacement, manifest).expect("replace manifest");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("image status"),
+        Some(MicroVmRefusal::InvalidGuestDigest)
+    );
+    assert_eq!(fixture.detections.load(Ordering::Relaxed), RACE_DETECTION_COUNT);
+    assert!(matches!(
+        fixture.services.select_runner(IsolationClass::MicroVm),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
 }
 
 #[cfg(target_os = "linux")]

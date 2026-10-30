@@ -1460,6 +1460,28 @@ fn bounded_output<T: Serialize>(
 
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_line(&detail.run)];
+    match detail.run.failure.as_ref() {
+        Some(shared_types::agent_runtime::RunFailure::AgentCliExited {
+            code,
+            diagnostic,
+            relay_reason,
+        }) => {
+            lines.push(format!("agent-cli-exited\t{code}"));
+            if let Some(diagnostic) = diagnostic {
+                lines.push(format!("diagnostic\t{}", field(diagnostic.as_str())));
+            }
+            if let Some(reason) = relay_reason {
+                lines.push(format!("relay-end\t{reason:?}"));
+            }
+        }
+        Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
+            lines.push("inbox-relay-exited".to_owned());
+            if let Some(reason) = reason {
+                lines.push(format!("relay-end\t{reason:?}"));
+            }
+        }
+        _ => {}
+    }
     if detail.egress_denial_overflow > 0 {
         lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
     }

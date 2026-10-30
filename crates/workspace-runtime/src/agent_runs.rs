@@ -48,8 +48,9 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunPage,
     AgentRunReplay, AgentRunRequest, AgentWorktreeAvailability, AgentWorktreeOwner,
-    AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass,
-    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
+    AgentWorktreeOwnership, AgentWorktreeOwnershipSnapshot, BoundedText, CliExitDiagnostic,
+    IsolationClass, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, RelayExitSignal, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, WorktreeDisposition, WorktreeId,
     validate_agent_run_repository_path,
 };
 use shared_types::agent_runtime::{MAX_AGENT_RUN_TEXT_BYTES, RunTerminal};
@@ -144,8 +145,12 @@ enum DoorbellOutcome {
 struct McpHostExitSignal {
     ended: AtomicBool,
     relay_exited: AtomicBool,
-    relay_closed: Arc<AtomicBool>,
+    relay_closed: Arc<RelayExitSignal>,
     setup_failed: AtomicBool,
+    stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
+    diagnostic: AsyncMutex<Option<CliExitDiagnostic>>,
+    diagnostic_ready: AtomicBool,
+    diagnostic_notify: Notify,
     notify: Notify,
 }
 
@@ -182,8 +187,9 @@ async fn mcp_host_resolution(
             _ = tokio::time::sleep(MCP_RELAY_EXIT_GRACE) => {}
         }
     }
+    let liveness = handle.inspect_micro_vm().await?;
     if matches!(
-        handle.inspect_micro_vm().await?,
+        &liveness,
         RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
             GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
                 | GuestExit::SubscriptionRefreshFailed
@@ -191,7 +197,10 @@ async fn mcp_host_resolution(
     ) {
         return Ok(Some(DoorbellOutcome::RunEnded));
     }
-    Ok(Some(DoorbellOutcome::Failed(relay_failure(signal))))
+    if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+        return Ok(Some(DoorbellOutcome::Failed(failure)));
+    }
+    Ok(Some(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness))))
 }
 
 async fn expired_doorbell_outcome(
@@ -240,15 +249,19 @@ async fn expired_doorbell_outcome(
             if let Some(outcome) = mcp_host_resolution(handle, signal).await? {
                 return Ok(outcome);
             }
+            let liveness = handle.inspect_micro_vm().await?;
             if matches!(
-                handle.inspect_micro_vm().await?,
+                &liveness,
                 RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code {
                     code: SUCCESS_GUEST_EXIT_CODE
                 }))
             ) {
                 return Ok(DoorbellOutcome::RunEnded);
             }
-            Ok(DoorbellOutcome::Failed(relay_failure(signal)))
+            if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+                return Ok(DoorbellOutcome::Failed(failure));
+            }
+            Ok(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness)))
         }
     }
 }
@@ -364,9 +377,9 @@ async fn relay_bind_deadline_outcome(
         return Ok(DoorbellOutcome::RunEnded);
     }
     Ok(match outcome {
-        DoorbellOutcome::Failed(RunFailure::InboxRelayExited) => {
-            DoorbellOutcome::Failed(RunFailure::InboxRelayExited)
-        }
+        DoorbellOutcome::Failed(
+            failure @ (RunFailure::InboxRelayExited { .. } | RunFailure::AgentCliExited { .. }),
+        ) => DoorbellOutcome::Failed(failure),
         _ => DoorbellOutcome::Failed(RunFailure::InboxRelayUnavailable),
     })
 }
@@ -375,27 +388,21 @@ async fn terminal_doorbell_outcome(
     handle: &RunHandle,
     signal: &McpHostExitSignal,
 ) -> Result<DoorbellOutcome> {
-    if signal.setup_failed.load(Ordering::Acquire) || relay_end_evidence(signal) {
-        let liveness = handle.inspect_micro_vm().await?;
-        if matches!(
-            liveness,
-            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
-                    | GuestExit::SubscriptionRefreshFailed
-            ))
-        ) {
-            return Ok(DoorbellOutcome::RunEnded);
-        }
-        if signal.setup_failed.load(Ordering::Acquire) {
-            return Ok(DoorbellOutcome::Failed(relay_failure(signal)));
-        }
-        if matches!(
-            liveness,
-            RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code }))
-                if code != SUCCESS_GUEST_EXIT_CODE
-        ) {
-            return Ok(DoorbellOutcome::Failed(relay_failure(signal)));
-        }
+    let liveness = handle.inspect_micro_vm().await?;
+    if matches!(
+        &liveness,
+        RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
+            GuestExit::Code { code: SUCCESS_GUEST_EXIT_CODE }
+                | GuestExit::SubscriptionRefreshFailed
+        ))
+    ) {
+        return Ok(DoorbellOutcome::RunEnded);
+    }
+    if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+        return Ok(DoorbellOutcome::Failed(failure));
+    }
+    if relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire) {
+        return Ok(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness)));
     }
     Ok(DoorbellOutcome::RunEnded)
 }
@@ -432,7 +439,7 @@ async fn terminal_inbox_failure(
 }
 
 fn relay_closed(signal: &McpHostExitSignal) -> bool {
-    signal.relay_closed.load(Ordering::Acquire)
+    signal.relay_closed.reason().is_some()
 }
 
 fn relay_end_evidence(signal: &McpHostExitSignal) -> bool {
@@ -445,11 +452,57 @@ fn mcp_host_ends_retry(signal: &McpHostExitSignal) -> bool {
 }
 
 fn relay_failure(signal: &McpHostExitSignal) -> RunFailure {
-    if relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire) {
-        RunFailure::InboxRelayExited
+    if relay_end_evidence(signal) {
+        RunFailure::InboxRelayExited { reason: signal.relay_closed.reason() }
     } else {
         RunFailure::InboxRelayUnavailable
     }
+}
+
+fn relay_failure_for_liveness(signal: &McpHostExitSignal, liveness: &RunnerLiveness) -> RunFailure {
+    match liveness {
+        RunnerLiveness::Alive => relay_failure(signal),
+        RunnerLiveness::Exited(_) => RunFailure::RunnerFailed,
+        RunnerLiveness::Fenced | RunnerLiveness::Unknown => RunFailure::RunnerLost,
+    }
+}
+
+async fn guest_exit_failure(
+    signal: &McpHostExitSignal,
+    liveness: &RunnerLiveness,
+) -> Result<Option<RunFailure>> {
+    let RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code })) = liveness
+    else {
+        return Ok(None);
+    };
+    if *code == SUCCESS_GUEST_EXIT_CODE {
+        return Ok(None);
+    }
+    let notified = signal.diagnostic_notify.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    let diagnostic_ready = signal.diagnostic_ready.load(Ordering::Acquire)
+        || tokio::time::timeout(MCP_RELAY_EXIT_GRACE, &mut notified).await.is_ok();
+    let output_diagnostic =
+        if diagnostic_ready { signal.diagnostic.lock().await.clone() } else { None };
+    let diagnostic = match output_diagnostic {
+        Some(diagnostic) => Some(diagnostic),
+        None => {
+            let stderr = signal.stderr_tail.lock().await;
+            let text = String::from_utf8_lossy(&stderr);
+            text.lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .map(bounded_cli_diagnostic)
+                .transpose()?
+                .flatten()
+        }
+    };
+    Ok(Some(RunFailure::AgentCliExited {
+        code: *code,
+        diagnostic,
+        relay_reason: signal.relay_closed.reason(),
+    }))
 }
 
 #[cfg(feature = "test-support")]
@@ -510,7 +563,7 @@ pub trait RunMcpHost: Send + Sync {
         channel: McpHostChannel,
         grant: RunToolGrant,
         effective: EffectiveConfiguration,
-        relay_exited: Arc<AtomicBool>,
+        relay_exited: Arc<RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 }
 
@@ -572,7 +625,7 @@ struct OutputSlot {
     artifact_capacity: AtomicBool,
     serial_artifact_kind: String,
     stderr_artifact_kind: String,
-    stderr_tail: AsyncMutex<Vec<u8>>,
+    stderr_tail: Arc<AsyncMutex<Vec<u8>>>,
     limit_signals: AsyncMutex<Option<(Option<LimitSignal>, Option<LimitSignal>)>>,
     notify: Notify,
     consumed: AtomicBool,
@@ -654,6 +707,47 @@ fn redact_cli_stderr_text(text: &str) -> String {
     }
     redacted.push_str(remaining);
     redacted
+}
+
+fn bounded_cli_diagnostic(text: &str) -> Result<Option<CliExitDiagnostic>> {
+    let mut bounded = String::new();
+    for character in redact_cli_stderr_text(text.trim()).chars() {
+        if character.is_control() {
+            continue;
+        }
+        if bounded.len() + character.len_utf8() > MAX_CLI_EXIT_DIAGNOSTIC_BYTES {
+            break;
+        }
+        bounded.push(character);
+    }
+    if bounded.is_empty() {
+        return Ok(None);
+    }
+    CliExitDiagnostic::try_from(bounded).map(Some)
+}
+
+fn last_turn_failed_message(
+    run_id: AgentRunId,
+    output: &AgentRunOutput,
+) -> Result<Option<CliExitDiagnostic>> {
+    let mut last = None;
+    for line in output.text().as_str().lines() {
+        if !line.trim_start().starts_with('{') || !line.contains("\"turn.failed\"") {
+            continue;
+        }
+        let record: serde_json::Value = serde_json::from_str(line)
+            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        if record.get("type").and_then(serde_json::Value::as_str) == Some("turn.failed") {
+            let message = record
+                .pointer("/error/message")
+                .or_else(|| record.get("message"))
+                .and_then(serde_json::Value::as_str);
+            if let Some(message) = message {
+                last = bounded_cli_diagnostic(message)?;
+            }
+        }
+    }
+    Ok(last)
 }
 
 async fn failure_artifacts(
@@ -1306,7 +1400,7 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRun> {
         for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-            match self.terminal_failure_transition(current, entry, failure).await {
+            match self.terminal_failure_transition(current, entry, failure.clone()).await {
                 Ok(run) => return Ok(run),
                 Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
                 Err(error) => {
@@ -1405,13 +1499,34 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
-            if current.run.failure != Some(failure) {
+            if current.run.failure.as_ref() != Some(&failure) {
                 return Err(persistence());
             }
             current.clone()
         } else {
-            self.retry_terminal_transition(current, RunTransition::RecoveryBlocked(failure))
+            for attempt in 0..TERMINAL_TRANSITION_RETRIES {
+                let artifacts = failure_artifacts(
+                    &entry.output_slot,
+                    entry.handle.as_ref(),
+                    current.run.run_id,
+                )
                 .await?;
+                match self
+                    .terminal_transition_with_artifacts(
+                        current,
+                        RunTransition::RecoveryBlocked(failure.clone()),
+                        artifacts,
+                    )
+                    .await
+                {
+                    Ok(_) => break,
+                    Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
+                    Err(error) => {
+                        eprintln!("agent run recovery transition retry: {error}");
+                        tokio::time::sleep(TERMINAL_TRANSITION_BACKOFF).await;
+                    }
+                }
+            }
             self.store.get_agent_run(current.run.run_id).await?
         };
         #[cfg(feature = "test-support")]
@@ -1478,7 +1593,7 @@ impl RunServices {
             .lock()
             .await
             .iter()
-            .map(|(run_id, failure)| (*run_id, *failure))
+            .map(|(run_id, failure)| (*run_id, failure.clone()))
             .collect::<Vec<_>>();
         pending.sort_unstable_by_key(|(run_id, _)| *run_id);
         let mut first_error = None;
@@ -1535,9 +1650,10 @@ impl RunServices {
             if let Some(
                 failure @ (RunFailure::InboxDeliveryFailed
                 | RunFailure::InboxRelayUnavailable
-                | RunFailure::InboxRelayExited
+                | RunFailure::InboxRelayExited { .. }
+                | RunFailure::AgentCliExited { .. }
                 | RunFailure::InboxProtocolRejected),
-            ) = current.run.failure
+            ) = current.run.failure.clone()
                 && current.run.state == RunState::RecoveryBlocked
             {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -1588,10 +1704,11 @@ impl RunServices {
                 continue;
             }
             if matches!(
-                failure,
+                &failure,
                 RunFailure::InboxDeliveryFailed
                     | RunFailure::InboxRelayUnavailable
-                    | RunFailure::InboxRelayExited
+                    | RunFailure::InboxRelayExited { .. }
+                    | RunFailure::AgentCliExited { .. }
                     | RunFailure::InboxProtocolRejected
             ) {
                 let Some(entry) = entries.get_mut(&run_id) else {
@@ -3251,11 +3368,16 @@ impl RunServices {
         match started {
             Ok((running, handle, host_mcp, permit)) => {
                 let handle = Arc::new(handle);
+                let stderr_tail = Arc::new(AsyncMutex::new(Vec::new()));
                 let mcp_host_exit = Arc::new(McpHostExitSignal {
                     ended: AtomicBool::new(false),
                     relay_exited: AtomicBool::new(false),
-                    relay_closed: Arc::new(AtomicBool::new(false)),
+                    relay_closed: Arc::new(RelayExitSignal::default()),
                     setup_failed: AtomicBool::new(false),
+                    stderr_tail: Arc::clone(&stderr_tail),
+                    diagnostic: AsyncMutex::new(None),
+                    diagnostic_ready: AtomicBool::new(false),
+                    diagnostic_notify: Notify::new(),
                     notify: Notify::new(),
                 });
                 let cli_session_context = subscription_cli.then(|| {
@@ -3498,7 +3620,7 @@ impl RunServices {
                         "{CLI_STDERR_ARTIFACT_KIND}-{}",
                         running.run.attempt.value()
                     ),
-                    stderr_tail: AsyncMutex::new(Vec::new()),
+                    stderr_tail,
                     limit_signals: AsyncMutex::new(None),
                     notify: Notify::new(),
                     consumed: AtomicBool::new(false),
@@ -3511,6 +3633,7 @@ impl RunServices {
                 let output_handle = Arc::clone(&handle);
                 let terminal_slot = Arc::clone(&slot);
                 let artifact_store = Arc::clone(&self.store);
+                let diagnostic_signal = Arc::clone(&mcp_host_exit);
                 #[cfg(feature = "test-support")]
                 let output_before_finish = self.output_before_finish.clone();
                 tokio::spawn(async move {
@@ -3527,7 +3650,7 @@ impl RunServices {
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
-                            Some(&slot.stderr_tail),
+                            Some(slot.stderr_tail.as_ref()),
                         )
                         .await
                     }
@@ -3593,6 +3716,18 @@ impl RunServices {
                         Ok(None) => output,
                         Err(error) => Err(error),
                     };
+                    let output = match output {
+                        Ok(output) => match last_turn_failed_message(run_id, &output) {
+                            Ok(diagnostic) => {
+                                *diagnostic_signal.diagnostic.lock().await = diagnostic;
+                                Ok(output)
+                            }
+                            Err(error) => Err(error),
+                        },
+                        Err(error) => Err(error),
+                    };
+                    diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
+                    diagnostic_signal.diagnostic_notify.notify_waiters();
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {
                             let output =
@@ -3675,7 +3810,7 @@ impl RunServices {
                             Some(RunFailure::Persistence)
                         }
                     };
-                    let recovery_failure = match inbox_failure {
+                    let recovery_failure = match inbox_failure.clone() {
                         Some(failure) => failure,
                         None => RunFailure::Persistence,
                     };
@@ -5644,11 +5779,12 @@ impl RunServices {
                 } else if unavailable
                     && !(record.run.state == RunState::RecoveryBlocked
                         && matches!(
-                            record.run.failure,
+                            &record.run.failure,
                             Some(
                                 RunFailure::InboxDeliveryFailed
                                     | RunFailure::InboxRelayUnavailable
-                                    | RunFailure::InboxRelayExited
+                                    | RunFailure::InboxRelayExited { .. }
+                                    | RunFailure::AgentCliExited { .. }
                                     | RunFailure::InboxProtocolRejected
                             )
                         ))
@@ -5698,9 +5834,10 @@ impl RunServices {
                             } else if let Some(
                                 failure @ (RunFailure::InboxDeliveryFailed
                                 | RunFailure::InboxRelayUnavailable
-                                | RunFailure::InboxRelayExited
+                                | RunFailure::InboxRelayExited { .. }
+                                | RunFailure::AgentCliExited { .. }
                                 | RunFailure::InboxProtocolRejected),
-                            ) = record.run.failure
+                            ) = record.run.failure.clone()
                             {
                                 RunTransition::Failed(failure)
                             } else {
@@ -5714,11 +5851,12 @@ impl RunServices {
                         }
                         RunState::RecoveryBlocked
                             if matches!(
-                                record.run.failure,
+                                &record.run.failure,
                                 Some(
                                     RunFailure::InboxDeliveryFailed
                                         | RunFailure::InboxRelayUnavailable
-                                        | RunFailure::InboxRelayExited
+                                        | RunFailure::InboxRelayExited { .. }
+                                        | RunFailure::AgentCliExited { .. }
                                         | RunFailure::InboxProtocolRejected
                                 )
                             ) =>

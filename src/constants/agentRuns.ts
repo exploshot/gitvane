@@ -265,6 +265,8 @@ export const AGENT_RUN_COPY = {
   runSourceUnavailable: 'Repository or worktree unavailable',
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
+  inboxRelayExited: 'The agent inbox relay ended while the agent was still running.',
+  agentCliExited: 'The agent CLI exited with code',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
   environmentConfigurationInvalid: 'Agent environment configuration is invalid.',
   environmentConfigurationVersion: 'Agent environment configuration version is unsupported.',
@@ -363,6 +365,17 @@ export const AGENT_RUN_COPY = {
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
+  const value: unknown = failure
+  if (typeof value === 'object' && value !== null) {
+    if ('agentCliExited' in value && typeof value.agentCliExited === 'object' && value.agentCliExited !== null) {
+      const exit = value.agentCliExited as Record<string, unknown>
+      const code = typeof exit.code === 'number' && Number.isInteger(exit.code) && exit.code !== 0 ? exit.code : null
+      const diagnostic = typeof exit.diagnostic === 'string' ? exit.diagnostic : null
+      if (code === null) return AGENT_RUN_COPY.runFailed
+      return `${AGENT_RUN_COPY.agentCliExited} ${code}${diagnostic ? `: ${diagnostic}` : '.'}`
+    }
+    if ('inboxRelayExited' in value) return AGENT_RUN_COPY.inboxRelayExited
+  }
   switch (String(failure)) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
     case 'subscriptionRefreshFailed': return AGENT_RUN_COPY.subscriptionRefreshFailed
@@ -395,7 +408,18 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
     case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed
+    case 'inboxRelayExited': return AGENT_RUN_COPY.inboxRelayExited
     case 'inboxProtocolRejected': return AGENT_RUN_COPY.inboxProtocolRejected
     default: return AGENT_RUN_COPY.runFailed
   }
+}
+
+export function agentRunFailureCode(failure: AgentRun['failure']): string | null {
+  if (failure === null) return null
+  const value: unknown = failure
+  if (typeof value === 'object' && value !== null) {
+    if ('agentCliExited' in value) return 'agentCliExited'
+    if ('inboxRelayExited' in value) return 'inboxRelayExited'
+  }
+  return String(failure)
 }

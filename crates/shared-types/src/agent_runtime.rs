@@ -7,6 +7,7 @@ use shared_errors::{AgentRunError, AgentRunRequestField, Error, Result};
 use specta::Type;
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const ID_BYTES: usize = 16;
 const ID_HEX_BYTES: usize = ID_BYTES * 2;
@@ -269,7 +270,86 @@ pub enum WorktreeDisposition {
     Removed,
 }
 
+pub const MAX_CLI_EXIT_DIAGNOSTIC_BYTES: usize = 512;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(try_from = "String", into = "String")]
+#[specta(transparent)]
+pub struct CliExitDiagnostic(String);
+
+impl CliExitDiagnostic {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for CliExitDiagnostic {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_tool_text(&value, MAX_CLI_EXIT_DIAGNOSTIC_BYTES, false) {
+            return Err(invalid_request());
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<CliExitDiagnostic> for String {
+    fn from(value: CliExitDiagnostic) -> Self {
+        value.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RelayEndReason {
+    Eof,
+    WriteError,
+}
+
+const RELAY_OPEN: u8 = 0;
+const RELAY_EOF: u8 = 1;
+const RELAY_WRITE_ERROR: u8 = 2;
+
+pub struct RelayExitSignal {
+    reason: AtomicU8,
+}
+
+impl Default for RelayExitSignal {
+    fn default() -> Self {
+        Self { reason: AtomicU8::new(RELAY_OPEN) }
+    }
+}
+
+impl RelayExitSignal {
+    pub fn mark_eof(&self) {
+        let _ = self.reason.compare_exchange(
+            RELAY_OPEN,
+            RELAY_EOF,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    pub fn mark_write_error(&self) {
+        let _ = self.reason.compare_exchange(
+            RELAY_OPEN,
+            RELAY_WRITE_ERROR,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    pub fn reason(&self) -> Option<RelayEndReason> {
+        match self.reason.load(Ordering::Acquire) {
+            RELAY_EOF => Some(RelayEndReason::Eof),
+            RELAY_WRITE_ERROR => Some(RelayEndReason::WriteError),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RunFailure {
     Admission,
@@ -308,7 +388,14 @@ pub enum RunFailure {
     SessionUnavailable,
     InboxDeliveryFailed,
     InboxRelayUnavailable,
-    InboxRelayExited,
+    InboxRelayExited {
+        reason: Option<RelayEndReason>,
+    },
+    AgentCliExited {
+        code: i32,
+        diagnostic: Option<CliExitDiagnostic>,
+        relay_reason: Option<RelayEndReason>,
+    },
     InboxProtocolRejected,
     UserLayerBaseIncompatible,
     RunnerLost,
@@ -808,6 +895,7 @@ impl AgentRun {
             || self.updated_at_ms < self.created_at_ms
             || (self.state == RunState::WaitingForAccount) != self.waiting_reset_at_ms.is_some()
             || self.waiting_reset_at_ms.is_some_and(|reset| reset <= 0)
+            || matches!(&self.failure, Some(RunFailure::AgentCliExited { code: 0, .. }))
         {
             return Err(invalid_request());
         }

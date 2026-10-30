@@ -5,7 +5,7 @@ import {
   AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, getModelPoolObservability, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunFailureCode, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -26,7 +26,7 @@ function publishRunFailure(run: AgentRun): void {
   }
   useMessagesStore().add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
-    failure: { kind: 'agent-run', code: String(run.failure) },
+    failure: { kind: 'agent-run', code: agentRunFailureCode(run.failure) ?? AGENT_RUN_COPY.runFailed },
     source: AGENT_RUN_COPY.runFailed, text: message })
 }
 

@@ -40,10 +40,14 @@ fn validate_origin(
     ticket_ref: &Option<String>,
 ) -> Result<()> {
     if display_name.as_deref().is_some_and(|value| !valid_text(value, MAX_AGENT_DISPLAY_NAME_BYTES))
-        || provider.as_deref().is_some_and(|value| !valid_text(value, MAX_AGENT_PROVIDER_BYTES))
-        || ticket_ref.as_deref().is_some_and(|value| !valid_text(value, MAX_TASK_REF_BYTES))
     {
-        return Err(invalid_request());
+        return Err(Error::invalid_agent_run(InvalidRequestSite::OriginDisplayNameInvalid));
+    }
+    if provider.as_deref().is_some_and(|value| !valid_text(value, MAX_AGENT_PROVIDER_BYTES)) {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::OriginProviderInvalid));
+    }
+    if ticket_ref.as_deref().is_some_and(|value| !valid_text(value, MAX_TASK_REF_BYTES)) {
+        return Err(Error::invalid_agent_run(InvalidRequestSite::OriginTicketRefInvalid));
     }
     Ok(())
 }
@@ -63,7 +67,7 @@ fn valid_absolute_path(value: &str, max_bytes: usize) -> bool {
 
 pub fn validate_agent_run_repository_path(value: &str) -> Result<()> {
     if !valid_absolute_path(value, MAX_REPOSITORY_PATH_BYTES) {
-        return Err(invalid_request());
+        return Err(Error::invalid_agent_run(InvalidRequestSite::RepositoryPathInvalid));
     }
     Ok(())
 }
@@ -341,7 +345,7 @@ impl TryFrom<String> for BoundedText {
 
     fn try_from(value: String) -> Result<Self> {
         if !valid_tool_text(&value, MAX_AGENT_RUN_TEXT_BYTES, true) {
-            return Err(invalid_request());
+            return Err(Error::invalid_agent_run(InvalidRequestSite::AgentRunTextInvalid));
         }
         Ok(Self(value))
     }
@@ -380,7 +384,7 @@ impl TryFrom<String> for AgentContextRef {
         });
         let valid_oid = value.strip_prefix(OID_CONTEXT_REF_PREFIX).is_some_and(valid_tool_oid);
         if value.len() > MAX_AGENT_CONTEXT_REF_BYTES || !(valid_host || valid_oid) {
-            return Err(invalid_request());
+            return Err(Error::invalid_agent_run(InvalidRequestSite::AgentContextRefInvalid));
         }
         Ok(Self(value))
     }
@@ -478,8 +482,11 @@ struct WireAgentRunInput {
 
 impl AgentRunInput {
     pub fn new(instructions: BoundedText, context_refs: Vec<AgentContextRef>) -> Result<Self> {
-        if instructions.as_str().trim().is_empty() || context_refs.len() > MAX_AGENT_CONTEXT_REFS {
-            return Err(invalid_request());
+        if instructions.as_str().trim().is_empty() {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
+        }
+        if context_refs.len() > MAX_AGENT_CONTEXT_REFS {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputContextRefsInvalid));
         }
         Ok(Self {
             instructions,
@@ -536,10 +543,11 @@ impl AgentRunInput {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.instructions.as_str().trim().is_empty()
-            || self.context_refs.len() > MAX_AGENT_CONTEXT_REFS
-        {
-            return Err(invalid_request());
+        if self.instructions.as_str().trim().is_empty() {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputInstructionsInvalid));
+        }
+        if self.context_refs.len() > MAX_AGENT_CONTEXT_REFS {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::RunInputContextRefsInvalid));
         }
         Ok(())
     }

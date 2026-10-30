@@ -7286,8 +7286,12 @@ fn launch_error_transition(error: &Error) -> RunTransition {
         Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } => {
             RunTransition::Failed(RunFailure::InvalidRequestAt(*site))
         }
-        Error::AgentRun { reason: AgentRunError::InvalidRequestField { .. } } => {
-            RunTransition::Failed(RunFailure::InvalidRequestAt(InvalidRequestSite::TaskRefInvalid))
+        Error::AgentRun { reason: AgentRunError::InvalidRequestField { field } } => {
+            let site = match field {
+                AgentRunRequestField::TaskRef => InvalidRequestSite::TaskRefInvalid,
+                AgentRunRequestField::LocalTaskRef => InvalidRequestSite::LocalTaskRefInvalid,
+            };
+            RunTransition::Failed(RunFailure::InvalidRequestAt(site))
         }
         Error::Validation { reason } => {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })

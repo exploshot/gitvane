@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
-use shared_errors::AgentRunRequestField;
-use shared_types::agent_runtime::MAX_PAGE_ROWS;
+use shared_errors::{AgentRunError, AgentRunRequestField, Error, InvalidRequestSite};
+use shared_types::agent_runtime::{
+    MAX_AGENT_CONTEXT_REFS, MAX_AGENT_RUN_TEXT_BYTES, MAX_PAGE_ROWS,
+};
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal, refusal};
 use shared_types::{
     AgentRun, AgentRunEvent, AgentRunId, AgentRunInput, AgentRunPage, AgentRunRequest,
@@ -282,6 +284,87 @@ fn launch_request_names_invalid_task_ref_and_unsupported_kind() {
         unsupported_kind
             .to_string()
             .contains(shared_errors::InvalidRequestSite::RunKindUnsupported.name())
+    );
+}
+
+fn assert_invalid_site(error: Error, expected: InvalidRequestSite) {
+    assert!(error.to_string().contains(expected.name()));
+    assert!(matches!(
+        error,
+        Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } if site == expected
+    ));
+}
+
+#[test]
+fn launch_request_names_invalid_repository_origin_and_input() {
+    let input = AgentRunInput::new(
+        BoundedText::new("Review".to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    let mut path_cases = 0;
+    for path in ["relative/repo", "/repo/../other"] {
+        let error = AgentRunRequest::new(
+            run_id(),
+            path.to_owned(),
+            RunKind::LocalTask,
+            "task-a".to_owned(),
+            IsolationClass::DirectProcess,
+            input.clone(),
+        )
+        .expect_err("invalid repository path");
+        assert_invalid_site(error, InvalidRequestSite::RepositoryPathInvalid);
+        path_cases += 1;
+    }
+    assert_eq!(path_cases, 2);
+
+    let request = AgentRunRequest::new(
+        run_id(),
+        "/repo".to_owned(),
+        RunKind::LocalTask,
+        "task-a".to_owned(),
+        IsolationClass::DirectProcess,
+        input,
+    )
+    .expect("valid request");
+    let mut origin_cases = 0;
+    for (display_name, provider, ticket_ref, site) in [
+        (Some(" ".to_owned()), None, None, InvalidRequestSite::OriginDisplayNameInvalid),
+        (None, Some("bad\nprovider".to_owned()), None, InvalidRequestSite::OriginProviderInvalid),
+        (None, None, Some(" ".to_owned()), InvalidRequestSite::OriginTicketRefInvalid),
+    ] {
+        let error = request
+            .clone()
+            .with_origin(display_name, provider, ticket_ref)
+            .expect_err("invalid origin field");
+        assert_invalid_site(error, site);
+        origin_cases += 1;
+    }
+    assert_eq!(origin_cases, 3);
+
+    let empty = BoundedText::new(String::new()).expect("bounded empty text");
+    assert_invalid_site(
+        AgentRunInput::new(empty, Vec::new()).expect_err("empty instructions"),
+        InvalidRequestSite::RunInputInstructionsInvalid,
+    );
+    let reference = shared_types::AgentContextRef::try_from("host:context".to_owned())
+        .expect("context reference");
+    assert_invalid_site(
+        AgentRunInput::new(
+            BoundedText::new("Review".to_owned()).expect("instructions"),
+            vec![reference; MAX_AGENT_CONTEXT_REFS + 1],
+        )
+        .expect_err("too many context references"),
+        InvalidRequestSite::RunInputContextRefsInvalid,
+    );
+    assert_invalid_site(
+        BoundedText::new("x".repeat(MAX_AGENT_RUN_TEXT_BYTES + 1)).expect_err("oversized run text"),
+        InvalidRequestSite::AgentRunTextInvalid,
+    );
+    assert_invalid_site(
+        shared_types::AgentContextRef::try_from("host:".to_owned())
+            .expect_err("invalid context reference"),
+        InvalidRequestSite::AgentContextRefInvalid,
     );
 }
 

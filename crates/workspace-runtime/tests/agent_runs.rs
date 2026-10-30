@@ -2327,6 +2327,35 @@ async fn unsupported_setup_is_recorded_on_failed_run() {
 }
 
 #[tokio::test]
+async fn launch_invalid_request_field_is_preserved_in_run_failure() {
+    let mut field_cases = 0;
+    for (field, site) in [
+        (AgentRunRequestField::TaskRef, InvalidRequestSite::TaskRefInvalid),
+        (AgentRunRequestField::LocalTaskRef, InvalidRequestSite::LocalTaskRefInvalid),
+    ] {
+        let fixture = microvm_fixture().await;
+        let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
+            reason: AgentRunError::InvalidRequestField { field },
+            cleanup_fails: false,
+        }));
+        let mut requested = request(&fixture.path);
+        requested.required_isolation = IsolationClass::MicroVm;
+        let run_id = requested.run_id;
+        assert!(matches!(
+            services.submit(requested).await,
+            Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequestField { field: actual }
+            }) if actual == field
+        ));
+        let failed = services.get(run_id).await.expect("failed run");
+        assert_eq!(failed.state, RunState::Failed);
+        assert_eq!(failed.failure, Some(RunFailure::InvalidRequestAt(site)));
+        field_cases += 1;
+    }
+    assert_eq!(field_cases, 2);
+}
+
+#[tokio::test]
 async fn setup_timeout_with_cleanup_failure_is_recorded_on_failed_run() {
     let fixture = microvm_fixture().await;
     let services = fixture.services.with_runner_for_test(Arc::new(SetupFailureRunner {
@@ -7472,12 +7501,20 @@ async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() 
     incompatible.required_isolation = IsolationClass::MicroVm;
     let run_id = incompatible.run_id;
     let refused = fixture.services.submit(incompatible).await;
-    let Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { site } }) = refused else {
-        panic!("incompatible lane request must be refused with a site: {refused:?}");
-    };
+    assert!(matches!(
+        refused,
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::PoolNoEligibleAccount
+            }
+        })
+    ));
     let stored = fixture.store.get_agent_run(run_id).await.expect("settled run");
     assert_eq!(stored.run.state, RunState::Failed);
-    assert_eq!(stored.run.failure, Some(RunFailure::InvalidRequestAt(site)));
+    assert_eq!(
+        stored.run.failure,
+        Some(RunFailure::InvalidRequestAt(InvalidRequestSite::PoolNoEligibleAccount))
+    );
     assert_eq!(
         stored.input.expect("recorded input").provider_model().expect("resolved model").as_str(),
         API_MODEL_ID

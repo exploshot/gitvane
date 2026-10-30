@@ -154,6 +154,8 @@ class InstallCliTests(unittest.TestCase):
             retained = releases / '.staged-retained'
             retained.mkdir()
             os.replace(second, retained / second.name)
+            unlinked = retained / 'unlinked'
+            self.pair(unlinked, 'stale')
             install_cli.replace_link(releases / install_cli.CURRENT,
                                      f'{retained.name}/{second.name}')
             self.pair(source, 'third')
@@ -162,6 +164,7 @@ class InstallCliTests(unittest.TestCase):
 
             self.assertFalse(first.exists())
             self.assertTrue((retained / second.name).is_dir())
+            self.assertFalse(unlinked.exists())
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual(len(self.store_builds(destination)), 2)
@@ -256,11 +259,11 @@ class InstallCliTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
-    def test_failed_delete_after_old_previous_is_removed_keeps_links_valid(self):
+    def test_failed_delete_after_old_previous_is_removed_restores_active(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -294,9 +297,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
             self.assertFalse(old_previous.exists())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
 
 if __name__ == '__main__':

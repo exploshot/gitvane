@@ -130,7 +130,7 @@ class CliInstallTests(unittest.TestCase):
                                   text=True) for _ in range(8)]
             self.assertEqual({call.result() for call in calls}, {'helper-ran', 'next-release'})
 
-    def test_all_releases_remain_available_to_running_gv(self):
+    def test_only_linked_releases_remain_available_to_gv(self):
         installed = {}
         for version in range(4):
             (self.source / HELPER).write_text(f'#!/bin/sh\nprintf version-{version}\n')
@@ -139,14 +139,17 @@ class CliInstallTests(unittest.TestCase):
         releases = self.destination / install_cli.RELEASES
         retained = {path.name for path in releases.iterdir() if path.is_dir() and not path.is_symlink()}
         self.assertEqual(len(installed), 4)
-        self.assertEqual(retained, set(installed))
         digests = list(installed)
         self.assertEqual(os.readlink(releases / install_cli.CURRENT), digests[-1])
         self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), digests[-2])
-        for digest, version in installed.items():
-            with self.subTest(version=version):
+        self.assertEqual(len(retained), 2)
+        self.assertEqual(retained, set(digests[-2:]))
+        for digest in digests[:-2]:
+            self.assertFalse((releases / digest).exists())
+        for digest in digests[-2:]:
+            with self.subTest(version=installed[digest]):
                 self.assertEqual(subprocess.check_output([str(releases / digest / 'gv')], text=True),
-                                 version)
+                                 installed[digest])
 
     def test_missing_helper_preserves_previous_install(self):
         (self.destination / 'gv').write_text('previous gv')

@@ -1610,7 +1610,7 @@ pub fn apply_run_transition(
             }
         }
         RunTransition::Failed(reason) | RunTransition::RecoveryBlocked(reason) => {
-            next.run.failure = Some(*reason);
+            next.run.failure = Some(reason.clone());
             if matches!(transition, RunTransition::Failed(_)) {
                 next.run.waiting_reset_at_ms = None;
                 next.resume_session_id = None;
@@ -1668,7 +1668,7 @@ pub fn apply_run_transition(
         },
         started_at_ms: now_ms,
         finished_at_ms: Some(now_ms),
-        failure: next.run.failure,
+        failure: next.run.failure.clone(),
     };
     Ok((next, step))
 }

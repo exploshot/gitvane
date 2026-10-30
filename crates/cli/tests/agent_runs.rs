@@ -28,8 +28,8 @@ use shared_types::agent_history::{AgentArtifactChunk, AgentRunDetail};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunPage, AgentRunReplay, AgentRunRequest,
     AgentRunStep, AgentWorktreeAvailability, AgentWorktreeOwnership,
-    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunGroupId, RunKind,
-    RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
+    AgentWorktreeOwnershipSnapshot, BoundedText, IsolationClass, RunAttempt, RunFailure,
+    RunGroupId, RunKind, RunState, RunStepKind, RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::microvm::{EgressDenyReason, EgressHost};
 use shared_types::model_pool_history::ModelPoolObservability;
@@ -1454,6 +1454,51 @@ async fn injected_runner_round_trips_origin_history_artifact_and_controls() {
     assert_injected_run_access(&fixture, &run).await;
     assert_injected_run_artifact(&fixture, &run).await;
     assert_injected_run_controls(&fixture, &run).await;
+}
+
+#[tokio::test]
+async fn run_show_exposes_persisted_validation_reason() {
+    const REASON: &str = "worker profile contains an invalid environment name";
+    let fixture = run_fixture().await;
+    let request = request_for(&fixture, AgentRunId::from_bytes([12; 16]));
+    let started = run_command(
+        &fixture,
+        RunCommand::Start {
+            request: serde_json::to_string(&request).expect("request"),
+            model: None,
+        },
+    )
+    .await;
+    let run: AgentRun = serde_json::from_value(started.result).expect("started run");
+    let current = fixture.store.get_agent_run(run.run_id).await.expect("stored run");
+    let mut failed = current.clone();
+    failed.run.state = RunState::Failed;
+    failed.run.revision += 1;
+    failed.run.updated_at_ms += 1;
+    failed.run.failure = Some(RunFailure::Validation { reason: REASON.to_owned() });
+    failed.ended_at_ms = Some(failed.run.updated_at_ms);
+    let step = AgentRunStep {
+        run_id: run.run_id,
+        sequence: failed.run.revision + 1,
+        event_sequence: 0,
+        attempt: failed.run.attempt,
+        revision: failed.run.revision,
+        run_state: RunState::Failed,
+        kind: RunStepKind::Reconcile,
+        state: RunStepState::Failed,
+        started_at_ms: failed.run.updated_at_ms,
+        finished_at_ms: Some(failed.run.updated_at_ms),
+        failure: failed.run.failure.clone(),
+    };
+    fixture
+        .store
+        .transition_agent_run(run.run_id, current.run.revision, failed, step)
+        .await
+        .expect("failed run transition");
+    let shown = run_command(&fixture, RunCommand::Show { run_id: run.run_id.to_hex() }).await;
+    assert!(shown.text.contains(REASON));
+    let stored: AgentRun = serde_json::from_value(shown.result).expect("shown run");
+    assert_eq!(stored.failure, Some(RunFailure::Validation { reason: REASON.to_owned() }));
 }
 
 async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {

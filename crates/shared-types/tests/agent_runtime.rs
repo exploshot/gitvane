@@ -201,6 +201,31 @@ fn run_request_validates_before_and_during_deserialization() {
 }
 
 #[test]
+fn launch_request_names_invalid_task_ref_and_unsupported_kind() {
+    let input = AgentRunInput::new(
+        BoundedText::new("Review".to_owned()).expect("instructions"),
+        Vec::new(),
+    )
+    .expect("run input");
+    for (kind, task_ref, expected_site) in [
+        (RunKind::LocalTask, " ", shared_errors::InvalidRequestSite::TaskRefInvalid),
+        (RunKind::UserLayerBuild, "task-a", shared_errors::InvalidRequestSite::RunKindUnsupported),
+    ] {
+        let refused = AgentRunRequest::new(
+            run_id(),
+            "/repo".to_owned(),
+            kind,
+            task_ref.to_owned(),
+            IsolationClass::DirectProcess,
+            input.clone(),
+        )
+        .expect_err("invalid launch field");
+        assert_eq!(refused, shared_errors::Error::invalid_agent_run(expected_site));
+        assert!(refused.to_string().contains(expected_site.name()));
+    }
+}
+
+#[test]
 fn run_dtos_round_trip_with_nested_validated_ids() {
     let row = run();
     let step = AgentRunStep {
@@ -488,6 +513,18 @@ fn invalid_request_failure_keeps_its_site_and_legacy_rows_still_decode() {
         .filter(|value| serde_json::from_value::<RunFailure>(value.clone()).is_ok())
         .count();
     assert_eq!(every_site, shared_errors::InvalidRequestSite::ALL.len());
+}
+
+#[test]
+fn validation_failure_keeps_the_original_reason() {
+    const REASON: &str = "worker profile contains an invalid environment name";
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::Validation { reason: REASON.to_owned() });
+    let encoded = serde_json::to_value(&failed).expect("validation failure serializes");
+    assert_eq!(encoded["failure"], json!({"validation": {"reason": REASON}}));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("validation failure decodes");
+    assert_eq!(decoded.failure, Some(RunFailure::Validation { reason: REASON.to_owned() }));
 }
 
 #[test]

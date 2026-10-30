@@ -1234,8 +1234,9 @@ fn run_line(run: &AgentRun) -> String {
     } else {
         ""
     };
-    let failure =
-        run.failure.map_or_else(String::new, |failure| format!("{FAILURE_LABEL}{failure:?}"));
+    let failure = run.failure.as_ref().map_or_else(String::new, |failure| {
+        format!("{FAILURE_LABEL}{}", views::sanitize(&format!("{failure:?}")))
+    });
     format!(
         "{}\t{:?}\t{:?}\t{}\t{}{}{}",
         run.run_id,

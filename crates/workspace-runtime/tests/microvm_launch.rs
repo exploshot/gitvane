@@ -8,7 +8,8 @@ use agents::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentRunError, Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId,
+    AgentRunError, Error, GuestImageProbeFailure, InvalidRequestSite, MicroVmRefusal,
+    MicroVmSessionId,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::{
@@ -277,7 +278,11 @@ fn configured_guest_launch_survives_removed_host_cli() {
         assert_eq!(guest.profile.environment_names, expected_names);
         assert!(matches!(
             config.resolve_explicit_local_task(),
-            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
+            Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::CliProfileInvalid
+                }
+            })
         ));
         println!("{CONFIGURED_PROFILE_PASS_MARKER}");
         return;
@@ -399,19 +404,29 @@ fn unknown_and_malformed_guest_profiles_refuse() {
             vec![],
             vec![]
         ),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        })
     ));
     let mut refused = 0;
     for (name, arguments) in cases {
         if name == UNKNOWN_PROFILE {
             assert!(matches!(
                 config.resolve_guest(name),
-                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
+                Err(Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::CliProfileInvalid
+                    }
+                })
             ));
         } else {
             assert!(matches!(
                 config.insert_guest(name.to_owned(), GUEST_PROGRAM.to_owned(), arguments, vec![]),
-                Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
+                Err(Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::CliProfileInvalid
+                    }
+                })
             ));
         }
         refused += 1;
@@ -419,7 +434,9 @@ fn unknown_and_malformed_guest_profiles_refuse() {
     assert_eq!(refused, population);
     assert!(matches!(
         config.resolve_guest(LOCAL_TASK_PROFILE),
-        Err(Error::AgentRun { reason: AgentRunError::InvalidRequest { .. } })
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
+        })
     ));
 }
 

@@ -49,6 +49,9 @@ pub enum InvalidRequestSite {
     AgentWorktreeRequest,
     StoredRunRecord,
     AgentRunDtoValidation,
+    TaskRefInvalid,
+    RunKindUnsupported,
+    ConflictBundleKindMismatch,
 }
 
 impl InvalidRequestSite {
@@ -98,6 +101,9 @@ impl InvalidRequestSite {
         Self::AgentWorktreeRequest,
         Self::StoredRunRecord,
         Self::AgentRunDtoValidation,
+        Self::TaskRefInvalid,
+        Self::RunKindUnsupported,
+        Self::ConflictBundleKindMismatch,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -147,6 +153,9 @@ impl InvalidRequestSite {
             Self::AgentWorktreeRequest => "agent_worktree_request",
             Self::StoredRunRecord => "stored_run_record",
             Self::AgentRunDtoValidation => "agent_run_dto_validation",
+            Self::TaskRefInvalid => "task_ref_invalid",
+            Self::RunKindUnsupported => "run_kind_unsupported",
+            Self::ConflictBundleKindMismatch => "conflict_bundle_kind_mismatch",
         }
     }
 }

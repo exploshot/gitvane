@@ -269,7 +269,7 @@ pub enum WorktreeDisposition {
     Removed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RunFailure {
     Admission,
@@ -290,6 +290,7 @@ pub enum RunFailure {
     ToolServerLaunchRejected,
     InvalidRequest,
     InvalidRequestAt(InvalidRequestSite),
+    Validation { reason: String },
     OutputUnread,
     EnvironmentConfigurationInvalid,
     EnvironmentConfigurationVersion,
@@ -656,12 +657,15 @@ impl AgentRunRequest {
         input: AgentRunInput,
     ) -> Result<Self> {
         validate_agent_run_repository_path(&repository_path)?;
-        if kind == RunKind::UserLayerBuild || !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
-            return Err(invalid_request());
+        if kind == RunKind::UserLayerBuild {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::RunKindUnsupported));
+        }
+        if !valid_text(&task_ref, MAX_TASK_REF_BYTES) {
+            return Err(Error::invalid_agent_run(InvalidRequestSite::TaskRefInvalid));
         }
         input.validate()?;
         if kind != RunKind::Conflict && input.conflict_bundle().is_some() {
-            return Err(invalid_request());
+            return Err(Error::invalid_agent_run(InvalidRequestSite::ConflictBundleKindMismatch));
         }
         Ok(Self {
             run_id,

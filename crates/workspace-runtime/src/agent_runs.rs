@@ -1286,7 +1286,7 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRun> {
         for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-            match self.terminal_failure_transition(current, entry, failure).await {
+            match self.terminal_failure_transition(current, entry, failure.clone()).await {
                 Ok(run) => return Ok(run),
                 Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
                 Err(error) => {
@@ -1385,13 +1385,16 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRunRecord> {
         let intent = if current.run.state == RunState::RecoveryBlocked {
-            if current.run.failure != Some(failure) {
+            if current.run.failure.as_ref() != Some(&failure) {
                 return Err(persistence());
             }
             current.clone()
         } else {
-            self.retry_terminal_transition(current, RunTransition::RecoveryBlocked(failure))
-                .await?;
+            self.retry_terminal_transition(
+                current,
+                RunTransition::RecoveryBlocked(failure.clone()),
+            )
+            .await?;
             self.store.get_agent_run(current.run.run_id).await?
         };
         #[cfg(feature = "test-support")]
@@ -1458,7 +1461,7 @@ impl RunServices {
             .lock()
             .await
             .iter()
-            .map(|(run_id, failure)| (*run_id, *failure))
+            .map(|(run_id, failure)| (*run_id, failure.clone()))
             .collect::<Vec<_>>();
         pending.sort_unstable_by_key(|(run_id, _)| *run_id);
         let mut first_error = None;
@@ -1517,13 +1520,13 @@ impl RunServices {
                 | RunFailure::InboxRelayUnavailable
                 | RunFailure::InboxRelayExited
                 | RunFailure::InboxProtocolRejected),
-            ) = current.run.failure
+            ) = current.run.failure.as_ref()
                 && current.run.state == RunState::RecoveryBlocked
             {
                 let Some(entry) = entries.get_mut(&run_id) else {
                     continue;
                 };
-                match self.fail_running_inbox_delivery(&current, entry, failure).await {
+                match self.fail_running_inbox_delivery(&current, entry, failure.clone()).await {
                     Ok(_) => self.queue_notify.notify_one(),
                     Err(error) => eprintln!("agent inbox terminal recovery failed: {error}"),
                 }
@@ -3569,8 +3572,8 @@ impl RunServices {
                             Some(RunFailure::Persistence)
                         }
                     };
-                    let recovery_failure = match inbox_failure {
-                        Some(failure) => failure,
+                    let recovery_failure = match &inbox_failure {
+                        Some(failure) => failure.clone(),
                         None => RunFailure::Persistence,
                     };
                     let mut entries = live.lock().await;
@@ -4225,9 +4228,9 @@ impl RunServices {
                     Error::AgentRun { reason: AgentRunError::InvalidRequest { site } } => {
                         RunTransition::Failed(RunFailure::InvalidRequestAt(*site))
                     }
-                    Error::Validation { .. } => RunTransition::Failed(
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::UnclassifiedValidation),
-                    ),
+                    Error::Validation { reason } => {
+                        RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
+                    }
                     Error::AgentTooling { reason } => {
                         RunTransition::Failed(tooling_run_failure(*reason))
                     }
@@ -5595,7 +5598,7 @@ impl RunServices {
                 } else if unavailable
                     && !(record.run.state == RunState::RecoveryBlocked
                         && matches!(
-                            record.run.failure,
+                            record.run.failure.as_ref(),
                             Some(
                                 RunFailure::InboxDeliveryFailed
                                     | RunFailure::InboxRelayUnavailable
@@ -5651,9 +5654,9 @@ impl RunServices {
                                 | RunFailure::InboxRelayUnavailable
                                 | RunFailure::InboxRelayExited
                                 | RunFailure::InboxProtocolRejected),
-                            ) = record.run.failure
+                            ) = record.run.failure.as_ref()
                             {
-                                RunTransition::Failed(failure)
+                                RunTransition::Failed(failure.clone())
                             } else {
                                 RunTransition::Failed(RunFailure::RunnerLost)
                             })
@@ -5665,7 +5668,7 @@ impl RunServices {
                         }
                         RunState::RecoveryBlocked
                             if matches!(
-                                record.run.failure,
+                                record.run.failure.as_ref(),
                                 Some(
                                     RunFailure::InboxDeliveryFailed
                                         | RunFailure::InboxRelayUnavailable
@@ -5977,14 +5980,11 @@ impl RunServices {
                         return Err(error);
                     }
                 }
-                Err(error @ Error::Validation { .. }) => {
-                    self.fail_queued(
-                        run_id,
-                        RunFailure::InvalidRequestAt(InvalidRequestSite::UnclassifiedValidation),
-                    )
-                    .await?;
+                Err(Error::Validation { reason }) => {
+                    self.fail_queued(run_id, RunFailure::Validation { reason: reason.clone() })
+                        .await?;
                     if submitted_run == Some(run_id) {
-                        return Err(error);
+                        return Err(Error::Validation { reason });
                     }
                 }
                 Err(error @ Error::AgentRun { reason: AgentRunError::InputUnavailable { .. } }) => {

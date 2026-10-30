@@ -137,12 +137,16 @@ pub enum TransportCause {
     Other,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum CredentialStoreUnavailableReason {
     Locked,
     PromptPending,
     Denied,
+    ServiceMissing,
+    Unrecognised,
 }
 
 impl std::fmt::Display for CredentialStoreUnavailableReason {
@@ -151,6 +155,8 @@ impl std::fmt::Display for CredentialStoreUnavailableReason {
             Self::Locked => "locked",
             Self::PromptPending => "waiting for approval",
             Self::Denied => "denied",
+            Self::ServiceMissing => "service missing",
+            Self::Unrecognised => "unrecognised failure",
         })
     }
 }

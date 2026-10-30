@@ -10,13 +10,17 @@ pub const CREDENTIAL_STORE_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_KEYRING_WORKERS_PER_KEY: usize = 2;
 const MACOS_INTERACTION_NOT_ALLOWED_STATUS: &str = "-25308";
 const MACOS_USER_CANCELED_STATUS: &str = "-128";
-const SERVICE_MISSING_MARKERS: [&str; 5] = [
+const SERVICE_MISSING_MARKERS: [&str; 8] = [
     "serviceunknown",
     "not provided by any .service",
     "namehasnoowner",
     "noserver",
     "no secret service provider or dbus session found",
+    "no dbus session or secret service provider found",
+    "failed to connect to socket",
+    "unable to autolaunch",
 ];
+const PROMPT_DISMISSED_MARKERS: [&str; 2] = ["prompt dismissed", "prompt was dismissed"];
 #[cfg(feature = "test-support")]
 const TEST_STORE_MODE: &str = "GITVANE_TEST_CREDENTIAL_STORE";
 #[cfg(feature = "test-support")]
@@ -123,6 +127,7 @@ fn platform_reason(error: &keyring::Error) -> CredentialStoreUnavailableReason {
     } else if message.contains("cancel")
         || message.contains("denied")
         || message.contains(MACOS_USER_CANCELED_STATUS)
+        || PROMPT_DISMISSED_MARKERS.iter().any(|marker| message.contains(marker))
     {
         CredentialStoreUnavailableReason::Denied
     } else if message.contains("not allowed")

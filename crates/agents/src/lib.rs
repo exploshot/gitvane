@@ -46,9 +46,10 @@ pub use process::{
 mod vendor_auth_probe;
 pub use model_lanes::checked_profile_directory;
 #[cfg(feature = "test-support")]
-pub use vendor_auth_probe::replace_selected_cli_credential_with_pre_publish_for_test;
+pub use vendor_auth_probe::replace_selected_cli_credential_with_interleaving_for_test;
 pub use vendor_auth_probe::{
-    read_selected_cli_credential, replace_selected_cli_credential_if_unchanged, vendor_auth_probe,
+    CredentialPublication, read_selected_cli_credential,
+    replace_selected_cli_credential_if_unchanged, vendor_auth_probe,
 };
 
 mod advisory;

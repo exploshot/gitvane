@@ -263,7 +263,7 @@ impl RunMcpHost for FixtureMcpHost {
         _channel: McpHostChannel,
         _grant: RunToolGrant,
         _effective: EffectiveConfiguration,
-        _relay_exited: Arc<std::sync::atomic::AtomicBool>,
+        _relay_exited: Arc<shared_types::agent_runtime::RelayExitSignal>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async { Ok(()) })
     }

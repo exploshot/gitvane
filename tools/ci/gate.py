@@ -31,7 +31,6 @@ SILENCE_DEADLINE = contextvars.ContextVar('gate_silence_deadline', default=None)
 SILENCE_LOG = contextvars.ContextVar('gate_silence_log', default=None)
 POLL_SECONDS = 1
 SILENCE_POLL_DIVISOR = 4
-WATCHDOG_SIGNAL_DIVISOR = 2
 BUSY_STATUS = 17
 STOP_SECONDS = 3
 KILL_WAIT_SECONDS = 0.2
@@ -904,11 +903,6 @@ def run(args):
             last_growth = deadline - args.silence_seconds
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
-            last_watchdog_signal = last_growth
-            if activity_path is not None:
-                with output_lock:
-                    print('gate-watchdog: monitoring export', flush=True)
-                last_watchdog_signal = time.monotonic()
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:
                 if process.returncode:
                     sessions = getattr(args, 'sessions', None)
@@ -935,7 +929,6 @@ def run(args):
                         with output_lock:
                             print(f'gate-export: {sum(current_export_sizes.values())} '
                                   'bytes transferred', flush=True)
-                    last_watchdog_signal = last_growth
                 last_export_sizes = current_export_sizes
                 remaining = min(deadline, last_growth + args.silence_seconds) - time.monotonic()
                 if remaining <= 0:
@@ -947,7 +940,6 @@ def run(args):
                     with output_lock:
                         forward_terminal = False
                         verdict(args.log, RED, message)
-                        print(f'gate-silence: {RED}: {message}', file=sys.stderr, flush=True)
                     sessions = getattr(args, 'sessions', None)
                     if sessions is not None:
                         stop_registered_sessions(sessions, close=True)
@@ -959,12 +951,8 @@ def run(args):
                     termination_complete = True
                     for copier in copiers:
                         copier.join(timeout=STOP_SECONDS)
+                    print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
-                if (activity_path is not None and time.monotonic() - last_watchdog_signal
-                        >= args.silence_seconds / WATCHDOG_SIGNAL_DIVISOR):
-                    with output_lock:
-                        print('gate-watchdog: monitoring export', flush=True)
-                    last_watchdog_signal = time.monotonic()
                 time.sleep(min(POLL_SECONDS,
                                args.silence_seconds / SILENCE_POLL_DIVISOR, remaining))
             for copier in copiers:

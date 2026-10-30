@@ -1,4 +1,7 @@
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, open, openat, renameat_with, unlinkat};
+use rustix::fs::{
+    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, open, openat, renameat_with,
+    unlinkat,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, Result};
@@ -24,10 +27,17 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const MANAGED_CREDENTIAL_BYTE_CAP: u64 = CREDENTIAL_BYTE_CAP * 4 + 1_024;
 const SOURCE_DIGEST_BYTES: usize = 32;
 const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
+const PRIVATE_FILE_LINKS: u64 = 1;
+const LOCK_FLAGS: OFlags = OFlags::RDWR
+    .union(OFlags::CREATE)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::CLOEXEC);
 
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
@@ -242,20 +252,30 @@ fn exchange_managed(directory: &File, pending: &str) -> Result<()> {
         .map_err(|_| unavailable())
 }
 
-fn restore_managed_after_conflict(
-    directory: &File,
-    pending: &str,
-    published: FileIdentity,
-    published_bytes: &[u8],
-) -> Result<()> {
-    exchange_managed(directory, pending)?;
-    let displaced = read_managed_bytes_snapshot(directory, pending)?.ok_or_else(unavailable)?;
-    if published.same_file(displaced.0) && published_bytes == displaced.1.as_slice() {
-        discard(directory, pending)
-    } else {
-        exchange_managed(directory, pending)?;
-        directory.sync_all().map_err(|_| unavailable())
+fn lock_managed(directory: &File) -> Result<File> {
+    let mode = Mode::RUSR.union(Mode::WUSR);
+    let lock = File::from(
+        openat(directory, MANAGED_CREDENTIAL_LOCK_FILE, LOCK_FLAGS, mode)
+            .map_err(|_| unavailable())?,
+    );
+    let metadata = lock.metadata().map_err(|_| unavailable())?;
+    if !metadata.is_file()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o777 != PRIVATE_CREDENTIAL_MODE
+        || metadata.nlink() != PRIVATE_FILE_LINKS
+    {
+        return Err(unavailable());
     }
+    flock(&lock, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    let path = File::from(
+        openat(directory, MANAGED_CREDENTIAL_LOCK_FILE, CREDENTIAL_FLAGS, Mode::empty())
+            .map_err(|_| unavailable())?,
+    );
+    let current = path.metadata().map_err(|_| unavailable())?;
+    if !FileIdentity::of(&metadata).same_file(FileIdentity::of(&current)) {
+        return Err(unavailable());
+    }
+    Ok(lock)
 }
 
 pub fn replace_selected_cli_credential_if_unchanged(
@@ -369,6 +389,29 @@ fn replace_selected_cli_credential_with_interleaving(
         return Ok(CredentialPublication::ConcurrentLoginRestored);
     }
     before_publish();
+    let _lock = match lock_managed(&directory) {
+        Ok(lock) => lock,
+        Err(error) => {
+            discard(&directory, name.as_str())?;
+            return Err(error);
+        }
+    };
+    let current_managed = match read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            discard(&directory, name.as_str())?;
+            return Err(error);
+        }
+    };
+    let managed_unchanged = match (&previous, current_managed) {
+        (None, None) => true,
+        (Some(previous), Some((identity, bytes))) => previous.matches(identity, &bytes),
+        _ => false,
+    };
+    if !managed_unchanged {
+        discard(&directory, name.as_str())?;
+        return Ok(CredentialPublication::ConcurrentWritesPreserved);
+    }
     match previous {
         Some(previous) => {
             if exchange_managed(&directory, name.as_str()).is_err() {
@@ -380,24 +423,8 @@ fn replace_selected_cli_credential_with_interleaving(
                 Ok(Some((identity, bytes))) if previous.matches(identity, &bytes) => {
                     discard(&directory, name.as_str())?;
                 }
-                Ok(_) => {
-                    restore_managed_after_conflict(
-                        &directory,
-                        name.as_str(),
-                        published,
-                        &record_bytes,
-                    )?;
-                    return Ok(CredentialPublication::ConcurrentWritesPreserved);
-                }
-                Err(error) => {
-                    restore_managed_after_conflict(
-                        &directory,
-                        name.as_str(),
-                        published,
-                        &record_bytes,
-                    )?;
-                    return Err(error);
-                }
+                Ok(_) => return Err(unavailable()),
+                Err(error) => return Err(error),
             }
         }
         None => {

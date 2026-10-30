@@ -6,6 +6,8 @@ use shared_types::account_registry::AccountToolKind;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
 
 const CODEX_CREDENTIAL_FILE: &str = "auth.json";
 const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
@@ -20,7 +22,9 @@ const HOST_LOGIN: &[u8] = br#"{"session":"host-login"}"#;
 const LATER_HOST_LOGIN: &[u8] = br#"{"session":"later-host-login"}"#;
 const STAGED_LOGIN_FILE: &str = "auth.json.login";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
+const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
+const PUBLICATION_WAIT: Duration = Duration::from_millis(500);
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -201,7 +205,11 @@ fn uncontended_refresh_is_published_without_changing_vendor_file() {
     );
     assert_eq!(
         profile_entries(&profile),
-        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+        vec![
+            MANAGED_CREDENTIAL_FILE.to_owned(),
+            MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
+        ]
     );
 }
 
@@ -232,7 +240,11 @@ fn first_managed_publish_does_not_replace_a_competing_refresh() {
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
     assert_eq!(
         profile_entries(&profile),
-        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+        vec![
+            MANAGED_CREDENTIAL_FILE.to_owned(),
+            MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
+        ]
     );
 }
 
@@ -293,8 +305,73 @@ fn existing_managed_publish_restores_a_competing_refresh() {
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
     assert_eq!(
         profile_entries(&profile),
-        vec![MANAGED_CREDENTIAL_FILE.to_owned(), CODEX_CREDENTIAL_FILE.to_owned()]
+        vec![
+            MANAGED_CREDENTIAL_FILE.to_owned(),
+            MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
+        ]
     );
+}
+
+#[test]
+fn competing_managed_refresh_waits_for_active_publication() {
+    let (_temporary, root, profile) = profile();
+    let path = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&path, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        let root_ref = &root;
+        let profile_ref = &profile;
+        let first = scope.spawn(move || {
+            replace_selected_cli_credential_with_interleaving_for_test(
+                AccountToolKind::Codex,
+                root_ref,
+                profile_ref,
+                REFRESHED_SESSION,
+                LATER_REFRESH,
+                || {},
+                || {
+                    entered_tx.send(()).expect("publication signal");
+                    release_rx.recv().expect("publication release");
+                },
+            )
+        });
+        entered_rx.recv().expect("first publication entered");
+        let second = scope.spawn(|| {
+            let result = replace_selected_cli_credential_with_interleaving_for_test(
+                AccountToolKind::Codex,
+                &root,
+                &profile,
+                LATER_REFRESH,
+                COMPETING_REFRESH,
+                || ready_tx.send(()).expect("competing publication signal"),
+                || {},
+            );
+            done_tx.send(()).expect("competing publication completion");
+            result
+        });
+        ready_rx.recv().expect("competing publication entered");
+        let completed_early = done_rx.recv_timeout(PUBLICATION_WAIT).is_ok();
+        release_tx.send(()).expect("release first publication");
+        assert_eq!(
+            first.join().expect("first publication thread").expect("first publication"),
+            CredentialPublication::Published
+        );
+        assert_eq!(
+            second.join().expect("competing publication thread").expect("competing publication"),
+            CredentialPublication::Published
+        );
+        assert!(!completed_early);
+    });
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+    assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
 }
 
 #[test]
@@ -378,5 +455,8 @@ fn removed_credential_before_publish_is_not_recreated() {
     let outcome =
         publish(&root, &profile, || std::fs::remove_file(&path).expect("concurrent logout"), || {});
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
-    assert_eq!(profile_entries(&profile), vec![MANAGED_CREDENTIAL_FILE.to_owned()]);
+    assert_eq!(
+        profile_entries(&profile),
+        vec![MANAGED_CREDENTIAL_FILE.to_owned(), MANAGED_CREDENTIAL_LOCK_FILE.to_owned()]
+    );
 }

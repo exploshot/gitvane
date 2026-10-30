@@ -155,3 +155,98 @@ fn repeated_retry_does_not_spawn_unbounded_keyring_workers() {
     release_old.send(()).expect("release old worker");
     release_new.send(()).expect("release new worker");
 }
+
+const SERVICE_MISSING_ACCOUNT: &str = "service-missing-account";
+const SESSION_MISSING_ACCOUNT: &str = "session-missing-account";
+const SYNC_SESSION_MISSING_ACCOUNT: &str = "sync-session-missing-account";
+const SOCKET_MISSING_ACCOUNT: &str = "socket-missing-account";
+const AUTOLAUNCH_MISSING_ACCOUNT: &str = "autolaunch-missing-account";
+const DISMISSED_PROMPT_ACCOUNT: &str = "dismissed-prompt-account";
+const UNRECOGNISED_ACCOUNT: &str = "unrecognised-account";
+const LOCKED_ACCOUNT: &str = "locked-account";
+const SERVICE_MISSING_MESSAGE: &str = "org.freedesktop.DBus.Error.ServiceUnknown: The name org.freedesktop.secrets was not provided by any .service files";
+const SESSION_MISSING_MESSAGE: &str = "no secret service provider or dbus session found";
+const SYNC_SESSION_MISSING_MESSAGE: &str = "No DBus session or Secret Service provider found";
+const SOCKET_MISSING_MESSAGE: &str =
+    "Failed to connect to socket /run/user/1000/bus: No such file or directory";
+const AUTOLAUNCH_MISSING_MESSAGE: &str =
+    "Unable to autolaunch a dbus-daemon without a $DISPLAY for X11";
+const DISMISSED_PROMPT_MESSAGE: &str = "Secret Service: unlock prompt was dismissed";
+
+fn reason_of(result: shared_errors::Result<Option<Vec<u8>>>) -> CredentialStoreUnavailableReason {
+    match result {
+        Err(Error::CredentialStoreUnavailable { reason }) => reason,
+        other => panic!("expected a credential store failure: {other:?}"),
+    }
+}
+
+#[test]
+fn missing_secret_service_is_named_service_missing() {
+    let failure = std::io::Error::other(SERVICE_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SERVICE_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn missing_dbus_session_is_named_service_missing() {
+    let failure = std::io::Error::other(SESSION_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SESSION_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn missing_sync_dbus_session_is_named_service_missing() {
+    let failure = std::io::Error::other(SYNC_SESSION_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SYNC_SESSION_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn missing_dbus_socket_is_named_service_missing() {
+    let failure = std::io::Error::other(SOCKET_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, SOCKET_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn unavailable_dbus_autolaunch_is_named_service_missing() {
+    let failure = std::io::Error::other(AUTOLAUNCH_MISSING_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, AUTOLAUNCH_MISSING_ACCOUNT, move || {
+        Err(keyring::Error::PlatformFailure(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::ServiceMissing);
+}
+
+#[test]
+fn dismissed_unlock_prompt_is_named_denied() {
+    let failure = std::io::Error::other(DISMISSED_PROMPT_MESSAGE);
+    let reason = reason_of(read_with(SERVICE, DISMISSED_PROMPT_ACCOUNT, move || {
+        Err(keyring::Error::NoStorageAccess(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Denied);
+}
+
+#[test]
+fn unrecognised_keyring_error_is_not_reported_as_locked() {
+    let reason = reason_of(read_with(SERVICE, UNRECOGNISED_ACCOUNT, || {
+        Err(keyring::Error::Invalid("attribute".to_owned(), "reason".to_owned()))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Unrecognised);
+}
+
+#[test]
+fn inaccessible_storage_is_named_locked() {
+    let failure = std::io::Error::other("locked");
+    let reason = reason_of(read_with(SERVICE, LOCKED_ACCOUNT, move || {
+        Err(keyring::Error::NoStorageAccess(Box::new(failure)))
+    }));
+    assert_eq!(reason, CredentialStoreUnavailableReason::Locked);
+}

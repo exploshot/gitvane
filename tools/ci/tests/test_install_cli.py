@@ -256,7 +256,7 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(len(remaining), 2)
             self.assertFalse(any(leftover.exists() for leftover in leftovers))
 
-    def test_failed_final_delete_exits_nonzero_and_keeps_committed_links(self):
+    def test_failed_final_delete_exits_nonzero_and_restores_prior_links(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -287,14 +287,14 @@ class InstallCliTests(unittest.TestCase):
 
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
-            self.assertNotEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
-            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_current)
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
             self.assertEqual((releases / prior_previous / 'gv').read_text(), 'first:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
-    def test_partial_final_delete_never_restores_damaged_previous(self):
+    def test_partial_final_delete_restores_indirect_previous(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -303,14 +303,20 @@ class InstallCliTests(unittest.TestCase):
             for version in ('first', 'second'):
                 self.pair(source, version)
                 install_cli.install(source, destination)
+            previous_release = (releases / install_cli.PREVIOUS).resolve()
+            nested = releases / '.staged-previous'
+            nested.mkdir()
+            (nested / 'build').symlink_to(f'../{previous_release.name}', target_is_directory=True)
+            install_cli.replace_link(releases / install_cli.PREVIOUS,
+                                     f'{nested.name}/build')
             prior_current = os.readlink(releases / install_cli.CURRENT)
             prior_previous = os.readlink(releases / install_cli.PREVIOUS)
             self.pair(source, 'third')
             original_remove = install_cli.remove_tree
 
             def partially_delete(path):
-                if path.name == prior_previous:
-                    (path / install_cli.BINARIES[0]).unlink()
+                if path == nested:
+                    (previous_release / install_cli.BINARIES[0]).unlink()
                     raise PermissionError(f'refused {path}')
                 original_remove(path)
 
@@ -318,12 +324,12 @@ class InstallCliTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'cannot prune gv release'):
                     install_cli.install(source, destination)
 
-            self.assertFalse((releases / prior_previous / install_cli.BINARIES[0]).exists())
-            self.assertNotEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
-            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
             for name in install_cli.BINARIES:
-                self.assertEqual((releases / install_cli.CURRENT / name).read_text(), f'third:{name}')
-                self.assertEqual((releases / install_cli.PREVIOUS / name).read_text(), f'second:{name}')
+                self.assertEqual((releases / install_cli.CURRENT / name).read_text(), f'second:{name}')
+                self.assertEqual((releases / install_cli.PREVIOUS / name).read_text(), f'first:{name}')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
     def run_refusing(self, source: Path, destination: Path, refused: str):
         driver = (

@@ -66,13 +66,29 @@ def replace_link(path: Path, target: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def remove_tree(path: Path) -> None:
+def writable_directories(path: Path) -> None:
     pending = [path]
     while pending:
         directory = pending.pop()
         directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
         pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
+
+
+def remove_tree(path: Path) -> None:
+    writable_directories(path)
     shutil.rmtree(path)
+
+
+def restore_tree(source: Path, target: Path) -> None:
+    if target.is_symlink():
+        target.unlink()
+    elif target.exists():
+        writable_directories(target)
+    for path in sorted(source.rglob('*'), key=lambda entry: len(entry.relative_to(source).parts)):
+        existing = target / path.relative_to(source)
+        if existing.is_symlink():
+            existing.unlink()
+    shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
 
 
 def release_routes(path: Path) -> set[Path]:
@@ -162,6 +178,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
     retained = (releases / old_previous,) if old_previous is not None else ()
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         backups = {}
+        saved_releases = {}
         if not managed:
             for name, path in aliases.items():
                 if path.exists() or path.is_symlink():
@@ -189,7 +206,22 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
             if old is not None and old != new:
                 replace_link(previous, old)
             prune_releases(releases, *retained)
+            if old_previous is not None:
+                root = releases.resolve()
+                for route in release_routes(releases / old_previous):
+                    if not route.is_relative_to(root) or route == root:
+                        continue
+                    entry = releases / route.relative_to(root).parts[0]
+                    if entry in saved_releases or not entry.is_dir() or entry.is_symlink():
+                        continue
+                    backup = Path(temporary) / RELEASES / entry.name
+                    shutil.copytree(entry, backup, symlinks=True)
+                    writable_directories(backup)
+                    saved_releases[entry] = backup
+            prune_releases(releases)
         except Exception:
+            for entry, backup in saved_releases.items():
+                restore_tree(backup, entry)
             if original_current is None:
                 current.unlink(missing_ok=True)
             elif link_target(current) != original_current:
@@ -212,7 +244,6 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
-        prune_releases(releases)
 
 
 def main() -> None:

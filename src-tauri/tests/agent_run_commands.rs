@@ -30,6 +30,8 @@ use shared_types::agent_runtime::{
 #[cfg(target_os = "linux")]
 use shared_types::agent_tooling::{AgentRole, ModelField, RunToolGrant};
 #[cfg(target_os = "linux")]
+use shared_types::guest_artifact::GuestArtifactPin;
+#[cfg(target_os = "linux")]
 use shared_types::repository_configuration::EffectiveConfiguration;
 #[cfg(target_os = "linux")]
 use std::fs;
@@ -58,6 +60,8 @@ use workspace_runtime::agent_run_microvm::{MicroVmBundle, configured_resource_li
 #[cfg(target_os = "linux")]
 use workspace_runtime::agent_runs::RunMcpHost;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
+#[cfg(target_os = "linux")]
+use workspace_runtime::guest_layers::{host_architecture, status_against_pin};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -70,6 +74,8 @@ const AUTHOR_TITLE: &str = "Sandbox change";
 const FIXTURE_KERNEL: &[u8] = b"fixture-kernel";
 #[cfg(target_os = "linux")]
 const FIXTURE_ROOTFS: &[u8] = b"fixture-rootfs";
+#[cfg(target_os = "linux")]
+const FIXTURE_GUEST_LAYER_STATUS_COUNT: usize = 5;
 #[cfg(target_os = "linux")]
 const FIXTURE_SIDECAR: &[u8] = b"#!/bin/sh\nexit 0\n";
 #[cfg(target_os = "linux")]
@@ -84,6 +90,8 @@ const CODEX_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002032";
 const CLAUDE_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002033";
 #[cfg(target_os = "linux")]
 const FIXTURE_ACCOUNT_TIMESTAMP: i64 = 1;
+#[cfg(target_os = "linux")]
+const HOST_CLI_STATUS_CHILD: &str = "GITVANE_HOST_CLI_STATUS_CHILD";
 
 #[cfg(target_os = "linux")]
 fn fixture_digest(bytes: &[u8]) -> String {
@@ -266,6 +274,7 @@ struct InitializedFixture {
     _scratch: tempfile::TempDir,
     store: Arc<store::SqlStore>,
     services: Arc<RunServices>,
+    app_data: PathBuf,
 }
 
 #[cfg(target_os = "linux")]
@@ -364,7 +373,7 @@ fn initialized_fixture_with_resource_resolution(
         },
     )
     .expect("run services");
-    InitializedFixture { _scratch: scratch, store, services }
+    InitializedFixture { _scratch: scratch, store, services, app_data }
 }
 
 #[cfg(target_os = "linux")]
@@ -579,6 +588,8 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
         agent_settings_status_with(RunLaunchConfig::default(), IsolationClass::MicroVm, None).await;
     assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(status.fallback_reason, None);
+    assert_eq!(status.codex_installed, None);
+    assert_eq!(status.claude_code_installed, None);
 }
 
 #[tokio::test]
@@ -649,6 +660,93 @@ async fn startup_reports_installed_micro_vm_and_each_missing_precondition() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
+async fn installed_guest_cli_fixture_resolves_with_test_pin() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, false);
+    let manifest =
+        fs::read(fixture.app_data.join("guest-image/manifest.json")).expect("installed manifest");
+    let reference =
+        format!("ghcr.io/exploshot/gitvane-agent-guest@sha256:{}", fixture_digest(FIXTURE_ROOTFS));
+    let pin = GuestArtifactPin::new(&reference, &fixture_digest(&manifest), manifest.len() as u64)
+        .expect("fixture pin");
+    let architecture = host_architecture().expect("host architecture");
+    let guest_root = fixture.services.guest_layer_root().expect("guest root");
+    assert_eq!(guest_root, fixture.app_data.as_path());
+    let available =
+        gitvane_core::model_providers::tool_availabilities_for_backend_with_guest_status(
+            Some(IsolationClass::MicroVm),
+            Some(guest_root),
+            |root| async move {
+                let statuses = status_against_pin(&root, architecture, &pin)?;
+                assert_eq!(statuses.len(), FIXTURE_GUEST_LAYER_STATUS_COUNT);
+                Ok(statuses)
+            },
+        )
+        .await
+        .expect("installed guest CLI status");
+    assert_eq!(available, (Some(true), Some(false)));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn settings_command_uses_guest_layers_despite_available_host_clis() {
+    if let Some(marker) = std::env::var_os(HOST_CLI_STATUS_CHILD) {
+        assert_eq!(
+            gitvane_core::model_providers::tool_availability_for_settings(AccountToolKind::Codex)
+                .expect("host Codex availability"),
+            Some(true)
+        );
+        assert_eq!(
+            gitvane_core::model_providers::tool_availability_for_settings(
+                AccountToolKind::ClaudeCode
+            )
+            .expect("host Claude availability"),
+            Some(true)
+        );
+        let fixture = initialized_fixture(FixtureBundle::BaseOnly, None, false);
+        let app = tauri::test::mock_app();
+        assert!(app.manage(fixture.services));
+        let status =
+            ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+                .await
+                .expect("settings command");
+        assert_eq!(status.effective_backend, Some(IsolationClass::MicroVm));
+        assert_eq!(status.fallback_reason, None);
+        assert_eq!(status.codex_installed, Some(false));
+        assert_eq!(status.claude_code_installed, Some(false));
+        fs::write(PathBuf::from(marker), b"verified").expect("child completion marker");
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("host CLI fixture");
+    let bin = root.path().join("bin");
+    fs::create_dir(&bin).expect("host CLI directory");
+    for name in ["codex", "claude"] {
+        let executable = bin.join(name);
+        fs::write(&executable, FIXTURE_SIDECAR).expect("host CLI executable");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("host CLI permissions");
+    }
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
+    let path = std::env::join_paths(paths).expect("child PATH");
+    let marker = root.path().join("child-completed");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "settings_command_uses_guest_layers_despite_available_host_clis"])
+        .env(HOST_CLI_STATUS_CHILD, &marker)
+        .env("PATH", path)
+        .output()
+        .expect("child status test");
+    assert!(
+        output.status.success(),
+        "child stdout: {}\nchild stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(marker.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
 async fn startup_reports_micro_vm_without_model_or_host_cli() {
     let fixture = initialized_fixture_with_resource_resolution(
         FixtureBundle::Installed,
@@ -669,6 +767,8 @@ async fn startup_reports_micro_vm_without_model_or_host_cli() {
             .expect("fresh profile status");
     assert_eq!(fresh_profile.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(fresh_profile.fallback_reason, None);
+    assert_eq!(fresh_profile.codex_installed, Some(false));
+    assert_eq!(fresh_profile.claude_code_installed, Some(false));
     assert!(matches!(
         fixture.services.effective_isolation_for(RunKind::Author, None),
         Err(Error::MicroVmRefused {
@@ -687,6 +787,8 @@ async fn startup_reports_micro_vm_without_model_or_host_cli() {
             .expect("selected model status");
     assert_eq!(selected_model.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(selected_model.fallback_reason, None);
+    assert_eq!(selected_model.codex_installed, Some(false));
+    assert_eq!(selected_model.claude_code_installed, Some(false));
 
     settings.agents.feature_cli = AgentCli::ClaudeCode;
     settings.agents.claude_code_model =
@@ -699,6 +801,8 @@ async fn startup_reports_micro_vm_without_model_or_host_cli() {
             .expect("uninstalled layer status");
     assert_eq!(uninstalled_layer.effective_backend, Some(IsolationClass::MicroVm));
     assert_eq!(uninstalled_layer.fallback_reason, None);
+    assert_eq!(uninstalled_layer.codex_installed, Some(false));
+    assert_eq!(uninstalled_layer.claude_code_installed, Some(false));
 }
 
 #[cfg(target_os = "linux")]

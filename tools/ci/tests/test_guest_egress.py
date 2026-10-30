@@ -851,12 +851,17 @@ class GuestEgressTests(unittest.TestCase):
              'account_routing_override': module.ROUTING_NO_CONSTRAINT},
         ]}).encode()
         bundle_response = b'{"config_toml":null,"requirements_toml":null}'
+        non_chatgpt_routes = (f'/anthropic/{account}/v1/messages',
+                              f'/openai/{account}/v1/responses')
         replies = [bundle_response, routed, bundle_response, b'ok', b'ok', b'ok',
-                   unconstrained, b'ok']
+                   unconstrained, b'ok'] + [b'ok'] * len(non_chatgpt_routes)
         forwarded = []
         check = 'backend-api/wham/accounts/check'
         bundle = 'backend-api/wham/config/bundle'
         model = 'backend-api/codex/responses'
+        invalid_fedramp_requests = (('POST', model, 'false'),
+                                    ('POST', model, 'True'),
+                                    ('GET', bundle, '1'))
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / 'egress.sock')
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
@@ -878,10 +883,12 @@ class GuestEgressTests(unittest.TestCase):
                 worker.start()
 
                 def send(client, method, route, chatgpt_account=SELECTED_CHATGPT_ACCOUNT,
-                         extra=None):
-                    headers = {'Authorization': 'Bearer subscription-token',
-                               'ChatGPT-Account-ID': chatgpt_account,
-                               'X-OpenAI-Fedramp': 'true'}
+                         extra=None, fedramp=module.FEDRAMP_TRUE):
+                    headers = {'Authorization': 'Bearer subscription-token'}
+                    if chatgpt_account is not None:
+                        headers[module.CHATGPT_ACCOUNT_HEADER] = chatgpt_account
+                    if fedramp is not None:
+                        headers[module.FEDRAMP_HEADER] = fedramp
                     headers.update(extra or {})
                     client.request(method, route, b'{}' if method == 'POST' else None, headers)
                     response = client.getresponse()
@@ -914,6 +921,18 @@ class GuestEgressTests(unittest.TestCase):
                             with self.subTest(method=method, route=route):
                                 status, _ = send(client, method, route, extra=extra)
                                 self.assertEqual(status, module.HTTP_BAD_REQUEST)
+                        self.assertGreater(len(invalid_fedramp_requests), 0)
+                        for method, path, fedramp in invalid_fedramp_requests:
+                            with self.subTest(method=method, path=path, fedramp=fedramp):
+                                status, _ = send(client, method,
+                                                 f'/chatgpt/{account}/{path}', fedramp=fedramp)
+                                self.assertEqual(status, module.HTTP_BAD_REQUEST)
+                        self.assertGreater(len(non_chatgpt_routes), 0)
+                        for route in non_chatgpt_routes:
+                            with self.subTest(route=route, fedramp=module.FEDRAMP_TRUE):
+                                status, _ = send(client, 'POST', route,
+                                                 chatgpt_account=None)
+                                self.assertEqual(status, module.HTTP_BAD_REQUEST)
                         status, body = send(client, 'GET', f'/chatgpt/{account}/{bundle}')
                         self.assertEqual((status, body), (HTTP_OK, bundle_response))
                         status, body = send(client, 'GET', f'/chatgpt/{account}/{check}')
@@ -933,6 +952,11 @@ class GuestEgressTests(unittest.TestCase):
                         self.assertEqual(body, unconstrained)
                         status, body = send(client, 'POST', f'/chatgpt/{account}/{model}')
                         self.assertEqual((status, body), (HTTP_OK, b'ok'))
+                        for route in non_chatgpt_routes:
+                            with self.subTest(route=route, fedramp=None):
+                                status, body = send(client, 'POST', route,
+                                                    chatgpt_account=None, fedramp=None)
+                                self.assertEqual((status, body), (HTTP_OK, b'ok'))
                         client.close()
                 finally:
                     server.shutdown()
@@ -956,12 +980,17 @@ class GuestEgressTests(unittest.TestCase):
                     ('POST', f'https://chatgpt.com/{model}'),
                     ('GET', f'https://chatgpt.com/{check}'),
                     ('POST', f'https://chatgpt.com/{model}'),
+                    ('POST', f"https://{module.MODEL_ORIGINS['anthropic']}/v1/messages"),
+                    ('POST', f"https://{module.MODEL_ORIGINS['openai']}/v1/responses"),
                 ])
                 self.assertIn(['x-openai-account-routing-override', module.ROUTING_US],
                               forwarded[3]['headers'])
-                self.assertGreater(len(forwarded), 0)
-                for entry in forwarded:
+                self.assertEqual(len(forwarded), len(replies))
+                for entry in forwarded[:-len(non_chatgpt_routes)]:
                     self.assertIn([module.FEDRAMP_HEADER, 'true'], entry['headers'])
+                for entry in forwarded[-len(non_chatgpt_routes):]:
+                    self.assertNotIn(module.FEDRAMP_HEADER,
+                                     [name for name, _ in entry['headers']])
 
     def test_codex_workspace_route_survives_failed_and_pending_discovery(self):
         account = '22222222-2222-2222-2222-222222222222'

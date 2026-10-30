@@ -25,7 +25,8 @@ const MAX_COMMAND_VALUE_BYTES: usize = 4096;
 const MAX_LAYERS: usize = 32;
 const MAX_AGENT_HOSTS: usize = 64;
 pub const MAX_SETUP_HOSTS: usize = 64;
-pub const RUNTIME_CLI_LAYERS: [&str; 2] = ["codex", "claude-code"];
+pub const RUNTIME_CLI_LAYERS: [&str; 2] =
+    [crate::guest_layers::CODEX_LAYER_NAME, crate::guest_layers::CLAUDE_CODE_LAYER_NAME];
 const FORBIDDEN_SETUP_EXECUTABLES: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "env"];
 const SHA256_PREFIX: &str = "sha256:";
 const SHA256_HEX_BYTES: usize = 64;

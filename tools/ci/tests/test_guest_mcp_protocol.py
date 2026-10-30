@@ -9,7 +9,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 import test_guest_profile_control as profile
@@ -22,27 +21,26 @@ MCP_CHANNEL = 5
 STDIN_CHANNEL = 3
 TASK_REQUEST_BYTES = 20
 SOCKET_TIMEOUT_SECONDS = 5
-HANGUP_IDLE_WINDOW_SECONDS = 0.5
-HANGUP_POLL_WAKEUP_BUDGET = 2
-POLL_COUNT_FILE = 'poll-count'
-POLL_COUNT_BYTES = 8
-POLL_COUNTER_SOURCE = '''#include <fcntl.h>
-#include <poll.h>
+DISABLED_POLL_FD = -1
+POLL_FD_BYTES = struct.calcsize('=i')
+POLL_OBSERVER_SOURCE = '''#include <poll.h>
 #include <unistd.h>
-static int counting_poll(struct pollfd *streams, nfds_t count, int timeout)
+static int observed_stdin_hangup;
+static int observing_poll(struct pollfd *streams, nfds_t count, int timeout)
 {
-    static unsigned long long calls;
-    static int record = -1;
+    if (observed_stdin_hangup) {
+        int stdin_fd = streams[0].fd;
+        if (write(POLL_STATUS_FD, &stdin_fd, sizeof(stdin_fd))
+            != (ssize_t)sizeof(stdin_fd)) { _exit(70); }
+        observed_stdin_hangup = 0;
+    }
     int ready = poll(streams, count, timeout);
-    if (record < 0) { record = open(POLL_COUNT_PATH, O_WRONLY | O_CREAT, 0600); }
-    calls++;
-    if (record < 0 || lseek(record, 0, SEEK_SET) != 0
-        || write(record, &calls, sizeof(calls)) != (ssize_t)sizeof(calls)) {
-        _exit(70);
+    if (ready > 0 && (streams[0].revents & POLLHUP)) {
+        observed_stdin_hangup = 1;
     }
     return ready;
 }
-#define poll counting_poll
+#define poll observing_poll
 '''
 
 
@@ -96,13 +94,6 @@ def build_relay(case, compiler, root, relay_program, extra_arguments=()):
         capture_output=True, text=True, check=False,
     )
     case.assertEqual(built.returncode, 0, built.stderr)
-
-
-def read_poll_count(path):
-    data = path.read_bytes()
-    if len(data) != POLL_COUNT_BYTES:
-        raise AssertionError('poll counter file is incomplete')
-    return struct.unpack('=Q', data)[0]
 
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'guest sockets require Linux')
@@ -207,31 +198,39 @@ class GuestMcpProtocolTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             relay_program = root / 'guest-mcp-relay'
-            counter_include = root / 'poll-counter.h'
-            counter_include.write_text(POLL_COUNTER_SOURCE)
-            count_path = root / POLL_COUNT_FILE
-            build_relay(
-                self, compiler, root, relay_program,
-                ('-include', str(counter_include),
-                 f'-DPOLL_COUNT_PATH="{count_path}"'),
-            )
+            observer_include = root / 'poll-observer.h'
+            observer_include.write_text(POLL_OBSERVER_SOURCE)
             hello = b'{"runId":"hangup"}'
             channel_name = b'\0' + f'gitvane-mcp-{root.name}'.encode()
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
                 listener.settimeout(SOCKET_TIMEOUT_SECONDS)
                 listener.bind(channel_name)
                 listener.listen(1)
-                with subprocess.Popen(
-                    [str(relay_program)], stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                ) as relay:
-                    try:
-                        self.exercise_hangup(listener, relay, hello, count_path)
-                    finally:
-                        if relay.poll() is None:
-                            relay.kill()
+                report_read, report_write = os.pipe()
+                try:
+                    build_relay(
+                        self, compiler, root, relay_program,
+                        ('-include', str(observer_include),
+                         f'-DPOLL_STATUS_FD={report_write}'),
+                    )
+                    with subprocess.Popen(
+                        [str(relay_program)], stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        pass_fds=(report_write,),
+                    ) as relay:
+                        os.close(report_write)
+                        report_write = -1
+                        try:
+                            self.exercise_hangup(listener, relay, hello, report_read)
+                        finally:
+                            if relay.poll() is None:
+                                relay.kill()
+                finally:
+                    os.close(report_read)
+                    if report_write >= 0:
+                        os.close(report_write)
 
-    def exercise_hangup(self, listener, relay, hello, count_path):
+    def exercise_hangup(self, listener, relay, hello, report_read):
         peer, _ = listener.accept()
         with peer:
             peer.settimeout(SOCKET_TIMEOUT_SECONDS)
@@ -239,12 +238,11 @@ class GuestMcpProtocolTests(unittest.TestCase):
             self.assertEqual(read_socket_line(peer), hello + b'\n')
             relay.stdin.close()
             self.assertEqual(peer.recv(1), b'')
-            polls_at_hangup = read_poll_count(count_path)
-            self.assertGreaterEqual(polls_at_hangup, 1)
-            time.sleep(HANGUP_IDLE_WINDOW_SECONDS)
-            polls_after_idle = read_poll_count(count_path)
-            self.assertLessEqual(
-                polls_after_idle - polls_at_hangup, HANGUP_POLL_WAKEUP_BUDGET)
+            ready, _, _ = select.select([report_read], [], [], SOCKET_TIMEOUT_SECONDS)
+            self.assertTrue(ready, 'relay did not poll after stdin hangup')
+            reported_fd = os.read(report_read, POLL_FD_BYTES)
+            self.assertEqual(len(reported_fd), POLL_FD_BYTES)
+            self.assertEqual(struct.unpack('=i', reported_fd)[0], DISABLED_POLL_FD)
             reply = b'{"jsonrpc":"2.0","id":2,"result":{}}\n'
             peer.sendall(reply)
             self.assertEqual(read_pipe_line(relay.stdout), reply)

@@ -7,7 +7,7 @@ import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constant
 import { credentialCauseForCode } from '@/utils/credentialCauses';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
 import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
-import { TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { type BackgroundTaskRetry, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
 import { useMessagesStore } from '@/stores/messages';
@@ -747,7 +747,7 @@ function create(context: IssueIntakeRequestsContext) {
     loading.value = true
     loadError.value = null
     let retryCause = credentialCauseForCode(undefined)
-    const retry = {
+    const retry: BackgroundTaskRetry = {
       available: () => path === props.repoPath && context.getRepository() === target
         && cursor.value === sourceCursor && issueState.value === requestedState,
       run: () => {

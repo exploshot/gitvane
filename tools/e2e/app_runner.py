@@ -263,8 +263,11 @@ def reap_owned_child(identity, deadline=None):
 
 def wait_for_owned_process(identity, token, deadline):
     while True:
-        if not process_is_owned(identity, token):
+        if sys.platform.startswith('linux'):
             reap_owned_child(identity, deadline)
+        if not process_is_owned(identity, token):
+            if not sys.platform.startswith('linux'):
+                reap_owned_child(identity, deadline)
             return False
         remaining = deadline - time.monotonic()
         if remaining <= 0:

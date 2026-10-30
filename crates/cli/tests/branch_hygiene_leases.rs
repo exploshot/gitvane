@@ -3,7 +3,7 @@
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::SystemLeaseClock;
 use daemon_binding::DaemonReadBinding;
-use gitvane_cli::reply::EXIT_UNAVAILABLE;
+use gitvane_cli::reply::{EXIT_BUSY, EXIT_UNAVAILABLE};
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
 use serde_json::Value;
 use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
@@ -18,13 +18,13 @@ use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::reads::ReadServices;
+use workspace_runtime::repository_lease_admin::hold_repository_lease;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
 
 const BRANCHES: [&str; 3] = ["lease-topic-a", "lease-topic-b", "lease-topic-c"];
 const MINIMUM_BRANCH_POPULATION: usize = 2;
-const MINIMUM_CLEANED_POPULATION: usize = 1;
 const PRIVATE_MODE: u32 = 0o700;
 const UNTRUSTED_MODE: u32 = 0o755;
 const SECRET: [u8; 32] = [91; 32];
@@ -107,6 +107,25 @@ fn remote_hygiene_command(runtime: &Path, data_dir: &Path) -> Command {
         .arg("--grant")
         .arg(LABEL)
         .args(["--json", "branch", "hygiene", "--cleanup", "--fresh-grace", FRESH_GRACE_OFF]);
+    command
+}
+
+fn daemon_hygiene_command(
+    remote: bool,
+    repository: &Path,
+    data_dir: &Path,
+    runtime_base: &Path,
+    runtime: &Path,
+    dry_run: bool,
+) -> Command {
+    let mut command = if remote {
+        remote_hygiene_command(runtime, data_dir)
+    } else {
+        hygiene_command(repository, data_dir, runtime_base, Some(runtime))
+    };
+    if dry_run {
+        command.arg("--dry-run");
+    }
     command
 }
 
@@ -261,12 +280,12 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn daemon_owned_registry_protects_a_leased_worktree_and_cleans_the_rest() {
+async fn daemon_owned_registry_blocks_cleanup_until_lease_release() {
     assert_daemon_owned_registry_cleanup(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn remote_hygiene_reads_daemon_registry_and_cleans_unleased_worktrees() {
+async fn remote_hygiene_blocks_cleanup_until_lease_release() {
     assert_daemon_owned_registry_cleanup(true).await;
 }
 
@@ -296,6 +315,13 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
         .admit_worktree(Arc::new(scope.admit(&leased_path).unwrap()))
         .unwrap();
     let held = leases.acquire(&session, &worktree, TASK, LEASE_TTL).unwrap();
+    let durable = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::new(scope.admit(&leased_path).unwrap()),
+        OWNER,
+        TASK,
+    )
+    .unwrap();
 
     let admission = Arc::new(scope.admit(&landed.fixture.path).unwrap());
     let binding = DaemonReadBinding::with_repositories(
@@ -326,33 +352,89 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
         }
     });
 
-    let repository = landed.fixture.path.clone();
-    let command_runtime = runtime.clone();
-    let (exit, reply) = tokio::task::spawn_blocking(move || {
-        if remote {
-            run(remote_hygiene_command(&command_runtime, &data_dir))
-        } else {
-            run(hygiene_command(&repository, &data_dir, &missing_base, Some(&command_runtime)))
+    let dry_command = daemon_hygiene_command(
+        remote,
+        &landed.fixture.path,
+        &data_dir,
+        &missing_base,
+        &runtime,
+        true,
+    );
+    let (dry_exit, dry_reply) =
+        tokio::task::spawn_blocking(move || run(dry_command)).await.unwrap();
+    assert_eq!(dry_exit, 0, "{dry_reply}");
+    let planned = dry_reply["result"]["planned"].as_array().unwrap();
+    assert!(planned.len() >= MINIMUM_BRANCH_POPULATION, "{dry_reply}");
+    assert_eq!(planned.len(), (landed.worktrees.len() - 1) * 2, "{dry_reply}");
+    for (index, branch) in BRANCHES.iter().enumerate() {
+        if index == leased_index {
+            continue;
         }
-    })
-    .await
-    .unwrap();
+        assert!(
+            planned
+                .iter()
+                .any(|change| change["kind"] == "branch" && change["branchName"] == *branch),
+            "{dry_reply}"
+        );
+    }
+    assert!(!planned.iter().any(|change| change["branchName"] == BRANCHES[leased_index]));
+    let skipped = dry_reply["result"]["skipped"].as_array().unwrap();
+    assert!(
+        skipped.iter().any(|skip| skip["branchName"] == BRANCHES[leased_index]
+            && skip["skipReason"] == IN_USE_SKIP),
+        "{dry_reply}"
+    );
+    assert_all_present(&landed.worktrees);
+
+    let held_command = daemon_hygiene_command(
+        remote,
+        &landed.fixture.path,
+        &data_dir,
+        &missing_base,
+        &runtime,
+        false,
+    );
+    let (busy_exit, busy_reply) =
+        tokio::task::spawn_blocking(move || run(held_command)).await.unwrap();
+    assert_eq!(busy_exit, i32::from(EXIT_BUSY), "{busy_reply}");
+    assert_eq!(busy_reply["status"], "failure", "{busy_reply}");
+    assert_eq!(busy_reply["code"], "worktree_occupied_by_agent", "{busy_reply}");
+    assert_eq!(busy_reply["class"], "busy", "{busy_reply}");
+    assert!(busy_reply["result"]["removed"].as_array().unwrap().is_empty(), "{busy_reply}");
+    assert!(
+        busy_reply["result"]["skipped"].as_array().unwrap().iter().any(|skip| {
+            skip["branchName"] == BRANCHES[leased_index] && skip["skipReason"] == IN_USE_SKIP
+        }),
+        "{busy_reply}"
+    );
+    assert_all_present(&landed.worktrees);
+    for branch in BRANCHES {
+        assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_ok());
+    }
+
+    drop(held);
+    durable.release().unwrap();
+
+    let cleanup_command = daemon_hygiene_command(
+        remote,
+        &landed.fixture.path,
+        &data_dir,
+        &missing_base,
+        &runtime,
+        false,
+    );
+    let (exit, reply) = tokio::task::spawn_blocking(move || run(cleanup_command)).await.unwrap();
     serving.abort();
 
     assert_eq!(exit, 0, "{reply}");
     let removed = removed_branches(&reply);
-    assert!(removed.len() >= MINIMUM_CLEANED_POPULATION, "{reply}");
-    assert_eq!(removed.len(), landed.worktrees.len() - 1, "{reply}");
-    assert!(!removed.iter().any(|name| name == BRANCHES[leased_index]), "{reply}");
-    let skipped = reply["result"]["skipped"].as_array().unwrap();
-    assert!(
-        skipped.iter().any(|skip| skip["branchName"] == BRANCHES[leased_index]
-            && skip["skipReason"] == IN_USE_SKIP),
-        "{reply}"
-    );
-    assert!(leased_path.exists());
-    for (index, worktree) in landed.worktrees.iter().enumerate() {
-        assert_eq!(worktree.exists(), index == leased_index, "{}", worktree.display());
+    assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
+    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
+    for branch in BRANCHES {
+        assert!(removed.iter().any(|name| name == branch), "{reply}");
+        assert!(landed.fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
     }
-    drop(held);
+    for worktree in &landed.worktrees {
+        assert!(!worktree.exists(), "{}", worktree.display());
+    }
 }

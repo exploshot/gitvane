@@ -177,7 +177,7 @@ class InstallCliTests(unittest.TestCase):
             self.pair(source, 'first')
             original_prune = install_cli.prune_releases
 
-            def check_lock(releases):
+            def check_lock(releases, *retained):
                 probe = (
                     'import fcntl, sys\n'
                     'with open(sys.argv[1], "a+b") as lock:\n'
@@ -193,7 +193,7 @@ class InstallCliTests(unittest.TestCase):
                     capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(completed.stdout.strip(), 'locked')
-                original_prune(releases)
+                original_prune(releases, *retained)
 
             with mock.patch.object(install_cli, 'prune_releases', side_effect=check_lock):
                 install_cli.install(source, destination)
@@ -259,11 +259,32 @@ class InstallCliTests(unittest.TestCase):
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
-            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
 
-    def test_failed_delete_after_old_previous_is_removed_restores_active(self):
+    def run_refusing(self, source: Path, destination: Path, refused: str):
+        driver = (
+            'import sys\n'
+            'import install_cli\n'
+            'remove_tree = install_cli.remove_tree\n'
+            'refused = sys.argv[3]\n'
+            'def refuse(path):\n'
+            '    print("remove " + path.name)\n'
+            '    if path.name == refused:\n'
+            '        raise PermissionError("refused " + str(path))\n'
+            '    remove_tree(path)\n'
+            'install_cli.remove_tree = refuse\n'
+            'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
+            'install_cli.main()\n'
+        )
+        return subprocess.run(
+            [sys.executable, '-c', driver, str(source), str(destination), refused],
+            capture_output=True, text=True, check=False,
+            cwd=Path(install_cli.__file__).parent,
+        )
+
+    def test_failed_delete_on_third_install_keeps_prior_links_and_builds(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -272,35 +293,25 @@ class InstallCliTests(unittest.TestCase):
             for version in ('first', 'second'):
                 self.pair(source, version)
                 install_cli.install(source, destination)
-            old_previous = (releases / install_cli.PREVIOUS).resolve()
-            (releases / 'zz-stale').mkdir()
+            prior_current = os.readlink(releases / install_cli.CURRENT)
+            prior_previous = os.readlink(releases / install_cli.PREVIOUS)
+            stale = 'zz-stale'
+            self.assertLess(prior_previous, stale)
+            (releases / stale).mkdir()
             self.pair(source, 'third')
-            driver = (
-                'import sys\n'
-                'import install_cli\n'
-                'remove_tree = install_cli.remove_tree\n'
-                'def refuse_stale(path):\n'
-                '    if path.name == "zz-stale":\n'
-                '        raise PermissionError("refused " + str(path))\n'
-                '    remove_tree(path)\n'
-                'install_cli.remove_tree = refuse_stale\n'
-                'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
-                'install_cli.main()\n'
-            )
 
-            completed = subprocess.run(
-                [sys.executable, '-c', driver, str(source), str(destination)],
-                capture_output=True, text=True, check=False,
-                cwd=Path(install_cli.__file__).parent,
-            )
+            completed = self.run_refusing(source, destination, stale)
 
             self.assertNotEqual(completed.returncode, 0)
             self.assertIn('cannot prune gv release', completed.stderr)
-            self.assertFalse(old_previous.exists())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertIn(f'remove {stale}', completed.stdout.splitlines())
+            self.assertNotIn(f'remove {prior_previous}', completed.stdout.splitlines())
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
+            for name in install_cli.BINARIES:
+                self.assertEqual((releases / prior_current / name).read_text(), f'second:{name}')
+                self.assertEqual((releases / prior_previous / name).read_text(), f'first:{name}')
             self.assertEqual((destination / 'gv').read_text(), 'second:gv')
-
 
 if __name__ == '__main__':
     unittest.main()

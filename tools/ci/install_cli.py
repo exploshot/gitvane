@@ -75,8 +75,9 @@ def remove_tree(path: Path) -> None:
     shutil.rmtree(path)
 
 
-def prune_releases(releases: Path) -> None:
+def prune_releases(releases: Path, *retained: Path) -> None:
     linked = {path.resolve() for path in (releases / CURRENT, releases / PREVIOUS) if path.is_symlink()}
+    linked.update(retained)
     def prune_entry(entry: Path) -> None:
         if entry.is_symlink() or not entry.is_dir():
             return
@@ -135,6 +136,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
         raise ValueError('current gv release is unavailable')
     original_current = old
     old_previous = link_target(previous)
+    retained = (previous.resolve(),) if old_previous is not None else ()
     with tempfile.TemporaryDirectory(dir=destination) as temporary:
         backups = {}
         if not managed:
@@ -163,24 +165,16 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                 replace_link(current, new)
             if old is not None and old != new:
                 replace_link(previous, old)
-            prune_releases(releases)
+            prune_releases(releases, *retained)
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)
             elif link_target(current) != original_current:
                 replace_link(current, original_current)
-            restored_previous = old_previous
-            if old_previous is not None and not all(
-                (releases / old_previous / name).is_file()
-                and (releases / old_previous / name).stat().st_size > 0
-                and os.access(releases / old_previous / name, os.X_OK)
-                for name in BINARIES
-            ):
-                restored_previous = original_current
-            if restored_previous is None:
+            if old_previous is None:
                 previous.unlink(missing_ok=True)
-            elif link_target(previous) != restored_previous:
-                replace_link(previous, restored_previous)
+            elif link_target(previous) != old_previous:
+                replace_link(previous, old_previous)
             if legacy_release is not None:
                 for name, path in aliases.items():
                     moved = legacy_release / name
@@ -195,6 +189,7 @@ def install_locked(source: Path, destination: Path, releases: Path) -> None:
                         if name not in backups:
                             path.unlink(missing_ok=True)
             raise
+    prune_releases(releases)
 
 
 def main() -> None:

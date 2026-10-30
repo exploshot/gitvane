@@ -7,7 +7,8 @@ use std::fs;
 use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 #[cfg(debug_assertions)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::task::Poll;
 use std::time::Duration;
@@ -15,9 +16,10 @@ use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
 };
 use workspace_runtime::guest_layers::{
-    current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
+    VerificationProbe, current_base_view, fetch, fetch_with_pin_and_probe, host_architecture,
     layer_name_for_digest_against_pin, pinned_artifact, remove, remove_with_lock_probe,
-    schedule_fetch, schedule_remove, status, status_against_pin, status_with_progress,
+    schedule_fetch, schedule_remove, status, status_against_pin, status_against_pin_with_probe,
+    status_with_progress,
 };
 use workspace_runtime::jobs::{GitScheduler, named_job};
 use workspace_runtime::user_layers;
@@ -34,6 +36,8 @@ const TEST_REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_REVISION: &str = "abcdef0123456789abcdef0123456789abcdef01";
 const LEGACY_ACTIVE_FILE: &str = "guest-layers/active-user-v1";
 const INSTALLED_INDEX: &str = "guest-layers/installed-v2.json";
+const BASE_VIEW_LOCK: &str = "guest-layers/.guest-base-view.lock";
+const INDEX_LOCK: &str = "guest-layers/.guest-layers.lock";
 const STATUS_ARTIFACTS: [&str; 5] =
     ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
 const COMMITTED_PIN_COUNT: usize = 10;
@@ -1215,4 +1219,36 @@ fn status_requires_current_usable_pinned_view() {
     assert!(!codex.installed);
     assert!(codex.corrupt);
     assert!(layer_corrupt.iter().find(|entry| entry.name == "base").expect("base").installed);
+}
+
+#[test]
+fn status_holds_base_view_and_index_leases_during_verification() {
+    let root = tempfile::tempdir().expect("root");
+    let architecture = host_architecture().expect("architecture");
+    let (_cache, pin) = fixture_view(root.path(), architecture);
+    let observed = Arc::new(AtomicUsize::new(0));
+    let probe_root = root.path().to_path_buf();
+    let probe_observed = Arc::clone(&observed);
+    let probe: VerificationProbe = Arc::new(move || {
+        let assert_lock_held = |lock| {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(probe_root.join(lock))
+                .expect("status lock file");
+            assert_eq!(
+                rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive),
+                Err(rustix::io::Errno::AGAIN)
+            );
+        };
+        assert_lock_held(BASE_VIEW_LOCK);
+        assert_lock_held(INDEX_LOCK);
+        probe_observed.fetch_add(1, Ordering::SeqCst);
+    });
+    let statuses = status_against_pin_with_probe(root.path(), architecture, &pin, Some(&probe))
+        .expect("status");
+    assert!(observed.load(Ordering::SeqCst) > 0);
+    assert_eq!(statuses.len(), STATUS_ARTIFACTS.len());
+    assert!(statuses.iter().find(|entry| entry.name == "base").expect("base").installed);
+    assert!(statuses.iter().find(|entry| entry.name == "codex").expect("codex").installed);
 }

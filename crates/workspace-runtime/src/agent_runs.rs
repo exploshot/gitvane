@@ -774,10 +774,10 @@ async fn failure_artifacts(
             created_at_ms: now_ms()?,
         });
     }
-    if !persisted_kinds.contains(&slot.serial_artifact_kind) {
-        if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
-            artifacts.push(serial);
-        }
+    if !persisted_kinds.contains(&slot.serial_artifact_kind)
+        && let Some(serial) = guest_serial_artifact(slot, handle, run_id)?
+    {
+        artifacts.push(serial);
     }
     if artifacts.is_empty() {
         return Ok(None);

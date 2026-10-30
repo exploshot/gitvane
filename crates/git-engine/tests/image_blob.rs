@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use git2::{ObjectType, Oid, Repository};
@@ -13,7 +14,10 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const SNAPSHOT_COUNT: usize = 21;
 const RETAINED_SNAPSHOT_COUNT: usize = 17;
 const SNAPSHOT_FLOOR: usize = 2;
-const LOCATOR_OVERFLOW_COUNT: usize = 513;
+const PREVIEW_OVERFLOW_COUNT: usize = 513;
+const DESCRIPTOR_OVERFLOW_COUNT: usize = 1025;
+const LOCATOR_OVERFLOW_COUNT: usize = 2049;
+const DESCRIPTOR_BOUND: usize = 8;
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn isolate_snapshots() -> MutexGuard<'static, ()> {
@@ -216,32 +220,32 @@ fn worktree_wip_diff_previews_all_images_beyond_snapshot_budget() {
     assert_eq!(previewed, SNAPSHOT_COUNT);
 }
 
-#[test]
-fn worktree_wip_diff_returns_typed_unavailable_beyond_locator_budget() {
-    let _snapshot_test = isolate_snapshots();
-    let directory = tempfile::tempdir().expect("temporary directory");
-    let repo = Repository::init(directory.path()).expect("repository");
+fn commit_changed_images(directory: &Path, count: usize) -> HashMap<String, Vec<u8>> {
+    let repo = Repository::init(directory).expect("repository");
     let mut git_index = repo.index().expect("index");
-    for index in 0..LOCATOR_OVERFLOW_COUNT {
+    for index in 0..count {
         let name = format!("image-{index}.png");
-        std::fs::write(directory.path().join(&name), PNG_SIGNATURE).expect("initial image");
-        git_index.add_path(std::path::Path::new(&name)).expect("stage image");
+        std::fs::write(directory.join(&name), PNG_SIGNATURE).expect("initial image");
+        git_index.add_path(Path::new(&name)).expect("stage image");
     }
     git_index.write().expect("write index");
     commit_all(&repo, "initial", None);
     let mut changed = HashMap::new();
-    for index in 0..LOCATOR_OVERFLOW_COUNT {
+    for index in 0..count {
         let name = format!("image-{index}.png");
         let mut bytes = PNG_SIGNATURE.to_vec();
         bytes.extend_from_slice(&index.to_le_bytes());
-        std::fs::write(directory.path().join(&name), &bytes).expect("changed image");
+        std::fs::write(directory.join(&name), &bytes).expect("changed image");
         changed.insert(name, bytes);
     }
-    let path = directory.path().to_str().expect("repository path");
-    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
-    assert!(files.len() >= SNAPSHOT_FLOOR);
-    assert_eq!(files.len(), LOCATOR_OVERFLOW_COUNT);
-    assert_eq!(changed.len(), LOCATOR_OVERFLOW_COUNT);
+    changed
+}
+
+fn read_all_previews(
+    path: &str,
+    files: Vec<shared_types::DiffFile>,
+    changed: &HashMap<String, Vec<u8>>,
+) -> (usize, usize, HashSet<String>) {
     let mut oids = HashSet::new();
     let mut ready = 0;
     let mut unavailable = 0;
@@ -261,6 +265,64 @@ fn worktree_wip_diff_returns_typed_unavailable_beyond_locator_budget() {
             other => panic!("unexpected preview state: {other:?}"),
         }
     }
+    (ready, unavailable, oids)
+}
+
+fn open_descriptors() -> usize {
+    std::fs::read_dir("/dev/fd").expect("descriptor directory").count()
+}
+
+#[test]
+fn worktree_wip_diff_previews_every_image_beyond_former_snapshot_bound() {
+    let _snapshot_test = isolate_snapshots();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let changed = commit_changed_images(directory.path(), PREVIEW_OVERFLOW_COUNT);
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
+    assert!(files.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(files.len(), PREVIEW_OVERFLOW_COUNT);
+    assert_eq!(changed.len(), PREVIEW_OVERFLOW_COUNT);
+    let (ready, unavailable, oids) = read_all_previews(path, files, &changed);
+    assert!(oids.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(oids.len(), PREVIEW_OVERFLOW_COUNT);
+    assert_eq!(ready, PREVIEW_OVERFLOW_COUNT);
+    assert_eq!(unavailable, 0);
+}
+
+#[test]
+fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
+    let _snapshot_test = isolate_snapshots();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let changed = commit_changed_images(directory.path(), DESCRIPTOR_OVERFLOW_COUNT);
+    let path = directory.path().to_str().expect("repository path");
+    let baseline_descriptors = open_descriptors();
+    assert!(baseline_descriptors >= SNAPSHOT_FLOOR);
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
+    assert!(files.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(files.len(), DESCRIPTOR_OVERFLOW_COUNT);
+    let snapshotted = files
+        .iter()
+        .filter(|file| file.new_blob.as_ref().is_some_and(|blob| blob.oid.is_some()))
+        .count();
+    assert_eq!(snapshotted, DESCRIPTOR_OVERFLOW_COUNT);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
+    let (ready, unavailable, _) = read_all_previews(path, files, &changed);
+    assert_eq!(ready + unavailable, DESCRIPTOR_OVERFLOW_COUNT);
+    assert_eq!(ready, DESCRIPTOR_OVERFLOW_COUNT);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
+}
+
+#[test]
+fn worktree_wip_diff_returns_typed_unavailable_beyond_locator_budget() {
+    let _snapshot_test = isolate_snapshots();
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let changed = commit_changed_images(directory.path(), LOCATOR_OVERFLOW_COUNT);
+    let path = directory.path().to_str().expect("repository path");
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
+    assert!(files.len() >= SNAPSHOT_FLOOR);
+    assert_eq!(files.len(), LOCATOR_OVERFLOW_COUNT);
+    assert_eq!(changed.len(), LOCATOR_OVERFLOW_COUNT);
+    let (ready, unavailable, oids) = read_all_previews(path, files, &changed);
     assert!(oids.len() >= SNAPSHOT_FLOOR);
     assert_eq!(oids.len(), LOCATOR_OVERFLOW_COUNT);
     assert!(ready >= SNAPSHOT_FLOOR);

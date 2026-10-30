@@ -3,9 +3,9 @@ use agents::{
     MAX_LIMIT_ATTEMPTS, PublicationPermit, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation,
     RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
     RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLifecycle, RunTransition, RunnerLiveness, RunnerStopReport,
-    SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
-    WorktreeAuthority, apply_run_transition,
+    RunContext, RunHandle, RunLaunch, RunLifecycle, RunTransition, RunnerLiveness,
+    RunnerStopReport, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
+    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::AgentWorktreeIdentity;
 use shared_errors::{AgentRunError, Error};
@@ -588,7 +588,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             )
             .expect("run input"),
             timing: WorkerTiming { ttl: WORKER_TTL, heartbeat_interval: WORKER_HEARTBEAT },
-            launch: WorkerProcessLaunch {
+            launch: RunLaunch::HostProcess(WorkerProcessLaunch {
                 profile: Arc::new(
                     WorkerProcessProfile::new(
                         PathBuf::from(WORKER_EXECUTABLE),
@@ -604,8 +604,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
                     drain_deadline: WORKER_HEARTBEAT,
                     output_updates: OUTPUT_CAPACITY,
                 },
-            },
-            guest_launch: None,
+            }),
             lane_launch: None,
             guest_mcp: None,
             environment: None,

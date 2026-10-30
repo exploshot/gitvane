@@ -8,6 +8,8 @@ export const REVIEW_RATE_LIMIT_RETRY_PATTERN = /retry in (\d+) seconds/i
 export const REVIEW_RATE_LIMIT_PATTERN = /rate limit/i
 
 export const REVIEW_TAB_COPY = {
+  noSelection: 'No pull request selected.',
+  noSelectionDetail: 'Pick a pull request from the inbox to review it here.',
   unavailable: 'This account is unavailable. Connect it from Pull requests, then retry this tab.',
   retry: 'Retry review',
   accounts: 'Manage accounts',

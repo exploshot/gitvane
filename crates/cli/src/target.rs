@@ -112,8 +112,8 @@ const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const DIFF_QUERY_OPERATION: &str = "get_diff";
 const DIFF_PROGRESS_LABEL: &str = "Diff progress";
 const HISTORY_INDEX_STATE: &str = "commit index progress";
-const GUI_PROCESS: &str = "the GitVane GUI process";
 const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
+const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
 const UNTRUSTED_DAEMON_RUNTIME: &str = "a gitvane-daemon runtime that is not private";
 const UNREADABLE_DAEMON: &str = "a gitvane-daemon that did not answer";
 const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
@@ -924,7 +924,9 @@ async fn local_agent_lease_host() -> Result<HostClient, Failure> {
 async fn live_agent_lease_host() -> Result<Option<HostClient>, Failure> {
     let data_dir = data_dir::app_data_dir()?;
     HostClient::discover(data_dir).await.map_err(|error| match error {
-        Error::ProcessStateUnavailable { .. } => Failure::Local(error),
+        Error::ProcessStateUnavailable { .. } | Error::AgentLeaseOwnerStale => {
+            Failure::Local(error)
+        }
         _ => agent_lease_registry_untrusted(),
     })
 }
@@ -934,12 +936,19 @@ fn agent_lease_registry_untrusted() -> Failure {
 }
 
 fn agent_lease_registry_unavailable() -> Failure {
-    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: GUI_PROCESS }.into()
+    Error::AgentLeaseOwnerStale.into()
 }
 
 fn agent_lease_host_error(error: HostDispatchError) -> Failure {
     match error {
-        HostDispatchError::Unavailable(_) => agent_lease_registry_unavailable(),
+        HostDispatchError::Unavailable(Error::AgentLeaseOwnerStale) => {
+            Error::AgentLeaseOwnerStale.into()
+        }
+        HostDispatchError::Unavailable(_) => Error::ProcessStateUnavailable {
+            state: AGENT_LEASE_REGISTRY,
+            owner: UNREADABLE_GUI_HOST,
+        }
+        .into(),
         HostDispatchError::Failure(failure) => Failure::Host {
             code: failure.code,
             class: failure.class.into(),
@@ -1687,6 +1696,9 @@ impl Remote {
                 match std::fs::read_dir(&base) {
                     Ok(entries) => {
                         if !private_runtime_directory(&base)? {
+                            if guard_lease_state {
+                                return Err(Error::AgentLeaseOwnerStale.into());
+                            }
                             return Ok(None);
                         }
                         let mut candidates = Vec::new();

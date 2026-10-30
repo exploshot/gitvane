@@ -435,9 +435,9 @@ fn agent_lease_controls_report_empty_local_state_without_an_owner() {
         &["--repo", path, "--json", "agent", "lease", "break", "00000000000000000000000000000000"],
     );
     assert_eq!(broken["status"], "failure");
-    assert_eq!(broken["code"], "process_state_unavailable");
+    assert_eq!(broken["code"], "agent_lease_owner_stale");
     assert_eq!(broken["class"], "unavailable");
-    assert!(broken["message"].as_str().expect("message").contains("GitVane GUI process"));
+    assert!(!broken["message"].as_str().expect("message").contains("GitVane GUI process"));
 }
 
 #[test]

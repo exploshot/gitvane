@@ -20,6 +20,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_scope::RepositoryScope;
 
 const SOCKET_NAME: &str = "conflict-agent-host.sock";
+const OWNER_MARKER_NAME: &str = "conflict-agent-host.active";
 const HOST_REQUIRED: &str = "persistent conflict agent run host";
 const AGENT_LEASE_REGISTRY: &str = "agent lease registry";
 const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
@@ -131,6 +132,7 @@ impl From<Error> for HostFailure {
 
 pub struct HostHandle {
     path: PathBuf,
+    marker: PathBuf,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -141,6 +143,11 @@ impl Drop for HostHandle {
             && error.kind() != ErrorKind::NotFound
         {
             eprintln!("conflict agent host socket cleanup failed: {error}");
+        }
+        if let Err(error) = std::fs::remove_file(&self.marker)
+            && error.kind() != ErrorKind::NotFound
+        {
+            eprintln!("conflict agent host owner cleanup failed: {error}");
         }
     }
 }
@@ -183,6 +190,20 @@ pub fn start(
     }
     let listener = std::os::unix::net::UnixListener::bind(&path).map_err(|_| unavailable())?;
     listener.set_nonblocking(true).map_err(|_| unavailable())?;
+    let marker = data_dir.join(OWNER_MARKER_NAME);
+    match std::fs::symlink_metadata(&marker) {
+        Ok(metadata) if metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } => {
+            std::fs::remove_file(&marker).map_err(|_| unavailable())?;
+        }
+        Ok(_) => return Err(unavailable()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(unavailable()),
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .map_err(|_| unavailable())?;
     let task = runtime.spawn(async move {
         let listener = match UnixListener::from_std(listener) {
             Ok(listener) => listener,
@@ -208,7 +229,7 @@ pub fn start(
             });
         }
     });
-    Ok(HostHandle { path, task })
+    Ok(HostHandle { path, marker, task })
 }
 
 fn private_directory(path: &Path) -> Result<()> {
@@ -350,12 +371,24 @@ impl HostClient {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
+        let marker = data_dir.join(OWNER_MARKER_NAME);
+        let owner_expected = match std::fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } => {
+                true
+            }
+            Ok(_) => return Err(unavailable()),
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(_) => return Err(unavailable()),
+        };
         let socket = data_dir.join(SOCKET_NAME);
         match std::fs::symlink_metadata(&socket) {
             Ok(metadata)
                 if metadata.file_type().is_socket()
                     && metadata.uid() == unsafe { libc::geteuid() } => {}
             Ok(_) => return Err(unavailable()),
+            Err(error) if error.kind() == ErrorKind::NotFound && owner_expected => {
+                return Err(Error::AgentLeaseOwnerStale);
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(unavailable()),
         }
@@ -365,7 +398,7 @@ impl HostClient {
             Ok(Err(error))
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) =>
             {
-                return Ok(None);
+                return Err(Error::AgentLeaseOwnerStale);
             }
             Ok(Err(_)) | Err(_) => return Err(unreadable_gui_host()),
         };
@@ -448,14 +481,26 @@ impl HostClient {
     async fn exchange(&self, request: &HostRequest) -> Result<HostResponse> {
         private_directory(&self.data_dir)?;
         let path = self.data_dir.join(SOCKET_NAME);
-        let metadata = std::fs::symlink_metadata(&path).map_err(|_| unavailable())?;
+        let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                Error::AgentLeaseOwnerStale
+            } else {
+                unavailable()
+            }
+        })?;
         if !metadata.file_type().is_socket() || metadata.uid() != unsafe { libc::geteuid() } {
             return Err(unavailable());
         }
         let mut stream = tokio::time::timeout(IO_TIMEOUT, UnixStream::connect(path))
             .await
             .map_err(|_| unavailable())?
-            .map_err(|_| unavailable())?;
+            .map_err(|error| {
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) {
+                    Error::AgentLeaseOwnerStale
+                } else {
+                    unavailable()
+                }
+            })?;
         write_message(&mut stream, request).await?;
         read_message(&mut stream).await
     }

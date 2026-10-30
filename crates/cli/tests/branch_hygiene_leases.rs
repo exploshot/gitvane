@@ -44,6 +44,8 @@ const RUNTIME_BASE_ENV: &str = "GITVANE_DAEMON_RUNTIME_BASE";
 const RUNTIME_DIRECTORY_ENV: &str = "GITVANE_DAEMON_RUNTIME_DIR";
 const DATA_DIRECTORY_ENV: &str = "GITVANE_DATA_DIR";
 const SOCKET_BASENAME: &str = "conflict-agent-host.sock";
+const OWNER_MARKER_BASENAME: &str = "conflict-agent-host.active";
+const HOST_ALIVE_RESPONSE: &[u8] = br#"{"status":"alive"}"#;
 
 struct Landed {
     fixture: common::Fixture,
@@ -145,14 +147,14 @@ fn removed_branches(reply: &Value) -> Vec<String> {
 }
 
 fn assert_all_present(worktrees: &[PathBuf]) {
-    assert!(!worktrees.is_empty());
+    assert!(worktrees.len() >= MINIMUM_BRANCH_POPULATION);
     for worktree in worktrees {
         assert!(worktree.exists(), "{}", worktree.display());
     }
 }
 
 #[test]
-fn stale_gui_owner_record_is_reclaimed_and_every_landed_worktree_is_cleaned() {
+fn stale_gui_owner_record_fails_closed_with_a_typed_stale_owner() {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "gui-data", PRIVATE_MODE);
     let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
@@ -164,14 +166,52 @@ fn stale_gui_owner_record_is_reclaimed_and_every_landed_worktree_is_cleaned() {
 
     let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
 
-    assert_eq!(exit, 0, "{reply}");
-    assert!(reply["result"].get("leaseError").is_none(), "{reply}");
-    let removed = removed_branches(&reply);
-    assert!(removed.len() >= MINIMUM_BRANCH_POPULATION, "{reply}");
-    assert_eq!(removed.len(), landed.worktrees.len(), "{reply}");
-    for worktree in &landed.worktrees {
-        assert!(!worktree.exists(), "{}", worktree.display());
-    }
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
+    assert!(reply.get("result").is_none(), "{reply}");
+    assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
+    assert_all_present(&landed.worktrees);
+}
+
+#[test]
+fn missing_gui_socket_with_owner_marker_fails_closed() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "missing-gui-socket", PRIVATE_MODE);
+    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
+    assert!(reply.get("result").is_none(), "{reply}");
+    assert_all_present(&landed.worktrees);
+}
+
+#[test]
+fn gui_host_disappearing_after_discovery_is_stale() {
+    let landed = landed();
+    let data_dir = directory(landed.fixture.temp.path(), "vanishing-gui-host", PRIVATE_MODE);
+    std::fs::write(data_dir.join(OWNER_MARKER_BASENAME), b"").unwrap();
+    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
+    let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
+    let serving = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        drop(listener);
+        let mut request = Vec::new();
+        stream.read_to_end(&mut request).unwrap();
+        assert!(!request.is_empty());
+        stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
+    });
+
+    let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));
+    serving.join().unwrap();
+
+    assert_eq!(exit, i32::from(EXIT_UNAVAILABLE), "{reply}");
+    assert_failure(&reply, "agent_lease_owner_stale", "unavailable");
+    assert!(reply.get("result").is_none(), "{reply}");
+    assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
+    assert_all_present(&landed.worktrees);
 }
 
 #[test]

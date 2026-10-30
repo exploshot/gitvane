@@ -155,5 +155,5 @@ fn local_agent_lease_list_is_empty_and_break_reports_unavailable_without_a_gui_h
     assert_eq!(listed_reply["result"].as_array().unwrap().len(), 0);
     let broken = command(&fixture.path, &data_dir, true, &["break", FOREIGN_LEASE_ID]);
     assert_eq!(broken.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
-    common::assert_failure(&reply(&broken), "process_state_unavailable", "unavailable");
+    common::assert_failure(&reply(&broken), "agent_lease_owner_stale", "unavailable");
 }

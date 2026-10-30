@@ -1,5 +1,5 @@
 use agents::{
-    CredentialPublication, read_selected_cli_credential,
+    CredentialPublication, CredentialPublicationHooks, read_selected_cli_credential,
     replace_selected_cli_credential_with_cleanup_for_test,
     replace_selected_cli_credential_with_interleaving_for_test, vendor_auth_probe,
 };
@@ -213,9 +213,7 @@ fn publish_with_cleanup(
         profile,
         expected,
         bytes,
-        || {},
-        || {},
-        before_cleanup,
+        CredentialPublicationHooks { before_publish: || {}, after_publish: || {}, before_cleanup },
     )
 }
 
@@ -673,16 +671,18 @@ fn replaced_first_publication_temporary_file_is_preserved() {
         &profile,
         ORIGINAL_SESSION,
         REFRESHED_SESSION,
-        || {
-            let entries = temporary_entries(&profile);
-            assert_eq!(entries.len(), 1);
-            *pending.borrow_mut() = Some(entries[0].clone());
-        },
-        || {},
-        || {
-            let relative = pending.borrow().clone().expect("pending path");
-            std::fs::write(profile.join(relative), HOST_LOGIN)
-                .expect("replace temporary credential");
+        CredentialPublicationHooks {
+            before_publish: || {
+                let entries = temporary_entries(&profile);
+                assert_eq!(entries.len(), 1);
+                *pending.borrow_mut() = Some(entries[0].clone());
+            },
+            after_publish: || {},
+            before_cleanup: || {
+                let relative = pending.borrow().clone().expect("pending path");
+                std::fs::write(profile.join(relative), HOST_LOGIN)
+                    .expect("replace temporary credential");
+            },
         },
     );
     let preserved = match outcome {

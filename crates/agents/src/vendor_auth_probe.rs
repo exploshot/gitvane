@@ -365,10 +365,18 @@ pub fn replace_selected_cli_credential_if_unchanged(
         profile,
         expected,
         bytes,
-        || {},
-        || {},
-        || {},
+        CredentialPublicationHooks {
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup: || {},
+        },
     )
+}
+
+pub struct CredentialPublicationHooks<BeforePublish, AfterPublish, BeforeCleanup> {
+    pub before_publish: BeforePublish,
+    pub after_publish: AfterPublish,
+    pub before_cleanup: BeforeCleanup,
 }
 
 #[cfg(feature = "test-support")]
@@ -387,9 +395,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         profile,
         expected,
         bytes,
-        before_publish,
-        after_publish,
-        || {},
+        CredentialPublicationHooks { before_publish, after_publish, before_cleanup: || {} },
     )
 }
 
@@ -400,9 +406,7 @@ pub fn replace_selected_cli_credential_with_cleanup_for_test(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    before_publish: impl FnOnce(),
-    after_publish: impl FnOnce(),
-    before_cleanup: impl FnOnce(),
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -410,9 +414,7 @@ pub fn replace_selected_cli_credential_with_cleanup_for_test(
         profile,
         expected,
         bytes,
-        before_publish,
-        after_publish,
-        before_cleanup,
+        hooks,
     )
 }
 
@@ -422,9 +424,7 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    before_publish: impl FnOnce(),
-    after_publish: impl FnOnce(),
-    before_cleanup: impl FnOnce(),
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
@@ -522,7 +522,7 @@ fn replace_selected_cli_credential_with_interleaving(
         publication.discard(published, &record_bytes)?;
         return Ok(CredentialPublication::ConcurrentLoginRestored);
     }
-    before_publish();
+    (hooks.before_publish)();
     let _lock = match lock_managed(&directory) {
         Ok(lock) => lock,
         Err(error) => {
@@ -558,7 +558,7 @@ fn replace_selected_cli_credential_with_interleaving(
                 read_managed_bytes_snapshot(&publication.settlement, publication.name.as_str());
             match displaced {
                 Ok(Some((identity, bytes))) if previous.matches(identity, &bytes) => {
-                    before_cleanup();
+                    (hooks.before_cleanup)();
                     publication.discard(previous.identity, &previous.bytes)?;
                 }
                 Ok(_) | Err(_) => {
@@ -576,7 +576,7 @@ fn replace_selected_cli_credential_with_interleaving(
                 RenameFlags::NOREPLACE,
             ) {
                 Ok(()) => {
-                    before_cleanup();
+                    (hooks.before_cleanup)();
                     publication.finish_empty()?;
                 }
                 Err(rustix::io::Errno::EXIST) => {
@@ -591,7 +591,7 @@ fn replace_selected_cli_credential_with_interleaving(
         }
     }
     directory.sync_all().map_err(|_| unavailable())?;
-    after_publish();
+    (hooks.after_publish)();
     let latest = read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE)?;
     if !latest
         .is_some_and(|(identity, bytes)| published.same_file(identity) && bytes == record_bytes)

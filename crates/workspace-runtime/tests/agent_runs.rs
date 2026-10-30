@@ -6168,14 +6168,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         gate.release.notify_one();
     }
-    if let Some(expected_failure) = expected_failure {
+    if let Some(expected_failure) = expected_failure.as_ref() {
         let mut pending_read = if let Some(gate) = output_before_finish {
             tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
                 .await
                 .expect("output collection gate");
             let blocked =
                 wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
-            assert_eq!(blocked.failure, Some(expected_failure));
+            assert_eq!(blocked.failure.as_ref(), Some(expected_failure));
             let mut read = Box::pin(services.read_validated_output(running.run_id));
             assert!(tokio::time::timeout(QUEUED_RETRY_WAIT, read.as_mut()).await.is_err());
             gate.release.notify_one();
@@ -6184,7 +6184,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             None
         };
         let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-        assert_eq!(failed.failure, Some(expected_failure));
+        assert_eq!(failed.failure.as_ref(), Some(expected_failure));
         if let Some((attempts, attempts_at_eof)) = attempts_after_relay_eof.take() {
             assert!(attempts_at_eof >= 2);
             assert_eq!(attempts.load(Ordering::Acquire), attempts_at_eof);

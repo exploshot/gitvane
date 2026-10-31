@@ -602,6 +602,7 @@ const EMERGENCY_EVENT_RESERVATION: usize = 5;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
+const EVENT_WAIT: Duration = Duration::from_secs(2);
 const NO_REPLY_DELAY: Duration = Duration::from_secs(3);
 const CONTAINED_OUTPUT_CAPACITY: usize = 8;
 const CONTAINED_WAIT: Duration = Duration::from_secs(2);
@@ -7519,7 +7520,6 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
 
 #[tokio::test]
 async fn long_non_sse_gateway_response_completes_without_stopping_session() {
-    const EVENT_WAIT: Duration = Duration::from_secs(2);
     const REQUEST_ID: u64 = 1;
     const REPLY_FRAMES: usize = 1;
     const OK_STATUS: u16 = 200;

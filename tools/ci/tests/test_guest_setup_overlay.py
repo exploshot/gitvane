@@ -9,15 +9,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
 IMAGE = ROOT / 'nix/agent-guest-image.nix'
+PROFILE_CONTROL = ROOT / 'nix/guest-profile-control.h'
 
 
 def setup_harness_source():
     service = SERVICE.read_text()
+    profile_control = PROFILE_CONTROL.read_text()
     start = service.index('static int prepare_setup_output_directory(')
     end = service.index('static int task_memory_ceiling(', start)
     setup = service[start:end]
-    defines = '\n'.join(line for line in service.splitlines()
+    defines = '\n'.join(line for line in (profile_control + '\n' + service).splitlines()
                         if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
+                                            '#define PROFILE_NONCE_BYTES ',
+                                            '#define CONFLICT_BUNDLE_ENV ',
+                                            '#define CONFLICT_BUNDLE_PREFIX ',
+                                            '#define CONFLICT_BUNDLE_SUFFIX ',
+                                            '#define CONFLICT_BUNDLE_NONCE_HEX_BYTES ',
+                                            '#define CAPABILITY_WORD_BITS ',
                                             '#define SETUP_STAGE_PREFIX ',
                                             '#define SETUP_COPY_STAGE_PREFIX ',
                                             '#define SETUP_MERGE_STAGE_PREFIX ',
@@ -76,6 +84,26 @@ def setup_harness_source():
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifndef __APPLE__
+#include <linux/capability.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#else
+#define PR_CAPBSET_DROP 1
+#define PR_SET_NO_NEW_PRIVS 2
+#define CAP_SYS_ADMIN 21
+#define CAP_SYS_PTRACE 19
+#define _LINUX_CAPABILITY_VERSION_3 0x20080522
+#define _LINUX_CAPABILITY_U32S_3 2
+#define SYS_capget 1
+#define SYS_capset 2
+struct __user_cap_header_struct { unsigned version; int pid; };
+struct __user_cap_data_struct { unsigned effective; unsigned permitted; unsigned inheritable; };
+static int fake_prctl(int option, ...) { (void)option; return -1; }
+static long fake_syscall(long number, ...) { (void)number; return -1; }
+#define prctl fake_prctl
+#define syscall fake_syscall
+#endif
 #define CLONE_NEWNS 1
 #define MS_REC 2
 #define MS_PRIVATE 4
@@ -84,6 +112,7 @@ def setup_harness_source():
 #define MS_RDONLY 32
 #define MS_NODEV 64
 #define MS_NOSUID 128
+#define MS_NOEXEC 256
 #define PREVIEW_UID getuid()
 #define PREVIEW_GID getgid()
 struct task { char *environment[2]; uint8_t agent_setup_overlay; };

@@ -15,7 +15,7 @@ const props = defineProps<{
   runId: AgentRunId
   historyPhase: 'loading' | 'ready' | 'unavailable' | 'error'
   log: { phase: AgentRecordedLogPhase; text: string }
-  partial: boolean
+  partialArtifacts: boolean
   loadingMore: boolean
   runUnavailable: boolean
 }>()
@@ -29,13 +29,13 @@ backgroundTasks.observeNotices(() => tab.value, value => value === 'commands'
     identityKey: `${props.runId}:commands` }, message: AGENT_WORKBENCH_COPY.commandsUnavailable }] : [])
 const query = ref('')
 const showEmptyOutput = computed(() => tab.value !== 'commands' && props.log.phase === 'empty'
-  && !props.partial && !props.runUnavailable && props.historyPhase === 'ready')
+  && !props.partialArtifacts && !props.runUnavailable && props.historyPhase === 'ready')
 const lines = computed(() => {
   if (tab.value === 'commands') return ''
   if (props.runUnavailable || props.historyPhase === 'unavailable' || props.historyPhase === 'error') return ''
   if (props.historyPhase === 'loading' || props.log.phase === 'loading') return ''
   if (props.log.phase === 'unavailable' || props.log.phase === 'empty') return ''
-  if (props.log.text.length === 0) return props.partial ? '' : AGENT_WORKBENCH_COPY.noRecordedLines
+  if (props.log.text.length === 0) return props.partialArtifacts ? '' : AGENT_WORKBENCH_COPY.noRecordedLines
   const search = query.value.trim().toLocaleLowerCase()
   if (search.length === 0) return props.log.text
   return props.log.text.split(/\r?\n/).filter(line => line.toLocaleLowerCase().includes(search)).join('\n')
@@ -56,7 +56,7 @@ const lines = computed(() => {
       </template>
       <template #end>
       <small>{{ runId }}</small>
-      <span v-if="partial && tab !== 'commands'" :data-ui="`${uiPrefix}.log-partial`"><GcButton size="row" :disabled="loadingMore" :data-ui="`${uiPrefix}.log-more`" @click="emit('loadMore')">
+      <span v-if="partialArtifacts && tab !== 'commands'" :data-ui="`${uiPrefix}.log-partial`"><GcButton size="row" :disabled="loadingMore" :data-ui="`${uiPrefix}.log-more`" @click="emit('loadMore')">
         {{ AGENT_RUN_COPY.moreHistory }}
       </GcButton></span>
       </template>

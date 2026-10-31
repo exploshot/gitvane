@@ -1133,6 +1133,22 @@ describe('GcAgentsView', () => {
     expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 
+  it('shows an empty Output when only step history has more pages', async () => {
+    const steps = Array.from({ length: AGENT_RUN_PAGE_LIMIT }, (_, index) => ({
+      runId: agentRun().runId, sequence: index + 1, eventSequence: index + 1, attempt: 1, revision: 1,
+      runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null,
+    }))
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+      steps, artifacts: [], nextStepSequence: AGENT_RUN_PAGE_LIMIT, nextArtifactId: null })
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, null, { repositoryTab: true })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.update-partial"]').text()).toBe(AGENT_WORKBENCH_COPY.partialSteps(AGENT_RUN_PAGE_LIMIT))
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
+    expect(wrapper.find('[data-ui="agent-workspace.log-partial"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKBENCH_COPY.logPartial)).toBe(false)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('shows typed log unavailability when a recorded artifact cannot be read', async () => {
     const artifactId = 'a'.repeat(32)
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',

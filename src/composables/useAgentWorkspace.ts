@@ -150,8 +150,9 @@ const detail = computed(() => history.value.phase === 'ready' && selectedRun.val
 let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
+const partialArtifacts = computed(() => detail.value !== null && detail.value.nextArtifactId !== null)
 const recordedLog = ref<{ phase: AgentRecordedLogPhase; text: string }>({ phase: 'loading', text: '' })
-backgroundTasks.observeNotices(() => [selectedRunId.value, recordedLog.value.phase, partialHistory.value] as const,
+backgroundTasks.observeNotices(() => [selectedRunId.value, recordedLog.value.phase, partialArtifacts.value] as const,
   ([runId, phase, partial]) => {
     if (runId === null) return []
     const notices: BackgroundTaskNotice[] = []
@@ -555,7 +556,7 @@ return {
   repository, agentRuns, agentBus, backgroundTasks, shell, workspace, viewElement,
   selectedRunId, surface, showFlowRun, selectedFlowExecutionId, flowMapUnavailable, mapFlows,
   detailTab, runQuery, taskModalOpen, ownershipOpen, history, historyPanel, runStats,
-  selectedRunProvider, recordRunAccount, selectedRun, selectedRunUnavailable, detail, partialHistory, recordedLog,
+  selectedRunProvider, recordRunAccount, selectedRun, selectedRunUnavailable, detail, partialHistory, partialArtifacts, recordedLog,
   completedSteps, artifactBytes, runList, matchingRuns, runningCount, queuedCount, attentionCount,
   currentStep, latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable,

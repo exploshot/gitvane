@@ -6,6 +6,53 @@ import {
 import type { AgentRun } from '@/types/generated/bindings'
 
 const EXPECTED_RUN_FAILURES = 45
+const EXPECTED_FAILURE_TEXT = {
+  admission: ['admission', 'admission'],
+  isolationUnavailable: ['preflight', 'isolationUnavailable'],
+  modelRequired: ['preflight', 'modelRequired'],
+  subscriptionRefreshFailed: ['preflight', 'subscriptionRefreshFailed'],
+  modelUnavailable: ['preflight', 'modelUnavailable'],
+  invalidRequest: ['preflight', 'invalidRequest'],
+  outputUnread: ['preflight', 'outputUnread'],
+  environmentConfigurationInvalid: ['preflight', 'environmentConfigurationInvalid'],
+  environmentConfigurationVersion: ['preflight', 'environmentConfigurationVersion'],
+  environmentRepositoryUnavailable: ['preflight', 'environmentRepositoryUnavailable'],
+  environmentSetupUnsupported: ['preflight', 'environmentSetupUnsupported'],
+  environmentSetupFailed: ['preflight', 'environmentSetupFailed'],
+  environmentSetupTimedOut: ['preflight', 'environmentSetupTimedOut'],
+  environmentNetworkUnavailable: ['preflight', 'environmentNetworkUnavailable'],
+  environmentLayerUnavailable: ['preflight', 'environmentLayerUnavailable'],
+  environmentRestoreUnavailable: ['preflight', 'environmentRestoreUnavailable'],
+  environmentOverlayUnavailable: ['preflight', 'environmentOverlayUnavailable'],
+  leaseOccupied: ['preflight', 'leaseOccupied'],
+  leaseFenced: ['preflight', 'leaseFenced'],
+  worktreeChanged: ['worktree', 'worktreeChanged'],
+  sourceUnavailable: ['preflight', 'runSourceUnavailable'],
+  userLayerBaseIncompatible: ['preflight', 'userLayerBaseIncompatible'],
+  modelRejected: ['running', 'modelRejected'],
+  toolDenied: ['running', 'toolDenied'],
+  toolStaleGrant: ['running', 'toolStaleGrant'],
+  toolTimedOut: ['running', 'toolTimedOut'],
+  toolCancelled: ['running', 'toolCancelled'],
+  toolResultRejected: ['running', 'toolResultRejected'],
+  toolPathRejected: ['running', 'toolPathRejected'],
+  toolLimitExceeded: ['running', 'toolLimitExceeded'],
+  toolProtocolRejected: ['running', 'toolProtocolRejected'],
+  toolStreamRejected: ['running', 'toolStreamRejected'],
+  toolServerActivationRejected: ['running', 'toolServerActivationRejected'],
+  toolServerLaunchRejected: ['running', 'toolServerLaunchRejected'],
+  sessionUnavailable: ['session', 'sessionUnavailable'],
+  inboxDeliveryFailed: ['running', 'inboxDeliveryFailed'],
+  inboxRelayUnavailable: ['running', 'inboxRelayUnavailable'],
+  inboxRelayExited: ['running', 'inboxRelayExited'],
+  inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
+  runnerLost: ['running', 'runnerLost'],
+  runnerFailed: ['running', 'runnerFailed'],
+  egressSocketStalled: ['running', 'egressSocketStalled'],
+  limitAttemptsExhausted: ['running', 'limitAttemptsExhausted'],
+  stopUnconfirmed: ['stopping', 'stopUnconfirmed'],
+  persistence: ['saving', 'persistence'],
+} as const
 
 function isIdentifierStart(character: string): boolean {
   const code = character.charCodeAt(0)
@@ -109,16 +156,14 @@ describe('agent run failure text', () => {
     expect([...codes].sort()).toEqual([...AGENT_RUN_FAILURE_CODES].sort())
   })
 
-  it('names a stage and a typed cause for every variant, never the generic copy', () => {
+  it('names the exact stage and typed cause for every variant', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
-    const stages = Object.values(AGENT_RUN_FAILURE_STAGES)
-    expect(stages.length).toBeGreaterThan(0)
+    expect(Object.keys(EXPECTED_FAILURE_TEXT)).toHaveLength(EXPECTED_RUN_FAILURES)
+    expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
     for (const code of codes) {
-      const text = agentRunFailureText(code as AgentRun['failure'], 'failed')
-      expect(text, code).not.toBeNull()
-      expect(text, code).not.toBe(AGENT_RUN_COPY.runFailed)
-      expect(text, code).not.toContain(AGENT_RUN_COPY.runFailed)
-      expect(stages.some(stage => text?.startsWith(`${stage}: `)), code).toBe(true)
+      const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
+        .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
     }
   })
 
@@ -146,6 +191,13 @@ describe('agent run failure text', () => {
   it('does not label a CLI session failure as a running failure', () => {
     expect(agentRunFailureText('sessionUnavailable' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.session}: ${AGENT_RUN_COPY.sessionUnavailable}`)
+  })
+
+  it('labels unconfirmed stopping by its recovery state', () => {
+    expect(agentRunFailureText('stopUnconfirmed' as AgentRun['failure'], 'recoveryBlocked'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.stopUnconfirmed}`)
+    expect(agentRunFailureText('stopUnconfirmed' as AgentRun['failure'], 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.stopping}: ${AGENT_RUN_COPY.stopUnconfirmed}`)
   })
 
   it('has no text for a run without a failure', () => {

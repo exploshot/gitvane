@@ -153,7 +153,7 @@ function selectNode(id: string): void {
     </div>
     <GcAgentWorkerConsole v-if="phase === 'ready' && selectedRunId !== null" :key="selectedRunId" context="map"
       :run-id="selectedRunId" :history-phase="historyPhase" :log="recordedLog"
-      :partial="partialHistory"
+      :partial-artifacts="detail !== null && detail.nextArtifactId !== null"
       :loading-more="loadingMore" :run-unavailable="selectedRunUnavailable" @load-more="emit('loadMore')" />
   </GcSurface>
 </template>

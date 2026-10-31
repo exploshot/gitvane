@@ -31,7 +31,7 @@ const {
   repository, agentRuns, agentBus, viewElement, selectedRunId, surface, showFlowRun,
   selectedFlowExecutionId, flowMapUnavailable, mapFlows, detailTab, runQuery, taskModalOpen,
   ownershipOpen, history, historyPanel, runStats, selectedRunProvider, recordRunAccount, selectedRun,
-  selectedRunUnavailable, detail, partialHistory, recordedLog, completedSteps, artifactBytes,
+  selectedRunUnavailable, detail, partialHistory, partialArtifacts, recordedLog, completedSteps, artifactBytes,
   runList, matchingRuns, runningCount, queuedCount, attentionCount, currentStep,
   latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable,
@@ -349,7 +349,7 @@ const detailTabs = AGENT_DETAIL_TABS.map(id => ({ id, label: AGENT_WORKBENCH_COP
             </div>
             <GcAgentWorkerConsole v-if="selectedRunId !== null" :key="selectedRunId" context="workbench"
               :run-id="selectedRunId" :history-phase="history.phase" :log="recordedLog"
-              :partial="partialHistory"
+              :partial-artifacts="partialArtifacts"
               :loading-more="historyPanel?.loadingMore === true" :run-unavailable="selectedRunUnavailable"
               @load-more="loadMoreHistory" />
           </GcSurface>

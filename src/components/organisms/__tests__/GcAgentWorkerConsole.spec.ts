@@ -13,11 +13,11 @@ beforeEach(() => { setActivePinia(createPinia()) })
 const EMPTY_STATE = '[data-ui="agent-workspace.console.empty"]'
 const LINES = '[data-ui="agent-workspace.console.lines"]'
 
-function consoleWith(overrides: { phase: AgentRecordedLogPhase; text?: string; partial?: boolean; runUnavailable?: boolean }) {
+function consoleWith(overrides: { phase: AgentRecordedLogPhase; text?: string; partialArtifacts?: boolean; runUnavailable?: boolean }) {
   return mount(GcAgentWorkerConsole, { props: {
     context: 'workbench', runId: AGENT_TEST_RUN_ID, historyPhase: 'ready',
     log: { phase: overrides.phase, text: overrides.text ?? '' },
-    partial: overrides.partial ?? false, loadingMore: false, runUnavailable: overrides.runUnavailable ?? false,
+    partialArtifacts: overrides.partialArtifacts ?? false, loadingMore: false, runUnavailable: overrides.runUnavailable ?? false,
   } })
 }
 
@@ -33,7 +33,7 @@ describe('GcAgentWorkerConsole Output empty state', () => {
   it.each([
     ['ready log', { phase: 'ready', text: 'line' }],
     ['unavailable log', { phase: 'unavailable' }],
-    ['partial history', { phase: 'empty', partial: true }],
+    ['partial artifact history', { phase: 'empty', partialArtifacts: true }],
     ['unavailable run', { phase: 'empty', runUnavailable: true }],
     ['loading log', { phase: 'loading' }],
   ] as const)('keeps the log surface for %s', (_name, overrides) => {

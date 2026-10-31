@@ -1010,7 +1010,7 @@ pub enum JobPhase {
     Running,
     Succeeded,
     Cancelled { reason: JobCancellationReason, point: JobCancellationPoint },
-    Failed { detail: String },
+    Failed { detail: String, code: Option<String> },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

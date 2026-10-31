@@ -7,7 +7,7 @@ import GcAttentionQueue from '@/components/organisms/GcAttentionQueue.vue'
 import { commitSha, makeBranch, parentSha } from '@/components/molecules/__tests__/repositoryFixtures'
 import { DASHBOARD_ATTENTION_COPY, DASHBOARD_CARD_ROW_LIMIT, WORKSPACE_COPY } from '@/constants/dashboard'
 import { DASHBOARD_POLISH_COPY } from '@/constants/dashboardPolish'
-import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_REASON_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { currentRecentRepositoriesKey } from '@/constants/shell'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.spyOn(commands, 'replaceRecentRepositories').mockResolvedValue({ status: 'ok', data: null })
   vi.spyOn(commands, 'listRepositoryGrants').mockResolvedValue({ status: 'ok', data: { grants: [], unreadableCount: 0 } })
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 const DASHBOARD_ATTENTION_JOB = { queryKey: 'dashboard-attention', sequence: 1 }
 
@@ -67,6 +67,117 @@ const changed: StatusEntry = { path: 'file.rs', origPath: null, indexStatus: 'mo
 const conflict: StatusEntry = { path: 'conflict.rs', origPath: null, indexStatus: 'conflicted', worktreeStatus: 'conflicted' }
 
 describe('Dashboard attention', () => {
+  it.each(['grant', 'probe'] as const)('waits beyond the short retry window for a busy %s read', async stage => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const path = '/busy/repository'
+    const pinia = createActivePinia()
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(path, 1)
+    await recent.flush()
+    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated' as const, message: 'Workers busy' } }
+    const grants = { status: 'ok' as const, data: { grants: [], unreadableCount: 0 } }
+    const probe = vi.spyOn(commands, 'probeRepositoryPath')
+    let attempts = 0
+    const busyAttempts = TRANSIENT_READ_RETRY.attempts + 1
+    if (stage === 'grant') {
+      vi.mocked(commands.listRepositoryGrants).mockImplementation(async () => {
+        attempts += 1
+        return attempts <= busyAttempts ? busy : grants
+      })
+      probe.mockResolvedValue({ status: 'ok', data: true })
+    } else {
+      vi.mocked(commands.listRepositoryGrants).mockResolvedValue(grants)
+      probe.mockImplementation(async () => {
+        attempts += 1
+        return attempts <= busyAttempts ? busy : { status: 'ok', data: true }
+      })
+    }
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryMaxMs)
+    await flushPromises()
+
+    expect(attempts).toBe(busyAttempts + 1)
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.openToCheck)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
+  it.each([
+    ['status', 'repository_identity_changed'], ['status', 'repository_metadata_changed'],
+    ['branches', 'repository_identity_changed'], ['branches', 'repository_metadata_changed'],
+  ] as const)('keeps a %s %s race out of Messages until the dashboard row recovers', async (kind, code) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository('/repo', 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: '/repo', grantedAtUnixSeconds: 1,
+        active: true, identityChanged: false },
+    ], unreadableCount: 0 } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const status = { status: 'ok' as const, data: { head: 'main', headSha: null, detached: false, entries: [] } }
+    const branches = { status: 'ok' as const, data: [makeBranch('main', commitSha)] }
+    const changedRepository = { status: 'error' as const, error: { code, message: 'Repository changed.' } }
+    const statusRead = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(status)
+    const branchRead = vi.spyOn(commands, 'listBranches').mockResolvedValue(branches)
+    if (kind === 'status') statusRead.mockResolvedValueOnce(changedRepository).mockResolvedValueOnce(changedRepository)
+    else branchRead.mockResolvedValueOnce(changedRepository).mockResolvedValueOnce(changedRepository)
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.active = true
+
+    const refresh = dashboard.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('loading')
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+      * (1 + REPOSITORY_REFRESH.watchRetryMultiplier))
+    await refresh
+
+    expect(statusRead).toHaveBeenCalledTimes(kind === 'status' ? 3 : 1)
+    expect(branchRead).toHaveBeenCalledTimes(kind === 'branches' ? 3 : 1)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('ready')
+    expect(dashboard.snapshots['/repo']?.branches).toEqual(branches.data)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
+  it.each(['status', 'branches'] as const)('keeps a busy %s read pending beyond the old retry bound', async kind => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository('/repo', 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: '/repo', grantedAtUnixSeconds: 1,
+        active: true, identityChanged: false },
+    ], unreadableCount: 0 } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const status = { status: 'ok' as const, data: { head: 'main', headSha: null, detached: false, entries: [] } }
+    const branches = { status: 'ok' as const, data: [makeBranch('main', commitSha)] }
+    const busy = { status: 'error' as const, error: { code: 'scheduler_saturated' as const, message: 'Workers busy' } }
+    const statusRead = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(status)
+    const branchRead = vi.spyOn(commands, 'listBranches').mockResolvedValue(branches)
+    const busyResponses = TRANSIENT_READ_RETRY.attempts + 1
+    for (let index = 0; index < busyResponses; index += 1) {
+      if (kind === 'status') statusRead.mockResolvedValueOnce(busy)
+      else branchRead.mockResolvedValueOnce(busy)
+    }
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.active = true
+
+    const refresh = dashboard.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs
+        * REPOSITORY_REFRESH.watchRetryMultiplier ** Math.min(attempt - 1, TRANSIENT_READ_RETRY.attempts - 1))
+      expect(useMessagesStore(pinia).items).toHaveLength(0)
+    }
+    await refresh
+
+    expect(statusRead).toHaveBeenCalledTimes(kind === 'status' ? busyResponses + 1 : 1)
+    expect(branchRead).toHaveBeenCalledTimes(kind === 'branches' ? busyResponses + 1 : 1)
+    expect(dashboard.snapshots['/repo']?.phase).toBe('ready')
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
   it('caps each group and shows the total count before expanding it', async () => {
     const pinia = createActivePinia()
     const dashboard = useDashboardRepositoriesStore(pinia)
@@ -165,7 +276,90 @@ describe('Dashboard attention', () => {
     expect(probe).toHaveBeenCalledWith(path)
     expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
     expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
-    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
+    await dashboard.refresh()
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${path}`)).toHaveLength(0)
+  })
+
+  it('keeps failures for repository paths that prefix each other', async () => {
+    const longer = '/repo-2'
+    const shorter = '/repo'
+    const pinia = createActivePinia()
+    const recent = useRecentRepositories(pinia)
+    recent.recordRepository(longer, 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'error', error: {
+      code: 'ipc', message: 'Grant lookup failed',
+    } })
+    vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await dashboard.refresh()
+    expect(useMessagesStore(pinia).items.filter(item => item.key === `repository-status:${longer}`)).toHaveLength(1)
+
+    recent.recordRepository(shorter, 2)
+    await dashboard.refresh()
+    const failures = useMessagesStore(pinia).items.filter(item => item.key.startsWith('repository-status:'))
+    expect(failures).toHaveLength(2)
+    expect(failures.map(item => item.key).sort()).toEqual([
+      `repository-status:${shorter}`, `repository-status:${longer}`,
+    ].sort())
+  })
+
+  it.each(['status-result', 'status-rejection', 'branches-result', 'branches-rejection'] as const)(
+    'keeps a recent path lost after the probe in its row for %s', async stage => {
+      const path = '/deleted/after-probe'
+      const pinia = createActivePinia()
+      useRecentRepositories(pinia).recordRepository(path, 1)
+      vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+        { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1,
+          active: true, identityChanged: false },
+      ], unreadableCount: 0 } })
+      vi.spyOn(commands, 'probeRepositoryPath').mockResolvedValue({ status: 'ok', data: true })
+      const gone = { code: 'repository_path_unavailable' as const, message: 'Repository folder disappeared' }
+      const status = vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue({ status: 'ok', data: {
+        head: 'main', headSha: null, detached: false, entries: [],
+      } })
+      const branches = vi.spyOn(commands, 'listBranches').mockResolvedValue({ status: 'ok', data: [makeBranch('main', commitSha)] })
+      if (stage === 'status-result') status.mockResolvedValue({ status: 'error', error: gone })
+      if (stage === 'status-rejection') status.mockRejectedValue(gone)
+      if (stage === 'branches-result') branches.mockResolvedValue({ status: 'error', error: gone })
+      if (stage === 'branches-rejection') branches.mockRejectedValue(gone)
+      const dashboard = useDashboardRepositoriesStore(pinia)
+      dashboard.activate()
+      await dashboard.refresh()
+
+      expect(dashboard.rows).toHaveLength(1)
+      expect(dashboard.rows[0]?.phase).toBe('unavailable')
+      expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
+      expect(dashboard.statusIssues.map(row => row.path)).toEqual([path])
+      expect(useMessagesStore(pinia).items).toHaveLength(0)
+    })
+
+  it.each(['status', 'branches'] as const)('marks a path vanished during a %s read unavailable without a Message', async stage => {
+    const path = '/deleted/during-read'
+    const pinia = createActivePinia()
+    useRecentRepositories(pinia).recordRepository(path, 1)
+    vi.mocked(commands.listRepositoryGrants).mockResolvedValue({ status: 'ok', data: { grants: [
+      { identity: 'repo', canonicalPath: path, grantedAtUnixSeconds: 1, active: true, identityChanged: false },
+    ], unreadableCount: 0 } })
+    const probe = vi.spyOn(commands, 'probeRepositoryPath')
+      .mockResolvedValueOnce({ status: 'ok', data: true })
+      .mockResolvedValue({ status: 'ok', data: false })
+    const failed = { status: 'error' as const, error: { code: 'git' as const, message: 'No such directory' } }
+    vi.spyOn(commands, 'getRepositoryStatus').mockResolvedValue(stage === 'status' ? failed : {
+      status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] },
+    })
+    vi.spyOn(commands, 'listBranches').mockResolvedValue(stage === 'branches' ? failed : {
+      status: 'ok', data: [makeBranch('main', commitSha)],
+    })
+    const dashboard = useDashboardRepositoriesStore(pinia)
+    dashboard.activate()
+    await flushPromises()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(dashboard.rows).toHaveLength(1)
+    expect(dashboard.rows[0]?.phase).toBe('unavailable')
+    expect(dashboard.rows[0]?.message).toBe(WORKSPACE_COPY.missingPath)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 
   it('keeps a changed repository identity distinct after refresh', async () => {

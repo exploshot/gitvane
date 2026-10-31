@@ -10,7 +10,7 @@ import type { BranchRef, CommitNode, DiffFile, RepositoryStatus, Worktree } from
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
   listWorktrees: vi.fn(), getWorktreeState: vi.fn(), getWorktreeStates: vi.fn(),
-  issueJobSequence: vi.fn(),
+  issueJobSequence: vi.fn(), getRepositoryChangeToken: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -130,6 +130,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   jobSequence = 0
   commands.issueJobSequence.mockImplementation(async () => ({ status: 'ok', data: ++jobSequence }))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
 })

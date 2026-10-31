@@ -25,6 +25,8 @@ import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcStackImportOffer from '@/components/organisms/GcStackImportOffer.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
@@ -95,6 +97,7 @@ const mockCommands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(),
   listBranches: vi.fn(),
   getRepositoryStatus: vi.fn(),
+  getRepositoryChangeToken: vi.fn(),
   listWorktrees: vi.fn(),
   getCommitGraph: vi.fn(),
   getWorktreeOverlaps: vi.fn(),
@@ -136,7 +139,7 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 enableAutoUnmount(afterEach)
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const listing = (stacks: unknown[]) => ok({ stacks, candidates: [], rejected: [], discoveryState: 'available' })
@@ -463,35 +466,40 @@ it('names a saved stack overlap and adopts the candidate into it', async () => {
   expect(wrapper.find('[data-stack-candidates]').exists()).toBe(false)
 })
 
-it('shows a mapped error toast when a repository lease holder blocks recovery', async () => {
-  const stack = diamondStackFixture()
-  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
-  const uncertain = stackOperationFixture({
-    id: 'submission-recovery-lease-held', stackId: stack.id, kind: 'submit',
-    state: { kind: 'failed', detail: 'uncertain' },
-    steps: [{ ordinal: 0, branchName: layer.branchName,
-      action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
-      state: 'uncertain', resolution: null }],
-  })
-  mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
-  mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
-  mockCommands.recoverUncertainStackSubmission.mockResolvedValue({
-    status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
-  })
+it('waits for a repository lease holder before recovering submission', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const stack = diamondStackFixture()
+    const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
+    const uncertain = stackOperationFixture({
+      id: 'submission-recovery-lease-held', stackId: stack.id, kind: 'submit',
+      state: { kind: 'failed', detail: 'uncertain' },
+      steps: [{ ordinal: 0, branchName: layer.branchName,
+        action: { kind: 'leasePush', remoteName: 'origin', layer, leaseFence: { kind: 'absent' } },
+        state: 'uncertain', resolution: null }],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+    mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([uncertain]))
+    mockCommands.recoverUncertainStackSubmission.mockResolvedValueOnce({
+      status: 'error', error: { code: 'worktree_occupied_by_agent', message: 'worktree /private/path owned by agent agent-private for task task-private' },
+    }).mockResolvedValue(ok(uncertain))
 
-  const { wrapper, toasts } = panel(liveTips([stack]))
-  await flushPromises()
-  await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
-  await flushPromises()
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+    await wrapper.get(`[data-stack-recover="${uncertain.id}"]`).trigger('click')
+    await flushPromises()
 
-  const recoveryToast = toasts.items.find(item => item.message === STACK_VIEW_COPY.recoverSubmissionLeaseHeld)
-  expect(recoveryToast?.kind).toBe('error')
-  expect(recoveryToast?.message).not.toContain('/private/path')
-  expect(wrapper.text()).not.toContain('agent-private')
-  expect(wrapper.text()).not.toContain('task-private')
-  expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
-  expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
-  expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
+    expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledOnce()
+    expect(useMessagesStore().items.filter(item => item.failure?.code === TRANSIENT_ERROR_CODE.providerLeaseBusy)).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    await flushPromises()
+    expect(mockCommands.recoverUncertainStackSubmission).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('agent-private')
+    expect(wrapper.text()).not.toContain('task-private')
+    expect(wrapper.text()).not.toContain('worktree /private/path owned by agent agent-private for task task-private')
+    expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-recover-error]').exists()).toBe(false)
+  } finally { vi.useRealTimers() }
 })
 
 let jobSequence = 0
@@ -501,6 +509,7 @@ beforeEach(() => {
   mockCommands.issueJobSequence.mockImplementation(async () => ok(++jobSequence))
   mockCommands.listBranches.mockImplementation(async () => ok([...liveTips()].map(([name, targetSha]) => makeBranch(name, targetSha))))
   mockCommands.getRepositoryStatus.mockResolvedValue(ok({ head: 'main', headSha: TRUNK_SHA, detached: false, entries: [] } satisfies RepositoryStatus))
+  mockCommands.getRepositoryChangeToken.mockResolvedValue(ok(TRUNK_SHA))
   mockCommands.listWorktrees.mockResolvedValue(ok([]))
   mockCommands.getCommitGraph.mockResolvedValue(ok(graphData([])))
   mockCommands.getWorktreeOverlaps.mockResolvedValue(ok({ generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [] }))
@@ -1416,34 +1425,36 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('.sp-rail').exists()).toBe(false)
   })
 
-  it('NGG-1841 publishes scheduler-saturated stack load failures to the message centre', async () => {
+  it('NGG-1841 keeps scheduler-saturated stack loads queued until they succeed', async () => {
     mockCommands.listStacksForRepository.mockResolvedValueOnce(listing([]))
     const { wrapper, store, tasks } = panel()
     await flushPromises()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let failLoad: ((result: { status: 'error'; error: IpcError }) => void) | undefined
     mockCommands.listStacksForRepository.mockImplementationOnce(() => new Promise(resolve => { failLoad = resolve }))
+      .mockResolvedValueOnce(listing([]))
 
     const reload = store.reload(repoPath)
     expect(store.stateFor(repoPath).loadState).toBe('loading')
     expect(tasks.tasks.filter(task => task.subject === STACK_COPY.loading)).toHaveLength(1)
     expect(failLoad).toBeTypeOf('function')
     failLoad?.({ status: 'error', error: { code: 'scheduler_saturated', message: 'scheduler saturated' } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(store.stateFor(repoPath).loadState).toBe('loading')
+    expect(useMessagesStore().items.filter(item => item.text === 'scheduler saturated')).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
     await reload
     await flushPromises()
 
-    expect(store.stateFor(repoPath).loadState).toBe('error')
+    expect(store.stateFor(repoPath).loadState).toBe('ready')
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-unavailable]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-retry]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('scheduler saturated')
     expect(tasks.failures.filter(failure => failure.message === 'scheduler saturated')).toHaveLength(0)
     const failures = useMessagesStore().items.filter(item => item.text === 'scheduler saturated')
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.count).toBe(1)
-    expect(useMessagesStore().items).toContainEqual(expect.objectContaining({
-      text: 'scheduler saturated', failure: expect.objectContaining({ code: 'scheduler_saturated' }),
-    }))
-    expect(useMessagesStore().items.find(item => item.text === 'scheduler saturated')?.action).toBeDefined()
+    expect(failures).toHaveLength(0)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(3)
   })
 
   it('NGG-1841 publishes a stack failure when another message has the same text', async () => {

@@ -6,6 +6,7 @@ export const INDEX_FAILURE_MAX_ATTEMPTS = 8
 export const INDEX_BUSY_ERROR_CODE = 'busy'
 export const INDEX_ACTIVITY_OPERATION = 'history-index-activity'
 export const INDEX_RETRY_MULTIPLIER = 2
+export const REF_CHANGE_RECAPTURE = { maxAttempts: 8, initialDelayMs: 300, multiplier: 2, maxDelayMs: 15_000 } as const
 export const WIP_POSITION_CONCURRENCY = 2
 export const WIP_POSITION_MAX_ATTEMPTS = 3
 export const INDEX_OVERSCAN_ROWS = 8
@@ -20,6 +21,7 @@ export const INDEX_COPY = {
   indexUnavailable: 'History index unavailable',
   positionLookupFailed: 'Couldn’t locate the working tree position after repeated attempts. Refresh history to try again.',
   historyLoadFailed: 'Couldn’t load commit history. Try loading it again.',
+  recaptureExhausted: 'History kept changing while it was read. Try loading it again.',
   retry: 'Retry',
   history: 'Indexed commit history',
   loadedSearch: 'Search covers loaded commits',

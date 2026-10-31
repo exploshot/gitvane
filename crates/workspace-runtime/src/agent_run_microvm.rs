@@ -724,7 +724,6 @@ impl MicroVmBundle {
         }
         let cache = store::guest_layer_cache::GuestLayerCache::new(app_data_dir)?;
         let base_view_lease = Arc::new(cache.lease_base_view()?);
-        let mut artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>> = Vec::new();
         let guest_dir = app_data_dir.join(GUEST_DIRECTORY);
         let manifest_path = guest_dir.join(MANIFEST_FILE);
         let (manifest_limit, trusted_manifest_digest, exact_manifest_bytes) =
@@ -780,12 +779,6 @@ impl MicroVmBundle {
         {
             return Err(artifact_error(MicroVmRefusal::InvalidGuestDigest));
         }
-        if cache
-            .verified_layer("base", manifest.rootfs_sha256(), manifest.rootfs_shipped_bytes())?
-            .is_some()
-        {
-            artifact_leases.push(Arc::new(cache.lease_object(manifest.rootfs_sha256())?));
-        }
         let mut layers = Vec::new();
         for name in ["codex", "claude-code", "rust-toolchain"] {
             let layer = manifest
@@ -836,8 +829,7 @@ impl MicroVmBundle {
         )?)
         .with_layers(layers)
         .with_user_layer(user_layer)
-        .with_base_view_lease(base_view_lease)
-        .with_artifact_leases(artifact_leases);
+        .with_base_view_lease(base_view_lease);
         artifacts.verify(architecture, &manifest_digest)?;
         let scratch_directory = scratch_directory(app_data_dir)?;
         let scratch_root = ScratchRoot::new(scratch_directory)?;

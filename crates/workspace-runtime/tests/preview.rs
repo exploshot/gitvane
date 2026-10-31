@@ -1692,13 +1692,19 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
     launcher.managed_image.store(true, Ordering::SeqCst);
     let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
     let installed = Arc::new(AtomicBool::new(false));
+    let invalid = Arc::new(AtomicBool::new(false));
     let available = Arc::clone(&installed);
+    let invalid_image = Arc::clone(&invalid);
     let available_launcher = Arc::clone(&launcher);
     let resolve = Arc::new(move || {
         if !available.load(Ordering::SeqCst) {
             return Err(Error::MicroVmRefused {
                 stage: shared_errors::MicroVmStage::Artifact,
-                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+                reason: if invalid_image.load(Ordering::SeqCst) {
+                    shared_errors::MicroVmRefusal::InvalidGuestDigest
+                } else {
+                    shared_errors::MicroVmRefusal::GuestLayerUnavailable
+                },
             });
         }
         let selected: Arc<dyn PreviewGuestLauncher> = available_launcher.clone();
@@ -1729,16 +1735,27 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
         worktree_identity: None,
     };
     assert_eq!(
-        service.configuration_source(&fixture.request.repository_path, &identity, &context, true),
+        service
+            .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+            .expect("missing image outcome"),
         PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)
     );
     assert_eq!(
         service.start(fixture.request.clone()).await.expect("missing image"),
         PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
     );
+    invalid.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        service.configuration_source(&fixture.request.repository_path, &identity, &context, true),
+        Err(Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
     installed.store(true, Ordering::SeqCst);
-    let configured =
-        service.configuration_source(&fixture.request.repository_path, &identity, &context, true);
+    let configured = service
+        .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+        .expect("installed image configuration");
     let PreviewConfigurationOutcome::Draft(draft) = configured else {
         panic!("installed image did not enable configuration");
     };
@@ -2781,9 +2798,9 @@ impl FakeLauncher {
 }
 
 impl PreviewGuestLauncher for FakeLauncher {
-    fn managed_image(&self, toolchain: &str) -> Option<String> {
-        (self.managed_image.load(Ordering::SeqCst) && toolchain == MANAGED_PREVIEW_TOOLCHAIN)
-            .then(|| IMAGE.to_owned())
+    fn managed_image(&self, toolchain: &str) -> shared_errors::Result<Option<String>> {
+        Ok((self.managed_image.load(Ordering::SeqCst) && toolchain == MANAGED_PREVIEW_TOOLCHAIN)
+            .then(|| IMAGE.to_owned()))
     }
 
     fn launch(

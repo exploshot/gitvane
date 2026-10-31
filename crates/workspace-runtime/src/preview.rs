@@ -45,8 +45,12 @@ struct ReloadingPreviewLauncher {
 }
 
 impl PreviewGuestLauncher for ReloadingPreviewLauncher {
-    fn managed_image(&self, toolchain: &str) -> Option<String> {
-        (self.resolve)().ok()?.managed_image(toolchain)
+    fn managed_image(&self, toolchain: &str) -> Result<Option<String>> {
+        (self.resolve)()?.managed_image(toolchain)
+    }
+
+    fn managed_images(&self) -> Result<BTreeMap<&'static str, String>> {
+        (self.resolve)()?.managed_images()
     }
 
     fn launch(
@@ -822,17 +826,25 @@ impl PreviewService {
         identity: &PreviewIdentity,
         context: &ResolutionContext,
         detection_only: bool,
-    ) -> PreviewConfigurationOutcome {
+    ) -> Result<PreviewConfigurationOutcome> {
         if identity.validate().is_err() {
-            return PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision);
+            return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision));
         }
-        crate::preview_configuration::preview_configuration(
+        let images = match self.launcher.managed_images() {
+            Ok(images) => images,
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+                ..
+            }) => return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)),
+            Err(error) => return Err(error),
+        };
+        Ok(crate::preview_configuration::preview_configuration(
             repository_path,
             &identity.revision,
             context,
-            &|toolchain| self.launcher.managed_image(toolchain),
+            &|toolchain| images.get(toolchain).cloned(),
             detection_only,
-        )
+        ))
     }
 
     pub async fn configuration_context(

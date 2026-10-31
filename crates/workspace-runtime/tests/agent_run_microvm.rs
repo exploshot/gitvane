@@ -482,6 +482,33 @@ fn located_bundle_refuses_base_removal_until_released() {
     assert!(!guest.exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let staged = staged_fixture(&resource, &app_data);
+    let cache = GuestLayerCache::new(&app_data).expect("cache");
+    install_fixture_base(&cache, &app_data, &staged);
+    let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
+    let scheduler =
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
+    let runner = locate_fixture(&resource, &app_data)
+        .expect("bundle")
+        .replaceable_runner(
+            store,
+            Arc::new(RefusingGateway),
+            scheduler,
+            Arc::new(RefusingLayerFetcher),
+        )
+        .expect("replaceable runner");
+    assert_eq!(cache.remove_and_prune("base").expect("remove idle image"), 1);
+    install_fixture_base(&cache, &app_data, &staged);
+    locate_fixture(&resource, &app_data).expect("reinstalled image");
+    drop(runner);
+}
+
 #[test]
 fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let root = tempfile::tempdir().expect("root");

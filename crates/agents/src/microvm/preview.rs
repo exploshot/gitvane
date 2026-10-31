@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Write;
@@ -65,8 +65,18 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
-    fn managed_image(&self, _toolchain: &str) -> Option<String> {
-        None
+    fn managed_image(&self, _toolchain: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn managed_images(&self) -> Result<BTreeMap<&'static str, String>> {
+        let mut images = BTreeMap::new();
+        for toolchain in MANAGED_PREVIEW_TOOLCHAINS {
+            if let Some(image) = self.managed_image(toolchain)? {
+                images.insert(toolchain, image);
+            }
+        }
+        Ok(images)
     }
 
     fn launch(
@@ -270,19 +280,18 @@ impl MicroVmPreviewLauncher {
 }
 
 impl PreviewGuestLauncher for MicroVmPreviewLauncher {
-    fn managed_image(&self, toolchain: &str) -> Option<String> {
+    fn managed_image(&self, toolchain: &str) -> Result<Option<String>> {
         if !MANAGED_PREVIEW_TOOLCHAINS.contains(&toolchain) {
-            return None;
+            return Ok(None);
         }
-        self.config.as_ref().ok().map(|config| {
-            let digest = config
-                .artifacts
-                .image_digest()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            format!("sha256:{digest}")
-        })
+        let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
+        let digest = config
+            .artifacts
+            .image_digest()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Ok(Some(format!("sha256:{digest}")))
     }
 
     fn launch(

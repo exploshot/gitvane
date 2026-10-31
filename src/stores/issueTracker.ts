@@ -89,7 +89,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   }
   function publishIssueTrackerFailure(operation: IssueTrackerOperation, code: IpcError['code'], failure: string,
     subject: string | null = null, owner: string | null = repoPath.value, visible = true): void {
-    if (isNonFailureOperation(code) || isTransientBusy(code)) return
+    if (isNonFailureOperation(code)) return
     if (visible) error.value = failure
     const identity = failureIdentity(operation, subject, owner)
     useMessagesStore().add({ key: identity.subject, identity,

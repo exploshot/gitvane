@@ -132,6 +132,7 @@ fn remote_hygiene_command(runtime: &Path, data_dir: &Path) -> Command {
 
 fn daemon_hygiene_command(
     remote: bool,
+    discovered: bool,
     repository: &Path,
     data_dir: &Path,
     runtime_base: &Path,
@@ -141,7 +142,7 @@ fn daemon_hygiene_command(
     let mut command = if remote {
         remote_hygiene_command(runtime, data_dir)
     } else {
-        hygiene_command(repository, data_dir, runtime_base, Some(runtime))
+        hygiene_command(repository, data_dir, runtime_base, (!discovered).then_some(runtime))
     };
     if dry_run {
         command.arg("--dry-run");
@@ -171,6 +172,16 @@ fn assert_all_present(worktrees: &[PathBuf]) {
     }
 }
 
+fn assert_no_branches_cleaned(landed: &Landed) {
+    let remaining = BRANCHES
+        .iter()
+        .filter(|name| landed.fixture.repo.find_branch(name, git2::BranchType::Local).is_ok())
+        .count();
+    assert!(remaining >= MINIMUM_BRANCH_POPULATION);
+    assert_eq!(remaining, landed.worktrees.len());
+    assert_eq!(landed.worktrees.len() - remaining, 0);
+}
+
 #[test]
 fn stale_gui_owner_record_fails_closed_with_a_typed_stale_owner() {
     let landed = landed();
@@ -189,6 +200,7 @@ fn stale_gui_owner_record_fails_closed_with_a_typed_stale_owner() {
     assert!(reply.get("result").is_none(), "{reply}");
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
+    assert_no_branches_cleaned(&landed);
 }
 
 #[test]
@@ -334,24 +346,35 @@ fn dead_daemon_owner_fails_closed_without_removing_anything() {
     assert!(reply.get("result").is_none(), "{reply}");
     assert!(!reply["message"].as_str().unwrap().contains(GUI_PROCESS_TEXT));
     assert_all_present(&landed.worktrees);
-    assert!(landed.worktrees.len() >= MINIMUM_BRANCH_POPULATION);
+    assert_no_branches_cleaned(&landed);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_owned_registry_cleans_unleased_worktrees_while_lease_is_held() {
-    assert_daemon_owned_registry_cleanup(false).await;
+    assert_daemon_owned_registry_cleanup(false, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_hygiene_cleans_unleased_worktrees_while_lease_is_held() {
-    assert_daemon_owned_registry_cleanup(true).await;
+    assert_daemon_owned_registry_cleanup(true, false).await;
 }
 
-async fn assert_daemon_owned_registry_cleanup(remote: bool) {
+#[tokio::test(flavor = "multi_thread")]
+async fn default_discovery_skips_dead_runtime_and_reaches_live_repository_owner() {
+    assert_daemon_owned_registry_cleanup(false, true).await;
+}
+
+async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
     let landed = landed();
     let data_dir = directory(landed.fixture.temp.path(), "daemon-gui-data", PRIVATE_MODE);
-    let missing_base = landed.fixture.temp.path().join("missing-runtime-base");
-    let runtime = directory(landed.fixture.temp.path(), "live-daemon", PRIVATE_MODE);
+    let runtime_base = directory(landed.fixture.temp.path(), "runtime-base", PRIVATE_MODE);
+    let runtime = if discovered {
+        let stale = directory(&runtime_base, "gv-000-dead", PRIVATE_MODE);
+        drop(std::os::unix::net::UnixListener::bind(stale.join(DAEMON_SOCKET_NAME)).unwrap());
+        directory(&runtime_base, "gv-zzz-live", PRIVATE_MODE)
+    } else {
+        directory(landed.fixture.temp.path(), "live-daemon", PRIVATE_MODE)
+    };
     std::fs::write(runtime.join("token"), SECRET).unwrap();
 
     let scope = Arc::new(RepositoryScope::default());
@@ -410,9 +433,10 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
 
     let dry_command = daemon_hygiene_command(
         remote,
+        discovered,
         &landed.fixture.path,
         &data_dir,
-        &missing_base,
+        &runtime_base,
         &runtime,
         true,
     );
@@ -444,9 +468,10 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
 
     let held_command = daemon_hygiene_command(
         remote,
+        discovered,
         &landed.fixture.path,
         &data_dir,
-        &missing_base,
+        &runtime_base,
         &runtime,
         false,
     );
@@ -483,9 +508,10 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
     assert_eq!(closed_snapshot[0].status, LeaseStatus::OwnerClosed);
     let closed_command = daemon_hygiene_command(
         remote,
+        discovered,
         &landed.fixture.path,
         &data_dir,
-        &missing_base,
+        &runtime_base,
         &runtime,
         false,
     );
@@ -505,9 +531,10 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
     assert_eq!(expired_snapshot[0].status, LeaseStatus::Expired);
     let expired_command = daemon_hygiene_command(
         remote,
+        discovered,
         &landed.fixture.path,
         &data_dir,
-        &missing_base,
+        &runtime_base,
         &runtime,
         false,
     );
@@ -521,9 +548,10 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
 
     let cleanup_command = daemon_hygiene_command(
         remote,
+        discovered,
         &landed.fixture.path,
         &data_dir,
-        &missing_base,
+        &runtime_base,
         &runtime,
         false,
     );

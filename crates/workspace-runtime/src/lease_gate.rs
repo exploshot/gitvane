@@ -135,20 +135,23 @@ struct Guard {
     permit: RepositoryLocalLeasePermit,
 }
 struct CleanupMutationGuard {
+    admission: Arc<RepositoryAdmission>,
+    reservation: RepositoryMutationPermit,
     lock: File,
     barrier: RepositoryLeaseAcquisitionBarrier,
 }
 
 impl MutationGuard for CleanupMutationGuard {
     fn checkpoint(&self) -> Result<(), Error> {
-        Ok(())
+        self.reservation.checkpoint().map_err(|error| map_lease_error(&self.admission, error))
     }
 
     fn release(self: Box<Self>) -> Result<(), Error> {
-        let CleanupMutationGuard { lock, barrier } = *self;
+        let CleanupMutationGuard { lock, barrier, reservation, .. } = *self;
         let directory = flock(&lock, FlockOperation::Unlock)
             .map_err(|_| Error::RepositoryLeaseStateUnavailable);
         let lease = barrier.release().map_err(|_| Error::RepositoryLeaseStateUnavailable);
+        drop(reservation);
         directory.and(lease)
     }
 
@@ -156,7 +159,7 @@ impl MutationGuard for CleanupMutationGuard {
         self: Box<Self>,
         operation: &mut super::mutations::MutationPublicationOperation<'_>,
     ) -> Result<(), Error> {
-        let result = operation(&|| Ok(()));
+        let result = operation(&|| self.checkpoint());
         let released = self.release();
         match (result, released) {
             (Ok(()), Ok(())) => Ok(()),
@@ -311,6 +314,11 @@ impl MutationAdmission for LeaseMutationAdmission {
         if locked.dev() != current.dev() || locked.ino() != current.ino() {
             return Err(Error::RepositoryLeaseStateUnavailable);
         }
+        let registered = self.admit_worktree(Arc::clone(&admission))?;
+        let reservation = self
+            .leases
+            .reserve_repository_for_cleanup(&registered, path)
+            .map_err(|error| map_lease_error(&admission, error))?;
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
         let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
@@ -336,17 +344,19 @@ impl MutationAdmission for LeaseMutationAdmission {
             })
             .transpose()?
             .flatten();
-        if let Some(record) =
-            record.into_iter().chain(run_record).find(|record| record.worktree_path() == path)
-        {
+        if let Some(record) = record.into_iter().chain(run_record).find(|record| {
+            record.worktree_path() == path
+                || (record.holder().owner() == RUNTIME_LEASE_OWNER
+                    && record.holder().task_id() == RUNTIME_LEASE_TASK)
+        }) {
             return Err(Error::WorktreeOccupiedByAgent {
-                worktree_path: worktree.path,
+                worktree_path: record.worktree_path().display().to_string(),
                 owner: record.holder().owner().to_owned(),
                 task_id: record.holder().task_id().to_owned(),
             });
         }
         self.scope.validate_repository_admission(&admission)?;
-        Ok(Box::new(CleanupMutationGuard { lock, barrier }))
+        Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
     }
 
     fn acquire(

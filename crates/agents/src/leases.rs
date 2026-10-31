@@ -464,13 +464,28 @@ impl LeaseService {
         &self,
         worktree: &WorktreeHandle,
     ) -> LeaseResult<RepositoryMutationPermit> {
+        self.reserve_repository_excluding(worktree, None)
+    }
+    pub fn reserve_repository_for_cleanup(
+        &self,
+        worktree: &WorktreeHandle,
+        cleanup_path: &Path,
+    ) -> LeaseResult<RepositoryMutationPermit> {
+        self.reserve_repository_excluding(worktree, Some(cleanup_path))
+    }
+    fn reserve_repository_excluding(
+        &self,
+        worktree: &WorktreeHandle,
+        cleanup_path: Option<&Path>,
+    ) -> LeaseResult<RepositoryMutationPermit> {
         same_core(&self.core, &worktree.core)?;
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         let mut state = self.core.state.lock().map_err(|_| LeaseError::StateUnavailable)?;
         refresh(&self.core, &mut state)?;
-        if let Some((path, entry)) =
-            state.entries.iter().find(|(_, entry)| entry.common == worktree.common)
-        {
+        if let Some((path, entry)) = state.entries.iter().find(|(path, entry)| {
+            entry.common == worktree.common
+                && cleanup_path.is_none_or(|cleanup_path| path.as_path() == cleanup_path)
+        }) {
             return Err(LeaseError::OccupiedByAgent {
                 worktree: path.clone(),
                 owner: entry.owner.label.clone(),

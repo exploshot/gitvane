@@ -326,8 +326,18 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     )
     .unwrap();
     let target = main.join(branch).canonicalize().unwrap();
+    let sibling_name = "mutation-sibling";
+    git_engine::add_worktree(
+        main.to_str().unwrap(),
+        sibling_name,
+        sibling_name,
+        sibling_name,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let sibling = main.join(sibling_name).canonicalize().unwrap();
     let scope = Arc::new(RepositoryScope::default());
-    for path in [&main, &target] {
+    for path in [&main, &target, &sibling] {
         scope
             .grant_repository_identity(
                 repository_identity_from_directory(path).unwrap(),
@@ -340,11 +350,14 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
         Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
     let worker_leases =
         Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
-    let cleanup_gate = LeaseMutationAdmission::new(Arc::clone(&scope), cleanup_leases);
+    let cleanup_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&cleanup_leases));
     let worker_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&worker_leases));
     let main_admission = Arc::new(scope.admit(&main).unwrap());
     let target_admission = Arc::new(scope.admit(&target).unwrap());
+    let sibling_admission = Arc::new(scope.admit(&sibling).unwrap());
     let worktree = worker_gate.admit_worktree(Arc::clone(&target_admission)).unwrap();
+    let sibling_worktree = cleanup_gate.admit_worktree(Arc::clone(&sibling_admission)).unwrap();
+    let sibling_owner = cleanup_leases.open_session("sibling-worker").unwrap();
     let owner = worker_leases.open_session("worker").unwrap();
     let operation = MutationOperation::CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate {
@@ -366,6 +379,13 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
             if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
     ));
     durable.release().unwrap();
+    let mutation = worker_gate.acquire(sibling_admission).unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::WorktreeOccupiedByAgent { worktree_path, .. })
+            if worktree_path == sibling.display().to_string()
+    ));
+    mutation.release().unwrap();
     let held = worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     assert!(matches!(
         cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
@@ -377,6 +397,10 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
         RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::clone(&main_admission)).unwrap();
     assert!(backend.live_record().unwrap().is_none());
     let cleanup = cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap();
+    assert!(matches!(
+        cleanup_leases.acquire(&sibling_owner, &sibling_worktree, "task", Duration::from_secs(60)),
+        Err(LeaseError::Occupied)
+    ));
     assert!(matches!(
         worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)),
         Err(LeaseError::Occupied)

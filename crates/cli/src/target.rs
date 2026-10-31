@@ -1720,6 +1720,7 @@ impl Remote {
                                 }
                             }
                         }
+                        candidates.sort();
                         candidates
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
@@ -1730,6 +1731,7 @@ impl Remote {
             }
         };
         let mut selected = None;
+        let mut stale_owner = false;
         for runtime in candidates {
             let private = match private_runtime_directory(&runtime) {
                 Ok(private) => private,
@@ -1745,7 +1747,10 @@ impl Remote {
             };
             if !private {
                 if guard_lease_state {
-                    return Err(Error::AgentLeaseOwnerStale.into());
+                    if explicit.is_some() {
+                        return Err(Error::AgentLeaseOwnerStale.into());
+                    }
+                    stale_owner = true;
                 }
                 continue;
             }
@@ -1758,7 +1763,10 @@ impl Remote {
                     Ok(Err(error)) => {
                         if daemon_socket_absent(&socket, &error)? {
                             if guard_lease_state {
-                                return Err(Error::AgentLeaseOwnerStale.into());
+                                if explicit.is_some() {
+                                    return Err(Error::AgentLeaseOwnerStale.into());
+                                }
+                                stale_owner = true;
                             }
                             continue;
                         }
@@ -1834,6 +1842,9 @@ impl Remote {
                 }
                 (None, _) => {}
             }
+        }
+        if selected.is_none() && stale_owner {
+            return Err(Error::AgentLeaseOwnerStale.into());
         }
         Ok(selected)
     }

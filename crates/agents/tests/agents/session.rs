@@ -670,6 +670,7 @@ const EXPECTED_SCAN_EGRESS_REPLIES: usize = 1;
 const MIN_DRAINED_SCAN_FRAMES: usize = 1;
 const SCAN_EGRESS_CREDIT: u32 = 1;
 const STOP_SCAN_RUN_ATTEMPT: u64 = 1;
+const FAILED_STATE_LOG: &str = "failed";
 const EXPECTED_STOP_SCAN_COUNT: usize = 1;
 const SCAN_OUTPUT: &[u8] = b"scan-progress";
 const INVALID_SCAN_EGRESS_REQUEST: &[u8] = b"{}";
@@ -2598,7 +2599,7 @@ impl SessionRecords for FakeRecords {
                 log.lock().expect("log").push("ready");
             }
             if next == MicroVmState::Failed {
-                log.lock().expect("log").push("failed");
+                log.lock().expect("log").push(FAILED_STATE_LOG);
             }
             let mut records = records.lock().expect("records");
             let row = records
@@ -7177,7 +7178,9 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
         result
     }));
     let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let handle = session
+        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
+        .expect("run handle");
     tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
         .await
         .expect("scan started");
@@ -7255,7 +7258,7 @@ async fn worktree_revalidation_refusal_stops_session() {
     assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
     assert!(checks.load(Ordering::Acquire) >= 1);
     session.stop(STOP_GRACE).await.expect("stop");
-    assert!(log.lock().expect("log").contains(&"failed"));
+    assert!(log.lock().expect("log").contains(&FAILED_STATE_LOG));
 }
 
 #[tokio::test]

@@ -1234,6 +1234,7 @@ pub struct SessionSpec {
     selected_cli_profile: Option<SelectedCliProfile>,
     restored_environment: Option<(Arc<AgentEnvironmentCache>, SelectedAgentEnvironmentSnapshot)>,
     restored_source: Option<std::fs::File>,
+    launch_fence: Option<Arc<dyn crate::RunStartFence>>,
 }
 
 #[derive(Clone)]
@@ -1280,11 +1281,17 @@ impl SessionSpec {
             selected_cli_profile: None,
             restored_environment: None,
             restored_source: None,
+            launch_fence: None,
         })
     }
 
     pub fn with_selected_cli_profile(mut self, profile: SelectedCliProfile) -> Self {
         self.selected_cli_profile = Some(profile);
+        self
+    }
+
+    pub fn with_launch_fence(mut self, fence: Arc<dyn crate::RunStartFence>) -> Self {
+        self.launch_fence = Some(fence);
         self
     }
 
@@ -1848,11 +1855,18 @@ impl StartupGuard {
     fn launch(&mut self, spec: &mut SessionSpec) -> Result<Arc<BackendHandle>> {
         let share = self.share.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
         let scratch = self.scratch.as_ref().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))?;
-        share.revalidate()?;
-        let backend = Arc::new(self.services.backend.launch(spec, share, scratch)?);
-        self.backend = Some(Arc::clone(&backend));
-        share.revalidate_after_mount()?;
-        Ok(backend)
+        let fence = spec.launch_fence.clone();
+        let mut launch = || {
+            share.revalidate()?;
+            let backend = Arc::new(self.services.backend.launch(spec, share, scratch)?);
+            self.backend = Some(backend);
+            share.revalidate_after_mount()
+        };
+        match fence {
+            Some(fence) => fence.publish(&mut launch)?,
+            None => launch()?,
+        }
+        self.backend.clone().ok_or_else(|| failed(MicroVmStage::Boot, &self.id))
     }
 
     fn finish(mut self) -> Result<(WorktreeShare, ScratchLayer, Arc<BackendHandle>)> {
@@ -5422,6 +5436,7 @@ impl AgentRunner for MicroVmRunner {
                 spec = spec.with_restored_environment(Arc::clone(&environment.cache), selected);
             }
             let attempt = context.attempt;
+            spec = spec.with_launch_fence(context.launch_fence);
             let (session, events) = MicroVmSession::start(spec, services).await?;
             let setup_skipped =
                 restore_requested && (setup_tasks.is_empty() || session.restored_environment);
@@ -5558,9 +5573,7 @@ impl AgentRunner for MicroVmRunner {
                 .filter(|record| record.session.run_id == run_id && record.run_fence == fence.get())
                 .collect();
             if matching.is_empty() {
-                return Err(Error::AgentRun {
-                    reason: AgentRunError::RunnerLost { run_id: run_id.to_hex() },
-                });
+                return Ok(Some(RunnerStopProof::process_identity_stopped(run_id, attempt, fence)));
             }
             let mut residue = Vec::new();
             let mut first_id = None;

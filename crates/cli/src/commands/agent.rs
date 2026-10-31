@@ -24,11 +24,10 @@ use shared_types::agent_tooling::ModelField;
 use shared_types::microvm::SessionDescription;
 use shared_types::model_pool_history::ModelPoolObservability;
 use shared_types::repository_insights::RepositoryAgentRunStatsOutcome;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use store::{AccountRegistryMutation, SqlStore};
 use workspace_runtime::agent_author::{AuthorArtifact, AuthorPublishOutcome, publish_author_run};
-use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_ownership::{
     MAX_AGENT_RUN_RESULT_BYTES, ownership_field, ownership_page,
@@ -57,6 +56,7 @@ const ORDER_INVALID: &str = "model account order is invalid";
 const RETENTION_INVALID: &str = "model pool history retention settings are invalid";
 const RETENTION_UNSET: &str = "unset";
 const PAGE_LIMIT: u32 = store::AGENT_RUN_PAGE_LIMIT;
+const SHOW_DETAIL_LIMIT: u32 = 1;
 const ARTIFACT_CHUNK_BYTES: u32 = workspace_runtime::agent_runs::AGENT_ARTIFACT_CHUNK_BYTES;
 const ARTIFACT_UTF8_LOOKAHEAD_BYTES: u32 = 4;
 const MAX_HUMAN_ROWS: usize = PAGE_LIMIT as usize;
@@ -113,6 +113,7 @@ const RETENTION_SHOW_ABOUT: &str = "Show model pool history retention settings a
 const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
+const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
@@ -645,7 +646,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         let run = cancel_headless_queued(record, store.as_ref(), &services, *revision).await?;
         return run_output(CANCEL_COMMAND, &run);
     }
-    run_with_services_mode(command, local, store, root, &services, json).await
+    run_with_services_mode(command, local, store, &services, json).await
 }
 
 fn parse_run_request(request: &str, model: Option<String>) -> Result<AgentRunRequest, Failure> {
@@ -661,9 +662,15 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
         RunCommand::Start { request, model } => {
             (START_COMMAND, AgentRunOperation::Start(Box::new(parse_run_request(&request, model)?)))
         }
-        RunCommand::Show { run_id } => {
-            (SHOW_COMMAND, AgentRunOperation::Show { run_id: run_id_value(run_id)? })
-        }
+        RunCommand::Show { run_id } => (
+            SHOW_COMMAND,
+            AgentRunOperation::Detail {
+                run_id: run_id_value(run_id)?,
+                after_step_sequence: None,
+                after_artifact_id: None,
+                limit: SHOW_DETAIL_LIMIT,
+            },
+        ),
         RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => (
             DETAIL_COMMAND,
             AgentRunOperation::Detail {
@@ -741,6 +748,9 @@ async fn run_remote(command: RunCommand, target: &Target, json: bool) -> Result<
     };
     match result {
         AgentRunResult::Run(run) => run_output(name, &run),
+        AgentRunResult::Detail(detail) if name == SHOW_COMMAND => {
+            bounded_output(SHOW_COMMAND, &detail.run, run_detail_line(&detail))
+        }
         AgentRunResult::Detail(detail) => {
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
         }
@@ -891,22 +901,19 @@ pub async fn run_with_services(
     command: RunCommand,
     local: &Local,
     store: Arc<SqlStore>,
-    root: PathBuf,
     services: &RunServices,
 ) -> Result<Output, Failure> {
-    run_with_services_mode(command, local, store, root, services, false).await
+    run_with_services_mode(command, local, store, services, false).await
 }
 
 async fn run_with_services_mode(
     command: RunCommand,
     local: &Local,
     store: Arc<SqlStore>,
-    root: PathBuf,
     services: &RunServices,
     json: bool,
 ) -> Result<Output, Failure> {
     let repository = repository_path(local)?;
-    let history = AgentHistoryService::new(Arc::clone(&store), root);
     match command {
         RunCommand::Start { request, model } => {
             let request = parse_run_request(&request, model)?;
@@ -919,8 +926,8 @@ async fn run_with_services_mode(
         RunCommand::Show { run_id } => {
             let run_id = run_id_value(run_id)?;
             admit_run(local, store.as_ref(), run_id).await?;
-            let run = services.get(run_id).await?;
-            run_output(SHOW_COMMAND, &run)
+            let detail = services.detail(run_id, None, None, SHOW_DETAIL_LIMIT).await?;
+            bounded_output(SHOW_COMMAND, &detail.run, run_detail_line(&detail))
         }
         RunCommand::Output { run_id } => {
             let run_id = run_id_value(run_id)?;
@@ -931,9 +938,8 @@ async fn run_with_services_mode(
         RunCommand::Detail { run_id, after_step_sequence, after_artifact_id, limit } => {
             let run_id = run_id_value(run_id)?;
             admit_run(local, store.as_ref(), run_id).await?;
-            services.get(run_id).await?;
             let detail =
-                history.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
+                services.detail(run_id, after_step_sequence, after_artifact_id, limit).await?;
             bounded_output(DETAIL_COMMAND, &detail, detail_text(&detail))
         }
         RunCommand::List { cursor, limit } => {
@@ -1458,8 +1464,16 @@ fn bounded_output<T: Serialize>(
     Ok(output)
 }
 
+fn run_detail_line(detail: &AgentRunDetail) -> String {
+    let mut line = run_line(&detail.run);
+    if let Some(conflict) = detail.repository_conflict_run_id {
+        line.push_str(&format!("\n{REPOSITORY_CONFLICT_LABEL}\t{conflict}"));
+    }
+    line
+}
+
 fn detail_text(detail: &AgentRunDetail) -> String {
-    let mut lines = vec![run_line(&detail.run)];
+    let mut lines = vec![run_detail_line(detail)];
     if detail.egress_denial_overflow > 0 {
         lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
     }

@@ -46,7 +46,7 @@ use agents::{
     AgentResumeRequest, AgentRunner, CodexDriver, ContainedFuture, ContainedWorkerBackend,
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
     GuestRunLaunch, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
-    RepositoryLeaseFence, RunContext, RunLaunch, RunnerExitEvidence, RunnerLiveness,
+    RepositoryLeaseFence, RunContext, RunLaunch, RunStartFence, RunnerExitEvidence, RunnerLiveness,
     RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
 };
@@ -78,6 +78,32 @@ use shared_types::repository_configuration::{
 use store::guest_layer_cache::{GuestLayerCache, InstalledGuestLayer};
 use store::{AgentEnvironmentCache, AgentRunRecord, MicroVmRecord, NewMicroVmRecord};
 use tempfile::TempDir;
+
+struct AllowRunStartFence;
+
+impl RunStartFence for AllowRunStartFence {
+    fn publish(
+        &self,
+        operation: &mut dyn FnMut() -> shared_errors::Result<()>,
+    ) -> shared_errors::Result<()> {
+        operation()
+    }
+}
+
+struct RejectRunStartFence {
+    run_id: AgentRunId,
+}
+
+impl RunStartFence for RejectRunStartFence {
+    fn publish(&self, _operation: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        Err(Error::AgentRun {
+            reason: AgentRunError::LeaseFenced {
+                run_id: self.run_id.to_hex(),
+                attempt: RECOVERY_ATTEMPT,
+            },
+        })
+    }
+}
 
 const MCP_READ_TIMEOUTS: usize = 3;
 const MCP_TEST_HELLO: &[u8] = b"{\"runId\":\"ready\"}\n";
@@ -541,6 +567,7 @@ fn detached_preview_snapshot_mount_refuses_replaced_directory() {
 const RUN_BYTES: [u8; 16] = [31; 16];
 const WORKTREE_BYTES: [u8; 16] = [41; 16];
 const FENCE: u64 = 17;
+const RECOVERY_ATTEMPT: u64 = 1;
 const VCPUS: u8 = 2;
 const MEMORY_BYTES: u64 = 512 * 1024 * 1024;
 const SCRATCH_BYTES: u64 = 4096;
@@ -4593,6 +4620,115 @@ async fn runner_recovery_retains_unproven_resources() {
     assert_eq!(records[0].residue.len(), 1);
 }
 
+#[tokio::test]
+async fn runner_recovery_proves_absent_session_never_started() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts,
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let fence = RepositoryLeaseFence::new(FENCE).expect("fence");
+    let proof = runner
+        .recover_lost(run_id, RunAttempt::new(RECOVERY_ATTEMPT), fence)
+        .await
+        .expect("recovery")
+        .expect("stop proof");
+    let next_fence = RepositoryLeaseFence::new(FENCE + 1).expect("advanced fence");
+    assert!(proof.confirms_fenced_attempt(
+        run_id,
+        RunAttempt::new(RECOVERY_ATTEMPT),
+        fence,
+        next_fence,
+    ));
+    assert_eq!(fixture.records.lock().expect("records").len(), 0);
+}
+
+#[tokio::test]
+async fn fenced_owner_cannot_launch_after_preparing_record() {
+    let fixture = Fixture::new(None);
+    let run_id = fixture.spec.description().run_id;
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cli_layer_path = fixture._root.path().join("codex-layer");
+    fs::write(&cli_layer_path, ON_DEMAND_CLI_LAYER_BYTES).expect("codex layer");
+    let cli_layer = GuestLayerDisk::new(
+        CONTAINED_GUEST_PROGRAM.to_owned(),
+        cli_layer_path,
+        sha2::Sha256::digest(ON_DEMAND_CLI_LAYER_BYTES).into(),
+        ON_DEMAND_CLI_LAYER_BYTES.len() as u64,
+    );
+    let context = RunContext {
+        run_id,
+        attempt: RunAttempt::new(RECOVERY_ATTEMPT),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(RejectRunStartFence { run_id }),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
+            Vec::new(),
+        )
+        .expect("task input")
+        .with_provider_model(contained_model()),
+        timing: contained_timing(),
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: GuestLaunchProfile {
+                arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+                ..contained_guest_launch()
+            },
+            environment: Vec::new(),
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        }),
+        lane_launch: None,
+        guest_mcp: None,
+        environment: None,
+        restored_environment_key: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts.with_layers(vec![cli_layer]),
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let result = runner.start(context).await;
+    let error = result.err().expect("fenced launch refusal");
+    assert!(matches!(
+        error.root_cause(),
+        Error::AgentRun { reason: AgentRunError::LeaseFenced { .. } }
+    ));
+    let log = fixture.log.lock().expect("log");
+    assert!(!log.is_empty());
+    assert!(!log.contains(&"launch"));
+    assert_eq!(fixture.records.lock().expect("records").len(), 1);
+}
+
 fn persisted_worktree_identity(identity: &AgentWorktreeIdentity) -> String {
     serde_json::to_string(identity).expect("persisted worktree identity")
 }
@@ -5503,6 +5639,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()
@@ -5700,6 +5837,7 @@ async fn non_subscription_runner_passes_toolchain_path_to_setup_and_agent() {
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()
@@ -5917,6 +6055,7 @@ async fn launch_with_published_setup_image(change: RestoreChangeKind) {
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()
@@ -6075,6 +6214,7 @@ async fn setup_start_refusal_with_budget(
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()
@@ -6265,6 +6405,7 @@ async fn micro_vm_runner_admits_guest_server_before_returning_handle() {
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()
@@ -6396,6 +6537,7 @@ async fn non_subscription_run_without_fetchable_cli_layer_refuses_at_launch() {
         worktree: fixture.worktree.clone(),
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: fixture
             ._root
             .path()

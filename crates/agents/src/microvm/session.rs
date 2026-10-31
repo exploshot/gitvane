@@ -1725,6 +1725,7 @@ struct SessionInner {
     exit: Mutex<Option<GuestExit>>,
     report: Mutex<Option<TeardownReport>>,
     stop_lock: tokio::sync::Mutex<()>,
+    worktree_scan_lock: Arc<tokio::sync::RwLock<()>>,
     traffic_lock: Arc<tokio::sync::Mutex<()>>,
     status_tx: watch::Sender<RunnerLiveness>,
     stopped_tx: watch::Sender<bool>,
@@ -2431,6 +2432,7 @@ impl MicroVmSession {
             exit: Mutex::new(None),
             report: Mutex::new(None),
             stop_lock: tokio::sync::Mutex::new(()),
+            worktree_scan_lock: Arc::new(tokio::sync::RwLock::new(())),
             traffic_lock: Arc::new(tokio::sync::Mutex::new(())),
             status_tx,
             stopped_tx,
@@ -3167,6 +3169,35 @@ async fn monitor(inner: Arc<SessionInner>) {
             _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                 break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
             }
+            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {
+                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
+                    }
+                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Err(_)) | None => {
+                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
+                let scan_guard = Arc::clone(&inner.worktree_scan_lock).read_owned().await;
+                if !inner.stopping.load(Ordering::Acquire) {
+                    let share = match lock(&inner.share, &inner.description.session_id)
+                        .and_then(|share| share.as_ref().cloned().ok_or_else(|| {
+                            refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
+                        }))
+                    {
+                        Ok(share) => share,
+                        Err(error) => break Err(error),
+                    };
+                    let revalidator = Arc::clone(&inner.services.worktree_revalidator);
+                    worktree_scans.spawn_blocking(move || {
+                        let _scan_guard = scan_guard;
+                        revalidator(&share)
+                    });
+                }
+            }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
                     Some(Ok((request_id, Ok(())))) => { egress_flows.remove(&request_id); }
@@ -3259,29 +3290,6 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Ok(()) => {}
                     Err(error) => break Err(error),
                 }
-            }
-            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
-                match result {
-                    Some(Ok(Ok(()))) => {
-                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
-                    }
-                    Some(Ok(Err(error))) => break Err(error),
-                    Some(Err(_)) | None => {
-                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
-                    }
-                }
-            }
-            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() => {
-                let share = match lock(&inner.share, &inner.description.session_id)
-                    .and_then(|share| share.as_ref().cloned().ok_or_else(|| {
-                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
-                    }))
-                {
-                    Ok(share) => share,
-                    Err(error) => break Err(error),
-                };
-                let revalidator = Arc::clone(&inner.services.worktree_revalidator);
-                worktree_scans.spawn_blocking(move || revalidator(&share));
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }
@@ -3891,6 +3899,7 @@ async fn stop_inner_with_failure(
         .map_err(|_| failed(MicroVmStage::Stop, id))
         .and_then(|result| result);
     let guest_stopped = backend_exit.is_ok();
+    let worktree_scan_guard = inner.worktree_scan_lock.write().await;
     if !transport_closed {
         residue.push(residue_item(ResidueKind::Socket, id));
     }
@@ -3954,6 +3963,7 @@ async fn stop_inner_with_failure(
         residue.push(residue_item(ResidueKind::Mount, id));
         (false, false, ScratchUsage::NotMeasured)
     };
+    drop(worktree_scan_guard);
     let outcome = match lock(&inner.exit, id)?.as_ref() {
         Some(exit) => *exit,
         None => match backend_exit {

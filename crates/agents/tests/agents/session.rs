@@ -8,7 +8,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
@@ -2913,6 +2913,8 @@ struct FakeTransport {
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_drained: Arc<Notify>,
     frames_available: Arc<Notify>,
+    ready_empty_frames: Arc<AtomicBool>,
+    ready_sequence: Arc<AtomicU64>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     profile_frames: Arc<Mutex<Vec<Vec<u8>>>>,
     mcp_hellos: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -3203,10 +3205,23 @@ impl GuestTransport for FakeTransport {
         Box::pin(async move {
             loop {
                 let available = self.frames_available.notified();
-                tokio::task::yield_now().await;
+                if !self.ready_empty_frames.load(Ordering::Acquire) {
+                    tokio::task::yield_now().await;
+                }
                 let frame = self.frames.lock().expect("frames").pop_front();
                 match frame {
                     Some(frame) => return Ok(frame),
+                    None if self.ready_empty_frames.load(Ordering::Acquire) => {
+                        let nonce = self.guest_nonce.lock().expect("guest nonce").expect("nonce");
+                        return GuestFrame::new(
+                            GuestChannel::Stdio(StdioChannel::Stdout),
+                            session_id(),
+                            nonce,
+                            self.ready_sequence.fetch_add(1, Ordering::AcqRel),
+                            Vec::new(),
+                            agents::microvm::protocol::FrameLimits::default(),
+                        );
+                    }
                     None => {
                         self.frames_drained.notify_one();
                         available.await;
@@ -3376,6 +3391,8 @@ struct Fixture {
     frames_drained: Arc<Notify>,
     frames: Arc<Mutex<VecDeque<GuestFrame>>>,
     frames_available: Arc<Notify>,
+    ready_empty_frames: Arc<AtomicBool>,
+    ready_sequence: Arc<AtomicU64>,
     guest_nonce: Arc<Mutex<Option<[u8; HOST_NONCE_BYTES]>>>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     resume_record: Arc<Notify>,
@@ -3617,6 +3634,8 @@ impl Fixture {
         let frames = Arc::new(Mutex::new(VecDeque::new()));
         let frames_drained = Arc::new(Notify::new());
         let frames_available = Arc::new(Notify::new());
+        let ready_empty_frames = Arc::new(AtomicBool::new(false));
+        let ready_sequence = Arc::new(AtomicU64::new(FIRST_EVENT_SEQUENCE));
         let guest_nonce = Arc::new(Mutex::new(None));
         let launch_gate = Arc::new((Mutex::new(false), Condvar::new()));
         let resume_record = Arc::new(Notify::new());
@@ -3677,6 +3696,8 @@ impl Fixture {
             frames: Arc::clone(&frames),
             frames_drained: Arc::clone(&frames_drained),
             frames_available: Arc::clone(&frames_available),
+            ready_empty_frames: Arc::clone(&ready_empty_frames),
+            ready_sequence: Arc::clone(&ready_sequence),
             guest_nonce: Arc::clone(&guest_nonce),
             profile_frames: Arc::clone(&profile_frames),
             mcp_hellos: Arc::clone(&mcp_hellos),
@@ -3716,6 +3737,8 @@ impl Fixture {
             frames_drained,
             frames,
             frames_available,
+            ready_empty_frames,
+            ready_sequence,
             guest_nonce,
             launch_gate,
             resume_record,
@@ -6993,9 +7016,11 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     let scan_started = Arc::new(Notify::new());
     let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
     let checks = Arc::new(AtomicUsize::new(0));
+    let scan_completed = Arc::new(AtomicBool::new(false));
     let started = Arc::clone(&scan_started);
     let gate = Arc::clone(&scan_gate);
     let checked = Arc::clone(&checks);
+    let completed = Arc::clone(&scan_completed);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
         checked.fetch_add(1, Ordering::AcqRel);
         started.notify_one();
@@ -7005,7 +7030,9 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
             .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
             .expect("scan gate wait");
         assert!(*released, "scan gate was not released");
-        share.revalidate()
+        let result = share.revalidate();
+        completed.store(true, Ordering::Release);
+        result
     }));
     let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
     let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
@@ -7013,41 +7040,75 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
         .await
         .expect("scan started");
     let stop_started = Instant::now();
-    let report = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, handle.stop_micro_vm())
+    let stop = handle.stop_micro_vm();
+    tokio::pin!(stop);
+    assert!(tokio::time::timeout(SLOW_SCAN_OVERDUE, stop.as_mut()).await.is_err());
+    let (lock, changed) = &*scan_gate;
+    *lock.lock().expect("scan gate") = true;
+    changed.notify_one();
+    let report = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, stop.as_mut())
         .await
         .expect("stop deadline")
         .expect("stop report");
     assert!(stop_started.elapsed() < WORKTREE_MONITOR_TEST_DEADLINE);
+    assert!(scan_completed.load(Ordering::Acquire));
     assert!(report.confirmed());
     assert!(!matches!(report.verdict(), RunnerStopVerdict::NotConfirmed));
-    let (lock, changed) = &*scan_gate;
-    *lock.lock().expect("scan gate") = true;
-    changed.notify_one();
     tokio::time::sleep(SLOW_SCAN_OVERDUE).await;
     let scan_count = checks.load(Ordering::Acquire);
     assert!(scan_count > 0);
     assert_eq!(scan_count, EXPECTED_STOP_SCAN_COUNT);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worktree_revalidation_refusal_stops_session() {
     let fixture = Fixture::new(None);
     let checks = Arc::new(AtomicUsize::new(0));
+    let scan_started = Arc::new(Notify::new());
+    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
     let checked = Arc::clone(&checks);
+    let started = Arc::clone(&scan_started);
+    let gate = Arc::clone(&scan_gate);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |_| {
         checked.fetch_add(1, Ordering::AcqRel);
+        started.notify_one();
+        let (lock, changed) = &*gate;
+        let released = lock.lock().expect("scan gate");
+        let (released, _) = changed
+            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
+            .expect("scan gate wait");
+        assert!(*released, "scan gate was not released");
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Mount,
             reason: MicroVmRefusal::UnsafeWorktree,
         })
     }));
     let log = Arc::clone(&fixture.log);
+    let ready_empty_frames = Arc::clone(&fixture.ready_empty_frames);
+    let ready_sequence = Arc::clone(&fixture.ready_sequence);
     let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
-    let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv())
+    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
         .await
-        .expect("terminal deadline")
-        .expect("terminal event");
+        .expect("scan started");
+    ready_empty_frames.store(true, Ordering::Release);
+    let ready = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
+        while ready_sequence.load(Ordering::Acquire) <= FIRST_EVENT_SEQUENCE {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    if ready.is_err() {
+        ready_empty_frames.store(false, Ordering::Release);
+    }
+    ready.expect("ready transport");
+    let (lock, changed) = &*scan_gate;
+    *lock.lock().expect("scan gate") = true;
+    changed.notify_one();
+    let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv()).await;
+    ready_empty_frames.store(false, Ordering::Release);
+    let terminal = terminal.expect("terminal deadline").expect("terminal event");
     assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(ready_sequence.load(Ordering::Acquire) > FIRST_EVENT_SEQUENCE);
     assert!(checks.load(Ordering::Acquire) >= 1);
     session.stop(STOP_GRACE).await.expect("stop");
     assert!(log.lock().expect("log").contains(&"failed"));

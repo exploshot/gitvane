@@ -116,6 +116,7 @@ fi
 
 if [ -f "$root/shim-sidecar-fixture" ]; then
 	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
 		-e "s@/usr/lib/GitVane@$root/trusted-resources@g" \
 		-e "s@root_uid=0@root_uid=$(id -u)@g")
 fi

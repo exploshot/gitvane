@@ -63,6 +63,7 @@ fn provision_system_sidecars(fixture: &Fixture, resources: &Path) {
         fs::set_permissions(target, fs::Permissions::from_mode(mode)).unwrap();
     }
     fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
+    fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
 }
 
 fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
@@ -426,6 +427,7 @@ async fn missing_system_sidecars_refuse_resource_staging() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
     fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
+    fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
     let result = prepare_and_launch_with_resources(
@@ -437,6 +439,41 @@ async fn missing_system_sidecars_refuse_resource_staging() {
     .await;
     assert!(matches!(result, Err(RemoteConnectError::ResourceBundleUnavailable)));
     assert!(!installed_resources(&fixture).join("sidecars").exists());
+}
+
+#[tokio::test]
+async fn without_apparmor_sidecars_stage_beside_daemon() {
+    let mut checked = 0;
+    for enabled in [None, Some("N\n")] {
+        let fixture = Fixture::new("normal", HELPER);
+        let resources = resource_fixture(fixture.root.path());
+        fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
+        if let Some(enabled) = enabled {
+            fs::write(fixture.root.path().join("apparmor-enabled"), enabled).unwrap();
+        }
+        let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+        let consent = resource_token(&fixture, &bundle);
+        let owner = prepare_and_launch_with_resources(
+            fixture.staged().await,
+            fixture.config.intent.clone(),
+            bundle,
+            &consent,
+        )
+        .await
+        .unwrap();
+        fixture.marker("serving").await;
+        let installed = installed_resources(&fixture).join("sidecars");
+        for name in ["cloud-hypervisor", "virtiofsd"] {
+            let sidecar = installed.join(name);
+            assert_eq!(fs::read(&sidecar).unwrap(), SIDECAR_BYTES);
+            assert_eq!(fs::metadata(&sidecar).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        assert!(installed.join("manifest.json").exists());
+        assert!(!system_sidecars(&fixture).exists());
+        owner.shutdown().await.unwrap();
+        checked += 1;
+    }
+    assert!(checked > 0);
 }
 
 unsafe extern "C" {

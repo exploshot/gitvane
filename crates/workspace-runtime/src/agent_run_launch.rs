@@ -130,8 +130,7 @@ impl RunLaunchConfig {
     }
 
     fn parse_host_environment() -> Result<Self> {
-        let mut config = Self::default();
-        config.default_local_task = true;
+        let mut config = Self { default_local_task: true, ..Self::default() };
         if let Some(raw) = std::env::var_os(LOCAL_TASK_REFS_ENVIRONMENT) {
             let raw = raw.into_string().map_err(|_| invalid_profile())?;
             let refs: BTreeSet<String> =

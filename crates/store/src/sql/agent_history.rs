@@ -651,6 +651,7 @@ impl SqlStore {
             Ok(AgentRunDetail {
                 worktree_availability: worktree_availability(&run),
                 run,
+                repository_conflict_run_id: None,
                 user_layer,
                 steps,
                 artifacts: rows.into_iter().map(to_artifact).collect::<Result<Vec<_>>>()?,

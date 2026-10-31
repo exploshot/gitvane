@@ -229,15 +229,9 @@ async fn run_fixture() -> RunFixture {
 }
 
 async fn run_command(fixture: &RunFixture, command: RunCommand) -> gitvane_cli::Output {
-    run_with_services(
-        command,
-        &fixture.local,
-        Arc::clone(&fixture.store),
-        fixture.root.clone(),
-        &fixture.services,
-    )
-    .await
-    .unwrap()
+    run_with_services(command, &fixture.local, Arc::clone(&fixture.store), &fixture.services)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
@@ -1517,7 +1511,6 @@ async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
         RunCommand::Author { run_id: run.run_id.to_hex() },
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -1527,7 +1520,6 @@ async fn assert_injected_run_access(fixture: &RunFixture, run: &AgentRun) {
         RunCommand::Session { run_id: run.run_id.to_hex() },
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -1627,7 +1619,6 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
         },
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -1642,7 +1633,6 @@ async fn assert_injected_run_artifact(fixture: &RunFixture, run: &AgentRun) {
         },
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -1662,7 +1652,6 @@ async fn assert_injected_run_controls(fixture: &RunFixture, run: &AgentRun) {
         RunCommand::Cancel { run_id: run.run_id.to_hex(), revision: run.revision + 1 },
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -1802,7 +1791,6 @@ async fn run_scoped_commands_refuse_another_repository_before_read_or_control() 
             command,
             &fixture.local,
             Arc::clone(&fixture.store),
-            fixture.root.clone(),
             &fixture.services,
         )
         .await
@@ -2590,7 +2578,6 @@ async fn artifact_text_mode_refuses_content_that_is_not_utf8() {
         artifact_command(run_id, &artifact_id, ARTIFACT_CHUNK_BYTES),
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await
@@ -2646,7 +2633,6 @@ async fn artifact_text_mode_refuses_malformed_sequence_after_a_chunk_boundary() 
         artifact_command(run_id, &artifact_id, 1),
         &fixture.local,
         Arc::clone(&fixture.store),
-        fixture.root.clone(),
         &fixture.services,
     )
     .await

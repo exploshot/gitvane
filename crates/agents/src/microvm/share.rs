@@ -368,7 +368,7 @@ impl WorktreeShare {
         }
         #[cfg(target_os = "macos")]
         {
-            match fclonefileat(file, &self.directory, name, CloneFlags::empty()) {
+            match fclonefileat(&*file, &self.directory, name, CloneFlags::empty()) {
                 Ok(()) => Ok(()),
                 Err(
                     rustix::io::Errno::NOTSUP

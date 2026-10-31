@@ -1,6 +1,7 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, triggerRef, watch } from 'vue'
 
-import { errorMessage, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+import { abandonedWait, errorMessage, ipcErrorCode, isNonFailureOperation, retryTransientRead, toIpcError } from '@/utils/ipcError'
+import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { appendPendingEdge } from '@/composables/graphPendingEdges'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
@@ -8,7 +9,6 @@ import { graphPageRefsBySha, isGraphPageRef } from '@/composables/graphPageRefs'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { IPC_GRAPH_CURSOR_ERROR_CODE } from '@/constants/ipcContract'
-import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
@@ -87,6 +87,7 @@ export function useGraphPages() {
   let failedPage = 0
   let generation = 0
   let disposed = false
+  let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null
   const queryKey = `history-pages-${crypto.randomUUID()}`
   const activeJob = shallowRef<JobId | null>(null)
   let pendingEdges = new Map<string, number[]>()
@@ -96,12 +97,12 @@ export function useGraphPages() {
   const failureKey = (context: string) => `${GRAPH_PAGE_FAILURE_KIND}:${context}`
   const cancellationFailureKey = (context: string, job: JobId) =>
     JSON.stringify([context, CANCELLATION_OPERATION, job.queryKey, job.sequence])
-  function reportFailure(message: string, context: string): void {
+  function reportFailure(message: string, context: string, code?: string): void {
     error.value = message
     failedPage = loadedPages + 1
     const retryPage = failedPage
     const path = repository.repoPath
-    messages.add({ key: failureKey(context), failure: { kind: GRAPH_PAGE_FAILURE_KIND, repository: path }, severity: 'error',
+    messages.add({ key: failureKey(context), failure: { kind: GRAPH_PAGE_FAILURE_KIND, code, repository: path }, severity: 'error',
       source: GRAPH_PAGES.errorSource, text: message,
       action: { label: GRAPH_PAGES.retry, identity: failureKey(context),
         disabled: () => path === null || pageRetry(messages, path) === null,
@@ -122,7 +123,8 @@ export function useGraphPages() {
     repository.loadGeneration, graphSeedFilterFor(repository.repoPath), graphPinFor(repository.repoPath), pinnedSha()])
   useBackgroundStatusTask({ kind: 'component-progress', active: () => busy.value,
     repoPath: () => repository.repoPath, subject: () => GRAPH_PAGES.loading,
-    identityKey: () => failureKey(scope()), job: () => activeJob.value, publishMessage: false,
+    identityKey: () => failureKey(scope()), job: () => activeJob.value,
+    retryJob: () => { void restart() }, publishMessage: false,
     failure: () => error.value })
   let ownedScope = scope()
 
@@ -184,6 +186,8 @@ export function useGraphPages() {
   function cancel(): Promise<void> { return stop(true) }
   function reset(): void {
     void stop(false)
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
+    snapshotRetryTimer = null
     initialized.value = false; more.value = true; truncated.value = false
     cursor.value = null; snapshot = null; snapshotRefs = null; refsBySha.value = null; error.value = null
     loadedPages = 0
@@ -199,29 +203,29 @@ export function useGraphPages() {
     if (scope() === ownedScope && (initialized.value || busy.value)) reset()
   }, { flush: 'sync' })
 
+  const refRace = (code: string, cursorBound: boolean) => isRepositoryChangeCode(code)
+    || cursorBound && code === IPC_GRAPH_CURSOR_ERROR_CODE
+
   async function readPage<T>(read: (job: JobId) => Promise<Result<T, IpcError>>, current: () => boolean): Promise<Result<T, IpcError> | null> {
-    for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+    const result = await retryTransientRead(async (): Promise<Result<T, IpcError>> => {
       const job = await issueJobId(queryKey)
-      if (!current()) return null
+      if (!current()) return abandonedWait<T>()
       activeJob.value = job
-      try {
-        const result = await read(job)
-        if (!current()) return null
-        if (result.status !== 'error' || !isTransientBusy(result.error) || attempt === TRANSIENT_READ_RETRY.attempts) return result
-      } catch (reason: unknown) {
-        if (!current() || !isTransientBusy(reason) || attempt === TRANSIENT_READ_RETRY.attempts) throw reason
+      try { return await read(job) }
+      catch (reason: unknown) {
+        if (isRepositoryChangeCode(ipcErrorCode(reason))) return { status: 'error', error: toIpcError(reason, GRAPH_PAGES.invalid) }
+        throw reason
       } finally {
         if (activeJob.value === job) activeJob.value = null
       }
-      await new Promise<void>(resolve => setTimeout(resolve,
-        TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
-      if (!current()) return null
-    }
-    return null
+    }, { wait: current, retryRepositoryChange: false })
+    return current() ? result : null
   }
 
   async function loadMore(target: string | null = null, minimumPage: number | null = null): Promise<boolean> {
     if (disposed || busy.value || repository.repoPath === null || repository.loadState !== 'ready') return false
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
+    snapshotRetryTimer = null
     if (target !== null && !oid(target)) { error.value = GRAPH_PAGES.invalid; return false }
     if (target !== null && repository.commitGraph.some(node => node.sha === target)) return true
     const reachedMinimumPage = () => minimumPage === null || loadedPages >= minimumPage
@@ -240,9 +244,14 @@ export function useGraphPages() {
       initialized.value = false; more.value = true; truncated.value = false
       cursor.value = null; snapshot = null; snapshotRefs = null
       loadedPages = 0; pendingEdges = new Map()
-      if (snapshotRestarts <= GRAPH_PAGES.snapshotRestarts) return true
-      reportFailure(GRAPH_PAGES.moved, context)
-      return false
+      if (snapshotRestarts > GRAPH_PAGES.snapshotRestartLimit) {
+        snapshotRetryTimer = setTimeout(() => {
+          snapshotRetryTimer = null
+          if (current()) void loadMore(target, minimumPage)
+        }, GRAPH_PAGES.snapshotRetryMs)
+        return false
+      }
+      return current()
     }
     busy.value = true; error.value = null
     try {
@@ -262,11 +271,11 @@ export function useGraphPages() {
         if (!current() || result === null) return false
         if (isSuperseded(result)) return false
         if (result.status === 'error') {
-          if (requestedCursor !== null && result.error.code === IPC_GRAPH_CURSOR_ERROR_CODE) {
+          if (refRace(result.error.code, requestedCursor !== null)) {
             if (!restartMovedSnapshot()) return false
             continue
           }
-          if (!isNonFailureOperation(result.error)) reportFailure(result.error.message, context)
+          if (!isNonFailureOperation(result.error)) reportFailure(result.error.message, context, result.error.code)
           return false
         }
         const page = result.data
@@ -295,7 +304,11 @@ export function useGraphPages() {
             if (!current() || refsResult === null) return false
             if (isSuperseded(refsResult)) return false
             if (refsResult.status === 'error') {
-              if (!isNonFailureOperation(refsResult.error)) reportFailure(refsResult.error.message, context)
+              if (refRace(refsResult.error.code, true)) {
+                if (!restartMovedSnapshot()) return false
+                continue paging
+              }
+              if (!isNonFailureOperation(refsResult.error)) reportFailure(refsResult.error.message, context, refsResult.error.code)
               return false
             }
             const refsPage = refsResult.data
@@ -376,7 +389,7 @@ export function useGraphPages() {
     } catch (reason: unknown) {
       if (current() && !isNonFailureOperation(reason)) {
         const message = errorMessage(reason, GRAPH_PAGES.invalid)
-        reportFailure(message, context)
+        reportFailure(message, context, ipcErrorCode(reason))
       }
       return false
     } finally {
@@ -411,6 +424,7 @@ export function useGraphPages() {
   }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => {
     disposed = true
+    if (snapshotRetryTimer !== null) clearTimeout(snapshotRetryTimer)
     if (registeredPath !== null) unregisterPageRetry(messages, registeredPath, retryOwner)
     void stop(false)
   })

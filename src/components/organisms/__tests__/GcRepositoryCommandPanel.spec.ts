@@ -14,7 +14,8 @@ import { PUSH_WARNING_COPY } from '@/constants/pushWarnings'
 import type { IpcError, Result } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ createBranch: vi.fn(), listRemotes: vi.fn(), pushBranch: vi.fn(), fetchRemote: vi.fn(),
-  listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listWorktrees: vi.fn(), issueJobSequence: vi.fn() }))
+  listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(),
+  listWorktrees: vi.fn(), issueJobSequence: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -26,7 +27,11 @@ function setup(pinia = createPinia()) {
   return mount(GcRepositoryCommands, { attachTo: document.body, global: { plugins: [pinia] } })
 }
 
-beforeEach(() => { vi.resetAllMocks(); commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 }) })
+beforeEach(() => {
+  vi.resetAllMocks()
+  commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'a'.repeat(40) })
+})
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('repository command panels', () => {

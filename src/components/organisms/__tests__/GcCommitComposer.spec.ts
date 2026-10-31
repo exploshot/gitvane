@@ -10,6 +10,8 @@ import GcCouplingWarnings from '@/components/organisms/GcCouplingWarnings.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { COMMIT_SHORTCUT } from '@/constants/keyboardShortcuts'
 import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_SHORTCUTS } from '@/constants/repositoryCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -95,6 +97,26 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('GcCommitComposer', () => {
+  it.each(['returned', 'rejected'] as const)('waits for a %s busy commit identity', async outcome => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const busy = { code: 'store_busy', message: 'Store is busy' }
+    if (outcome === 'returned') commands.getCommitIdentity.mockResolvedValueOnce({ status: 'error', error: busy })
+    else commands.getCommitIdentity.mockRejectedValueOnce(busy)
+    const { pinia, wrapper } = composer()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(1)
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingIdentity)).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+    await wrapper.vm.$nextTick()
+    expect(commands.getCommitIdentity).toHaveBeenCalledTimes(2)
+    expect(wrapper.get(field('identity')).text()).toBe(copy.identity(configured.name, configured.email))
+    expect(useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingIdentity)).toHaveLength(0)
+    expect(useMessagesStore(pinia).items.filter(item => item.text === busy.message)).toHaveLength(0)
+  })
+
   it.each(['returned', 'rejected'] as const)('keeps a %s superseded identity silent', async outcome => {
     const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older identity read was superseded' }
     if (outcome === 'returned') commands.getCommitIdentity.mockResolvedValueOnce({ status: 'error', error: failure })
@@ -107,20 +129,36 @@ describe('GcCommitComposer', () => {
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 
-  it.each(['returned', 'rejected'] as const)('retries a %s superseded insight without publishing a failure', async outcome => {
+  it.each([
+    ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'returned'],
+    ['superseded', IPC_JOB_SUPERSEDED_ERROR_CODE, 'rejected'],
+    ['busy', 'history_index_retry', 'returned'],
+    ['busy', 'history_index_retry', 'rejected'],
+    ['pending', CREDENTIAL_STORE_PENDING_CODE, 'returned'],
+    ['pending', CREDENTIAL_STORE_PENDING_CODE, 'rejected'],
+  ] as const)('retries a %s insight when %s is %s without publishing a failure', async (_kind, code, outcome) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const failure = { code: IPC_JOB_SUPERSEDED_ERROR_CODE, message: 'Older insight was superseded' }
+    const failure = { code, message: 'Insight is pending' }
     if (outcome === 'returned') commands.getMessageInsights.mockResolvedValueOnce({ status: 'error', error: failure })
     else commands.getMessageInsights.mockRejectedValueOnce(failure)
-    const { pinia } = composer()
+    commands.getMessageInsights.mockResolvedValue(suggestedInsights('feat', 'editor'))
+    const { pinia, wrapper } = composer()
     await vi.advanceTimersByTimeAsync(0)
     await flushPromises()
     expect(commands.getMessageInsights).toHaveBeenCalledOnce()
     expect(useMessagesStore(pinia).items).toHaveLength(0)
     expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
+    const waiting = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingMessageInsights)
+    expect(waiting).toHaveLength(1)
+    expect(waiting[0]?.outcome).toBeNull()
     await vi.advanceTimersByTimeAsync(MESSAGE_INSIGHTS_RETRY_MS)
     await flushPromises()
     expect(commands.getMessageInsights).toHaveBeenCalledTimes(2)
+    expect(wrapper.get(field('suggestion')).text()).toContain('feat(editor)')
+    const settled = useBackgroundTasksStore(pinia).tasks.filter(task => task.subject === copy.loadingMessageInsights)
+    expect(settled).toHaveLength(0)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures).toHaveLength(0)
   })
 
   it('keeps the clean-tree composer compact and restores the description when staging', async () => {

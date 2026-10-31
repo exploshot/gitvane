@@ -59,7 +59,7 @@ const {
 useBackgroundStatusTask({ kind: 'component-progress', active: () => repoPath.value !== null && repository.loadState === 'ready'
   && !repository.remoteEntriesLoaded && repository.remoteEntriesError === null,
   repoPath: () => repoPath.value, subject: () => copy.remoteLoading,
-  failure: () => repository.remoteEntriesError?.code === 'scheduler_saturated' ? null : repository.remoteEntriesError?.message ?? null,
+  failure: () => isSchedulerSaturated(repository.remoteEntriesError) ? null : repository.remoteEntriesError?.message ?? null,
   publishMessage: false })
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)

@@ -1,3 +1,4 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { isSuperseded } from '@/utils/superseded'
 import { defineStore } from 'pinia'
 import { markRaw, toRaw, watch } from 'vue'
@@ -330,12 +331,12 @@ function currentFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureStat
 function reportableFailure(record: ReviewAnalysisRecord): ReviewAnalysisFailureState | undefined {
   return Object.entries(record.failures).filter(([source, failure]) =>
     !Object.keys(record.pageErrors).some(ordinal => source === failureSource(REVIEW_FAILURE_SOURCE.page, ordinal))
-    && failure.code !== CREDENTIAL_STORE_PENDING_CODE).at(-1)?.[1]
+    && !isCredentialPending(failure.code)).at(-1)?.[1]
 }
 
 function reportableFailedPages(record: ReviewAnalysisRecord): number[] {
   return Object.keys(record.pageErrors).map(Number)
-    .filter(ordinal => record.pageErrorCodes[ordinal] !== CREDENTIAL_STORE_PENDING_CODE)
+    .filter(ordinal => !isCredentialPending(record.pageErrorCodes[ordinal]))
     .sort((left, right) => left - right)
 }
 
@@ -354,7 +355,7 @@ function recoveryPlan(record: ReviewAnalysisRecord): {
 } {
   const pages = reportableFailedPages(record).map(ordinal => ({ ordinal, recovery: record.pageRecoveries[ordinal] }))
   const recoveries = [...pages.map(page => page.recovery), ...Object.values(record.failures)
-    .filter(failure => failure.code !== CREDENTIAL_STORE_PENDING_CODE).map(failure => failure.recovery)]
+    .filter(failure => !isCredentialPending(failure.code)).map(failure => failure.recovery)]
   const link = recoveries.includes('linkLocalRepository')
   const sync = recoveries.includes('syncAndRetry')
   return { pages, link, sync, reanalyze: pages.some(page => page.recovery === 'reanalyze'),
@@ -791,7 +792,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       const keyHeadOid = scopeKey === null ? update.headOid : reviewScopeHeadOid(scopeKey)
       const key = failureMessageKey(review, source, scopeKey, keyHeadOid)
       const failure = record.failures[source]
-      if (failure === undefined || failure.code === CREDENTIAL_STORE_PENDING_CODE) return
+      if (failure === undefined || isCredentialPending(failure.code)) return
       const pageRecovery = kind === REVIEW_FAILURE_SOURCE.page && subject !== null
         ? record.pageRecoveries[Number(subject)] : undefined
       const hasFailure = (): boolean => messages.items.some(item => item.key === key)
@@ -972,7 +973,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
             if (this.active.credentialWaitingSources.size > 0) { tasks.abandon(taskId); return }
             const analysisSource = failureSource(REVIEW_FAILURE_SOURCE.analysis)
             const failure = this.active.failures[analysisSource]
-            if (failure !== undefined && failure.code !== CREDENTIAL_STORE_PENDING_CODE) {
+            if (failure !== undefined && !isCredentialPending(failure.code)) {
               const failureKey = failureMessageKey(review, analysisSource, this.activeScopeKey, this.activeHeadOid)
               tasks.abandon(taskId)
               tasks.recordFailure({ kind: 'review-analysis', subject: `${review.fullPath}#${review.number}`,
@@ -1285,7 +1286,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (pendingExpansionWrite !== undefined) await pendingExpansionWrite
         const page = await getReviewAnalysisPage(review, ordinal, value => {
           if (current()) tasks.describe(taskId, REVIEW_CONSTELLATION_COPY.pageTaskDetail(ordinal, manifest.stackIds.length, REVIEW_REPOSITORY_PHASE_COPY[value.phase]))
-        })
+        }, current)
         if (!current()) { cancelled = true; return }
         if (page !== null && page.generation !== manifest.generation) {
           if (pageGenerationReloads.get(record) === manifest.generation) {
@@ -1298,7 +1299,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (page === null || !validPage(manifest, ordinal, page)) {
           throw new ReviewAnalysisApiError({ code: 'validation', message: REVIEW_ANALYSIS_COPY.invalidPayload })
         }
-        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal)
+        const pageNodes = await getReviewNodeExpansions(manifest.scope, ordinal, current)
         if (!current()) { cancelled = true; return }
         const pageFileIds = new Set(page.stack.fileIds)
         if (pageNodes === null || pageNodes.some(node => !pageFileIds.has(node.fileId))
@@ -1905,7 +1906,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         return
       }
       const state = await this.ensureFileDiff(fileId, true, job => {
-        if (current()) tasks.submitted(taskId, job)
+        if (current()) tasks.submitted(taskId, job, () => { void this.selectAnchor(anchor, fileId) })
       })
       if (!current()) return
       this.selectedDiff = state.diff

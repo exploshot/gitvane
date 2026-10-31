@@ -60,9 +60,11 @@ impl ReadHandler for Fixture {
         self.0.executed.fetch_add(1, Ordering::SeqCst);
         self.0.release.notified().await;
         let result = match request.params {
-            LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
-                leases: RemoteLeaseList::try_from(Vec::<AgentWorktreeLease>::new())?,
-            }),
+            LeaseControlOperation::List {} | LeaseControlOperation::ListRepository {} => {
+                Ok(LeaseControlResult::Listed {
+                    leases: RemoteLeaseList::try_from(Vec::<AgentWorktreeLease>::new())?,
+                })
+            }
             LeaseControlOperation::Break { lease_id } => {
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }

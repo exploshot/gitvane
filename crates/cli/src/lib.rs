@@ -4,6 +4,7 @@ mod live_client;
 pub mod mcp;
 pub mod oauth_session;
 pub mod output;
+pub mod release_lease;
 pub mod reply;
 pub mod target;
 pub mod views;

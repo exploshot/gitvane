@@ -570,7 +570,7 @@ describe('GcFlowsView', () => {
     const run = agentRun()
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId,
-      runDetail: { run, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
+      runDetail: { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
       workspaceReceiptsPhase: 'ready',
@@ -1154,7 +1154,7 @@ describe('GcFlowsView', () => {
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()
     const detail: AgentRunDetail = {
-      run, userLayer: null, worktreeAvailability: 'removed',
+      run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'removed',
       steps: [{ runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
@@ -1191,7 +1191,7 @@ describe('GcFlowsView', () => {
       receipts: [{ id: 'receipt', recipient: run.runId, state: 'acked', ackedAtMs: 2, refusalReason: null }],
     }], nextSeq: 1, hasMore: false })
     const wrapper = mount(GcFlowsView, { props: {
-      runId: run.runId, runDetail: { run, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
+      runId: run.runId, runDetail: { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true, busPrincipalId: 'gui',
     } })
@@ -1209,7 +1209,7 @@ describe('GcFlowsView', () => {
     const stale = agentRun()
     const selected = agentRun({ runId: '00000000000000000000000000000002' })
     const wrapper = mount(GcFlowsView, { props: {
-      runId: selected.runId, runDetail: { run: stale, userLayer: null, worktreeAvailability: 'none',
+      runId: selected.runId, runDetail: { run: stale, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none',
         steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
           kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
         nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },

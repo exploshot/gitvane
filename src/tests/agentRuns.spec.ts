@@ -73,7 +73,7 @@ describe('agent history IPC validation', () => {
 
   it('rejects a mismatched artifact digest in run detail', async () => {
     vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: {
-      run: agentRun(), userLayer: null, worktreeAvailability: 'none', steps: [],
+      run: agentRun(), repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [],
       artifacts: [{ id: 'a'.repeat(32), runId: AGENT_TEST_RUN_ID, stepSequence: null,
         kind: 'log', sha256Hex: 'invalid', sizeBytes: 1, createdAtMs: 1, expiresAtMs: null }],
       nextStepSequence: null, nextArtifactId: null,
@@ -84,7 +84,7 @@ describe('agent history IPC validation', () => {
 
   it('rejects malformed denial ledger counts from IPC', async () => {
     vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: {
-      run: agentRun(), userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
+      run: agentRun(), repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
       nextStepSequence: null, nextArtifactId: null,
       egressDenials: [{ host: 'api.example.test', port: 443, reason: 'hostNotAllowed',
         count: -1, firstSeenAtMs: 1, lastSeenAtMs: 2 }], egressDenialOverflow: 0,

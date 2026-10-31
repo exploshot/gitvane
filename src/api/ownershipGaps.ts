@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
-import { ipcErrorCode, isJobCancelled, isJobSuperseded } from '@/utils/ipcError'
-import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
+import { isJobCancelled, isJobSuperseded, isTransientBusy } from '@/utils/ipcError'
 
 export type OwnershipGapFile = {
   path: string
@@ -44,7 +43,7 @@ function directory(value: unknown): value is OwnershipGapDirectory {
 
 function ownershipGaps(value: unknown): value is OwnershipGaps {
   if (!fields(value)) return false
-  if (value.state === 'indexBuilding' || value.state === 'snapshotReplaced') return true
+  if (value.state === 'absent' || value.state === 'indexBuilding' || value.state === 'snapshotReplaced') return true
   if (value.state === 'unavailable' || value.state === 'repositoryUnavailable') {
     return typeof value.reason === 'string' && value.reason.length > 0
   }
@@ -61,7 +60,7 @@ export async function getOwnershipGaps(repoPath: string, since: number): Promise
       ? { state: 'absent' } : result
   } catch (reason) {
     if (isJobSuperseded(reason)) throw reason
-    if (ipcErrorCode(reason) === INDEX_BUSY_ERROR_CODE) return { state: 'indexBuilding' }
+    if (isTransientBusy(reason)) return { state: 'indexBuilding' }
     if (isJobCancelled(reason)) return { state: 'snapshotReplaced' }
     return { state: 'readError', reason: REVIEW_ANALYSIS_COPY.ownersUnavailable }
   }

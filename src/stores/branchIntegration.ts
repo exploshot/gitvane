@@ -1,14 +1,15 @@
 import { defineStore } from 'pinia'
 
-import { errorMessage } from '@/utils/ipcError'
-import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
+import { isRepositoryChangeCode, isRepositoryUnavailableCode, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_RECOVERY_RETRY_MS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { commands } from '@/api/ipcCommands'
-import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, RebasePause } from '@/types/generated/bindings'
+import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, IpcError, RebasePause, Result } from '@/types/generated/bindings'
 
 interface Choice {
   preview: BranchIntegrationPreview
@@ -52,6 +53,20 @@ interface BranchIntegrationState {
 
 export function branchIntegrationMovedCommitTaskKey(repoPath: string, request: BranchIntegrationRequest, offset: number): string {
   return JSON.stringify([repoPath, request, offset])
+}
+
+async function recoverSessions(repoPath: string): Promise<Result<BranchIntegrationSession[], IpcError>> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const result = await commands.listBranchIntegrationSessions(repoPath)
+      if (result.status !== 'error' || !isTransientBusy(result.error)
+        || attempt >= TRANSIENT_READ_RETRY.attempts) return result
+    } catch (reason: unknown) {
+      if (!isTransientBusy(reason) || attempt >= TRANSIENT_READ_RETRY.attempts) throw reason
+    }
+    await new Promise<void>(resolve => setTimeout(resolve,
+      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+  }
 }
 
 function clearMovedCommitTasks(identityKeys: string[]): void {
@@ -121,6 +136,13 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     },
     async recover(repoPath: string | null): Promise<void> {
       const generation = ++this.recoveryGeneration
+      const retry = (): void => {
+        setTimeout(() => {
+          if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
+            void this.recover(repoPath)
+          }
+        }, BRANCH_INTEGRATION_RECOVERY_RETRY_MS)
+      }
       this.recoveryUnavailable = null
       if (this.repositoryPath !== repoPath) {
         clearMovedCommitTasks(this.movedTaskIdentityKeys)
@@ -151,10 +173,19 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         return
       }
       try {
-        const result = await commands.listBranchIntegrationSessions(repoPath)
+        const result = await recoverSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail: result.error.message })
+          const shouldRetry = isNonFailureOperation(result.error) || isTransientBusy(result.error)
+            || isRepositoryChangeCode(result.error.code)
+          if (shouldRetry || isRepositoryUnavailableCode(result.error.code)) {
+            useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
+            if (shouldRetry) retry()
+            return
+          }
+          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error',
+            source: BRANCH_INTEGRATION_COPY.resultTitle, text: BRANCH_INTEGRATION_COPY.recoveryFailed,
+            detail: result.error.message === BRANCH_INTEGRATION_COPY.recoveryFailed ? undefined : result.error.message })
           return
         }
         this.sessions = result.data
@@ -163,8 +194,18 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (availableIndex !== -1) this.selectSession(availableIndex)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
+          const code = ipcErrorCode(reason)
+          const shouldRetry = isNonFailureOperation(reason) || isTransientBusy(reason)
+            || isRepositoryChangeCode(code)
+          if (shouldRetry || isRepositoryUnavailableCode(code ?? '')) {
+            useMessagesStore().dismissKey(`branch-integration-recovery:${repoPath}`)
+            if (shouldRetry) retry()
+            return
+          }
           const detail = errorMessage(reason, String(reason))
-          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error', source: BRANCH_INTEGRATION_COPY.recoveryFailed, text: BRANCH_INTEGRATION_COPY.recoveryFailed, detail })
+          useMessagesStore().add({ key: `branch-integration-recovery:${repoPath}`, severity: 'error',
+            source: BRANCH_INTEGRATION_COPY.resultTitle, text: BRANCH_INTEGRATION_COPY.recoveryFailed,
+            detail: detail === BRANCH_INTEGRATION_COPY.recoveryFailed ? undefined : detail })
         }
       }
     },

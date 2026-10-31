@@ -31,6 +31,7 @@ pub struct AgentArtifactChunk {
 #[serde(rename_all = "camelCase")]
 pub struct AgentRunDetail {
     pub run: AgentRun,
+    pub repository_conflict_run_id: Option<AgentRunId>,
     pub user_layer: Option<UserLayerAttachment>,
     pub worktree_availability: AgentHistoryWorktreeAvailability,
     pub steps: Vec<AgentRunStep>,

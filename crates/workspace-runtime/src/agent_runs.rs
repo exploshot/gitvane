@@ -2364,12 +2364,24 @@ impl RunServices {
         input: Option<&AgentRunInput>,
     ) -> Result<IsolationClass> {
         let cli = self.cli_for_run(kind, input)?;
-        if self.select_runner(IsolationClass::MicroVm).is_ok() {
-            self.launch.resolve_guest_run(cli)?;
-            self.validate_micro_vm_model(cli, input)?;
-            return Ok(IsolationClass::MicroVm);
+        let micro_vm_refusal = match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {
+                self.launch.resolve_guest_run(cli)?;
+                self.validate_micro_vm_model(cli, input)?;
+                return Ok(IsolationClass::MicroVm);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => {}
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Err(micro_vm_refusal);
+            }
+            Err(error) => return Err(error),
         }
-        self.select_runner(IsolationClass::OsSandbox)?;
         self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }

@@ -448,7 +448,6 @@ async fn remote_artifact_and_ownership_reads_are_bounded() {
         },
         &local,
         Arc::clone(&fixture.store),
-        fixture.repository.temp.path().join("data"),
         &fixture.services,
     )
     .await

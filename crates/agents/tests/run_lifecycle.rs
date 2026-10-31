@@ -3,7 +3,7 @@ use agents::{
     MAX_LIMIT_ATTEMPTS, PublicationPermit, RETAINED_AUTHOR_WORKTREE_LIMIT, ReconcileObservation,
     RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
     RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus,
-    RunContext, RunHandle, RunLaunch, RunLifecycle, RunTransition, RunnerLiveness,
+    RunContext, RunHandle, RunLaunch, RunLifecycle, RunStartFence, RunTransition, RunnerLiveness,
     RunnerStopReport, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
     WorkerProcessProfile, WorkerTiming, WorktreeAuthority, apply_run_transition,
 };
@@ -19,6 +19,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 use store::{AgentRunRecord, open_app_sql_store};
+
+struct AllowRunStartFence;
+
+impl RunStartFence for AllowRunStartFence {
+    fn publish(
+        &self,
+        operation: &mut dyn FnMut() -> shared_errors::Result<()>,
+    ) -> shared_errors::Result<()> {
+        operation()
+    }
+}
 
 const FIRST_TIME: i64 = 100;
 const NEXT_TIME: i64 = 101;
@@ -576,6 +587,7 @@ async fn filtered_worktree_refuses_both_runner_isolation_classes_before_launch()
             worktree,
             required_isolation: isolation,
             lease_fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
+            launch_fence: Arc::new(AllowRunStartFence),
             repository_path: repository_text.to_owned(),
             worktree_handle,
             account_lease: None,

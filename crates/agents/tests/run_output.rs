@@ -6,7 +6,7 @@ use agents::microvm::protocol::{
 };
 use agents::{
     AgentRunFuture, AgentRunner, DirectProcessRunner, LeaseResult, LeaseService,
-    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunLaunch,
+    MicroVmBackendHandle, RepositoryLeaseFence, RunContext, RunHandle, RunLaunch, RunStartFence,
     RunnerControlFrame, RunnerExitEvidence, RunnerLiveness, RunnerOutputFrame, RunnerStopReport,
     SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
     WorktreeAuthority, process_identity_json_for_test,
@@ -33,6 +33,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{AgentRunRecord, SqlStore, open_app_sql_store, open_peer_sql_store, sql_database_path};
 use tokio::sync::{mpsc, watch};
+
+struct AllowRunStartFence;
+
+impl RunStartFence for AllowRunStartFence {
+    fn publish(
+        &self,
+        operation: &mut dyn FnMut() -> shared_errors::Result<()>,
+    ) -> shared_errors::Result<()> {
+        operation()
+    }
+}
 
 const FIRST_INPUT: &str = "review one";
 const SECOND_INPUT: &str = "review two";
@@ -178,6 +189,7 @@ fn context(path: &Path, text: &str, id: u8) -> RunContext {
         },
         required_isolation: IsolationClass::MicroVm,
         lease_fence: RepositoryLeaseFence::new(RUN_FENCE).expect("fence"),
+        launch_fence: Arc::new(AllowRunStartFence),
         repository_path: path.to_str().expect("repository path").to_owned(),
         worktree_handle,
         owner: OWNER.to_owned(),

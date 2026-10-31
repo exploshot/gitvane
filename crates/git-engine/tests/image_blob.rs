@@ -18,6 +18,7 @@ const PREVIEW_OVERFLOW_COUNT: usize = 513;
 const DESCRIPTOR_OVERFLOW_COUNT: usize = 1025;
 const LOCATOR_OVERFLOW_COUNT: usize = 2049;
 const DESCRIPTOR_BOUND: usize = 8;
+const DESCRIPTOR_TEST_CHILD: &str = "GITVANE_IMAGE_DESCRIPTOR_TEST_CHILD";
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn isolate_snapshots() -> MutexGuard<'static, ()> {
@@ -291,6 +292,25 @@ fn worktree_wip_diff_previews_every_image_beyond_former_snapshot_bound() {
 
 #[test]
 fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
+    if std::env::var_os(DESCRIPTOR_TEST_CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "image_blob::worktree_wip_diff_holds_no_descriptor_per_snapshot_entry",
+                "--nocapture",
+            ])
+            .env(DESCRIPTOR_TEST_CHILD, "1")
+            .output()
+            .expect("isolated descriptor test");
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
     let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let changed = commit_changed_images(directory.path(), DESCRIPTOR_OVERFLOW_COUNT);

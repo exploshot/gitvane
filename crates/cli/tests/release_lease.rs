@@ -74,13 +74,12 @@ fn missing_release_directory_is_a_typed_error() {
 
 #[test]
 fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
-    let root = tempfile::tempdir().unwrap();
+    let binary = Path::new(env!("CARGO_BIN_EXE_gv"));
+    let root = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
     let directory = root.path().join("searchable");
     fs::create_dir(&directory).unwrap();
     let executable = directory.join(EXECUTABLE_NAME);
-    let staged = root.path().join(EXECUTABLE_NAME);
-    fs::copy(env!("CARGO_BIN_EXE_gv"), &staged).unwrap();
-    fs::rename(&staged, &executable).unwrap();
+    fs::hard_link(binary, &executable).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
     let held = hold_release(&executable).unwrap();
     let output = Command::new(&executable)

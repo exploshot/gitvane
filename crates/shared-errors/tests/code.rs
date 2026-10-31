@@ -110,6 +110,10 @@ fn every_registered_error_code_has_a_class() {
         Some(ErrorClass::Refused)
     );
     assert_eq!(
+        shared_errors::error_class_for_code("remote_connect_apparmor_profile_unavailable"),
+        Some(ErrorClass::Refused)
+    );
+    assert_eq!(
         shared_errors::error_class_for_code("remote_connect_launcher_exited"),
         Some(ErrorClass::Transport)
     );

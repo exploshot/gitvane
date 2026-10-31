@@ -8,6 +8,7 @@ use shared_types::daemon_bootstrap::{
 };
 use std::fs;
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -47,6 +48,44 @@ impl Fixture {
             None
         };
         Self { root, executable, known_hosts, holder_listener }
+    }
+    fn shell(mode: &str) -> Self {
+        let fixture = Self::new(mode);
+        fs::remove_file(fixture.root.path().join("shim-helper")).unwrap();
+        fs::write(fixture.root.path().join("shim-apparmor-fixture"), b"").unwrap();
+        if mode != "apparmor-absent" {
+            fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
+            let profiles: &[u8] =
+                if mode == "apparmor-loaded" { b"gitvane (enforce)\n" } else { b"" };
+            fs::write(fixture.root.path().join("apparmor-profiles"), profiles).unwrap();
+        }
+        if mode == "apparmor-loaded" {
+            let directory = fixture.root.path().join("bin");
+            fs::create_dir(&directory).unwrap();
+            let executable = directory.join("aa-exec");
+            fs::write(
+                &executable,
+                b"#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$GITVANE_RESOURCE_DIR/apparmor-argv\"\nshift 3\nexec \"$@\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        fixture
+    }
+    fn shell_receipt(&self) -> DaemonBootstrapReceipt {
+        let managed_home = self.root.path().join("managed-home");
+        let runtime_base = self.root.path().join("runtime");
+        let prepared =
+            receipt_with_paths(managed_home.to_str().unwrap(), runtime_base.to_str().unwrap());
+        let executable = Path::new(prepared.executable_path());
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(
+            executable,
+            b"#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" >\"$GITVANE_RESOURCE_DIR/daemon-started.tmp\"\nmv \"$GITVANE_RESOURCE_DIR/daemon-started.tmp\" \"$GITVANE_RESOURCE_DIR/daemon-started\"\nprintf 'GitVane daemon ready %s\\n' \"$GITVANE_READY_NONCE\"\ncat >/dev/null\n",
+        )
+        .unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+        prepared
     }
     fn config(&self) -> SshLauncherConfig {
         SshLauncherConfig {
@@ -118,8 +157,11 @@ async fn reaped(pid: rustix::process::Pid) {
     .unwrap();
 }
 fn receipt() -> DaemonBootstrapReceipt {
+    receipt_with_paths("/home/fixture", "/run/user/1000")
+}
+fn receipt_with_paths(managed_home: &str, runtime_base: &str) -> DaemonBootstrapReceipt {
     let manifest = serde_json::json!({"schemaVersion":1,"product":"gitvane-daemon","binaryVersion":env!("CARGO_PKG_VERSION"),"protocolVersion":shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION,"target":"x86_64-unknown-linux-musl","byteLength":1,"sha256":"a".repeat(64)});
-    let wire = serde_json::json!({"schemaVersion":1,"managedHome":"/home/fixture","runtimeBase":"/run/user/1000","sessionId":"1".repeat(32),"artifactManifestJson":manifest.to_string(),"repositories":[{"label":"Fixture repository","path":"/srv/fixture-repo"}]});
+    let wire = serde_json::json!({"schemaVersion":1,"managedHome":managed_home,"runtimeBase":runtime_base,"sessionId":"1".repeat(32),"artifactManifestJson":manifest.to_string(),"repositories":[{"label":"Fixture repository","path":"/srv/fixture-repo"}]});
     let request =
         decode_bootstrap_request(&serde_json::to_vec(&wire).unwrap(), env!("CARGO_PKG_VERSION"))
             .unwrap();
@@ -180,7 +222,8 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
         None => panic!("missing readiness assignment"),
     };
     let nonce = match assignment
-        .strip_prefix(&format!("{DAEMON_READY_NONCE_ENV}='"))
+        .strip_suffix(';')
+        .and_then(|value| value.strip_prefix(&format!("{DAEMON_READY_NONCE_ENV}='")))
         .and_then(|value| value.strip_suffix('\''))
     {
         Some(nonce) => nonce,
@@ -188,21 +231,104 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     };
     assert_eq!(nonce.len(), DAEMON_READY_NONCE_HEX_BYTES);
     assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
-    assert_eq!(
-        command,
-        format!(
-            "GITVANE_RESOURCE_DIR='{}' exec '{}' --serve-owned '{}'",
-            Path::new(prepared.executable_path()).parent().unwrap().display(),
-            prepared.executable_path(),
-            prepared.runtime_directory()
-        )
-    );
+    assert!(command.starts_with(&format!(
+        "GITVANE_RESOURCE_DIR='{}'; export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR;",
+        Path::new(prepared.executable_path()).parent().unwrap().display()
+    )));
+    assert!(command.contains("grep -Fxq 'gitvane (enforce)'"));
+    assert!(command.contains(&format!(
+        "exec aa-exec -p gitvane -- '{}' --serve-owned '{}'",
+        prepared.executable_path(),
+        prepared.runtime_directory()
+    )));
+    assert!(command.ends_with(&format!(
+        "exec '{}' --serve-owned '{}'",
+        prepared.executable_path(),
+        prepared.runtime_directory()
+    )));
     assert!(!args.iter().any(|argument| argument.contains("token")));
     let result = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
     assert_eq!(result.code, Some(0));
     assert!(!result.stdout.bytes.is_empty());
     assert_eq!(fs::read(fixture.root.path().join("eof")).unwrap(), b"owner eof");
     reaped(pid).await;
+}
+
+#[tokio::test]
+async fn loaded_apparmor_profile_transitions_daemon_launch() {
+    let fixture = Fixture::shell("apparmor-loaded");
+    let prepared = fixture.shell_receipt();
+    let launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let resources = Path::new(prepared.executable_path()).parent().unwrap();
+    wait_file(&resources.join("daemon-started")).await;
+    assert_eq!(
+        fs::read_to_string(resources.join("daemon-started")).unwrap(),
+        format!("--serve-owned\n{}\n", prepared.runtime_directory())
+    );
+    let argv = fs::read_to_string(resources.join("apparmor-argv")).unwrap();
+    let argv: Vec<_> = argv.lines().collect();
+    assert!(!argv.is_empty());
+    assert_eq!(
+        argv,
+        [
+            "-p",
+            "gitvane",
+            "--",
+            prepared.executable_path(),
+            "--serve-owned",
+            prepared.runtime_directory()
+        ]
+    );
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap().code,
+        Some(0)
+    );
+}
+
+#[tokio::test]
+async fn missing_apparmor_profile_refuses_daemon_launch_with_typed_failure() {
+    let fixture = Fixture::shell("apparmor-unloaded");
+    let prepared = fixture.shell_receipt();
+    let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    let public = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+    assert!(!fixture.arguments().is_empty());
+    assert_eq!(
+        public.code(),
+        shared_types::remote_connect::RemoteConnectFailureCode::AppArmorProfileUnavailable
+    );
+    assert_eq!(
+        public.phase(),
+        Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
+    );
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+    ));
+    let resources = Path::new(prepared.executable_path()).parent().unwrap();
+    assert!(!resources.join("daemon-started").exists());
+    assert!(!resources.join("apparmor-argv").exists());
+}
+
+#[tokio::test]
+async fn absent_apparmor_launches_daemon_without_transition() {
+    let fixture = Fixture::shell("apparmor-absent");
+    let prepared = fixture.shell_receipt();
+    let launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let resources = Path::new(prepared.executable_path()).parent().unwrap();
+    wait_file(&resources.join("daemon-started")).await;
+    assert_eq!(
+        fs::read_to_string(resources.join("daemon-started")).unwrap(),
+        format!("--serve-owned\n{}\n", prepared.runtime_directory())
+    );
+    assert!(!resources.join("apparmor-argv").exists());
+    assert!(!fixture.arguments().is_empty());
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap().code,
+        Some(0)
+    );
 }
 
 #[tokio::test]

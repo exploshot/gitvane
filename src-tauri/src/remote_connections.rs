@@ -1760,6 +1760,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"
         | "remote_connect_unsupported_host"
+        | "remote_connect_apparmor_profile_unavailable"
         | "remote_connect_consent_missing"
         | "remote_connect_consent_artifact_unapproved"
         | "remote_connect_consent_unreadable"

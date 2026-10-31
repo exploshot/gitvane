@@ -102,6 +102,14 @@ if [ -f "$root/shim-cleanup-gate" ]; then
 	esac
 fi
 
+if [ -f "$root/shim-apparmor-fixture" ]; then
+	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
+		-e "s@/sys/kernel/security/apparmor/profiles@$root/apparmor-profiles@g")
+	PATH="$root/bin:$PATH"
+	export PATH
+fi
+
 if [ -f "$root/shim-short-upload" ]; then
 	cat >/dev/null
 	printf '%s' "$short_upload_payload" | HOME="$root/home" /bin/sh -c "$remote"

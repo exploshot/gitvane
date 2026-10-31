@@ -1070,9 +1070,10 @@ def lane(args):
         destination = Path(os.path.abspath(option.partition('=')[2]))
         dist_path = Path.cwd() / 'dist'
         dist_root = dist_path.resolve()
+        dist_destination = dist_path.parent.resolve() / dist_path.name
         destination_parent = destination.parent.resolve()
         destination = destination_parent / destination.name
-        if destination != dist_path and not destination_parent.is_relative_to(dist_root):
+        if destination != dist_destination and not destination_parent.is_relative_to(dist_root):
             return run(args)
         staging = None
         try:

@@ -154,7 +154,7 @@ describe('settings store', () => {
       ['missingLaunchProfile', 'The selected agent CLI launch profile is unavailable.'],
       ['invalidGuestProtocol', 'The guest launch profile does not match the selected agent CLI.'],
     ] as const
-    expect(cases.length).toBeGreaterThan(0)
+    expect(cases).toHaveLength(2)
     for (const [reason, message] of cases) {
       commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
         codexInstalled: null, claudeCodeInstalled: null, effectiveBackend: null,
@@ -162,7 +162,8 @@ describe('settings store', () => {
       } })
       await settings.loadAgentStatus()
       expect(settings.agentStatus?.fallbackReason).toBe(reason)
-      expect(useMessagesStore().items.find(item => item.key === SETTINGS_TOAST_KEYS.agentStatus)?.text).toBe(message)
+      expect(useMessagesStore().items.filter(item => item.ownerKey === SETTINGS_TOAST_KEYS.agentStatus))
+        .toMatchObject([{ key: SETTINGS_TOAST_KEYS.agentStatus, text: message, count: 1 }])
     }
   })
   it('uses the Rust default when a persisted font size is omitted', async () => {

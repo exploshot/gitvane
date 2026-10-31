@@ -5,6 +5,8 @@ use gitvane_cli::release_lease::{
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs::{self, File};
+#[cfg(target_os = "linux")]
+use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -21,6 +23,8 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+#[cfg(target_os = "linux")]
+const TEXT_FILE_BUSY_HOLD: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
@@ -204,11 +208,39 @@ fn native_launcher_runs_without_python_on_path() {
     std::fs::copy(executable, releases.join("launcher")).unwrap();
     std::fs::copy(executable, current.join("gv")).unwrap();
     std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
-    let output = Command::new(releases.join("launcher"))
-        .arg("--help")
-        .env("PATH", "/nonexistent")
-        .output()
-        .unwrap();
+    let mut command = Command::new(releases.join(LAUNCHER_NAME));
+    command.arg("--help").env("PATH", "/nonexistent");
+    #[cfg(target_os = "linux")]
+    let output = {
+        let writer =
+            fs::OpenOptions::new().write(true).open(current.join(EXECUTABLE_NAME)).unwrap();
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        let mut child = loop {
+            match command.spawn() {
+                Ok(child) => break child,
+                Err(error)
+                    if error.kind() == ErrorKind::ExecutableFileBusy
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(STARTUP_POLL_INTERVAL);
+                }
+                Err(error) => panic!("launcher spawn failed: {error}"),
+            }
+        };
+        std::thread::sleep(TEXT_FILE_BUSY_HOLD);
+        let early = child.try_wait().unwrap();
+        drop(writer);
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            early.is_none(),
+            "launcher exited while current gv was open for writing: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    #[cfg(not(target_os = "linux"))]
+    let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Standalone GitVane"));
 }

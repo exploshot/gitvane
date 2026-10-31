@@ -200,7 +200,9 @@ export const useSettingsStore = defineStore('settings', {
       else this.reportSessionError('restore', reason)
     },
     publishAgentStatusFailure(): void {
-      useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.agentStatus, severity: 'error',
+      const messages = useMessagesStore()
+      messages.dismissKey(SETTINGS_TOAST_KEYS.agentStatus)
+      messages.add({ key: SETTINGS_TOAST_KEYS.agentStatus, severity: 'error',
         source: SETTINGS_COPY.title, text: AGENT_SETTINGS_COPY.statusFailed })
     },
     publishIdentityFailure(message: string): void {
@@ -222,11 +224,11 @@ export const useSettingsStore = defineStore('settings', {
         if (result.status === 'error') throw result.error
         this.agentStatus = result.data
         const reason = result.data.fallbackReason
+        const messages = useMessagesStore()
+        messages.dismissKey(SETTINGS_TOAST_KEYS.agentStatus)
         if (reason === 'missingLaunchProfile' || reason === 'invalidGuestProtocol') {
-          useMessagesStore().add({ key: SETTINGS_TOAST_KEYS.agentStatus, severity: 'error',
+          messages.add({ key: SETTINGS_TOAST_KEYS.agentStatus, severity: 'error',
             source: SETTINGS_COPY.title, text: sandboxFallbackReason(reason) ?? AGENT_SETTINGS_COPY.statusFailed }, { toast: false })
-        } else {
-          useMessagesStore().dismissKey(SETTINGS_TOAST_KEYS.agentStatus)
         }
         toasts.remove(SETTINGS_TOAST_KEYS.agentStatus)
       } catch {

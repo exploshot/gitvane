@@ -665,8 +665,8 @@ const SLOW_SCAN_OVERDUE: Duration = Duration::from_millis(300);
 const SLOW_SCAN_RELEASE_DEADLINE: Duration = Duration::from_secs(5);
 const WORKTREE_MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(2);
 const WORKTREE_SCAN_STOP_TEST_DEADLINE: Duration = Duration::from_secs(3);
+const WORKTREE_SCAN_STOP_OVERDUE: Duration = Duration::from_millis(1200);
 const REVALIDATION_OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
-const WORKTREE_SCAN_TIMEOUT_STEP: &str = "worktree-scan-timeout";
 const EXPECTED_SCAN_GUEST_EVENTS: usize = 2;
 const EXPECTED_SCAN_EGRESS_DENIALS: usize = 1;
 const EXPECTED_SCAN_EGRESS_REPLIES: usize = 1;
@@ -7210,8 +7210,10 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
     let fixture = Fixture::new(None);
     let scan_started = Arc::new(Notify::new());
     let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let scan_completed = Arc::new(AtomicBool::new(false));
     let started = Arc::clone(&scan_started);
     let gate = Arc::clone(&scan_gate);
+    let completed = Arc::clone(&scan_completed);
     let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
         started.notify_one();
         let (lock, changed) = &*gate;
@@ -7220,35 +7222,36 @@ async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
             .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
             .expect("scan gate wait");
         assert!(*released, "scan gate was not released");
-        share.revalidate()
+        let result = share.revalidate();
+        completed.store(true, Ordering::Release);
+        result
     }));
-    let (session, _events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let handle = session
+        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
+        .expect("run handle");
     tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
         .await
         .expect("scan started");
-    let error = tokio::time::timeout(WORKTREE_SCAN_STOP_TEST_DEADLINE, session.stop(STOP_GRACE))
-        .await
-        .expect("bounded stop deadline")
-        .expect_err("scan must retain mount and overlay");
-    let Error::MicroVmTeardown { residue, .. } = error else {
-        panic!("teardown residue expected");
-    };
-    assert!(!residue.is_empty());
-    assert!(residue.iter().any(|item| {
-        item.kind == ResidueKind::Mount && item.identifier.ends_with(WORKTREE_SCAN_TIMEOUT_STEP)
-    }));
-    assert!(residue.iter().any(|item| item.kind == ResidueKind::Overlay));
-    let repeated = tokio::time::timeout(SLOW_SCAN_OVERDUE, session.stop(STOP_GRACE))
-        .await
-        .expect("recorded teardown deadline")
-        .expect_err("recorded teardown residue");
-    let Error::MicroVmTeardown { residue: repeated_residue, .. } = repeated else {
-        panic!("recorded teardown residue expected");
-    };
-    assert_eq!(repeated_residue, residue);
+    let stop = handle.stop_micro_vm();
+    tokio::pin!(stop);
+    assert!(tokio::time::timeout(WORKTREE_SCAN_STOP_OVERDUE, stop.as_mut()).await.is_err());
+    assert!(!scan_completed.load(Ordering::Acquire));
     let (lock, changed) = &*scan_gate;
     *lock.lock().expect("scan gate") = true;
     changed.notify_one();
+    let report = tokio::time::timeout(WORKTREE_SCAN_STOP_TEST_DEADLINE, stop.as_mut())
+        .await
+        .expect("stop deadline")
+        .expect("stop report");
+    assert!(scan_completed.load(Ordering::Acquire));
+    assert!(report.confirmed());
+    assert!(!matches!(report.verdict(), RunnerStopVerdict::NotConfirmed));
+    let repeated = tokio::time::timeout(SLOW_SCAN_OVERDUE, handle.stop_micro_vm())
+        .await
+        .expect("recorded teardown deadline")
+        .expect("recorded teardown report");
+    assert!(repeated.confirmed());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

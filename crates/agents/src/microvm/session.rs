@@ -94,8 +94,6 @@ const GUEST_MCP_REVOKE_COMMAND: &[u8] = b"mcp-revoke:";
 const GUEST_MCP_REVOKED_REPLY: &[u8] = b"mcp-revoked:";
 const GUEST_MCP_RESIDUE: &str = "guest-mcp";
 const WORKTREE_CHECK_INTERVAL: Duration = Duration::from_millis(250);
-const WORKTREE_SCAN_STOP_TIMEOUT: Duration = Duration::from_secs(1);
-const WORKTREE_SCAN_TIMEOUT_RESIDUE: &str = "worktree-scan-timeout";
 const MAX_PENDING_EGRESS_REQUESTS: usize = 8;
 const MAX_PENDING_EGRESS_REFUSALS: usize = 2;
 const FLOW_LIMIT_EVENT_RESERVATION: usize = MAX_PENDING_EGRESS_REFUSALS + 1;
@@ -3915,16 +3913,7 @@ async fn stop_inner_with_failure(
         .map_err(|_| failed(MicroVmStage::Stop, id))
         .and_then(|result| result);
     let guest_stopped = backend_exit.is_ok();
-    let worktree_scan_guard =
-        match tokio::time::timeout(WORKTREE_SCAN_STOP_TIMEOUT, inner.worktree_scan_lock.write())
-            .await
-        {
-            Ok(guard) => Some(guard),
-            Err(_) => {
-                residue.push(residue_step(ResidueKind::Mount, id, WORKTREE_SCAN_TIMEOUT_RESIDUE));
-                None
-            }
-        };
+    let worktree_scan_guard = inner.worktree_scan_lock.write().await;
     if !transport_closed {
         residue.push(residue_item(ResidueKind::Socket, id));
     }
@@ -3934,7 +3923,7 @@ async fn stop_inner_with_failure(
     if !guest_stopped && exit_send_failed {
         residue.push(residue_step(ResidueKind::Socket, id, EXIT_REQUEST_RESIDUE));
     }
-    if guest_stopped && worktree_scan_guard.is_some() {
+    if guest_stopped {
         lock(&inner.artifacts, id)?.take();
         let worktree_valid =
             lock(&inner.share, id)?.as_ref().is_some_and(|share| share.revalidate().is_ok());
@@ -3958,37 +3947,36 @@ async fn stop_inner_with_failure(
             residue.push(residue_item(ResidueKind::VirtioFsProcess, id));
         }
     }
-    let (overlay_removed, mounts_released, scratch_usage) =
-        if guest_stopped && worktree_scan_guard.is_some() {
-            let scratch = lock(&inner.scratch, id)?.take();
-            let scratch_usage = match scratch.as_ref() {
-                Some(layer) => scratch_usage(layer.used_bytes()),
-                None => ScratchUsage::NotMeasured,
-            };
-            let overlay_removed = match scratch {
-                Some(scratch) => match scratch.discard() {
-                    Ok(items) => {
-                        let clean = items.is_empty();
-                        residue.extend(items);
-                        clean
-                    }
-                    Err(_) => {
-                        residue.push(residue_item(ResidueKind::Overlay, id));
-                        false
-                    }
-                },
-                None => true,
-            };
-            let mounts_released = lock(&inner.share, id)?.take().is_some();
-            if !mounts_released {
-                residue.push(residue_item(ResidueKind::Mount, id));
-            }
-            (overlay_removed, mounts_released, scratch_usage)
-        } else {
-            residue.push(residue_item(ResidueKind::Overlay, id));
-            residue.push(residue_item(ResidueKind::Mount, id));
-            (false, false, ScratchUsage::NotMeasured)
+    let (overlay_removed, mounts_released, scratch_usage) = if guest_stopped {
+        let scratch = lock(&inner.scratch, id)?.take();
+        let scratch_usage = match scratch.as_ref() {
+            Some(layer) => scratch_usage(layer.used_bytes()),
+            None => ScratchUsage::NotMeasured,
         };
+        let overlay_removed = match scratch {
+            Some(scratch) => match scratch.discard() {
+                Ok(items) => {
+                    let clean = items.is_empty();
+                    residue.extend(items);
+                    clean
+                }
+                Err(_) => {
+                    residue.push(residue_item(ResidueKind::Overlay, id));
+                    false
+                }
+            },
+            None => true,
+        };
+        let mounts_released = lock(&inner.share, id)?.take().is_some();
+        if !mounts_released {
+            residue.push(residue_item(ResidueKind::Mount, id));
+        }
+        (overlay_removed, mounts_released, scratch_usage)
+    } else {
+        residue.push(residue_item(ResidueKind::Overlay, id));
+        residue.push(residue_item(ResidueKind::Mount, id));
+        (false, false, ScratchUsage::NotMeasured)
+    };
     drop(worktree_scan_guard);
     let outcome = match lock(&inner.exit, id)?.as_ref() {
         Some(exit) => *exit,

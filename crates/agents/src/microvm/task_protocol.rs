@@ -30,6 +30,7 @@ const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
 const BUNDLE_REQUEST_MAGIC: &[u8; 4] = b"GVT3";
 const BUNDLE_MISMATCH: &[u8; 4] = b"BND1";
 const SHA256_BYTES: usize = 32;
+const HEX_DIGITS_PER_BYTE: usize = 2;
 const BUNDLE_LENGTH_BYTES: usize = 8;
 const BUNDLE_FIELD_BYTES: usize = BUNDLE_LENGTH_BYTES + SHA256_BYTES;
 const BUNDLE_MISMATCH_BYTES: usize = BUNDLE_MISMATCH.len() + BUNDLE_FIELD_BYTES;
@@ -517,7 +518,11 @@ fn encode_fields(
                 .map_err(|_| invalid(MicroVmStage::Preflight))?
                 .to_be_bytes(),
         );
-        for pair in bundle.sha256.as_bytes().chunks_exact(2) {
+        let (pairs, remainder) = bundle.sha256.as_bytes().as_chunks::<HEX_DIGITS_PER_BYTE>();
+        if !remainder.is_empty() {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        for pair in pairs {
             let high =
                 char::from(pair[0]).to_digit(16).ok_or_else(|| invalid(MicroVmStage::Preflight))?;
             let low =

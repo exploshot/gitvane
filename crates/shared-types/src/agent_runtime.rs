@@ -314,9 +314,13 @@ pub enum RunFailure {
     UserLayerBaseIncompatible,
     StagedBundleMismatch {
         path: String,
+        #[serde(rename = "expectedSha256")]
         expected_sha256: String,
+        #[serde(rename = "actualSha256")]
         actual_sha256: String,
+        #[serde(rename = "expectedBytes")]
         expected_bytes: usize,
+        #[serde(rename = "actualBytes")]
         actual_bytes: usize,
     },
     RunnerLost,

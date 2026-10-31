@@ -192,6 +192,7 @@ fn guest_init_stage(value: &str) -> Option<GuestBootStage> {
         "run-tmpfs" => Some(GuestBootStage::RunTmpfs),
         "tmp-tmpfs" => Some(GuestBootStage::TmpTmpfs),
         "runtime-directory" => Some(GuestBootStage::RuntimeDirectory),
+        "egress-certificate" => Some(GuestBootStage::EgressCertificate),
         "worktree-virtiofs" => Some(GuestBootStage::WorktreeVirtiofs),
         "services" => Some(GuestBootStage::Services),
         _ => None,
@@ -214,13 +215,18 @@ fn guest_boot_events(tail: &[u8]) -> Vec<GuestBootEvent> {
 
 fn guest_boot_event(line: &str) -> Option<GuestBootEvent> {
     if let Some(stage) = line.strip_prefix("gitvane-init: ") {
-        return guest_init_stage(stage).map(GuestBootEvent::Init).or_else(|| {
-            stage
-                .strip_prefix("failed at ")
-                .and_then(|stage| stage.split_once(" (exit "))
-                .and_then(|(stage, _)| guest_init_stage(stage))
-                .map(GuestBootEvent::InitFailed)
-        });
+        if let Some(stage) = guest_init_stage(stage) {
+            return Some(GuestBootEvent::Init(stage));
+        }
+        if let Some(failure) = stage.strip_prefix("failed at ")
+            && let Some((stage, status)) =
+                failure.strip_suffix(')').and_then(|failure| failure.split_once(" (exit "))
+            && let Some(stage) = guest_init_stage(stage)
+            && let Ok(exit_code) = status.parse::<u32>()
+        {
+            return Some(GuestBootEvent::InitFailed { stage, exit_code });
+        }
+        return Some(GuestBootEvent::InitUnrecognised);
     }
     match line {
         "gitvane-service: task start" => Some(GuestBootEvent::TaskStarted),

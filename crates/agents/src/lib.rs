@@ -87,7 +87,7 @@ pub use run_lifecycle::{
     GuestLaunchProfile, GuestMcpAdmission, GuestRunLaunch, MAX_LIMIT_ATTEMPTS,
     MicroVmBackendHandle, PreparedEnvironmentKey, RETAINED_AUTHOR_WORKTREE_LIMIT,
     ReconcileObservation, ReconcileReport, RepositoryLeaseScope, RunContext, RunHandle, RunLaunch,
-    RunLifecycle, RunTransition, RunnerControlFrame, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, RunnerOutputStream, RunnerStopProof, RunnerStopReport, RunnerStopVerdict,
-    apply_run_transition,
+    RunLifecycle, RunStartFence, RunTransition, RunnerControlFrame, RunnerExitEvidence,
+    RunnerLiveness, RunnerOutputFrame, RunnerOutputStream, RunnerStopProof, RunnerStopReport,
+    RunnerStopVerdict, apply_run_transition,
 };

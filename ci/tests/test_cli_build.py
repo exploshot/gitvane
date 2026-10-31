@@ -112,13 +112,17 @@ class CliBuildMakeTests(unittest.TestCase):
             for name in install_cli.BINARIES:
                 alias = artifact.parent / name
                 self.assertTrue(alias.is_symlink())
-                self.assertEqual(os.readlink(alias),
-                                 f'{install_cli.RELEASES}/{install_cli.CURRENT}/{name}')
+                expected = (f'{install_cli.RELEASES}/{install_cli.LAUNCHER}' if name == 'gv'
+                            else f'{install_cli.RELEASES}/{install_cli.CURRENT}/{name}')
+                self.assertEqual(os.readlink(alias), expected)
             current = releases / install_cli.CURRENT
             previous = releases / install_cli.PREVIOUS
             self.assertTrue(current.is_symlink())
             self.assertTrue(previous.is_symlink())
+            self.assertTrue(artifact.samefile(releases / install_cli.LAUNCHER))
+            self.assertEqual((releases / install_cli.LAUNCHER).read_bytes(), b'new fixture binary')
             self.assertEqual((current / 'gv').read_bytes(), b'new fixture binary')
+            self.assertTrue(os.access(current / 'gv', os.X_OK))
             self.assertEqual((current / 'gitvane-structural-helper').read_bytes(),
                              b'new fixture helper')
             self.assertEqual((previous / 'gv').read_bytes(), b'previous')
@@ -135,7 +139,8 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertTrue(arguments)
         self.assertEqual(arguments[0], 'cli-build')
         self.assertIn(f'--macos-sdk={sdk}', arguments)
-        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
+                         b'new fixture binary')
         self.assertTrue(os.access(artifact, os.X_OK))
         helper = artifact.with_name('gitvane-structural-helper')
         self.assertEqual(helper.read_bytes(), b'new fixture helper')
@@ -162,7 +167,8 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertEqual(arguments[0], 'cli-build-linux')
         self.assertIn(f'--target={LINUX_TARGET}', arguments)
         self.assertFalse([argument for argument in arguments if argument.startswith('--macos-sdk')])
-        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
+                         b'new fixture binary')
         self.assertTrue(os.access(artifact, os.X_OK))
         helper = artifact.with_name('gitvane-structural-helper')
         self.assertEqual(helper.read_bytes(), b'new fixture helper')
@@ -172,7 +178,8 @@ class CliBuildMakeTests(unittest.TestCase):
         result, capture, artifact, _ = self.invoke(complete_sdk=False, target=LINUX_TARGET)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(capture.read_text())[0], 'cli-build-linux')
-        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
+                         b'new fixture binary')
         self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
 
     def test_cross_target_exports_both_binaries_without_an_sdk(self):
@@ -181,7 +188,8 @@ class CliBuildMakeTests(unittest.TestCase):
         arguments = json.loads(capture.read_text())
         self.assertEqual(arguments[0], 'cli-build-linux')
         self.assertIn(f'--target={MUSL_TARGET}', arguments)
-        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
+                         b'new fixture binary')
         self.assertEqual(artifact.with_name('gitvane-structural-helper').read_bytes(), b'new fixture helper')
 
     def test_unsupported_target_never_dispatches(self):
@@ -198,7 +206,8 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         arguments = json.loads(capture.read_text())
         self.assertEqual(arguments[0], 'cli-build' if expected == DARWIN_TARGET else 'cli-build-linux')
-        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertEqual((artifact.parent / install_cli.RELEASES / install_cli.CURRENT / 'gv').read_bytes(),
+                         b'new fixture binary')
 
     def test_injected_target_never_reaches_the_recipe_shell(self):
         marker = Path(tempfile.mkdtemp()) / 'injected'

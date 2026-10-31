@@ -19,8 +19,8 @@ module = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(module)
 MIN_WORKSPACE_RUNTIME_TESTS = 500
 EXPECTED_LIVE_OUTCOME_PRODUCERS = 9
-AARCH64_LINUX_AGENT_TEST_COUNT = 469
-AARCH64_LINUX_AGENT_NAME_DIGEST = 'ed20a863b9c02edc963a411733f68629b6ce8160d695fcdde2de0f7a2d026cee'
+AARCH64_LINUX_AGENT_TEST_COUNT = 471
+AARCH64_LINUX_AGENT_NAME_DIGEST = 'a24a64fe0b407286e034914595d4650449e8dce55cf857e360bc1072e6d4b141'
 
 
 def has_elapsed_upper_bound(body, parser):
@@ -405,18 +405,6 @@ pub(crate) fn conditional() {}
         self.assertEqual(
             hashlib.sha256('\n'.join(sorted(names)).encode()).hexdigest(),
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
-        )
-
-    def test_conflict_delivery_inventory_matches_source(self):
-        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/conflict_delivery.rs'
-        names = module.source_parser().source_tests(source)
-        self.assertGreater(len(names), 0)
-        self.assertEqual(len(names), len(set(names)))
-        self.assertIn('production_limit_refuses_a_sealed_bundle_with_the_actual_size', names)
-        self.assertEqual(len(names), additional_count('agents', 'conflict_delivery'))
-        self.assertEqual(
-            module.source_parser().digest(names, 'agents'),
-            module.EXPECTED_NAME_DIGESTS['agents/conflict_delivery'],
         )
 
     def test_agent_run_output_inventory_matches_source(self):

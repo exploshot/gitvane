@@ -1,6 +1,6 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, RemoteCloneRefusal, TransportCause,
+    FlowRejection, HistoryIndexRetry, RemoteCloneRefusal, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -321,6 +321,7 @@ define_error_codes! {
     Error::Validation { .. } => "validation", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
+    Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged } => "history_index_references_changed", Busy,
     Error::HistoryIndexRetry { .. } => "history_index_retry", Busy,
     Error::ProviderResponseField { .. } => "provider_response_field", Transport,
     Error::RevisionNotFound { .. } => "revision_not_found", NotFound,

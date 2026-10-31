@@ -405,7 +405,7 @@ describe('GcReviewAnalysisPanel', () => {
     } finally { vi.useRealTimers() }
   })
 
-  it.each(['returned', 'rejected'] as const)('publishes one exhausted %s busy hotspot failure with retry', async outcome => {
+  it.each(['returned', 'rejected'] as const)('keeps a %s busy hotspot read pending until workers are free', async outcome => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const repository = useRepositoryStore()
@@ -423,15 +423,13 @@ describe('GcReviewAnalysisPanel', () => {
       }
       await flushPromises()
       expect(request).toHaveBeenCalledTimes(REVIEW_READ_BUSY_MAX_ATTEMPTS)
-      const messages = useMessagesStore().items.filter(item => item.text === 'Workers busy')
-      expect(messages).toHaveLength(1)
-      expect(messages[0]?.action?.disabled?.()).toBe(false)
-      const failures = useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')
-      expect(failures).toHaveLength(1)
-      expect(failures[0]?.retry?.available()).toBe(true)
+      expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
+      expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')).toHaveLength(0)
       request.mockResolvedValue({ status: 'ok', data: { state: 'available', since: 0, files: [] } })
-      await useMessagesStore().act(messages[0]!.id)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS
+        * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (REVIEW_READ_BUSY_MAX_ATTEMPTS - 1))
       await flushPromises()
+      expect(request).toHaveBeenCalledTimes(REVIEW_READ_BUSY_MAX_ATTEMPTS + 1)
       expect(useMessagesStore().items.filter(item => item.text === 'Workers busy')).toHaveLength(0)
       expect(useBackgroundTasksStore().failures.filter(item => item.message === 'Workers busy')).toHaveLength(0)
     } finally { vi.useRealTimers() }

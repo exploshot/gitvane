@@ -4,7 +4,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
 import { errorMessage, ipcErrorCode, isJobSuperseded, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
-import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
+import { isCredentialPending, isRetryableTransient, isSchedulerSaturated } from '@/utils/transientErrors'
+import { BACKGROUND_HISTORY_PROGRESS_EVENT, BACKGROUND_INDEXING_PHASE_COUNT, BACKGROUND_TASK_COPY, BACKGROUND_TASK_JOB_FAILED_CODE, BACKGROUND_TASK_JOB_NOT_FOUND_CODE, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_TERMINAL_LIMIT, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import type { MessageInput } from '@/stores/messages'
 import { MESSAGE_COPY } from '@/constants/messages'
@@ -91,9 +92,11 @@ export interface BackgroundTaskTracking<T> {
   failure?: (reason: unknown) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
   publishMessage?: boolean
+  exhaustedTransient?: boolean
   toast?: boolean
   pollDuringRun?: boolean
   retainCompleted?: boolean
+  retryJob?: () => void
 }
 
 interface BackgroundStatusDetails {
@@ -105,10 +108,15 @@ interface BackgroundStatusDetails {
   retry?: () => BackgroundTaskRetry | null
   publishMessage?: boolean
   toast?: boolean
-  job?: () => JobId | null
 }
 
 export type BackgroundStatusSource = BackgroundStatusDetails & ({
+  job: () => JobId | null
+  retryJob: () => void
+} | {
+  job?: never
+  retryJob?: never
+}) & ({
   status: () => { state: boolean; error: string | null; code?: string | null; cancelled?: boolean }
   active?: never
   failure?: never
@@ -141,8 +149,10 @@ export interface BackgroundGapTask {
   key: string
   loading: boolean
   error: string | null
+  code?: string | null
   job: JobId | null
   submitted: boolean
+  replay: () => void
 }
 
 interface HistoryProgress {
@@ -154,6 +164,7 @@ interface HistoryProgress {
   activityComplete: boolean
   activityCancelled: boolean
   activityFailure: string | null
+  activityFailureCode: string | null
 }
 
 function historyProgress(value: unknown): value is HistoryProgress {
@@ -167,6 +178,7 @@ function historyProgress(value: unknown): value is HistoryProgress {
     && typeof event.activityComplete === 'boolean'
     && typeof event.activityCancelled === 'boolean'
     && (event.activityFailure === null || typeof event.activityFailure === 'string')
+    && (event.activityFailureCode === null || typeof event.activityFailureCode === 'string')
     && (event.totalCount === null || count(event.totalCount)
       && count(event.activityIndexedCount) && count(event.lineIndexedCount)
       && event.activityIndexedCount <= event.totalCount && event.lineIndexedCount <= event.totalCount)
@@ -273,6 +285,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }, { flush: 'sync' })
   const revealTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
   const jobTimers = new Map<BackgroundTaskId, ReturnType<typeof setInterval>>()
+  const busyRetryTimers = new Map<BackgroundTaskId, ReturnType<typeof setTimeout>>()
+  const busyRetries = new Map<BackgroundTaskId, () => void>()
   const busyPolls = new Map<BackgroundTaskId, { attempts: number; nextAt: number }>()
   const owners = new Map<BackgroundTaskId, { rowId: BackgroundTaskId; cancel: (() => void) | null }>()
   const trackedOwners = new Set<BackgroundTaskId>()
@@ -305,6 +319,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     const jobTimer = jobTimers.get(id)
     if (jobTimer !== undefined) clearInterval(jobTimer)
     jobTimers.delete(id)
+    const busyRetryTimer = busyRetryTimers.get(id)
+    if (busyRetryTimer !== undefined) clearTimeout(busyRetryTimer)
+    busyRetryTimers.delete(id)
+    busyRetries.delete(id)
     busyPolls.delete(id)
     for (const [owner, value] of owners) {
       if (value.rowId === id) {
@@ -312,6 +330,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const timer = jobTimers.get(owner)
         if (timer !== undefined) clearInterval(timer)
         jobTimers.delete(owner)
+        const retryTimer = busyRetryTimers.get(owner)
+        if (retryTimer !== undefined) clearTimeout(retryTimer)
+        busyRetryTimers.delete(owner)
+        busyRetries.delete(owner)
         busyPolls.delete(owner)
       }
     }
@@ -332,6 +354,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       try {
         result = await commands.getJobProgress(job)
       } catch (reason: unknown) {
+        if (ipcErrorCode(reason) === BACKGROUND_TASK_JOB_NOT_FOUND_CODE && trackedOwners.has(id)
+          && find(id)?.progress === null) return
         if (!busyJobPoll(id, sequence, job, reason)) failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
         return
       }
@@ -339,18 +363,55 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       if (current === undefined) return
       if (result.status === 'error') {
         if (busyJobPoll(id, sequence, job, result.error)) return
+        if (result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE && trackedOwners.has(id)
+          && current.progress === null) return
         if ((current.kind === 'diff' || current.kind === 'review-file-diff'
           || current.kind === 'component-progress' || current.kind === 'guest-layer')
-          && result.error.code === 'job_not_found') return
+          && result.error.code === BACKGROUND_TASK_JOB_NOT_FOUND_CODE) return
         failJobPoll(id, sequence, job, result.error, result.error.code)
         return
       }
       if (result.data.job.queryKey !== job.queryKey || result.data.job.sequence !== job.sequence) return
-      busyPolls.delete(id)
       if (result.data.phase.kind === 'failed') {
-        failJobPoll(id, sequence, job, { message: result.data.phase.detail }, BACKGROUND_TASK_JOB_FAILED_CODE)
+        const code = ipcErrorCode(result.data.phase)
+        if (isTransientBusy({ code }) || isCredentialPending({ code })) {
+          busyJobPoll(id, sequence, job, { code })
+          current.phase = 'queued'
+          current.progress = null
+          const timer = jobTimers.get(id)
+          if (timer !== undefined) clearInterval(timer)
+          jobTimers.delete(id)
+          const retry = busyRetries.get(current.id)
+          if (retry === undefined) return
+          if (!busyRetryTimers.has(current.id)) {
+            const schedule = (): void => {
+              const delay = Math.max(BACKGROUND_TASK_JOB_POLL_MS, (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now())
+              busyRetryTimers.set(current.id, setTimeout(() => {
+                busyRetryTimers.delete(current.id)
+                const activeJob = find(id)?.job
+                if (activeJob === null || activeJob === undefined
+                  || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
+                try {
+                  retry()
+                } catch (reason: unknown) {
+                  if (isTransientBusy(reason) || isCredentialPending(reason)) {
+                    const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+                    busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
+                    schedule()
+                    return
+                  }
+                  fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
+                }
+              }, delay))
+            }
+            schedule()
+          }
+          return
+        }
+        failJobPoll(id, sequence, job, { message: result.data.phase.detail }, code ?? BACKGROUND_TASK_JOB_FAILED_CODE)
         return
       }
+      busyPolls.delete(id)
       current.appliedPollSequence = sequence
       if (result.data.phase.kind === 'succeeded') {
         if ([...trackedOwners].some(owner => owners.get(owner)?.rowId === current.id)) {
@@ -374,16 +435,16 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function busyJobPoll(id: BackgroundTaskId, sequence: number, job: JobId, reason: unknown): boolean {
-    if (!isTransientBusy(reason)) return false
+    if (!isTransientBusy(reason) && !isCredentialPending(reason)) return false
     const task = currentPoll(id, sequence, job)
     if (task === undefined) return true
-    const attempts = (busyPolls.get(id)?.attempts ?? 0) + 1
-    if (attempts >= BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS) {
-      failJobPoll(id, sequence, job, reason, ipcErrorCode(reason))
-    } else {
-      task.appliedPollSequence = sequence
-      busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
+    const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    task.appliedPollSequence = sequence
+    if (isCredentialPending(reason)) {
+      task.phase = 'queued'
+      task.progress = null
     }
+    busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
     return true
   }
 
@@ -399,13 +460,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task === undefined || currentPoll(id, sequence, job) === undefined) return
     task.appliedPollSequence = sequence
     if (isNonFailureOperation({ code })) { remove(task.id); return }
-    const retry = isTransientBusy({ code }) ? retryAlways(() => {
-      const next = begin({ kind: task.kind, repoPath: task.repoPath, subject: task.subject,
-        identityKey: task.identityKey, detail: task.detail, job })
-      submitted(next, job)
-    }) : null
     remove(task.id)
-    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), retry, true, code)
+    publishFailure(task, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, code)
   }
 
   function begin(start: BackgroundTaskStart): BackgroundTaskId {
@@ -446,6 +502,15 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }
   }
 
+  function wait(id: BackgroundTaskId): void {
+    const task = find(id)
+    if (task === undefined) return
+    task.phase = 'queued'
+    task.queuedAt = Date.now()
+    task.queuedWaitMs = null
+    task.progress = null
+  }
+
   function observeStatus(source: BackgroundStatusSource): () => void {
     const store = useBackgroundTasksStore()
     let active: { id: BackgroundTaskId; key: string } | null = null
@@ -454,14 +519,19 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     source.subject?.() ?? null, source.identityKey?.() ?? null, source.job?.() ?? null] as const, ([status, repoPath, subject, identityKey, job]) => {
       const key = JSON.stringify([repoPath, subject, identityKey])
       if (active !== null && active.key !== key) {
+        trackedOwners.delete(active.id)
         store.abandon(active.id)
         active = null
       }
       if (status.state) {
-        if (active === null) active = { id: store.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
-          kind: source.kind, repoPath, subject, identityKey }), key }
-        if (job !== null) store.submitted(active.id, job)
+        if (active === null) {
+          active = { id: store.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+            kind: source.kind, repoPath, subject, identityKey }), key }
+          trackedOwners.add(active.id)
+        }
+        if (job !== null && source.job !== undefined) store.submitted(active.id, job, source.retryJob)
       } else if (active !== null) {
+        trackedOwners.delete(active.id)
         if (status.cancelled === true) store.abandon(active.id)
         else if (status.error === null) store.settle(active.id)
         else store.fail(active.id, status.error, source.retry?.() ?? null,
@@ -472,7 +542,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     }, { immediate: true, flush: 'sync' })
     return () => {
       stop()
-      if (active !== null) store.abandon(active.id)
+      if (active !== null) {
+        trackedOwners.delete(active.id)
+        store.abandon(active.id)
+      }
     }
   }
 
@@ -589,20 +662,23 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         const gap = current.get(key)
         if (gap?.loading === true) continue
         if (gap === undefined) store.abandon(id)
-        else if (gap.error !== null) store.fail(id, gap.error, null)
+        else if (gap.error !== null) {
+          const transient = isRetryableTransient({ code: gap.code })
+          store.fail(id, gap.error, null, true, gap.code ?? undefined, false, undefined, transient)
+        }
         else store.settle(id)
         gapTasks.delete(key)
       }
       for (const gap of gaps) {
         if (gap.loading && !gapTasks.has(gap.key)) {
-          const task = store.begin({ phase: gap.job === null ? BACKGROUND_TASK_UNSCHEDULED_PHASE : 'queued',
+          const task = store.begin({ phase: 'queued',
             job: gap.job ?? undefined, kind: 'component-progress', subject: DIFF_CONTEXT_COPY.loading, identityKey: gap.key })
           gapTasks.set(gap.key, task)
         }
         const task = gapTasks.get(gap.key)
         if (gap.loading && gap.job !== null && task !== undefined) {
           store.setJob(task, gap.job)
-          if (gap.submitted) store.submitted(task, gap.job)
+          if (gap.submitted) store.submitted(task, gap.job, gap.replay)
         }
       }
     }, { immediate: true, flush: 'sync' })
@@ -624,15 +700,32 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   function setJob(id: BackgroundTaskId, job: JobId): void {
     const task = find(id)
     if (task === undefined) return
+    if (task.job !== null && (task.job.queryKey !== job.queryKey || task.job.sequence !== job.sequence)) {
+      const timer = jobTimers.get(id)
+      if (timer !== undefined) clearInterval(timer)
+      jobTimers.delete(id)
+      const retryTimer = busyRetryTimers.get(task.id)
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      busyRetryTimers.delete(task.id)
+      busyRetries.delete(task.id)
+      busyPolls.delete(id)
+      task.progress = null
+      task.phase = 'queued'
+      task.queuedAt = Date.now()
+      task.queuedWaitMs = null
+    }
     task.job = job
   }
 
-  function submitted(id: BackgroundTaskId, job: JobId): void {
+  function submitted(id: BackgroundTaskId, job: JobId, retryBusy: () => void): void {
     const task = find(id)
     if (task === undefined) return
     const sameJob = task.job?.queryKey === job.queryKey && task.job?.sequence === job.sequence
     if (jobTimers.has(id) && sameJob) return
     if (!sameJob) {
+      const retryTimer = busyRetryTimers.get(task.id)
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
+      busyRetryTimers.delete(task.id)
       busyPolls.delete(id)
       task.progress = null
       task.phase = 'queued'
@@ -640,6 +733,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       task.queuedWaitMs = null
     }
     setJob(id, job)
+    busyRetries.set(task.id, retryBusy)
     watchJob(id, job)
   }
 
@@ -744,7 +838,8 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function publishFailure(start: Omit<BackgroundTaskStart, 'job'>, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, toast = true, linkedMessageKey?: string): BackgroundFailureId {
+    publishMessage = true, code?: string, toast = true, linkedMessageKey?: string,
+    exhaustedTransient = false): BackgroundFailureId {
     if (isNonFailureOperation({ code })) return 0
     const repositoryIndexing = start.kind === 'indexing' && start.repoPath != null && start.subject == null
       && start.identityKey == null
@@ -769,7 +864,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
-        } }, { toast, continueExact: repositoryIndexing })
+        } }, { toast, continueExact: repositoryIndexing, exhaustedTransient })
     }
     const failure: BackgroundTaskFailure = {
       id: existing?.id ?? ++nextId, kind: start.kind, repoPath: start.repoPath ?? null, subject: start.subject ?? null,
@@ -780,8 +875,9 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     return failure.id
   }
 
-  function recordIndexingFailure(repoPath: string | null, message: string): BackgroundFailureId {
-    return publishFailure({ kind: 'indexing', repoPath, identityKey: INDEX_ACTIVITY_OPERATION }, message, null)
+  function recordIndexingFailure(repoPath: string | null, message: string, code?: string): BackgroundFailureId {
+    return publishFailure({ kind: 'indexing', repoPath, identityKey: INDEX_ACTIVITY_OPERATION }, message, null,
+      true, code)
   }
 
   async function subscribeHistoryProgress(isActive: () => boolean): Promise<() => void> {
@@ -797,13 +893,29 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         historyTasks.delete(other)
       }
       const existing = historyTasks.get(key)
+      if (value.activityFailure !== null && isRetryableTransient({ code: value.activityFailureCode })) {
+        const id = existing?.id ?? begin({ kind: 'indexing', phase: 'queued',
+          repoPath: value.repoPath, identityKey: INDEX_ACTIVITY_OPERATION })
+        if (existing === undefined) historyTasks.set(key, { id, repoPath: value.repoPath })
+        fail(id, value.activityFailure, {
+          available: () => active && isActive() && messages.canRetryIndexedHistory(value.repoPath),
+          run: () => {
+            historyTasks.delete(key)
+            abandon(id)
+            messages.retryIndexedHistory(value.repoPath, value.activityFailureCode ?? undefined)
+          },
+        }, true, value.activityFailureCode ?? undefined, false, undefined, false, true)
+        return
+      }
       if (value.activityComplete || value.activityCancelled || value.activityFailure !== null) {
         if (existing !== undefined) {
           if (value.activityComplete) settle(existing.id)
           else if (value.activityCancelled) abandon(existing.id)
-          else if (value.activityFailure !== null) fail(existing.id, value.activityFailure, null)
+          else if (value.activityFailure !== null) fail(existing.id, value.activityFailure, null,
+            true, value.activityFailureCode ?? undefined)
           historyTasks.delete(key)
-        } else if (value.activityFailure !== null) recordIndexingFailure(value.repoPath, value.activityFailure)
+        } else if (value.activityFailure !== null) recordIndexingFailure(value.repoPath, value.activityFailure,
+          value.activityFailureCode ?? undefined)
         else if (value.activityComplete) clearFailures({ kind: 'indexing', repoPath: value.repoPath,
           subject: null, identityKey: INDEX_ACTIVITY_OPERATION })
         return
@@ -855,13 +967,50 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
   }
 
   function fail(id: BackgroundTaskId, message: string, retry: BackgroundTaskRetry | null,
-    publishMessage = true, code?: string, toast = false, linkedMessageKey?: string): BackgroundFailureId | null {
+    publishMessage = true, code?: string, toast = false, linkedMessageKey?: string,
+    exhaustedTransient = false, retryTransient = false): BackgroundFailureId | null {
     if (isNonFailureOperation({ code })) { abandon(id); return null }
     const task = find(id)
     if (task === undefined) return null
+    if ((isTransientBusy({ code }) || retryTransient && isRetryableTransient({ code })) && !exhaustedTransient) {
+      if (isSchedulerSaturated({ code })) {
+        const jobTimer = jobTimers.get(id)
+        if (jobTimer !== undefined) clearInterval(jobTimer)
+        jobTimers.delete(id)
+        busyPolls.delete(id)
+        task.job = null
+      }
+      if (retry === null && !jobTimers.has(id) && !busyRetryTimers.has(task.id)) {
+        abandon(id)
+        return null
+      }
+      task.phase = 'queued'
+      task.queuedAt = Date.now()
+      task.queuedWaitMs = null
+      task.progress = null
+      if (retry !== null && !jobTimers.has(id) && !busyRetryTimers.has(task.id)) {
+        const schedule = (): void => {
+          busyRetryTimers.set(task.id, setTimeout(() => {
+            busyRetryTimers.delete(task.id)
+            if (find(id)?.id !== task.id) return
+            try {
+              if (!retry.available()) { schedule(); return }
+              retry.run()
+              if (find(id)?.id === task.id && task.job === null) abandon(id)
+            } catch (reason: unknown) {
+              fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), retry,
+                publishMessage, ipcErrorCode(reason), toast, linkedMessageKey, exhaustedTransient)
+            }
+          }, BACKGROUND_TASK_JOB_POLL_MS))
+        }
+        schedule()
+      }
+      return null
+    }
     failedRows.add(task.id)
     if (release(id) !== undefined) failedRows.delete(task.id)
-    const failureId = publishFailure(task, message, retry, publishMessage, code, toast, linkedMessageKey)
+    const failureId = publishFailure(task, message, retry, publishMessage, code, toast, linkedMessageKey,
+      exhaustedTransient)
     return failureId
   }
 
@@ -909,27 +1058,42 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     entry.retry.run()
   }
 
-  async function track<T>(start: BackgroundTaskStart, run: (submitJob: (job: JobId) => void) => Promise<T>, tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
+  function track<T>(start: BackgroundTaskStart & { job: JobId },
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking: BackgroundTaskTracking<T> & { retryJob: () => void }): Promise<T>
+  function track<T>(start: BackgroundTaskStart & { job?: never },
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking?: BackgroundTaskTracking<T>): Promise<T>
+  async function track<T>(start: BackgroundTaskStart,
+    run: (submitJob: (job: JobId, replay: () => void) => void) => Promise<T>,
+    tracking: BackgroundTaskTracking<T> = {}): Promise<T> {
     const store = useBackgroundTasksStore()
     const id = begin(start)
     trackedOwners.add(id)
     try {
-      const pending = run(job => submitted(id, job))
-      if (tracking.pollDuringRun && start.job !== undefined) submitted(id, start.job)
+      const pending = run((job, replay) => submitted(id, job, replay))
+      if (tracking.pollDuringRun && start.job !== undefined && tracking.retryJob !== undefined) {
+        submitted(id, start.job, tracking.retryJob)
+      }
       const value = await pending
       const outcome = tracking.outcome?.(value) ?? TASK_SETTLED
-      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun) submitted(id, start.job)
+      if (outcome.kind === 'settled' && start.job !== undefined && !tracking.pollDuringRun
+        && tracking.retryJob !== undefined) {
+        submitted(id, start.job, tracking.retryJob)
+      }
       if (outcome.kind === 'settled' && tracking.retainCompleted === true) store.finishClone(id, 'finished')
       else if (outcome.kind === 'settled') settle(id)
       else if (outcome.kind === 'failed') fail(id, outcome.message, tracking.retry ?? null,
-        tracking.publishMessage !== false, outcome.code, tracking.toast ?? false)
+        tracking.publishMessage !== false, outcome.code, tracking.toast ?? false, undefined,
+        tracking.exhaustedTransient)
       else abandon(id)
       return value
     } catch (reason: unknown) {
       const outcome = tracking.failure?.(reason)
       store.fail(id, outcome?.kind === 'failed' ? outcome.message : errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure),
         tracking.retry ?? null, tracking.publishMessage !== false,
-        outcome?.kind === 'failed' ? outcome.code : ipcErrorCode(reason), tracking.toast ?? false)
+        outcome?.kind === 'failed' ? outcome.code : ipcErrorCode(reason), tracking.toast ?? false, undefined,
+        tracking.exhaustedTransient)
       throw reason
     } finally {
       trackedOwners.delete(id)
@@ -950,5 +1114,5 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     if (task !== undefined && (task.subject === null || Number(task.subject) < revision)) task.subject = String(revision)
   }
 
-  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
+  return { tasks, failures: history, running, queued, completed, begin, reveal, setPhase, wait, observeStatus, bindStatus, createStatusRequest, observeNotices, observeGaps, setJob, submitted, report, setCancelling, describe, settle, settleCancelled, abandon, finishClone, abandonOwner, resolveFailure: clearFailures, fail, warn, recordFailure: publishFailure, recordIndexingFailure, subscribeHistoryProgress, createTrackingHandle, openCompletedClone, cancel, dismiss, retry, track, trackMailboxRefresh, updateMailboxRefreshRevision }
 })

@@ -1,6 +1,6 @@
 import { commands as generatedCommands } from '@/types/generated/bindings'
 import { SHELL_COPY } from '@/constants/copy'
-import { isBindingsOutOfDate, toIpcError } from '@/utils/ipcError'
+import { isBindingsOutOfDate, isSchedulerSaturated, toIpcError } from '@/utils/ipcError'
 import type { IpcError, JobId } from '@/types/generated/bindings'
 import { supersededJob } from '@/utils/jobSupersession'
 import type { Superseded } from '@/utils/superseded'
@@ -41,7 +41,7 @@ function classifiedFailure(reason: unknown): IpcError | null {
       const classified = toIpcError(reason.message, SHELL_COPY.ipcFailed)
       return isBindingsOutOfDate(classified) ? classified : null
     }
-    if (reason.code === 'scheduler_saturated') return reason as IpcError
+    if (isSchedulerSaturated(reason)) return reason as IpcError
   }
   const classified = toIpcError(reason, SHELL_COPY.ipcFailed)
   return isBindingsOutOfDate(classified) ? classified : null

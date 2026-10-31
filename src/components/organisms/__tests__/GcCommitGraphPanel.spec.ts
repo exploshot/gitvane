@@ -91,6 +91,18 @@ async function mountReorderPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
+  it('keeps graph load failures out of the history surface', async () => {
+    const { store, wrapper } = mountPanel()
+    store.$patch({ repoPath: REPO_PATH, loadState: 'error',
+      graphLoadError: { code: 'git', message: 'History failed' }, commitGraph: [childCommit] })
+    await nextTick()
+
+    expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: INDEXED_NAME }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: LIST_NAME }).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('History failed')
+  })
+
   it('controls indexed history insights from the column header', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.find('[data-ui="graph-insights.toggle"]').exists()).toBe(false)

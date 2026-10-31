@@ -6,9 +6,9 @@ import { currentRecentRepositoriesKey, RECENT_REPOSITORIES_LIMIT, RECENT_REPOSIT
   RECENT_REPOSITORY_PATH_MAX_BYTES, recentRepositoriesKey } from '@/constants/shell'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
-import { REPOSITORY_UNAVAILABLE_REASON_COPY } from '@/constants/repositoryRefresh'
 import { remoteRecentRepositoryUri, SSH_CONFIG_PORT } from '@/constants/remoteConnect'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 
 const { loadRecentRepositories, replaceRecentRepositories, listRepositoryGrants } = vi.hoisted(() => ({
   loadRecentRepositories: vi.fn(),
@@ -35,6 +35,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   delete window.__GITVANE_E2E_PROFILE__
@@ -160,7 +161,7 @@ describe('useRecentRepositories', () => {
     expect(useToastStore().items).toHaveLength(0)
   })
 
-  it('reports a restored identity mismatch once with its path', async () => {
+  it('keeps a restored identity mismatch on its recent row', async () => {
     const path = '/replaced/repository'
     loadRecentRepositories.mockResolvedValue({ status: 'ok', data: [
       { path, openedAt: 1, availability: 'identityChanged' },
@@ -170,13 +171,12 @@ describe('useRecentRepositories', () => {
     await recent.load()
     await recent.load()
 
-    const messages = useMessagesStore().items
     expect(recent.repositories).toHaveLength(1)
-    expect(messages).toHaveLength(1)
-    expect(messages[0]).toMatchObject({ text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged, detail: path, count: 1 })
-    expect(useToastStore().items).toHaveLength(1)
+    expect(recent.repositories[0]?.availability).toBe('identityChanged')
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
-  it('reports a mismatched durable grant even when the path is absent from recents', async () => {
+  it('does not publish a mismatched grant absent from recents', async () => {
     const path = '/saved/only-in-grants'
     listRepositoryGrants.mockResolvedValue({ status: 'ok', data: { grants: [
       { identity: 'volume:00000000000000000000000000000001:2', canonicalPath: path,
@@ -186,22 +186,39 @@ describe('useRecentRepositories', () => {
     await recent.load()
     await recent.load()
     expect(recent.repositories).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]).toMatchObject({ detail: path,
-      text: REPOSITORY_UNAVAILABLE_REASON_COPY.identityChanged, count: 1 })
-    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
-  it('reports a typed failed grant-list response to the message centre', async () => {
-    listRepositoryGrants.mockResolvedValue({ status: 'error', error: {
+  it('retries a transient grant-list response until the cold-start load succeeds', async () => {
+    vi.useFakeTimers()
+    const saved = [{ path: '/saved/repository', openedAt: 1 }]
+    expect(saved.length).toBeGreaterThan(0)
+    loadRecentRepositories.mockResolvedValue({ status: 'ok', data: saved })
+    listRepositoryGrants.mockResolvedValueOnce({ status: 'error', error: {
       code: 'repository_identity_changed', message: 'Grant list failed',
+    } }).mockResolvedValueOnce({ status: 'error', error: {
+      code: 'scheduler_saturated', message: 'Grant list is busy',
     } })
     const recent = useRecentRepositories()
-    await recent.load()
-    expect(recent.storageUnavailable).toBe(true)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Grant list failed', count: 1,
-      failure: { kind: 'grant-list', code: 'repository_identity_changed' } }])
-    expect(useToastStore().items).toHaveLength(1)
+    const loading = recent.load()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(listRepositoryGrants).toHaveBeenCalledOnce()
+    expect(recent.initialLoadPending).toBe(true)
+    expect(recent.storageUnavailable).toBe(false)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(2)
+    expect(recent.initialLoadPending).toBe(true)
+    expect(recent.storageUnavailable).toBe(false)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(2))
+    await loading
+    expect(listRepositoryGrants).toHaveBeenCalledTimes(3)
+    expect(recent.initialLoadPending).toBe(false)
+    expect(recent.storageUnavailable).toBe(false)
+    expect(recent.repositories).toEqual(saved)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
   it('reports a thrown grant-list failure to the message centre', async () => {
     listRepositoryGrants.mockRejectedValue({ code: 'repository_path_unavailable', message: 'Transport failed' })
@@ -306,7 +323,7 @@ describe('useRecentRepositories', () => {
       [{ path: '/beta', openedAt: 2 }, { path: '/alpha', openedAt: 1 }])
   })
 
-  it('reports a typed failed recent-repository persistence response', async () => {
+  it('suppresses a transient recent-repository persistence response', async () => {
     replaceRecentRepositories.mockResolvedValue({ status: 'error', error: {
       code: 'repository_identity_changed', message: 'Repository identity changed',
     } })
@@ -316,10 +333,8 @@ describe('useRecentRepositories', () => {
     await recent.flush()
     expect(recent.storageUnavailable).toBe(true)
     expect(recent.repositories).toContainEqual({ path: '/changed', openedAt: 1 })
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Repository identity changed', count: 1,
-      failure: { kind: 'persist', code: 'repository_identity_changed' } }])
-    expect(useToastStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
+    expect(useToastStore().items).toHaveLength(0)
   })
 
   it('reports a thrown recent-repository persistence failure', async () => {

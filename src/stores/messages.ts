@@ -1,9 +1,10 @@
 import { defineStore } from 'pinia'
 import { computed, ref, toRaw } from 'vue'
-import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT, REPOSITORY_METADATA_CHANGED_CODE } from '@/constants/messages'
+import { MESSAGE_CLIPBOARD_FAILURE_KEY, MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS, MESSAGE_LIMIT } from '@/constants/messages'
 import type { BackgroundTaskKind } from '@/constants/backgroundTasks'
 import { TOAST_COPY, useToastStore, type ToastInput } from '@/stores/toasts'
 import { isNonFailureOperation } from '@/utils/ipcError'
+import { isRetryableTransient } from '@/utils/transientErrors'
 import type { IndexedHistoryError } from '@/types/indexedHistory'
 
 export type MessageSeverity = 'error' | 'warning' | 'info'
@@ -22,9 +23,18 @@ export interface MessageInput {
   action?: ToastInput['action']
   onDismiss?: () => void
 }
+export interface MessageOwner {
+  key: string
+  identities: readonly MessageIdentity[]
+  failureKinds: readonly string[]
+  input: MessageInput
+  count: number
+  timestamp: number
+}
 export interface Message extends MessageInput {
   identity: MessageIdentity
   ownerKey: string
+  owners: readonly MessageOwner[]
   id: number
   count: number
   timestamp: number
@@ -54,6 +64,28 @@ function failureIdentity(input: MessageInput): MessageIdentity {
   return { kind: 'message', subject: JSON.stringify([input.severity, text]) }
 }
 
+function sameIdentity(left: MessageIdentity, right: MessageIdentity): boolean {
+  return left.kind === right.kind && left.subject === right.subject
+}
+
+function withOwner(owners: readonly MessageOwner[], input: MessageInput, identity: MessageIdentity,
+  timestamp: number): MessageOwner[] {
+  const kinds = input.failure === undefined ? [] : [input.failure.kind]
+  const existing = owners.find(owner => owner.key === input.key)
+  if (existing === undefined) return [...owners, { key: input.key, identities: [identity], failureKinds: kinds,
+    input, count: 1, timestamp }]
+  const updated = {
+    key: input.key,
+    identities: existing.identities.some(known => sameIdentity(known, identity))
+      ? existing.identities : [...existing.identities, identity],
+    failureKinds: [...new Set([...existing.failureKinds, ...kinds])],
+    input,
+    count: existing.count + 1,
+    timestamp,
+  }
+  return owners.map(owner => owner === existing ? updated : owner)
+}
+
 function sameFailureScope(previous: Message, input: MessageInput): boolean {
   if (previous.failure === undefined || input.failure === undefined) {
     return previous.failure === undefined && input.failure === undefined
@@ -61,6 +93,19 @@ function sameFailureScope(previous: Message, input: MessageInput): boolean {
   return previous.failure.kind === input.failure.kind
     && previous.failure.provider === input.failure.provider
     && previous.failure.repository === input.failure.repository
+}
+
+function sameCodedFailure(previous: Message, input: MessageInput): boolean {
+  if (input.failure === undefined || previous.failure === undefined || input.failure.code === undefined
+    || previous.failure.code !== input.failure.code
+    || previous.source !== input.source || previous.failure.provider !== input.failure.provider
+    || previous.failure.repository !== input.failure.repository) return false
+  if (input.failure.kind === 'worktree-inspection') return previous.failure.kind === input.failure.kind
+    && input.identity === undefined && previous.identity.kind === 'message'
+    && previous.action === undefined && input.action === undefined
+  if (previous.action !== undefined || input.action !== undefined) return false
+  return (input.failure.kind === 'component-progress' && previous.failure.kind === 'issues')
+    || (input.failure.kind === 'issues' && previous.failure.kind === 'component-progress')
 }
 
 function sameMessageAction(previous: MessageInput['action'], incoming: MessageInput['action']): boolean {
@@ -90,6 +135,9 @@ export function groupMessageRows(items: Message[]): MessageRow[] {
       && sameMessageAction(candidate.item.action, item.action)
       && candidate.item.failure?.provider === item.failure?.provider
       && candidate.item.failure?.repository === item.failure?.repository
+      && (item.failure?.kind !== 'worktree-inspection'
+        || candidate.item.identity.kind === item.identity.kind && candidate.item.identity.subject === item.identity.subject
+        || item.action !== undefined && candidate.item.action !== undefined)
       && candidate.item.timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
     if (row === undefined) grouped.push({ item, members: [item], count: item.count })
     else { row.members.push(item); row.count += item.count }
@@ -103,7 +151,7 @@ export const useMessagesStore = defineStore('messages', () => {
   const toasts = useToastStore()
   const indexedRanges = new Map<string, IndexedRangeFailure>()
   const indexedRangeRetryOwners = new Map<string, Map<symbol, (key: string) => void>>()
-  const indexedHistoryRetryOwners = new Map<string, Map<symbol, () => void>>()
+  const indexedHistoryRetryOwners = new Map<string, Map<symbol, (code?: string) => void>>()
   function rangeIdentity(repo: string, key: string): string {
     return JSON.stringify([repo, null, key])
   }
@@ -142,8 +190,8 @@ export const useMessagesStore = defineStore('messages', () => {
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
     retry?.(key)
   }
-  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: () => void): void {
-    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, () => void>()
+  function registerIndexedHistoryRetry(repo: string, owner: symbol, retry: (code?: string) => void): void {
+    const owners = indexedHistoryRetryOwners.get(repo) ?? new Map<symbol, (code?: string) => void>()
     owners.set(owner, retry)
     indexedHistoryRetryOwners.set(repo, owners)
   }
@@ -155,10 +203,10 @@ export const useMessagesStore = defineStore('messages', () => {
   function canRetryIndexedHistory(repo: string): boolean {
     return (indexedHistoryRetryOwners.get(repo)?.size ?? 0) > 0
   }
-  function retryIndexedHistory(repo: string): void {
+  function retryIndexedHistory(repo: string, code?: string): void {
     const owners = indexedHistoryRetryOwners.get(repo)
     const retry = owners === undefined ? undefined : [...owners.values()].at(-1)
-    retry?.()
+    retry?.(code)
   }
   const unread = computed(() => {
     const rows = groupMessageRows(items.value).filter(row => row.members.some(item => !item.read))
@@ -170,29 +218,32 @@ export const useMessagesStore = defineStore('messages', () => {
   })
 
   function add(rawInput: MessageInput, options: {
-    toast?: boolean; update?: boolean; renewExact?: boolean; replace?: boolean; continueExact?: boolean
+    toast?: boolean; update?: boolean; renewExact?: boolean; replace?: boolean; continueExact?: boolean;
+    exhaustedTransient?: boolean
   } = {}): number {
-    const input = rawInput.failure?.code === REPOSITORY_METADATA_CHANGED_CODE
-      ? { ...rawInput, text: MESSAGE_COPY.repositoryMetadataChanged, detail: undefined }
-      : rawInput
-    if (isNonFailureOperation(input.failure)) return 0
+    const input = rawInput.detail === rawInput.text ? { ...rawInput, detail: undefined } : rawInput
+    if (isNonFailureOperation(input.failure)
+      || isRetryableTransient(input.failure) && options.exhaustedTransient !== true) return 0
     const timestamp = Date.now()
     const identity = failureIdentity(input)
     const scoped = input.identity !== undefined || input.failure !== undefined || input.severity === 'error'
-    const previous = [...items.value].reverse().find(item => (scoped
-      ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
-          && sameFailureScope(item, input))
-        || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
-      : item.ownerKey === input.key)
-      && timestamp >= item.timestamp
-      && (options.continueExact || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
-      && item.severity === input.severity
-      && item.source === input.source
-      && (options.replace || item.text === input.text)
-      && (!(options.renewExact || options.continueExact) || item.failure?.code === input.failure?.code)
-      && (options.update || options.renewExact || options.replace || options.continueExact
-        ? sameOperationAction(item.action, input.action)
-        : sameMessageAction(item.action, input.action)))
+    const previous = [...items.value].reverse().find(item => {
+      const coded = sameCodedFailure(item, input)
+      return (coded || (scoped
+        ? (item.identity.kind === identity.kind && item.identity.subject === identity.subject
+            && sameFailureScope(item, input))
+          || (input.identity === undefined && input.failure === undefined && item.ownerKey === input.key)
+        : item.ownerKey === input.key))
+        && timestamp >= item.timestamp
+        && (coded || options.continueExact
+        || timestamp - item.timestamp < MESSAGE_DEDUPE_WINDOW_MS)
+        && item.severity === input.severity
+        && item.source === input.source
+        && (options.replace || coded || item.text === input.text)
+        && (options.update || options.renewExact || options.replace || options.continueExact
+          ? sameOperationAction(item.action, input.action)
+          : sameMessageAction(item.action, input.action))
+    })
     if (previous !== undefined) {
       previous.count += 1
       previous.timestamp = timestamp
@@ -202,6 +253,7 @@ export const useMessagesStore = defineStore('messages', () => {
       previous.failure = input.failure
       previous.action = input.action
       previous.onDismiss = input.onDismiss
+      previous.owners = withOwner(previous.owners, input, identity, timestamp)
       previous.identity = identity
       items.value = [...items.value.filter(item => item.id !== previous.id), previous]
       if (options.toast !== false) {
@@ -216,7 +268,9 @@ export const useMessagesStore = defineStore('messages', () => {
     const key = scoped && items.value.some(item => item.key === input.key)
       ? JSON.stringify([input.key, identity.kind, identity.subject, input.failure?.provider ?? null,
         input.failure?.repository ?? null, id]) : input.key
-    const next = [...items.value, { ...input, key, ownerKey: input.key, identity, id, count: 1, timestamp, read: false, busy: false }]
+    const next = [...items.value, { ...input, key, ownerKey: input.key, identity,
+      owners: withOwner([], input, identity, timestamp),
+      id, count: 1, timestamp, read: false, busy: false }]
     const notices = next.filter(item => item.severity !== 'error' && item.failure === undefined
       && item.action === undefined)
     const excess = Math.max(0, notices.length - MESSAGE_LIMIT)
@@ -234,11 +288,37 @@ export const useMessagesStore = defineStore('messages', () => {
     items.value = items.value.filter(message => message.id !== id)
     toasts.remove(item.key)
   }
-  function dismissKey(key: string): void {
-    const removed = items.value.filter(item => item.ownerKey === key)
+  function releaseOwners(item: Message, recovered: (owner: MessageOwner) => boolean): boolean {
+    const remaining = item.owners.filter(owner => !recovered(owner))
+    if (remaining.length === 0) return true
+    item.owners = remaining
+    const latest = remaining.at(-1)
+    if (latest === undefined) return false
+    item.ownerKey = latest.key
+    const identity = latest.identities.at(-1)
+    if (identity !== undefined) item.identity = identity
+    item.count = remaining.reduce((total, owner) => total + owner.count, 0)
+    item.timestamp = latest.timestamp
+    item.text = latest.input.text
+    item.detail = latest.input.detail
+    item.failure = latest.input.failure
+    item.action = latest.input.action
+    item.onDismiss = latest.input.onDismiss
+    const toast = toasts.items.find(entry => entry.key === item.key)
+    if (toast !== undefined) toasts.update({ ...toast,
+      message: item.count === 1 ? item.text : `${item.text} (${MESSAGE_COPY.repeated(item.count)})`,
+      details: item.detail, action: item.action })
+    return false
+  }
+  function dropMessages(removed: readonly Message[]): void {
+    if (removed.length === 0) return
     items.value = items.value.filter(item => !removed.includes(item))
     for (const item of removed) toasts.remove(item.key)
-    toasts.remove(key)
+  }
+  function dismissKey(key: string): void {
+    dropMessages(items.value.filter(item => item.owners.some(owner => owner.key === key)
+      && releaseOwners(item, owner => owner.key === key)))
+    if (!items.value.some(item => item.key === key)) toasts.remove(key)
   }
   function retireAction(id: number, action: NonNullable<MessageInput['action']>): void {
     const item = items.value.find(message => message.id === id)
@@ -248,20 +328,19 @@ export const useMessagesStore = defineStore('messages', () => {
     if (toast?.action !== undefined && toRaw(toast.action) === toRaw(action)) toasts.update({ ...toast, action: undefined })
   }
   function dismissIdentity(identity: MessageIdentity, failure?: MessageFailure): void {
-    const matching = items.value.filter(item => item.identity.kind === identity.kind
-      && item.identity.subject === identity.subject
+    const recovered = (owner: MessageOwner): boolean => owner.identities.some(known => sameIdentity(known, identity))
+      && (failure === undefined || owner.failureKinds.includes(failure.kind))
+    const matching = items.value.filter(item => item.owners.some(recovered)
       && (failure === undefined ? item.failure === undefined : item.failure !== undefined
-        && item.failure.kind === failure.kind && item.failure.provider === failure.provider
+        && item.failure.provider === failure.provider
         && item.failure.repository === failure.repository))
-    for (const item of matching) dismiss(item.id)
+    for (const item of matching) if (releaseOwners(item, recovered)) dismiss(item.id)
   }
   function dismissOperation(kind: MessageOperationKind, repoPath: string | null, subject: string | null,
     identityKey: string | null): void {
-    const matching = items.value.filter(item => item.identity.kind === kind
-      && item.identity.subject === JSON.stringify([repoPath, subject, identityKey]))
-    if (matching.length === 0) return
-    items.value = items.value.filter(item => !matching.includes(item))
-    for (const item of matching) toasts.remove(item.key)
+    const operation = { kind, subject: JSON.stringify([repoPath, subject, identityKey]) }
+    const recovered = (owner: MessageOwner): boolean => owner.identities.some(known => sameIdentity(known, operation))
+    dropMessages(items.value.filter(item => item.owners.some(recovered) && releaseOwners(item, recovered)))
   }
   function clear(): void {
     const removed = items.value

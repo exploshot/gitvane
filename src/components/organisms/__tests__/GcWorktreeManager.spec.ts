@@ -12,6 +12,8 @@ import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmati
 import { WORKTREE_COPY, WORKTREE_UNAVAILABLE_REASON_COPY } from '@/constants/worktrees'
 import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/repositoryStatus'
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
@@ -944,15 +946,52 @@ describe('GcWorktreeManager', () => {
     expect(commands.removeWorktree).not.toHaveBeenCalled()
   })
 
-  it('surfaces a worktree-occupied-by-agent refusal with owner and task', async () => {
-    commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: occupiedRefusal })
-    const { wrapper } = await mountManager()
+  it('keeps a worktree-occupied-by-agent refusal waiting in Background jobs until the lease clears', async () => {
+    const leaseWaitResponses = TRANSIENT_READ_RETRY.attempts * 4
+    for (let index = 0; index < leaseWaitResponses; index += 1) {
+      commands.setWorktreeLock.mockResolvedValueOnce({ status: 'error', error: occupiedRefusal })
+    }
+    commands.setWorktreeLock.mockResolvedValueOnce({ status: 'ok', data: null })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { wrapper, pinia } = await mountManager()
+    const messages = useMessagesStore(pinia)
+    const tasks = useBackgroundTasksStore(pinia)
     const entries = await openRowMenu(wrapper, linked.path)
     await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
     await flushPromises()
-    const message = useMessagesStore().items.find(item => item.text === occupiedRefusal.message)
-    expect(message?.text).toContain(AGENT_LEASE.owner)
-    expect(message?.text).toContain(AGENT_LEASE.taskId)
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
+    for (let attempt = 1; attempt <= leaseWaitResponses; attempt += 1) {
+      expect(tasks.tasks.filter(task => task.subject === WORKTREE_COPY.heading && task.outcome === null)).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+      expect(commands.setWorktreeLock).toHaveBeenCalledTimes(attempt + 1)
+      expect(tasks.failures).toHaveLength(0)
+      expect(messages.items.filter(item => item.severity === 'error')).toHaveLength(0)
+    }
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(leaseWaitResponses + 1)
+    expect(tasks.tasks.filter(task => task.subject === WORKTREE_COPY.heading && task.outcome === null)).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items.filter(item => item.text === occupiedRefusal.message)).toHaveLength(0)
+  })
+
+  it('stops a worktree lease wait when its Background job is cancelled', async () => {
+    commands.setWorktreeLock.mockResolvedValue({ status: 'error', error: occupiedRefusal })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { wrapper, pinia } = await mountManager()
+    const messages = useMessagesStore(pinia)
+    const tasks = useBackgroundTasksStore(pinia)
+    const entries = await openRowMenu(wrapper, linked.path)
+    await menuEntry(entries, menuLabels.lockWorktree).trigger('click')
+    await flushPromises()
+    const waiting = tasks.tasks.filter(task => task.subject === WORKTREE_COPY.heading && task.outcome === null)
+    expect(waiting).toHaveLength(1)
+    tasks.cancel(waiting[0]!.id)
+    await vi.advanceTimersByTimeAsync(transientRetryDelayMs(1))
+    await flushPromises()
+    expect(commands.setWorktreeLock).toHaveBeenCalledTimes(1)
+    expect(tasks.tasks.filter(task => task.subject === WORKTREE_COPY.heading && task.outcome === 'cancelled')).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(messages.items.filter(item => item.text === occupiedRefusal.message)).toHaveLength(0)
   })
 
   it('sends the exact lease id when stopping an agent, honestly labeled and confirm-gated', async () => {

@@ -6,13 +6,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, ForeignStackProbeResult, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
-import { MESSAGE_COPY } from '@/constants/messages'
-import { STACK_VIEW_COPY, STACK_VIEW_MESSAGE_IDENTITY } from '@/constants/stackView'
+import { STACK_VIEW_COPY } from '@/constants/stackView'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useRepositoryStore } from '@/stores/repository'
 import { IPC_JOB_CANCELLED_ERROR_CODE, IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
+import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -206,25 +206,28 @@ beforeEach(() => {
 })
 
 describe('useStacksStore', () => {
-  it('attributes a background stack projection failure to its repository', async () => {
-    const stack = diamondStackFixture()
-    mockCommands.getStackProviderProjection.mockResolvedValue({ status: 'error', error: {
-      code: 'repository_metadata_changed',
-      message: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity',
-    } })
-    const store = useStacksStore()
-
-    expect(await store.getStackProviderProjection(repoPath, stack, () => true)).toBeNull()
-    expect(mockCommands.getStackProviderProjection).toHaveBeenCalledWith(repoPath, stack)
-    const messages = useMessagesStore()
-    expect(messages.items).toHaveLength(1)
-    expect(messages.items[0]).toMatchObject({ source: STACK_VIEW_COPY.stacks,
-      failure: { kind: STACK_VIEW_MESSAGE_IDENTITY.projectionKind, code: 'repository_metadata_changed', repository: repoPath },
-      text: 'The repository changed on disk; reopen it.',
-    })
+  it('omits a transient background stack projection failure from Messages', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      mockCommands.getStackProviderProjection.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'repository_metadata_changed',
+        message: 'validation rejected input: repository metadata changed: RegisteredWorktreeCommonIdentity',
+      } }).mockResolvedValue(ok({ stackId: stack.id, nativeChildByBranch: {}, nativeChains: [], baseChains: [],
+        changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] }))
+      const store = useStacksStore()
+      const projection = store.getStackProviderProjection(repoPath, stack, () => true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCommands.getStackProviderProjection).toHaveBeenCalledOnce()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await projection).toMatchObject({ stackId: stack.id })
+      expect(mockCommands.getStackProviderProjection).toHaveBeenCalledTimes(2)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
-  it('attributes a stack creation refusal to its repository', async () => {
+  it('omits a transient stack creation refusal from Messages', async () => {
     const store = useStacksStore()
     store.repoState(repoPath).loadState = 'ready'
     useRepositoryStore().$patch({ repoPath, loadState: 'ready' })
@@ -234,11 +237,7 @@ describe('useStacksStore', () => {
 
     expect(await store.createStack(repoPath, 'Delivery', 'main', 'feature/a')).toBe(false)
     expect(mockCommands.createStack).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{
-      source: STACK_VIEW_COPY.createStack,
-      failure: { kind: 'stack-create', code: 'repository_metadata_changed', repository: repoPath },
-      text: MESSAGE_COPY.repositoryMetadataChanged,
-    }])
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('attributes an invalid stack rename to its repository', async () => {
@@ -255,7 +254,7 @@ describe('useStacksStore', () => {
     }])
   })
 
-  it('attributes a stack rename refusal to its repository', async () => {
+  it('omits a transient stack rename refusal from Messages', async () => {
     const stack = linearStackFixture()
     const store = useStacksStore()
     store.repoState(repoPath).loadState = 'ready'
@@ -266,11 +265,7 @@ describe('useStacksStore', () => {
 
     expect(await store.renameStack(repoPath, stack, 'Renamed')).toBe(false)
     expect(mockCommands.updateStack).toHaveBeenCalledOnce()
-    expect(useMessagesStore().items).toMatchObject([{
-      source: STACK_VIEW_COPY.renameStack, text: MESSAGE_COPY.repositoryMetadataChanged,
-      failure: { kind: 'stack-rename', code: 'repository_metadata_changed', repository: repoPath },
-    }])
-    expect(useMessagesStore().items[0]?.detail).toBeUndefined()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('drops three consecutive superseded overlap requests before Messages', async () => {
@@ -303,6 +298,49 @@ describe('useStacksStore', () => {
     await store.load(repoPath)
     expect(mockCommands.listStacksForRepository).toHaveBeenCalledOnce()
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it.each(['result', 'rejection'] as const)('waits for a %s stack metadata race within the same load', async failure => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const changed = { code: 'repository_metadata_changed' as const, message: 'Repository changed.' }
+      if (failure === 'result') mockCommands.listStacksForRepository.mockResolvedValueOnce({ status: 'error', error: changed })
+      else mockCommands.listStacksForRepository.mockRejectedValueOnce(changed)
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+      const store = useStacksStore()
+      const load = store.load(repoPath)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(store.repoState(repoPath).loadState).toBe('loading')
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await load
+      expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(2)
+      expect(store.repoState(repoPath).loadState).toBe('ready')
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits for a stack revision metadata race during reload', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([]))
+      mockCommands.stackRevision.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'repository_metadata_changed', message: 'Repository changed.',
+      } }).mockResolvedValue({ status: 'ok', data: 1 })
+      const store = useStacksStore()
+      const reload = store.reload(repoPath)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      await reload
+      expect(mockCommands.stackRevision).toHaveBeenCalledTimes(2)
+      expect(store.repoState(repoPath).loadState).toBe('ready')
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports one genuine overlap failure', async () => {
@@ -869,6 +907,28 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
   })
 
+  it('does not replay a submission after a busy response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      const store = useStacksStore()
+      store.repoState(repoPath).selectedStackId = stack.id
+      mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack)))
+      mockCommands.confirmStackSubmission.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Scheduler busy',
+      } }).mockResolvedValue(err('A second submission was issued'))
+      expect(await store.previewSubmission(repoPath, stack)).toBe(true)
+      const preview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
+
+      const submitted = store.confirmSubmission(repoPath, preview)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await submitted).toBe(false)
+      expect(mockCommands.confirmStackSubmission).toHaveBeenCalledOnce()
+      expect(mockCommands.confirmStackSubmission.mock.calls[0]?.[1]).toMatchObject({ sequence: 1 })
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it('reuses a submission query key with increasing sequences', async () => {
     const stack = diamondStackFixture()
     const preview = submissionPreviewFixture(stack)
@@ -916,6 +976,24 @@ describe('useStacksStore', () => {
 
     expect(mockCommands.previewStackSubmission).not.toHaveBeenCalled()
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+  })
+
+  it('does not replay a restack after a busy response', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const stack = diamondStackFixture()
+      const store = useStacksStore()
+      mockCommands.applyStackRestack.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'scheduler_saturated', message: 'Restore point lookup busy',
+      } }).mockResolvedValue(err('A second restack was issued'))
+
+      const applied = store.applyRestack(repoPath, stack, diamondPreviewAllVerdicts())
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await applied).toBe(false)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledOnce()
+      expect(mockCommands.applyStackRestack.mock.calls[0]?.[3]).toMatchObject({ sequence: 1 })
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('confirmSubmission refuses while another submission is in flight', async () => {
@@ -1003,16 +1081,26 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).preview).toBeNull()
   })
 
-  it('reports an occupied worktree during a user-requested restack with owner and task', async () => {
-    const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
-    mockCommands.applyStackRestack.mockResolvedValue({ status: 'error', error: {
-      code: 'worktree_occupied_by_agent', message: refusal,
-    } })
-    const store = useStacksStore()
-    const result = await store.applyRestack(repoPath, diamondStackFixture(), diamondPreviewAllVerdicts())
-    expect(result).toBe(false)
-    expect(useMessagesStore().items).toMatchObject([{ failure: { code: 'worktree_occupied_by_agent' },
-      text: refusal }])
+  it('waits for an occupied worktree during a user-requested restack', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const refusal = 'worktree occupied by agent reviewer on task NGG-1964'
+      const stack = diamondStackFixture()
+      mockCommands.listStacksForRepository.mockResolvedValue(listing([stack]))
+      mockCommands.applyStackRestack.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'worktree_occupied_by_agent', message: refusal,
+      } }).mockResolvedValue(ok(stackOperationFixture()))
+      const store = useStacksStore()
+      const result = store.applyRestack(repoPath, stack, diamondPreviewAllVerdicts())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledOnce()
+      expect(useMessagesStore().items).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+      expect(await result).toBe(true)
+      expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(2)
+      expect(store.stateFor(repoPath).operation?.id).toBe(stackOperationFixture().id)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('drives continue/skip/abort through the paused operation and refreshes state', async () => {

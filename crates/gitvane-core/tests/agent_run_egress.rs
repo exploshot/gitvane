@@ -52,6 +52,26 @@ struct OkTransport;
 
 struct ErrorTransport;
 
+struct RedirectTransport;
+
+impl HttpTransport for RedirectTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async {
+            Ok(HttpResponse {
+                status: 302,
+                location: Some("https://elsewhere.example.test/private".to_owned()),
+                body: EgressBody::Complete(Vec::new()),
+            })
+        })
+    }
+}
+
 impl HttpTransport for ErrorTransport {
     fn exchange<'a>(
         &'a self,
@@ -147,6 +167,29 @@ async fn gateway_execute_timeout_returns_failed_decision_and_response() {
     ));
 }
 
+#[tokio::test]
+async fn gateway_keeps_allowed_redirect_when_later_host_is_denied() {
+    let gateway = gateway_with_transport(Arc::new(RedirectTransport));
+    let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
+    let nonce = [7_u8; NONCE_BYTES];
+    let capability = gateway.issue(&session, &nonce, EGRESS_REVISION, None).expect("issue");
+    let outcome = gateway
+        .request(session, nonce, EGRESS_REVISION, package_request(&capability))
+        .await
+        .expect("gateway outcome");
+    assert_eq!(outcome.decisions.len(), 2);
+    assert_eq!(outcome.decisions[0].host.as_str(), PACKAGE_HOST);
+    assert!(matches!(
+        outcome.decisions[0].verdict,
+        GatewayEgressVerdict::Allowed { status: 302, .. }
+    ));
+    assert!(matches!(
+        outcome.decisions[1].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::RedirectNotAllowed)
+    ));
+    assert!(outcome.response.is_err());
+}
+
 impl HttpTransport for OkTransport {
     fn exchange<'a>(
         &'a self,
@@ -219,12 +262,14 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
     }))
     .expect("response");
     let transport = Arc::new(RefreshTransport { response, requests: Mutex::new(Vec::new()) });
-    let gateway = ProviderSessionGateway::configured_with_components(
-        Arc::clone(&store),
-        Arc::new(PublicResolver(Arc::new(AtomicUsize::new(0)))),
-        transport.clone(),
-    )
-    .with_profile_root(profile_root.clone());
+    let gateway = Arc::new(
+        ProviderSessionGateway::configured_with_components(
+            Arc::clone(&store),
+            Arc::new(PublicResolver(Arc::new(AtomicUsize::new(0)))),
+            transport.clone(),
+        )
+        .with_profile_root(profile_root.clone()),
+    );
     let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
     let nonce = [7_u8; NONCE_BYTES];
     let capability = gateway
@@ -255,15 +300,15 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
     .expect("request");
     let outcome = gateway
         .request(
-            session,
+            session.clone(),
             nonce,
             EGRESS_REVISION,
             GatewayEgressRequest {
-                capability,
+                capability: capability.clone(),
                 url: "https://auth.openai.com/oauth/token".to_owned(),
                 method: GatewayEgressMethod::Post,
                 account_id: selected.id.as_str().to_owned(),
-                body: request_body,
+                body: request_body.clone(),
                 headers: Vec::new(),
             },
         )
@@ -281,11 +326,54 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
     assert_eq!(requests.len(), 1);
     let outbound: serde_json::Value = serde_json::from_slice(&requests[0]).expect("outbound JSON");
     assert_eq!(outbound["refresh_token"], "old-refresh");
+    drop(requests);
     let effective = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
         .expect("host credential");
     let effective: serde_json::Value = serde_json::from_slice(&effective).expect("host JSON");
     assert_eq!(effective["tokens"]["refresh_token"], "new-refresh");
     assert_ne!(std::fs::read(directory.join("auth.json")).expect("base credential"), credential);
+
+    let pending = providers::subscription_auth::begin_guest_codex_refresh(
+        &profile_root,
+        &directory,
+        &request_body,
+    )
+    .await
+    .expect("held refresh lock");
+    let timed_gateway = Arc::clone(&gateway);
+    let timed_account = selected.id.as_str().to_owned();
+    let timed = tokio::spawn(async move {
+        timed_gateway
+            .request(
+                session,
+                nonce,
+                EGRESS_REVISION,
+                GatewayEgressRequest {
+                    capability,
+                    url: "https://auth.openai.com/oauth/token".to_owned(),
+                    method: GatewayEgressMethod::Post,
+                    account_id: timed_account,
+                    body: request_body,
+                    headers: Vec::new(),
+                },
+            )
+            .await
+    });
+    tokio::task::yield_now().await;
+    tokio::time::pause();
+    tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT + std::time::Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let timed = timed.await.expect("gateway task").expect("gateway outcome");
+    assert_eq!(timed.decisions.len(), 1);
+    assert!(matches!(
+        timed.decisions[0].verdict,
+        GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
+    ));
+    assert!(matches!(
+        timed.response,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    ));
+    drop(pending);
 }
 
 fn package_request(capability: &[u8]) -> GatewayEgressRequest {

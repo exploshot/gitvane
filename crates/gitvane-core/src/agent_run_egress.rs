@@ -16,11 +16,12 @@ use shared_types::microvm::{EgressDenyReason, EgressHost};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::Duration;
 
 const SESSION_NONCE_BYTES: usize = 32;
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const CODEX_REFRESH_URL: &str = "https://auth.openai.com/oauth/token";
+const EGRESS_GATEWAY_REPLY_GRACE: Duration = Duration::from_secs(1);
 
 struct SessionCapability {
     gateway: Gateway,
@@ -331,23 +332,28 @@ impl SessionGateway for ProviderSessionGateway {
     ) -> GatewayFuture<'_> {
         Box::pin(async move {
             let host = event_host(&request.url)?;
-            let started = Instant::now();
+            let refresh = request.url == CODEX_REFRESH_URL;
+            let deadline = tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT;
             let result = tokio::time::timeout(
-                EGRESS_FIRST_REPLY_TIMEOUT,
-                self.request_checked(session.clone(), nonce, revision, request, started),
+                EGRESS_FIRST_REPLY_TIMEOUT + EGRESS_GATEWAY_REPLY_GRACE,
+                self.request_checked(session.clone(), nonce, revision, request, deadline),
             )
             .await;
             match result {
                 Ok(Ok(outcome)) => Ok(outcome),
                 Ok(Err(error)) => Ok(gateway_error_outcome(host, error)),
-                Err(_) => Ok(gateway_error_outcome(
-                    host,
-                    Error::MicroVmFailed {
-                        stage: MicroVmStage::Egress,
-                        session_id: session,
-                        cause: None,
-                    },
-                )),
+                Err(_) => {
+                    let error = if refresh {
+                        Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed }
+                    } else {
+                        Error::MicroVmFailed {
+                            stage: MicroVmStage::Egress,
+                            session_id: session,
+                            cause: None,
+                        }
+                    };
+                    Ok(gateway_error_outcome(host, error))
+                }
             }
         })
     }
@@ -360,7 +366,7 @@ impl ProviderSessionGateway {
         nonce: [u8; SESSION_NONCE_BYTES],
         revision: u64,
         request: GatewayEgressRequest,
-        started: Instant,
+        deadline: tokio::time::Instant,
     ) -> Result<GatewayEgressOutcome> {
         if self.open(&session, &nonce, revision, &request.capability).is_err() {
             return Ok(GatewayEgressOutcome {
@@ -433,7 +439,8 @@ impl ProviderSessionGateway {
         };
         let exchange = egress
             .service
-            .execute(
+            .execute_until(
+                deadline,
                 session.clone(),
                 EgressRequest {
                     url: request.url,
@@ -467,56 +474,61 @@ impl ProviderSessionGateway {
             response
         };
         let response = match (pending_refresh, response) {
-            (Some((directory, pending)), Ok(mut response)) => {
-                let settled = match &response.body {
+            (Some((directory, pending)), Ok(response)) => {
+                let root = self.profile_root.as_ref().ok_or_else(denied)?;
+                match response.body {
                     EgressBody::Complete(body) => {
-                        let root = self.profile_root.as_ref().ok_or_else(denied)?;
                         providers::subscription_auth::settle_guest_codex_refresh(
                             root,
                             &directory,
                             pending,
                             response.status,
-                            body,
+                            &body,
                         )
+                        .map(|body| providers::egress::EgressResponse {
+                            status: response.status,
+                            body: EgressBody::Complete(body),
+                        })
                     }
-                    EgressBody::Streaming(_) => {
-                        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+                    EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
+                        let profile_root = root.to_path_buf();
+                        let (sender, receiver_out) = tokio::sync::mpsc::channel(1);
+                        let status = response.status;
+                        tokio::spawn(async move {
+                            let result =
+                                providers::subscription_auth::settle_guest_codex_refresh_stream(
+                                    &profile_root,
+                                    &directory,
+                                    pending,
+                                    status,
+                                    receiver,
+                                )
+                                .await;
+                            match result {
+                                Ok(body) => {
+                                    if sender.send(Ok(Some(body))).await.is_ok() {
+                                        let _ = sender.send(Ok(None)).await;
+                                    }
+                                }
+                                Err(error) => {
+                                    let _ = sender.send(Err(error)).await;
+                                }
+                            }
+                        });
+                        Ok(providers::egress::EgressResponse {
+                            status,
+                            body: EgressBody::Chunked(receiver_out),
+                        })
                     }
-                };
-                settled.map(|body| {
-                    response.body = EgressBody::Complete(body);
-                    response
-                })
+                }
             }
             (Some(_), Err(_)) => {
                 Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
             }
             (None, response) => response,
         };
-        let status = match &response {
-            Ok(response) => Some(response.status),
-            Err(_) => None,
-        };
-        let elapsed_ms = u64::try_from(started.elapsed().as_millis()).map_err(|_| denied())?;
-        let mut decisions = decisions
-            .into_iter()
-            .filter(|event| status.is_some() || event.decision != EgressDecision::Allowed)
-            .map(|event| {
-                let verdict = match event.decision {
-                    EgressDecision::Allowed => {
-                        let status = status.ok_or_else(denied)?;
-                        GatewayEgressVerdict::Allowed { status, elapsed_ms }
-                    }
-                    EgressDecision::ConnectFailed => {
-                        GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
-                    }
-                    EgressDecision::Refused(reason) => {
-                        GatewayEgressVerdict::Denied(deny_reason(reason))
-                    }
-                };
-                Ok(GatewayEgressDecision { host: EgressHost::try_from(event.host)?, verdict })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut decisions =
+            decisions.into_iter().map(gateway_decision).collect::<Result<Vec<_>>>()?;
         if response.is_err() && decisions.is_empty() {
             decisions.push(GatewayEgressDecision {
                 host,
@@ -530,6 +542,7 @@ impl ProviderSessionGateway {
                 body: match response.body {
                     EgressBody::Complete(bytes) => GatewayEgressBody::Complete(bytes),
                     EgressBody::Streaming(receiver) => GatewayEgressBody::Streaming(receiver),
+                    EgressBody::Chunked(receiver) => GatewayEgressBody::Chunked(receiver),
                 },
             }),
         })
@@ -551,6 +564,20 @@ fn gateway_error_outcome(host: EgressHost, error: Error) -> GatewayEgressOutcome
         }],
         response: Err(error),
     }
+}
+
+fn gateway_decision(event: providers::egress::EgressEvent) -> Result<GatewayEgressDecision> {
+    let verdict = match event.decision {
+        EgressDecision::Allowed => GatewayEgressVerdict::Allowed {
+            status: event.status.ok_or_else(denied)?,
+            elapsed_ms: event.elapsed_ms.ok_or_else(denied)?,
+        },
+        EgressDecision::ConnectFailed => {
+            GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed)
+        }
+        EgressDecision::Refused(reason) => GatewayEgressVerdict::Denied(deny_reason(reason)),
+    };
+    Ok(GatewayEgressDecision { host: EgressHost::try_from(event.host)?, verdict })
 }
 
 fn host_pattern_matches(pattern: &str, host: &str) -> bool {

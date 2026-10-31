@@ -94,6 +94,7 @@ HTTP_REQUEST_TOO_LARGE = 413
 HTTP_UPGRADE_REQUIRED = 426
 HTTP_SERVICE_UNAVAILABLE = 503
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
+CHUNKED_LENGTH = STREAM_LENGTH - 1
 STREAM_DATA = 1
 STREAM_END = 0
 STREAM_FAILED = 2
@@ -457,7 +458,7 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
                 client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                streaming = remaining == STREAM_LENGTH
+                streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
                 if not streaming and remaining > MAX_RESPONSE_BODY:
                     raise ValueError("egress response too large")
                 content = chunk[STATUS_BYTES + LENGTH_BYTES:]
@@ -595,22 +596,33 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
             remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
             content = reply[STATUS_BYTES + LENGTH_BYTES:]
-            streaming = remaining == STREAM_LENGTH
+            event_stream = remaining == STREAM_LENGTH
+            streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
             routing_response = (not package_request and parts[1] == CHATGPT_ROUTE
                                 and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
             if routing_response:
-                if streaming:
-                    raise ValueError("invalid workspace routing response")
                 payload = bytearray(content)
-                while len(payload) < remaining:
-                    chunk = read_message_while_connected(
-                        channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                    if not chunk or len(payload) + len(chunk) > remaining:
-                        raise ValueError("invalid egress response length")
-                    payload.extend(chunk)
+                if streaming:
+                    while True:
+                        chunk = read_message_while_connected(
+                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                        if chunk == bytes((STREAM_END,)):
+                            break
+                        if chunk == bytes((STREAM_FAILED,)) or len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                            raise ValueError("invalid workspace routing response")
+                        if len(payload) + len(chunk) - 1 > MAX_RESPONSE_BODY:
+                            raise ValueError("invalid egress response length")
+                        payload.extend(chunk[1:])
+                else:
+                    while len(payload) < remaining:
+                        chunk = read_message_while_connected(
+                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                        if not chunk or len(payload) + len(chunk) > remaining:
+                            raise ValueError("invalid egress response length")
+                        payload.extend(chunk)
                 selected_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
                 if not selected_account_id:
                     raise ValueError("missing workspace routing account")
@@ -618,13 +630,15 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 if host is not None:
                     WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
                 remaining = len(content)
+                streaming = False
+                event_stream = False
             self.send_response(status)
             if streaming:
                 self.send_header("Transfer-Encoding", HTTP_CHUNKED)
             else:
                 self.send_header("Content-Length", str(remaining))
             content_type = "application/octet-stream" if package_request else (
-                "text/event-stream" if streaming or is_stream_request(body) else "application/json")
+                "text/event-stream" if event_stream or is_stream_request(body) else "application/json")
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()
@@ -761,7 +775,7 @@ def request():
             return 1
         status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
         remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
-        streaming = remaining == STREAM_LENGTH
+        streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
         if not streaming and remaining > MAX_RESPONSE_BODY:
             return 1
         content = reply[STATUS_BYTES + LENGTH_BYTES:]

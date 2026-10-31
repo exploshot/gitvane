@@ -143,6 +143,7 @@ const EGRESS_RESPONSE_CHUNK_BYTES: usize = shared_types::microvm::MAX_SESSION_EV
 const EGRESS_DENIED_STATUS: u16 = 403;
 const EGRESS_UNAVAILABLE_STATUS: u16 = 503;
 const EGRESS_STREAM_LENGTH: u32 = u32::MAX;
+const EGRESS_CHUNKED_LENGTH: u32 = EGRESS_STREAM_LENGTH - 1;
 const EGRESS_STREAM_DATA: u8 = 1;
 const EGRESS_STREAM_END: u8 = 0;
 const EGRESS_STREAM_FAILED: u8 = 2;
@@ -1467,6 +1468,7 @@ pub struct GatewayEgressResponse {
 pub enum GatewayEgressBody {
     Complete(Vec<u8>),
     Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub enum GatewayEgressVerdict {
@@ -3548,6 +3550,11 @@ async fn send_egress_response(
         }
         Err(_) => (EGRESS_UNAVAILABLE_STATUS, GatewayEgressBody::Complete(Vec::new())),
     };
+    let stream_length = if matches!(&body, GatewayEgressBody::Chunked(_)) {
+        EGRESS_CHUNKED_LENGTH
+    } else {
+        EGRESS_STREAM_LENGTH
+    };
     match body {
         GatewayEgressBody::Complete(body) => {
             let length = u32::try_from(body.len())
@@ -3570,10 +3577,10 @@ async fn send_egress_response(
             }
             Ok(())
         }
-        GatewayEgressBody::Streaming(mut receiver) => {
+        GatewayEgressBody::Streaming(mut receiver) | GatewayEgressBody::Chunked(mut receiver) => {
             let mut first = Vec::with_capacity(EGRESS_RESPONSE_HEADER_BYTES);
             first.extend_from_slice(&status.to_be_bytes());
-            first.extend_from_slice(&EGRESS_STREAM_LENGTH.to_be_bytes());
+            first.extend_from_slice(&stream_length.to_be_bytes());
             if !send_egress_stream_frame(inner, request_id, first, flow).await? {
                 return Ok(());
             }
@@ -3626,6 +3633,14 @@ async fn send_egress_response(
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_END]).await?;
                         permit.forget();
                         break;
+                    }
+                    Some(Err(
+                        error
+                        @ Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed },
+                    )) => {
+                        send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
+                        permit.forget();
+                        return Err(error);
                     }
                     Some(Ok(Some(_))) | Some(Err(_)) | None => {
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;

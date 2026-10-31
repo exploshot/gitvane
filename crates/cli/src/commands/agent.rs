@@ -114,6 +114,10 @@ const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
+const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
+const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
+const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
@@ -1475,14 +1479,14 @@ fn run_detail_line(detail: &AgentRunDetail) -> String {
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_detail_line(detail)];
     if detail.egress_denial_overflow > 0 {
-        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+        lines.push(format!("{EGRESS_DENIED_OVERFLOW_LABEL}\t{}", detail.egress_denial_overflow));
     }
     if detail.egress_allowed_overflow > 0 {
-        lines.push(format!("egress-allowed-overflow\t{}", detail.egress_allowed_overflow));
+        lines.push(format!("{EGRESS_ALLOWED_OVERFLOW_LABEL}\t{}", detail.egress_allowed_overflow));
     }
     let mut allowed_lines = detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
         format!(
-            "egress-allowed\t{}\t{}\t{}\t{}",
+            "{EGRESS_ALLOWED_LABEL}\t{}\t{}\t{}\t{}",
             field(&allowed.host),
             allowed.status,
             allowed.elapsed_ms,
@@ -1499,7 +1503,7 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             None => "unknown".to_owned(),
         };
         format!(
-            "egress-denied\t{}\t{}\t{:?}\t{}\t{}\t{}",
+            "{EGRESS_DENIED_LABEL}\t{}\t{}\t{:?}\t{}\t{}\t{}",
             field(&denial.host),
             port,
             denial.reason,

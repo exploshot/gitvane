@@ -831,6 +831,54 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
 
+    def test_model_http_bridge_delivers_chunked_json_before_host_finishes(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'{"ok":'
+        second = b'true}'
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.CHUNKED_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        if release.wait(1):
+                            module.write_message(connection, bytes((module.STREAM_DATA,)) + second)
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertEqual(response.getheader('transfer-encoding'), 'chunked')
+                        self.assertEqual(response.getheader('content-type'), 'application/json')
+                        self.assertEqual(response.read(len(first)), first)
+                        release.set()
+                        self.assertEqual(response.read(), second)
+                        client.close()
+                finally:
+                    release.set()
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'
         first = b'data: one\n\n'
@@ -987,8 +1035,17 @@ class GuestEgressTests(unittest.TestCase):
                     for reply in replies:
                         with listener.accept()[0] as connection:
                             forwarded.append(json.loads(module.read_message(connection)))
-                            module.write_message(connection,
-                                                 struct.pack('>HI', HTTP_OK, len(reply)) + reply)
+                            if reply == routed:
+                                module.write_message(connection,
+                                                     struct.pack('>HI', HTTP_OK,
+                                                                 module.CHUNKED_LENGTH))
+                                module.write_message(connection,
+                                                     bytes((module.STREAM_DATA,)) + reply)
+                                module.write_message(connection,
+                                                     bytes((module.STREAM_END,)))
+                            else:
+                                module.write_message(connection,
+                                                     struct.pack('>HI', HTTP_OK, len(reply)) + reply)
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)

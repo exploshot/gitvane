@@ -1,13 +1,14 @@
 use gitvane_cli::release_lease::{
-    LAUNCHER_LEASE_FD, REPLACED_EXECUTABLE_SUFFIX, close_launcher_lease, hold_release,
-    resolve_running_executable,
+    LAUNCHER_LEASE_FD_ENV, LAUNCHER_LEASE_MIN_FD, REPLACED_EXECUTABLE_SUFFIX, close_launcher_lease,
+    hold_release, resolve_running_executable,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,8 @@ const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
+const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
+const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
 
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
@@ -94,6 +97,7 @@ fn direct_fd_63_stays_held() {
         let output = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "release_lease::direct_fd_63_stays_held", "--nocapture"])
             .env(FD_63_TEST_CHILD, "1")
+            .env(LAUNCHER_LEASE_FD_ENV, LAUNCHER_LEASE_MIN_FD.to_string())
             .output()
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -108,16 +112,85 @@ fn direct_fd_63_stays_held() {
     let executable = release.join(EXECUTABLE_NAME);
     fs::write(&executable, b"").unwrap();
     let held = hold_release(&executable).unwrap().unwrap();
-    let held = if held.as_raw_fd() == LAUNCHER_LEASE_FD {
+    let held = if held.as_raw_fd() == LAUNCHER_LEASE_MIN_FD {
         held
     } else {
-        assert!(unsafe { libc::dup2(held.as_raw_fd(), LAUNCHER_LEASE_FD) } >= 0);
+        assert!(unsafe { libc::dup2(held.as_raw_fd(), LAUNCHER_LEASE_MIN_FD) } >= 0);
         drop(held);
-        unsafe { File::from_raw_fd(LAUNCHER_LEASE_FD) }
+        unsafe { File::from_raw_fd(LAUNCHER_LEASE_MIN_FD) }
     };
     let held = Some(held);
     close_launcher_lease(&executable, &held).unwrap();
     assert!(!try_exclusive(&release));
+}
+
+#[test]
+fn launcher_preserves_occupied_fd_63() {
+    if std::env::var_os(OCCUPIED_FD_TEST_CHILD).is_some() {
+        let occupied = PathBuf::from(std::env::var_os(OCCUPIED_FD_PATH_ENV).unwrap());
+        let occupied_metadata = fs::metadata(&occupied).unwrap();
+        let fd_metadata = fs::metadata(format!("/dev/fd/{LAUNCHER_LEASE_MIN_FD}")).unwrap();
+        assert_eq!(
+            (fd_metadata.dev(), fd_metadata.ino()),
+            (occupied_metadata.dev(), occupied_metadata.ino())
+        );
+
+        let inherited = std::env::var(LAUNCHER_LEASE_FD_ENV).unwrap().parse::<i32>().unwrap();
+        assert!(inherited > LAUNCHER_LEASE_MIN_FD);
+        let executable = std::env::current_exe().unwrap();
+        let release = executable.parent().unwrap();
+        let lease_metadata = fs::metadata(format!("/dev/fd/{inherited}")).unwrap();
+        let release_metadata = fs::metadata(release).unwrap();
+        assert_eq!(
+            (lease_metadata.dev(), lease_metadata.ino()),
+            (release_metadata.dev(), release_metadata.ino())
+        );
+
+        let held = hold_release(&executable).unwrap();
+        close_launcher_lease(&executable, &held).unwrap();
+        assert_eq!(unsafe { libc::fcntl(inherited, libc::F_GETFD) }, -1);
+        assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+        let fd_metadata = fs::metadata(format!("/dev/fd/{LAUNCHER_LEASE_MIN_FD}")).unwrap();
+        assert_eq!(
+            (fd_metadata.dev(), fd_metadata.ino()),
+            (occupied_metadata.dev(), occupied_metadata.ino())
+        );
+        assert!(!try_exclusive(release));
+        drop(held);
+        assert!(try_exclusive(release));
+        return;
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_gv"), releases.join(LAUNCHER_NAME)).unwrap();
+    fs::copy(std::env::current_exe().unwrap(), release.join(EXECUTABLE_NAME)).unwrap();
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    let occupied = root.path().join("occupied");
+    fs::write(&occupied, b"occupied").unwrap();
+    let occupied_file = File::open(&occupied).unwrap();
+    let occupied_source = occupied_file.as_raw_fd();
+    let mut command = Command::new(releases.join(LAUNCHER_NAME));
+    command
+        .args(["--exact", "release_lease::launcher_preserves_occupied_fd_63", "--nocapture"])
+        .env(OCCUPIED_FD_TEST_CHILD, "1")
+        .env(OCCUPIED_FD_PATH_ENV, &occupied);
+    unsafe {
+        command.pre_exec(move || {
+            if libc::dup2(occupied_source, LAUNCHER_LEASE_MIN_FD) < 0
+                || libc::fcntl(LAUNCHER_LEASE_MIN_FD, libc::F_SETFD, 0) < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
 
 #[test]

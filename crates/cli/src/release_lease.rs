@@ -3,7 +3,7 @@ use shared_errors::{Error, Result};
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::ErrorKind;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
@@ -21,7 +21,8 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
 const CLI_NAME: &str = "gv";
-pub const LAUNCHER_LEASE_FD: i32 = 63;
+pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
+pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
 
 pub fn running_executable() -> Result<PathBuf> {
     let reported = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
@@ -124,14 +125,17 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
         open(&release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
-    if unsafe { libc::dup2(directory.as_raw_fd(), LAUNCHER_LEASE_FD) } < 0 {
+    let inherited =
+        unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD, LAUNCHER_LEASE_MIN_FD) };
+    if inherited < 0 {
         return Err(unavailable());
     }
-    if unsafe { libc::fcntl(LAUNCHER_LEASE_FD, libc::F_SETFD, 0) } < 0 {
-        return Err(unavailable());
-    }
+    let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
     let binary = release.join(CLI_NAME);
-    let error = Command::new(binary).args(std::env::args_os().skip(1)).exec();
+    let error = Command::new(binary)
+        .args(std::env::args_os().skip(1))
+        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
+        .exec();
     Err(Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: if error.kind() == ErrorKind::NotFound {
@@ -175,14 +179,22 @@ pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result
     let Some(release) = release else {
         return Ok(());
     };
-    if release.as_raw_fd() == LAUNCHER_LEASE_FD {
-        return Ok(());
-    }
     let unavailable = || Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: LAUNCHER_LEASE_UNAVAILABLE,
     };
-    let inherited = match std::fs::metadata(format!("/dev/fd/{LAUNCHER_LEASE_FD}")) {
+    let Some(inherited) = std::env::var_os(LAUNCHER_LEASE_FD_ENV) else {
+        return Ok(());
+    };
+    let inherited =
+        inherited.to_str().ok_or_else(unavailable)?.parse::<i32>().map_err(|_| unavailable())?;
+    if inherited < LAUNCHER_LEASE_MIN_FD {
+        return Err(unavailable());
+    }
+    if release.as_raw_fd() == inherited {
+        return Ok(());
+    }
+    let inherited_metadata = match std::fs::metadata(format!("/dev/fd/{inherited}")) {
         Ok(metadata) => metadata,
         Err(error)
             if error.kind() == ErrorKind::NotFound || error.raw_os_error() == Some(libc::EBADF) =>
@@ -192,10 +204,10 @@ pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result
         Err(_) => return Err(unavailable()),
     };
     let held = release.metadata().map_err(|_| unavailable())?;
-    if inherited.dev() != held.dev() || inherited.ino() != held.ino() {
+    if inherited_metadata.dev() != held.dev() || inherited_metadata.ino() != held.ino() {
         return Ok(());
     }
-    if unsafe { libc::close(LAUNCHER_LEASE_FD) } != 0 {
+    if unsafe { libc::close(inherited) } != 0 {
         return Err(unavailable());
     }
     Ok(())

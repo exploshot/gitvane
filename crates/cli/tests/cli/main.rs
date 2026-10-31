@@ -118,6 +118,8 @@ mod provider_review;
 mod rebase;
 #[path = "../reflog_differential.rs"]
 mod reflog_differential;
+#[path = "../release_lease.rs"]
+mod release_lease;
 #[path = "../remote.rs"]
 mod remote;
 #[path = "../remote_repository_settings.rs"]

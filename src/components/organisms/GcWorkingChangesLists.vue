@@ -203,7 +203,7 @@ async function loadPeer(): Promise<void> {
     && props.collectionRevision === collectionRevision
   let superseded = false
   try {
-    const result = await repository.listDiffFiles(path, { kind: comparison })
+    const result = await repository.listDiffFiles(path, { kind: comparison }, current)
     if (!current()) return
     if (result.status === 'error') {
       if (isJobSuperseded(result.error)) { superseded = true; return }

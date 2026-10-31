@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
-    BranchRemovalRejection, Error, PreviewSourceUnavailableReason, StashMutationRefusal,
-    SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal, SubtreeTrailerRejection,
+    BranchRemovalRejection, Error, HistoryIndexRetry, PreviewSourceUnavailableReason,
+    StashMutationRefusal, SubmoduleRemovalRefusal, SubmoduleUrlRefusal, SubtreeMutationRefusal,
+    SubtreeTrailerRejection,
 };
 
 #[test]
@@ -81,6 +82,14 @@ fn provider_account_mismatch_maps_to_credential_without_losing_diagnostic() {
     assert_eq!(ipc.code, IpcErrorCode::Credential);
     assert_eq!(ipc.message, error.to_string());
     assert_eq!(error.code(), "provider_account_mismatch");
+}
+
+#[test]
+fn history_index_reference_changes_request_recapture_while_contention_stays_busy() {
+    let changed = Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged };
+    assert_eq!(IpcError::from(changed).code, IpcErrorCode::RepositoryMetadataChanged);
+    let busy = Error::HistoryIndexRetry { reason: HistoryIndexRetry::WorkersBusy };
+    assert_eq!(IpcError::from(busy).code, IpcErrorCode::Busy);
 }
 
 #[test]

@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { GUEST_LAYER_JOB_KEYS, GUEST_LAYER_ROWS } from '@/constants/settings'
 import { useGuestLayersStore } from '@/stores/guestLayers'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -243,49 +244,64 @@ describe('guest image settings', () => {
     expect(useMessagesStore(pinia).items.some(item => item.text.includes('release missing'))).toBe(true)
   })
 
-  it('routes an in-use base refusal to the message centre and Background jobs', async () => {
-    commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'microvm_guest_base_view_in_use', message: BASE_IN_USE_MESSAGE,
-    } })
-    const { wrapper, pinia } = render()
-    await flushPromises()
-    await wrapper.get('[data-guest-layer-remove="base"]').trigger('click')
-    await flushPromises()
-    const messages = useMessagesStore(pinia).items
-    const toasts = useToastStore(pinia).items
-    const refusals = messages.filter(item => item.text.includes(BASE_IN_USE_MESSAGE))
-    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(BASE_IN_USE_MESSAGE))
-    expect(refusals).toHaveLength(1)
-    expect(refusals[0]?.action).toBeDefined()
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.retry).not.toBeNull()
-    expect(toasts).toHaveLength(0)
-    expect(wrapper.text()).not.toContain(BASE_IN_USE_MESSAGE)
+  it('keeps base removal pending through repeated contention and uses a new job for each retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      for (let attempt = 0; attempt < TRANSIENT_READ_RETRY.attempts + 1; attempt += 1) {
+        commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
+          code: 'microvm_guest_base_view_in_use', message: BASE_IN_USE_MESSAGE,
+        } })
+      }
+      const { wrapper, pinia } = render()
+      await flushPromises()
+      await wrapper.get('[data-guest-layer-remove="base"]').trigger('click')
+      await flushPromises()
+      for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts + 1; attempt += 1) {
+        expect(commands.removeGuestLayer).toHaveBeenCalledTimes(attempt)
+        expect(useMessagesStore(pinia).items.filter(item => item.text.includes(BASE_IN_USE_MESSAGE))).toHaveLength(0)
+        expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(BASE_IN_USE_MESSAGE))).toHaveLength(0)
+        await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+          ? TRANSIENT_READ_RETRY.waitDelayMs
+          : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+      }
+      await flushPromises()
+      const jobs = commands.removeGuestLayer.mock.calls.map(([, job]) => job.sequence)
+      expect(jobs).toHaveLength(TRANSIENT_READ_RETRY.attempts + 2)
+      expect(new Set(jobs).size).toBe(jobs.length)
+      expect(useGuestLayersStore(pinia).pending).toBeNull()
+      expect(useMessagesStore(pinia).items.filter(item => item.text.includes(BASE_IN_USE_MESSAGE))).toHaveLength(0)
+      expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(BASE_IN_USE_MESSAGE))).toHaveLength(0)
+      expect(useToastStore(pinia).items).toHaveLength(0)
+      expect(wrapper.text()).not.toContain(BASE_IN_USE_MESSAGE)
+    } finally { vi.useRealTimers() }
   })
 
   it.each([
     { name: 'one', selector: '[data-guest-layer-remove="rust-toolchain"]', argument: 'rust-toolchain' },
     { name: 'all', selector: '[data-guest-layer-remove-all]', argument: null },
-  ])('routes an in-use optional layer refusal from remove $name to the message centre and Background jobs', async ({ selector, argument }) => {
-    commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'microvm_guest_layer_in_use', message: LAYER_IN_USE_MESSAGE,
-    } })
-    const { wrapper, pinia } = render()
-    await flushPromises()
-    await wrapper.get(selector).trigger('click')
-    await flushPromises()
-    expect(commands.removeGuestLayer).toHaveBeenCalledWith(argument, {
-      queryKey: argument === null ? GUEST_LAYER_JOB_KEYS.removeAll : `${GUEST_LAYER_JOB_KEYS.remove}:${argument}`, sequence: expect.any(Number),
-    })
-    const messages = useMessagesStore(pinia).items
-    const toasts = useToastStore(pinia).items
-    const refusals = messages.filter(item => item.text.includes(LAYER_IN_USE_MESSAGE))
-    const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(LAYER_IN_USE_MESSAGE))
-    expect(refusals).toHaveLength(1)
-    expect(refusals[0]?.action).toBeDefined()
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.retry).not.toBeNull()
-    expect(toasts).toHaveLength(0)
-    expect(wrapper.text()).not.toContain(LAYER_IN_USE_MESSAGE)
+  ])('retries in-use optional layer removal from remove $name without a failure', async ({ selector, argument }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      commands.removeGuestLayer.mockResolvedValueOnce({ status: 'error', error: {
+        code: 'microvm_guest_layer_in_use', message: LAYER_IN_USE_MESSAGE,
+      } })
+      const { wrapper, pinia } = render()
+      await flushPromises()
+      await wrapper.get(selector).trigger('click')
+      await flushPromises()
+      expect(commands.removeGuestLayer).toHaveBeenCalledWith(argument, {
+        queryKey: argument === null ? GUEST_LAYER_JOB_KEYS.removeAll : `${GUEST_LAYER_JOB_KEYS.remove}:${argument}`, sequence: expect.any(Number),
+      })
+      expect(useMessagesStore(pinia).items.filter(item => item.text.includes(LAYER_IN_USE_MESSAGE))).toHaveLength(0)
+      expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(LAYER_IN_USE_MESSAGE))).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs)
+      await flushPromises()
+      expect(commands.removeGuestLayer).toHaveBeenCalledTimes(2)
+      expect(useGuestLayersStore(pinia).pending).toBeNull()
+      expect(useMessagesStore(pinia).items.filter(item => item.text.includes(LAYER_IN_USE_MESSAGE))).toHaveLength(0)
+      expect(useBackgroundTasksStore(pinia).failures.filter(item => item.message.includes(LAYER_IN_USE_MESSAGE))).toHaveLength(0)
+      expect(useToastStore(pinia).items).toHaveLength(0)
+      expect(wrapper.text()).not.toContain(LAYER_IN_USE_MESSAGE)
+    } finally { vi.useRealTimers() }
   })
 })

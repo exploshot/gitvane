@@ -26,8 +26,8 @@ use agents::{
 use agents::{
     AgentRunner, LeaseError, LeaseService, MAX_LIMIT_ATTEMPTS, RepositoryLeaseFence,
     RepositoryLeasePermit, RepositoryLeaseScope, RepositoryLeaseStatus, RunContext, RunHandle,
-    RunLifecycle, RunTransition, RunnerStopProof, RunnerStopReport, RunnerStopVerdict,
-    WorktreeAuthority, apply_run_transition,
+    RunLifecycle, RunStartFence, RunTransition, RunnerStopProof, RunnerStopReport,
+    RunnerStopVerdict, WorktreeAuthority, apply_run_transition,
 };
 use git_engine::{
     AgentWorktreeIdentity, WorktreeBranch, agent_worktree_path, current_worktree_branch,
@@ -129,6 +129,33 @@ const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
 #[cfg(feature = "test-support")]
 const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
 pub const AGENT_RUN_REPLAY_CAPACITY: u32 = AGENT_RUN_PAGE_LIMIT;
+
+struct LocalRunStartFence {
+    permit: Arc<RepositoryLocalLeasePermit>,
+    admission: Arc<RepositoryAdmission>,
+}
+
+impl RunStartFence for LocalRunStartFence {
+    fn publish(&self, operation: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        let map = |error| map_lease_conflict(map_lease_error(&self.admission, error));
+        let publication = self.permit.enter_publication().map_err(map)?;
+        publication.checkpoint().map_err(map)?;
+        let result = operation();
+        let checked = publication.checkpoint();
+        let released = publication.release();
+        result?;
+        checked.map_err(map)?;
+        released.map_err(map)
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub fn local_run_start_fence_for_test(
+    permit: Arc<RepositoryLocalLeasePermit>,
+    admission: Arc<RepositoryAdmission>,
+) -> Arc<dyn RunStartFence> {
+    Arc::new(LocalRunStartFence { permit, admission })
+}
 
 fn inbox_wake_input(model: ModelField) -> Result<AgentRunInput> {
     Ok(AgentRunInput::new(BoundedText::new(INBOX_WAKE_PROMPT.to_owned())?, Vec::new())?
@@ -2937,7 +2964,7 @@ impl RunServices {
             }
             Err(error) => return Err(error),
         };
-        let (occupied, repository_conflicts) =
+        let (occupied, repository_conflict) =
             active_run_counts(self.store.as_ref(), &run, in_flight_admissions).await?;
         if occupied
             >= self.capacity.min(self.leases.capacity()).min(
@@ -2946,7 +2973,7 @@ impl RunServices {
                     .max_concurrent_agents as usize,
             )
             || (capacity > 0 && occupied >= capacity)
-            || repository_conflicts > 0
+            || repository_conflict.is_some()
         {
             return Ok(run);
         }
@@ -4569,7 +4596,7 @@ impl RunServices {
         let repository_identity = repository_identity_from_directory(admission.common())?;
         let authority = Arc::new(RunWorktreeAuthority {
             scope: Arc::clone(&self.scope),
-            admission,
+            admission: Arc::clone(&admission),
             identity: identity.clone(),
             common_directory,
             checkout_directory: directory.directory(),
@@ -4604,6 +4631,10 @@ impl RunServices {
             worktree: identity,
             required_isolation: prepared.run.required_isolation,
             lease_fence: permit.grant().record().fence(),
+            launch_fence: Arc::new(LocalRunStartFence {
+                permit: Arc::clone(&permit),
+                admission: Arc::clone(&admission),
+            }),
             repository_path,
             worktree_handle,
             owner,
@@ -4660,7 +4691,16 @@ impl RunServices {
         limit: u32,
     ) -> Result<AgentRunDetail> {
         self.get(run_id).await?;
-        self.store.get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit).await
+        let mut detail = self
+            .store
+            .get_agent_run_detail(run_id, after_step_sequence, after_artifact_id, limit)
+            .await?;
+        if detail.run.state == RunState::Queued {
+            let (_, conflict) =
+                active_run_counts(self.store.as_ref(), &detail.run, &HashSet::new()).await?;
+            detail.repository_conflict_run_id = conflict;
+        }
+        Ok(detail)
     }
 
     pub async fn read_artifact_chunk(
@@ -6311,6 +6351,63 @@ impl RunServices {
         }))
     }
 
+    async fn cancel_recovery_blocked(&self, original: &AgentRunRecord) -> Result<AgentRun> {
+        let _reconcile = self.reconcile_lock.lock().await;
+        let record = self.store.get_agent_run(original.run.run_id).await?;
+        if record.run.revision != original.run.revision {
+            return Err(run_error(AgentRunError::RevisionConflict {
+                run_id: original.run.run_id.to_hex(),
+            }));
+        }
+        self.admit_record(&record)?;
+        if self.worktree_changed(&record) {
+            return Err(run_error(AgentRunError::WorktreeChanged {
+                run_id: record.run.run_id.to_hex(),
+            }));
+        }
+        if self.owner_live(&record)? {
+            return Err(self.owner_conflict(&record)?);
+        }
+        let old_fence = RepositoryLeaseFence::new(record.lease_fence.ok_or_else(persistence)?)
+            .map_err(|_| persistence())?;
+        let proof = self
+            .runner
+            .recover_lost(record.run.run_id, record.run.attempt, old_fence)
+            .await?
+            .ok_or_else(|| {
+                run_error(AgentRunError::StopUnconfirmed { run_id: record.run.run_id.to_hex() })
+            })?;
+        let permit = self.advance_reconcile_fence(&record)?;
+        if !proof.confirms_fenced_attempt(
+            record.run.run_id,
+            record.run.attempt,
+            old_fence,
+            permit.grant().record().fence(),
+        ) {
+            return Err(run_error(AgentRunError::StopUnconfirmed {
+                run_id: record.run.run_id.to_hex(),
+            }));
+        }
+        let intent = self.terminal_transition(&record, RunTransition::CancelRequested).await?;
+        let current = self.store.get_agent_run(intent.run_id).await?;
+        let mut cancelled = self.terminal_transition(&current, RunTransition::Cancelled).await?;
+        if let Err(error) = self.runner.complete_recovery(proof).await {
+            eprintln!("agent run recovery completion unavailable: {error}");
+            self.pending_recovery_proofs.lock().await.insert(cancelled.run_id, proof);
+        }
+        if cancelled.worktree_id.is_some() && cancelled.disposition == WorktreeDisposition::Active {
+            let current = self.store.get_agent_run(cancelled.run_id).await?;
+            cancelled = self
+                .terminal_transition(
+                    &current,
+                    RunTransition::Cleanup(WorktreeDisposition::RetainedUnknown),
+                )
+                .await?;
+        }
+        self.queue_notify.notify_one();
+        Ok(cancelled)
+    }
+
     async fn control(
         &self,
         run_id: AgentRunId,
@@ -6441,6 +6538,12 @@ impl RunServices {
         ) {
             let mut live = self.live.lock().await;
             let Some(entry) = live.get_mut(&run_id) else {
+                drop(live);
+                if matches!(action, Control::Cancel)
+                    && record.run.state == RunState::RecoveryBlocked
+                {
+                    return self.cancel_recovery_blocked(&record).await;
+                }
                 return Err(self.owner_conflict(&record)?);
             };
             let live_lease_id = entry.permit.grant().record().holder().lease_id().to_hex();
@@ -7121,10 +7224,10 @@ async fn active_run_counts(
     store: &SqlStore,
     candidate: &AgentRun,
     in_flight_admissions: &HashSet<AgentRunId>,
-) -> Result<(usize, usize)> {
+) -> Result<(usize, Option<AgentRunId>)> {
     let mut cursor = None;
     let mut total = in_flight_admissions.len();
-    let mut repository = 0usize;
+    let mut repository = None;
     loop {
         let page = store.list_agent_runs_for_reconcile(cursor, AGENT_RUN_PAGE_LIMIT).await?;
         for record in page.rows {
@@ -7140,14 +7243,15 @@ async fn active_run_counts(
                 if !in_flight_admissions.contains(&record.run.run_id) {
                     total = total.checked_add(1).ok_or_else(persistence)?;
                 }
-                if record.run.repository_id == candidate.repository_id
+                if repository.is_none()
+                    && record.run.repository_id == candidate.repository_id
                     && !(candidate.kind == RunKind::Author
                         && candidate.required_isolation == IsolationClass::MicroVm
                         && record.run.kind == RunKind::Author
                         && record.run.required_isolation == IsolationClass::MicroVm
                         && matches!(record.run.state, RunState::Preparing | RunState::Running))
                 {
-                    repository = repository.checked_add(1).ok_or_else(persistence)?;
+                    repository = Some(record.run.run_id);
                 }
             }
         }

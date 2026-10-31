@@ -753,7 +753,7 @@ describe('review analysis store', () => {
     }
   })
 
-  it('retries a busy node expansion read without a message and loads its page', async () => {
+  it('keeps a busy node expansion queued past its retry bound and loads its page', async () => {
     const plan = analysis()
     plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -761,7 +761,9 @@ describe('review analysis store', () => {
     await store.load(review, headOid)
     let attempts = 0
     mockCommands.getReviewNodeExpansions.mockImplementation(async (_scope: ReviewAnalysisScope, ordinal: number) => {
-      if (ordinal === 2 && attempts++ === 0) return { status: 'error', error: { code: IPC_SCHEDULER_SATURATED_ERROR_CODE, message: 'Workers busy' } }
+      if (ordinal === 2 && attempts++ < REVIEW_READ_BUSY_MAX_ATTEMPTS + 1) {
+        return { status: 'error', error: { code: IPC_SCHEDULER_SATURATED_ERROR_CODE, message: 'Workers busy' } }
+      }
       return ok([])
     })
     vi.useFakeTimers()
@@ -770,9 +772,19 @@ describe('review analysis store', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(store.active.pageWaiting[2]).toBeUndefined()
       expect(useMessagesStore().items).toHaveLength(0)
-      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      expect(mockCommands.getReviewNodeExpansions.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      const cappedDelay = REVIEW_READ_BUSY_BACKOFF_MS
+        * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (REVIEW_READ_BUSY_MAX_ATTEMPTS - 2)
+      await vi.advanceTimersByTimeAsync(cappedDelay * 2)
       await loading
-      expect(mockCommands.getReviewNodeExpansions.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(2)
+      expect(mockCommands.getReviewNodeExpansions.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS + 2)
       expect(store.active.pages[2]).toBeDefined()
       expect(store.active.pageErrors[2]).toBeUndefined()
       expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
@@ -844,7 +856,48 @@ describe('review analysis store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('publishes one retryable page failure after its busy limit', async () => {
+  it('keeps a busy page queued past its retry bound and loads it without a failure', async () => {
+    const plan = analysis()
+    plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
+    mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    let attempts = 0
+    mockCommands.getReviewAnalysisPage.mockImplementation(async (_context: WorkspaceReview, ordinal: number) => ordinal === 2
+      && attempts++ < REVIEW_READ_BUSY_MAX_ATTEMPTS + 1
+      ? { status: 'error', error: { code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy' } } : ok(pages[ordinal]))
+    vi.useFakeTimers()
+    try {
+      const loading = store.focusStack(2)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useMessagesStore().items).toHaveLength(0)
+      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
+        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
+      }
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS)
+      expect(store.active.pageWaiting[2]).toBeUndefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+      const cappedDelay = REVIEW_READ_BUSY_BACKOFF_MS
+        * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (REVIEW_READ_BUSY_MAX_ATTEMPTS - 2)
+      await vi.advanceTimersByTimeAsync(cappedDelay * 2)
+      await loading
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
+        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS + 2)
+      expect(store.active.pages[2]).toBeDefined()
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('abandons a busy page read after its scope expires without a failure', async () => {
     const plan = analysis()
     plan.stacks = ['first', 'second', 'third'].map(id => reviewStack({ id, title: id, explanation: '', fileIds: [] }))
     mockCommands.fixtureAnalysis.mockResolvedValue(ok(plan))
@@ -856,26 +909,15 @@ describe('review analysis store', () => {
     try {
       const loading = store.focusStack(2)
       await vi.advanceTimersByTimeAsync(0)
-      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'review-analysis-page')).toHaveLength(1)
-      expect(useMessagesStore().items).toHaveLength(0)
-      for (let attempt = 1; attempt < REVIEW_READ_BUSY_MAX_ATTEMPTS; attempt += 1) {
-        await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS * REVIEW_READ_BUSY_RETRY_MULTIPLIER ** (attempt - 1))
-      }
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+      store.invalidatePageRequests(store.active)
+      await vi.advanceTimersByTimeAsync(REVIEW_READ_BUSY_BACKOFF_MS)
       await loading
-      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2))
-        .toHaveLength(REVIEW_READ_BUSY_MAX_ATTEMPTS)
-      expect(store.active.pageWaiting[2]).toBeUndefined()
-      expect(store.active.pageErrors[2]).toBe(REVIEW_ANALYSIS_COPY.busyFailed)
-      const failures = useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')
-      const messages = useMessagesStore().items.filter(item => item.identity.kind === 'review-analysis')
-      expect(failures).toHaveLength(1)
-      expect(messages).toHaveLength(1)
-      expect(failures[0]?.messageKey).toBe(messages[0]?.key)
-      expect(failures[0]?.retry?.available()).toBe(true)
-      expect(messages[0]?.action?.disabled?.()).toBe(false)
-    } finally {
-      vi.useRealTimers()
-    }
+      expect(mockCommands.getReviewAnalysisPage.mock.calls.filter(([, ordinal]) => ordinal === 2)).toHaveLength(1)
+      expect(store.active.pageErrors[2]).toBeUndefined()
+      expect(useBackgroundTasksStore().failures.filter(task => task.kind === 'review-analysis-page')).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('retains the failed head when a new head becomes active', async () => {
@@ -2591,7 +2633,7 @@ describe('reviewAnalysisMessage', () => {
     }
     useMessagesStore().add({ key: 'busy-review-plan', failure: { kind: 'review-analysis', code: INDEX_BUSY_ERROR_CODE },
       severity: 'error', source: REVIEW_ANALYSIS_COPY.title, text: REVIEW_ANALYSIS_COPY.busyFailed,
-      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } })
+      action: { label: REVIEW_ANALYSIS_COPY.retry, run: async () => {} } }, { exhaustedTransient: true })
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0]?.action).toBeDefined()
     expect(useToastStore().items).toHaveLength(1)

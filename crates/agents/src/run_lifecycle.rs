@@ -746,6 +746,7 @@ pub struct RunContext {
     pub worktree: AgentWorktreeIdentity,
     pub required_isolation: IsolationClass,
     pub lease_fence: RepositoryLeaseFence,
+    pub launch_fence: Arc<dyn RunStartFence>,
     pub repository_path: String,
     pub worktree_handle: WorktreeHandle,
     pub owner: String,
@@ -757,6 +758,10 @@ pub struct RunContext {
     pub guest_mcp: Option<GuestMcpAdmission>,
     pub environment: Option<AgentEnvironmentRun>,
     pub restored_environment_key: Option<store::SelectedAgentEnvironmentSnapshot>,
+}
+
+pub trait RunStartFence: Send + Sync {
+    fn publish(&self, operation: &mut dyn FnMut() -> Result<()>) -> Result<()>;
 }
 
 pub struct AgentEnvironmentRun {

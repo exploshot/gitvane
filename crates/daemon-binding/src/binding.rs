@@ -21,7 +21,9 @@ use shared_types::remote_workers::{
     WorkerTaskId, WorkerTaskInput,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
-use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
+use workspace_runtime::agent_leases::{
+    break_admitted_lease, list_admitted_leases, list_common_leases,
+};
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -1625,6 +1627,9 @@ impl DaemonReadBinding {
             LeaseControlOperation::List {} => Ok(LeaseControlResult::Listed {
                 leases: RemoteLeaseList::try_from(self.list_worker_leases(admission)?)?,
             }),
+            LeaseControlOperation::ListRepository {} => Ok(LeaseControlResult::Listed {
+                leases: RemoteLeaseList::try_from(self.list_repository_leases(&admission)?)?,
+            }),
             LeaseControlOperation::Break { lease_id } => {
                 stop.checkpoint()?;
                 let local = list_admitted_leases(&admission, &self.leases)?
@@ -1662,6 +1667,19 @@ impl DaemonReadBinding {
                 Ok(LeaseControlResult::BreakRequested { lease_id })
             }
         }
+    }
+
+    fn list_repository_leases(
+        &self,
+        admission: &Arc<RepositoryAdmission>,
+    ) -> Result<Vec<AgentWorktreeLease>> {
+        let mut listed = list_common_leases(admission, &self.leases)?;
+        for worker in self.list_worker_leases(Arc::clone(admission))? {
+            if !listed.iter().any(|lease| lease.lease_id == worker.lease_id) {
+                listed.push(worker);
+            }
+        }
+        Ok(listed)
     }
 
     fn list_worker_leases(

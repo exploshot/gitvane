@@ -1523,6 +1523,7 @@ pub struct SessionServices {
     transport: Arc<dyn GuestTransport>,
     transport_factory: Option<Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>>,
     clock: Arc<dyn SessionClock>,
+    worktree_revalidator: Arc<dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync>,
 }
 
 impl SessionServices {
@@ -1533,7 +1534,15 @@ impl SessionServices {
         transport: Arc<dyn GuestTransport>,
         clock: Arc<dyn SessionClock>,
     ) -> Self {
-        Self { backend, records, gateway, transport, transport_factory: None, clock }
+        Self {
+            backend,
+            records,
+            gateway,
+            transport,
+            transport_factory: None,
+            clock,
+            worktree_revalidator: Arc::new(WorktreeShare::revalidate),
+        }
     }
 
     pub fn with_transport_factory(
@@ -1541,6 +1550,15 @@ impl SessionServices {
         factory: Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>,
     ) -> Self {
         self.transport_factory = Some(factory);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_worktree_revalidator_for_test(
+        mut self,
+        revalidator: Arc<dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync>,
+    ) -> Self {
+        self.worktree_revalidator = revalidator;
         self
     }
 
@@ -1684,7 +1702,7 @@ struct SessionInner {
     limits: ResourceLimits,
     backend: Arc<BackendHandle>,
     artifacts: Mutex<Option<SessionArtifacts>>,
-    share: Mutex<Option<WorktreeShare>>,
+    share: Mutex<Option<Arc<WorktreeShare>>>,
     scratch: Mutex<Option<ScratchLayer>>,
     services: SessionServices,
     runtime: tokio::runtime::Handle,
@@ -2386,7 +2404,7 @@ impl MicroVmSession {
             limits: spec.limits,
             backend,
             artifacts: Mutex::new(Some(spec.artifacts)),
-            share: Mutex::new(Some(share)),
+            share: Mutex::new(Some(Arc::new(share))),
             scratch: Mutex::new(Some(scratch)),
             services,
             runtime,
@@ -3131,10 +3149,8 @@ async fn monitor(inner: Arc<SessionInner>) {
     let mut requests = tokio::task::JoinSet::new();
     let mut refusals = tokio::task::JoinSet::new();
     let mut egress_flows: BTreeMap<u64, Arc<EgressFlow>> = BTreeMap::new();
-    let mut worktree_check = tokio::time::interval_at(
-        tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL,
-        WORKTREE_CHECK_INTERVAL,
-    );
+    let mut worktree_scans = tokio::task::JoinSet::new();
+    let mut next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
     let _outcome = loop {
         if *stopped.borrow() {
             return;
@@ -3148,13 +3164,6 @@ async fn monitor(inner: Arc<SessionInner>) {
             }
             _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                 break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
-            }
-            _ = worktree_check.tick() => {
-                let checked = lock(&inner.share, &inner.description.session_id)
-                    .and_then(|share| share.as_ref().ok_or_else(|| {
-                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
-                    })?.revalidate());
-                if let Err(error) = checked { break Err(error); }
             }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
@@ -3248,6 +3257,29 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Ok(()) => {}
                     Err(error) => break Err(error),
                 }
+            }
+            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {
+                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
+                    }
+                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Err(_)) | None => {
+                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() => {
+                let share = match lock(&inner.share, &inner.description.session_id)
+                    .and_then(|share| share.as_ref().cloned().ok_or_else(|| {
+                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
+                    }))
+                {
+                    Ok(share) => share,
+                    Err(error) => break Err(error),
+                };
+                let revalidator = Arc::clone(&inner.services.worktree_revalidator);
+                worktree_scans.spawn_blocking(move || revalidator(&share));
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }

@@ -47,8 +47,9 @@ use agents::{
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
     GuestRunLaunch, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
     RepositoryLeaseFence, RunContext, RunLaunch, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    RunnerOutputFrame, RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
+    start_owned_contained_worker,
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
@@ -633,6 +634,18 @@ const TEST_EGRESS_HOST: &str = "blocked.example";
 const LARGE_EGRESS_BYTES: usize = shared_types::microvm::MAX_SESSION_EVENT_BYTES * 2 + 17;
 const LARGE_EGRESS_URL: &str = "https://allowed.example.test/large";
 const TEST_EGRESS_MAILBOX_CREDITS: u32 = 64;
+const SLOW_SCAN_OVERDUE: Duration = Duration::from_millis(300);
+const SLOW_SCAN_RELEASE_DEADLINE: Duration = Duration::from_secs(5);
+const WORKTREE_MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(2);
+const EXPECTED_SCAN_GUEST_EVENTS: usize = 2;
+const EXPECTED_SCAN_EGRESS_DENIALS: usize = 1;
+const EXPECTED_SCAN_EGRESS_REPLIES: usize = 1;
+const MIN_DRAINED_SCAN_FRAMES: usize = 1;
+const SCAN_EGRESS_CREDIT: u32 = 1;
+const STOP_SCAN_RUN_ATTEMPT: u64 = 1;
+const EXPECTED_STOP_SCAN_COUNT: usize = 1;
+const SCAN_OUTPUT: &[u8] = b"scan-progress";
+const INVALID_SCAN_EGRESS_REQUEST: &[u8] = b"{}";
 const SLOW_EGRESS_CHUNK_INTERVAL: Duration = Duration::from_secs(100);
 const SLOW_EGRESS_RUNTIME: Duration = Duration::from_secs(5 * 60);
 const TEST_INVALID_OUTPUT: &[u8] = b"guest \xff";
@@ -2556,6 +2569,9 @@ impl SessionRecords for FakeRecords {
             }
             if next == MicroVmState::Ready {
                 log.lock().expect("log").push("ready");
+            }
+            if next == MicroVmState::Failed {
+                log.lock().expect("log").push("failed");
             }
             let mut records = records.lock().expect("records");
             let row = records
@@ -6823,7 +6839,9 @@ async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() 
     let early_exit = Arc::clone(&fixture.early_exit);
     let (session, events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let handle = session
+        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
+        .expect("run handle");
     assert_eq!(handle.inspect_micro_vm().await.expect("live probe"), RunnerLiveness::Alive);
     early_exit.store(true, Ordering::Release);
     assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
@@ -6884,6 +6902,155 @@ async fn fake_vsock_egress_request_emits_denial_on_run_stream() {
         SessionEvent::EgressDenied { reason: EgressDenyReason::InvalidRequest, .. }
     ));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn slow_worktree_scan_drains_guest_frames_and_answers_egress() {
+    let fixture = Fixture::new(None);
+    let scan_started = Arc::new(Notify::new());
+    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let started = Arc::clone(&scan_started);
+    let gate = Arc::clone(&scan_gate);
+    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
+        started.notify_one();
+        let (lock, changed) = &*gate;
+        let released = lock.lock().expect("scan gate");
+        let (released, _) = changed
+            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
+            .expect("scan gate wait");
+        assert!(*released, "scan gate was not released");
+        share.revalidate()
+    }));
+    let frames = Arc::clone(&fixture.frames);
+    let frames_available = Arc::clone(&fixture.frames_available);
+    let egress_replies = Arc::clone(&fixture.egress_replies);
+    let guest_nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
+        .await
+        .expect("scan started");
+    tokio::time::sleep(SLOW_SCAN_OVERDUE).await;
+    let nonce = guest_nonce.lock().expect("guest nonce").expect("handshake nonce");
+    let session_id = session.description().session_id.clone();
+    let output = GuestFrame::new(
+        GuestChannel::Stdio(StdioChannel::Stdout),
+        session_id.clone(),
+        nonce,
+        FIRST_EVENT_SEQUENCE,
+        SCAN_OUTPUT.to_vec(),
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("output frame");
+    let egress = GuestFrame::new(
+        GuestChannel::Egress,
+        session_id,
+        nonce,
+        FIRST_EVENT_SEQUENCE,
+        egress_json_with_credit(INVALID_SCAN_EGRESS_REQUEST.to_vec(), SCAN_EGRESS_CREDIT),
+        agents::microvm::protocol::FrameLimits::default(),
+    )
+    .expect("egress frame");
+    frames.lock().expect("frames").extend([output, egress]);
+    frames_available.notify_one();
+    let mut delivered = Vec::new();
+    for _ in 0..EXPECTED_SCAN_GUEST_EVENTS {
+        delivered.push(
+            tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv())
+                .await
+                .expect("event deadline")
+                .expect("guest event"),
+        );
+    }
+    let drained_frames =
+        delivered.iter().filter(|event| matches!(event, SessionEvent::Stdout { .. })).count();
+    assert!(drained_frames >= MIN_DRAINED_SCAN_FRAMES);
+    assert_eq!(
+        delivered.iter().filter(|event| matches!(event, SessionEvent::EgressDenied { .. })).count(),
+        EXPECTED_SCAN_EGRESS_DENIALS
+    );
+    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
+        loop {
+            if !egress_replies.lock().expect("egress replies").is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("egress reply deadline");
+    let reply_count = egress_replies.lock().expect("egress replies").len();
+    assert!(reply_count > 0);
+    assert_eq!(reply_count, EXPECTED_SCAN_EGRESS_REPLIES);
+    let (lock, changed) = &*scan_gate;
+    *lock.lock().expect("scan gate") = true;
+    changed.notify_one();
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn stop_during_worktree_scan_confirms_teardown_and_ends_checks() {
+    let fixture = Fixture::new(None);
+    let scan_started = Arc::new(Notify::new());
+    let scan_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let started = Arc::clone(&scan_started);
+    let gate = Arc::clone(&scan_gate);
+    let checked = Arc::clone(&checks);
+    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |share| {
+        checked.fetch_add(1, Ordering::AcqRel);
+        started.notify_one();
+        let (lock, changed) = &*gate;
+        let released = lock.lock().expect("scan gate");
+        let (released, _) = changed
+            .wait_timeout_while(released, SLOW_SCAN_RELEASE_DEADLINE, |released| !*released)
+            .expect("scan gate wait");
+        assert!(*released, "scan gate was not released");
+        share.revalidate()
+    }));
+    let (session, events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, scan_started.notified())
+        .await
+        .expect("scan started");
+    let stop_started = Instant::now();
+    let report = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, handle.stop_micro_vm())
+        .await
+        .expect("stop deadline")
+        .expect("stop report");
+    assert!(stop_started.elapsed() < WORKTREE_MONITOR_TEST_DEADLINE);
+    assert!(report.confirmed());
+    assert!(!matches!(report.verdict(), RunnerStopVerdict::NotConfirmed));
+    let (lock, changed) = &*scan_gate;
+    *lock.lock().expect("scan gate") = true;
+    changed.notify_one();
+    tokio::time::sleep(SLOW_SCAN_OVERDUE).await;
+    let scan_count = checks.load(Ordering::Acquire);
+    assert!(scan_count > 0);
+    assert_eq!(scan_count, EXPECTED_STOP_SCAN_COUNT);
+}
+
+#[tokio::test]
+async fn worktree_revalidation_refusal_stops_session() {
+    let fixture = Fixture::new(None);
+    let checks = Arc::new(AtomicUsize::new(0));
+    let checked = Arc::clone(&checks);
+    let services = fixture.services.with_worktree_revalidator_for_test(Arc::new(move |_| {
+        checked.fetch_add(1, Ordering::AcqRel);
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Mount,
+            reason: MicroVmRefusal::UnsafeWorktree,
+        })
+    }));
+    let log = Arc::clone(&fixture.log);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let terminal = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, events.recv())
+        .await
+        .expect("terminal deadline")
+        .expect("terminal event");
+    assert!(matches!(terminal, SessionEvent::Exited { outcome: GuestExit::Lost, .. }));
+    assert!(checks.load(Ordering::Acquire) >= 1);
+    session.stop(STOP_GRACE).await.expect("stop");
+    assert!(log.lock().expect("log").contains(&"failed"));
 }
 
 #[tokio::test]

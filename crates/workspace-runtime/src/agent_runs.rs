@@ -2504,6 +2504,20 @@ impl RunServices {
         if !matches!(current.run.state, RunState::Queued | RunState::Preparing) {
             return Ok(());
         }
+        if current.run.state == RunState::Queued
+            && matches!(
+                error,
+                Error::AgentRun {
+                    reason: AgentRunError::Capacity
+                        | AgentRunError::OutputRetentionCapacity
+                        | AgentRunError::LeaseOccupied { .. }
+                        | AgentRunError::RevisionConflict { .. }
+                } | Error::RepositoryCheckoutCoordinationBusy { .. }
+                    | Error::RepositoryLeaseBusy
+            )
+        {
+            return Ok(());
+        }
         let failed = match transition_record_async(
             self.store.as_ref(),
             &current,

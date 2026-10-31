@@ -116,4 +116,11 @@ if [ -f "$root/shim-short-upload" ]; then
 	exit "$?"
 fi
 
+if [ -f "$root/shim-apparmor-refusal-padding" ]; then
+	HOME="$root/home" /bin/sh -c "$remote"
+	status=$?
+	cat "$root/shim-apparmor-refusal-padding" >&2
+	exit "$status"
+fi
+
 HOME="$root/home" exec /bin/sh -c "$remote"

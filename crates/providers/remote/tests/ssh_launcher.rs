@@ -19,6 +19,7 @@ const MODE: &str = "GITVANE_FIXTURE_MODE";
 const HELPER: &str = "ssh_launcher_process_helper";
 const SSH_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ssh-shim.sh");
 const NOT_EXECUTABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/not-executable");
+const REFUSAL_PADDING_BYTES: usize = 64 * 1024;
 struct Fixture {
     root: tempfile::TempDir,
     executable: PathBuf,
@@ -231,21 +232,26 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     };
     assert_eq!(nonce.len(), DAEMON_READY_NONCE_HEX_BYTES);
     assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
-    assert!(command.starts_with(&format!(
-        "GITVANE_RESOURCE_DIR='{}'; export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR;",
-        Path::new(prepared.executable_path()).parent().unwrap().display()
-    )));
-    assert!(command.contains("grep -Fxq 'gitvane (enforce)'"));
-    assert!(command.contains(&format!(
-        "exec aa-exec -p gitvane -- '{}' --serve-owned '{}'",
+    let expected_command = format!(
+        "GITVANE_RESOURCE_DIR='{}'; \
+         export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR; \
+         gitvane_profile_refusal() {{ printf '%s\\n' 'GITVANE_APPARMOR_PROFILE_UNAVAILABLE {nonce}' >&2; exit 93; }}; \
+         if [ -e /sys/module/apparmor/parameters/enabled ]; then \
+           case \"$(cat /sys/module/apparmor/parameters/enabled)\" in \
+             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && command -v aa-exec >/dev/null 2>&1 || gitvane_profile_refusal; \
+                exec aa-exec -p gitvane -- '{}' --serve-owned '{}' ;; \
+             N) ;; \
+             *) gitvane_profile_refusal ;; \
+           esac; \
+         fi; \
+         exec '{}' --serve-owned '{}'",
+        Path::new(prepared.executable_path()).parent().unwrap().display(),
+        prepared.executable_path(),
+        prepared.runtime_directory(),
         prepared.executable_path(),
         prepared.runtime_directory()
-    )));
-    assert!(command.ends_with(&format!(
-        "exec '{}' --serve-owned '{}'",
-        prepared.executable_path(),
-        prepared.runtime_directory()
-    )));
+    );
+    assert_eq!(command, expected_command);
     assert!(!args.iter().any(|argument| argument.contains("token")));
     let result = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
     assert_eq!(result.code, Some(0));
@@ -310,6 +316,34 @@ async fn missing_apparmor_profile_refuses_daemon_launch_with_typed_failure() {
     let resources = Path::new(prepared.executable_path()).parent().unwrap();
     assert!(!resources.join("daemon-started").exists());
     assert!(!resources.join("apparmor-argv").exists());
+}
+
+#[tokio::test]
+async fn missing_apparmor_profile_refusal_survives_stderr_tail_eviction() {
+    let fixture = Fixture::shell("apparmor-unloaded");
+    fs::write(
+        fixture.root.path().join("shim-apparmor-refusal-padding"),
+        vec![b'e'; REFUSAL_PADDING_BYTES],
+    )
+    .unwrap();
+    let prepared = fixture.shell_receipt();
+    let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    let tail = launcher.stderr_tail();
+    assert!(tail.truncated);
+    assert!(!tail.bytes.is_empty());
+    assert!(
+        !tail
+            .bytes
+            .windows(b"GITVANE_APPARMOR_PROFILE_UNAVAILABLE".len())
+            .any(|window| window == b"GITVANE_APPARMOR_PROFILE_UNAVAILABLE")
+    );
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+    ));
 }
 
 #[tokio::test]

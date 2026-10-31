@@ -188,7 +188,7 @@ enum Stream {
     Stdout,
     Stderr,
 }
-type Reader = (Stream, Result<SshLauncherOutput>);
+type Reader = (Stream, Result<(SshLauncherOutput, bool)>);
 async fn supervise(
     mut child: tokio::process::Child,
     stop: Cancellation,
@@ -202,11 +202,12 @@ async fn supervise(
     let mut readers = JoinSet::<Reader>::new();
     let mut stdout = None;
     let mut stderr = None;
+    let mut profile_refusal_seen = false;
     let input = child.stdin.take();
     match child.stdout.take() {
         Some(pipe) => {
             readers.spawn(async move {
-                (Stream::Stdout, read_output(pipe, None, Some(readiness)).await)
+                (Stream::Stdout, read_output(pipe, None, Some(readiness), None).await)
             });
         }
         None => append(&mut failure, Error::SupervisorStopped),
@@ -214,7 +215,10 @@ async fn supervise(
     match child.stderr.take() {
         Some(pipe) => {
             readers.spawn(async move {
-                (Stream::Stderr, read_output(pipe, Some(stderr_tail), None).await)
+                (
+                    Stream::Stderr,
+                    read_output(pipe, Some(stderr_tail), None, Some(profile_refusal)).await,
+                )
             });
         }
         None => append(&mut failure, Error::SupervisorStopped),
@@ -231,7 +235,12 @@ async fn supervise(
                 _ = stop.cancelled() => break None,
                 status = child.wait() => break Some(status),
                 completed = readers.join_next(), if !readers.is_empty() => {
-                    if let Err(error) = collect(completed, &mut stdout, &mut stderr) {
+                    if let Err(error) = collect(
+                        completed,
+                        &mut stdout,
+                        &mut stderr,
+                        &mut profile_refusal_seen,
+                    ) {
                         append(&mut failure, error);
                         break None;
                     }
@@ -276,7 +285,12 @@ async fn supervise(
     };
     let drained = tokio::time::timeout(PIPE_LIMIT, async {
         while !readers.is_empty() {
-            collect(readers.join_next().await, &mut stdout, &mut stderr)?;
+            collect(
+                readers.join_next().await,
+                &mut stdout,
+                &mut stderr,
+                &mut profile_refusal_seen,
+            )?;
         }
         Ok(())
     })
@@ -288,10 +302,7 @@ async fn supervise(
     }
     readers.abort_all();
     while readers.join_next().await.is_some() {}
-    let profile_unavailable = code == Some(APPARMOR_REFUSAL_EXIT)
-        && stderr.as_ref().is_some_and(|output| {
-            output.bytes.split(|byte| *byte == b'\n').any(|line| line == profile_refusal.as_slice())
-        });
+    let profile_unavailable = code == Some(APPARMOR_REFUSAL_EXIT) && profile_refusal_seen;
     state.send_replace(if profile_unavailable {
         State::ProfileUnavailable
     } else if wait_failed {
@@ -331,16 +342,18 @@ fn collect(
     completed: Option<std::result::Result<Reader, tokio::task::JoinError>>,
     stdout: &mut Option<SshLauncherOutput>,
     stderr: &mut Option<SshLauncherOutput>,
+    profile_refusal_seen: &mut bool,
 ) -> Result<()> {
     let (stream, result) =
         completed.ok_or(Error::SupervisorStopped)?.map_err(|_| Error::SupervisorStopped)?;
-    let output = result?;
+    let (output, refusal_seen) = result?;
     match stream {
         Stream::Stdout => {
             *stdout = Some(output);
         }
         Stream::Stderr => {
             *stderr = Some(output);
+            *profile_refusal_seen = refusal_seen;
         }
     }
     Ok(())
@@ -349,18 +362,48 @@ async fn read_output(
     mut pipe: impl AsyncRead + Unpin,
     live: Option<watch::Sender<SshStderrTail>>,
     mut ready: Option<(watch::Sender<bool>, Vec<u8>)>,
-) -> Result<SshLauncherOutput> {
+    profile_refusal: Option<Vec<u8>>,
+) -> Result<(SshLauncherOutput, bool)> {
     let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
     let mut ready_bytes = 0;
     let mut skip_line = false;
+    let mut refusal_bytes = 0;
+    let mut skip_refusal_line = false;
+    let mut refusal_seen = false;
     loop {
         let count = pipe
             .read(&mut chunk)
             .await
             .map_err(|error| io(Phase::Launch, "read_launcher_output", error))?;
         if count == 0 {
-            return Ok(SshLauncherOutput { bytes: retained.bytes, truncated: retained.truncated });
+            if profile_refusal
+                .as_ref()
+                .is_some_and(|marker| !skip_refusal_line && refusal_bytes == marker.len())
+            {
+                refusal_seen = true;
+            }
+            return Ok((
+                SshLauncherOutput { bytes: retained.bytes, truncated: retained.truncated },
+                refusal_seen,
+            ));
+        }
+        if let Some(marker) = &profile_refusal {
+            for byte in &chunk[..count] {
+                if *byte == b'\n' {
+                    if !skip_refusal_line && refusal_bytes == marker.len() {
+                        refusal_seen = true;
+                    }
+                    refusal_bytes = 0;
+                    skip_refusal_line = false;
+                } else if !skip_refusal_line {
+                    if marker.get(refusal_bytes) == Some(byte) {
+                        refusal_bytes += 1;
+                    } else {
+                        skip_refusal_line = true;
+                    }
+                }
+            }
         }
         if ready.is_some() {
             for byte in &chunk[..count] {

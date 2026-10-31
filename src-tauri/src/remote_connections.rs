@@ -1213,7 +1213,9 @@ fn fenced(operation: &RepositoryOperation) -> bool {
                     | FlowOperation::ForRun { .. },
             )
             | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
-            | RepositoryOperation::LeaseControl(LeaseControlOperation::List {})
+            | RepositoryOperation::LeaseControl(
+                LeaseControlOperation::List {} | LeaseControlOperation::ListRepository {},
+            )
     )
 }
 fn launches(operation: &RepositoryOperation) -> bool {
@@ -1776,6 +1778,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_lease_not_found" => Ok(IpcErrorCode::AgentLeaseNotFound),
         "agent_lease_advisory_busy" => Ok(IpcErrorCode::AgentLeaseAdvisoryBusy),
         "agent_lease_advisory_invalid_file" => Ok(IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
+        "agent_lease_owner_stale" => Ok(IpcErrorCode::AgentLeaseOwnerStale),
         "remote_grant_revoked" => Ok(IpcErrorCode::RemoteGrantRevoked),
         "remote_transport" => Ok(IpcErrorCode::Transport),
         "oauth_session_unavailable" => Ok(IpcErrorCode::Transport),

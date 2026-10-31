@@ -24,6 +24,8 @@ mod agent_tool_interaction;
 mod agent_tooling_error_redaction;
 #[path = "../branch.rs"]
 mod branch;
+#[path = "../branch_hygiene_leases.rs"]
+mod branch_hygiene_leases;
 #[path = "../branch_integration.rs"]
 mod branch_integration;
 #[path = "../changelog.rs"]

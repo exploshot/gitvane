@@ -17,13 +17,15 @@ import {
   AGENT_STATS_USD_MICROS, AGENT_STATS_USD_FRACTION_DIGITS,
   AGENT_MAP_LINK_LIMIT,
 } from '@/constants/agentRuns'
-import type { AgentWorkspaceSurface } from '@/constants/agentRuns'
+import type { AgentRecordedLogPhase, AgentWorkspaceSurface } from '@/constants/agentRuns'
 import { LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH } from '@/constants/localPullRequests'
 import { REPOSITORY_UNAVAILABLE_ERROR_CODES } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useAgentRunsStore } from '@/stores/agentRuns'
 import { useAgentBusStore } from '@/stores/agentBus'
+import { useModelProvidersStore } from '@/stores/modelProviders'
+import { MODEL_POOL_SUBSCRIPTION_VENDOR_LABELS, MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskNotice } from '@/stores/backgroundTasks'
 import { errorMessage } from '@/utils/ipcError'
@@ -36,7 +38,7 @@ import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
 import { commands } from '@/api/ipcCommands'
 import type { AgentRunAction } from '@/stores/agentRuns'
 
-import type { AgentRun, AgentRunDetail, AgentRunId, FlowExecution, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
+import type { AgentRun, AgentRunDetail, AgentRunId, FlowExecution, ModelPoolBinding, RepositoryAgentRunStatsOutcome } from '@/types/generated/bindings'
 
 export function useAgentWorkspace() {
 const repository = useRepositoryStore()
@@ -104,6 +106,7 @@ const mapFlows = computed<AgentMapFlowExecution[]>(() => {
   })
 })
 const history = ref<{ phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }>({ phase: 'loading', detail: null })
+const runAccount = ref<{ runId: AgentRunId; binding: ModelPoolBinding | null } | null>(null)
 const historyPanel = ref<InstanceType<typeof GcAgentHistoryPanel> | null>(null)
 const runStats = ref<RepositoryAgentRunStatsOutcome | null>(null)
 let runStatsGeneration = 0
@@ -117,6 +120,27 @@ function agentCost(costMicrosUsd: number | null): string {
 }
 const selectedRun = computed(() => agentRuns.phase !== 'ready' || selectedRunId.value === null || repository.repoPath === null
   || agentRuns.repositoryPath !== repository.repoPath ? null : agentRuns.runs[selectedRunId.value] ?? null)
+const modelProviders = useModelProvidersStore()
+const selectedRunProvider = computed(() => {
+  const run = selectedRun.value
+  if (run === null) return ''
+  const account = runAccount.value
+  if (account !== null && account.runId === run.runId && account.binding !== null) {
+    const binding = account.binding
+    const tool = modelProviders.snapshot?.accounts.find(candidate => candidate.id === binding.accountId)?.tool
+    if (tool !== undefined) return MODEL_PROVIDER_TOOL_LABELS[tool]
+    if (binding.vendor !== null) {
+      return binding.lane === 'subscriptionCli'
+        ? MODEL_POOL_SUBSCRIPTION_VENDOR_LABELS[binding.vendor] ?? binding.vendor : binding.vendor
+    }
+    return AGENT_WORKBENCH_COPY.unknown
+  }
+  return run.provider ?? ''
+})
+function recordRunAccount(value: { runId: AgentRunId; binding: ModelPoolBinding | null }): void {
+  runAccount.value = value
+  if (value.binding !== null && modelProviders.snapshot === null && !modelProviders.loading) void modelProviders.load()
+}
 const selectedRunUnavailable = computed(() => selectedRunId.value !== null
   && agentRuns.phase !== 'loading' && selectedRun.value === null)
 watch([selectedRunId, selectedRunUnavailable, () => repository.repoPath], ([runId, , path]) => {
@@ -126,8 +150,9 @@ const detail = computed(() => history.value.phase === 'ready' && selectedRun.val
 let egressGeneration = 0
 const partialHistory = computed(() => detail.value !== null
   && (detail.value.nextStepSequence !== null || detail.value.nextArtifactId !== null))
-const recordedLog = ref<{ phase: 'loading' | 'ready' | 'unavailable'; text: string }>({ phase: 'loading', text: '' })
-backgroundTasks.observeNotices(() => [selectedRunId.value, recordedLog.value.phase, partialHistory.value] as const,
+const partialArtifacts = computed(() => detail.value !== null && detail.value.nextArtifactId !== null)
+const recordedLog = ref<{ phase: AgentRecordedLogPhase; text: string }>({ phase: 'loading', text: '' })
+backgroundTasks.observeNotices(() => [selectedRunId.value, recordedLog.value.phase, partialArtifacts.value] as const,
   ([runId, phase, partial]) => {
     if (runId === null) return []
     const notices: BackgroundTaskNotice[] = []
@@ -335,7 +360,7 @@ async function loadRecordedLog(value: AgentRunDetail | null): Promise<void> {
       || artifact.kind.startsWith(AGENT_RUN_OUTPUT_ARTIFACT_KIND_PREFIX))
     .sort((left, right) => left.createdAtMs - right.createdAtMs || left.id.localeCompare(right.id))
   if (artifacts.length === 0) {
-    recordedLog.value = { phase: 'unavailable', text: '' }
+    recordedLog.value = { phase: 'empty', text: '' }
     return
   }
   try {
@@ -372,6 +397,7 @@ function selectRun(runId: AgentRunId | null): void {
   selectedRunId.value = runId
   detailTab.value = 'overview'
   history.value = { phase: 'loading', detail: null }
+  runAccount.value = null
   worktreeOpenError.value = null
   if (runId !== null) void nextTick(() => { if (selectedRunId.value === runId && viewElement.value !== null) viewElement.value.scrollTop = 0 })
 }
@@ -531,7 +557,7 @@ return {
   repository, agentRuns, agentBus, backgroundTasks, shell, workspace, viewElement,
   selectedRunId, surface, showFlowRun, selectedFlowExecutionId, flowMapUnavailable, mapFlows,
   detailTab, runQuery, taskModalOpen, ownershipOpen, history, historyPanel, runStats,
-  selectedRun, selectedRunUnavailable, detail, partialHistory, recordedLog,
+  selectedRunProvider, recordRunAccount, selectedRun, selectedRunUnavailable, detail, partialHistory, partialArtifacts, recordedLog,
   completedSteps, artifactBytes, runList, matchingRuns, runningCount, queuedCount, attentionCount,
   currentStep, latestUpdateText, metricIsolation, metricThroughput, instructions, authorTitle,
   authorPending, publishPending, authorMessage, returnAvailable,

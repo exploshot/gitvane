@@ -509,6 +509,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
     task.queuedAt = Date.now()
     task.queuedWaitMs = null
     task.progress = null
+    reveal(id)
   }
 
   function observeStatus(source: BackgroundStatusSource): () => void {

@@ -549,7 +549,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         Arc::clone(&store_handle),
         app.handle().clone(),
     )?);
-    match gitvane_core::conflict_host::start(
+    let host = gitvane_core::conflict_host::start(
         tauri::async_runtime::handle().inner(),
         &app_data_dir,
         available_resource_dir,
@@ -560,12 +560,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
             leases: desktop_workers.leases(),
             history: history_index.runtime_service(),
         },
-    ) {
-        Ok(host) => {
-            app.manage(host);
-        }
-        Err(error) => eprintln!("conflict agent host unavailable: {error}"),
-    }
+    )?;
+    app.manage(host);
     app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
     let bus_reconciliation = bus_service.clone();

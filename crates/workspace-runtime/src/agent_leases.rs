@@ -61,6 +61,19 @@ pub fn list_admitted_leases(
         .collect()
 }
 
+pub fn list_common_leases(
+    admission: &RepositoryAdmission,
+    leases: &LeaseService,
+) -> Result<Vec<AgentWorktreeLease>, Error> {
+    leases
+        .snapshot()
+        .map_err(map_lease_error)?
+        .into_iter()
+        .filter(|entry| entry.common.as_path() == admission.common())
+        .map(to_dto)
+        .collect()
+}
+
 pub fn break_admitted_lease(
     admission: &RepositoryAdmission,
     lease_id: &str,

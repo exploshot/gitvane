@@ -19,7 +19,9 @@ CURRENT = 'current'
 PREVIOUS = 'previous'
 LAUNCHER = 'launcher'
 INSTALL_LOCK = '.gv-install.lock'
+STAGED_PREFIX = '.staged-'
 RETIRED_PREFIX = '.retired-'
+RETIREMENT_BACKUP_PREFIX = '.gv-retirement-backup-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 
@@ -55,7 +57,7 @@ def add_release(source: Path, releases: Path) -> str:
         if release_digest(target) != digest:
             raise ValueError(f'{target} does not match its release digest')
         return digest
-    staged = Path(tempfile.mkdtemp(prefix='.staged-', dir=releases))
+    staged = Path(tempfile.mkdtemp(prefix=STAGED_PREFIX, dir=releases))
     try:
         for name in BINARIES:
             shutil.copy2(source / name, staged / name)
@@ -236,7 +238,7 @@ def prune_releases(releases: Path, *retained: Path):
             if not moved:
                 retirement.rmdir()
                 return
-            with tempfile.TemporaryDirectory(prefix='.gv-retirement-backup-', dir=releases.parent) as temporary:
+            with tempfile.TemporaryDirectory(prefix=RETIREMENT_BACKUP_PREFIX, dir=releases.resolve()) as temporary:
                 snapshot = Path(temporary) / 'retired'
                 try:
                     shutil.copytree(retirement, snapshot, symlinks=True, copy_function=copy_or_link)
@@ -369,7 +371,8 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
         raise ValueError('current gv release is unavailable')
     original_current = old
     old_previous = link_target(previous)
-    with tempfile.TemporaryDirectory(dir=destination) as temporary:
+    with (tempfile.TemporaryDirectory(prefix=STAGED_PREFIX, dir=releases.resolve()) as temporary,
+          tempfile.TemporaryDirectory(dir=destination) as alias_temporary):
         staged_launcher = Path(temporary) / f'{LAUNCHER}.staged'
         launcher_backup = Path(temporary) / f'{LAUNCHER}.backup'
         shutil.copy2(source / CLI_BINARY, staged_launcher)
@@ -377,7 +380,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
         if not managed:
             for name, path in aliases.items():
                 if path.exists() or path.is_symlink():
-                    backup = Path(temporary) / name
+                    backup = Path(alias_temporary) / name
                     shutil.copy2(path, backup, follow_symlinks=False)
                     backups[name] = backup
         legacy = len(backups) == len(BINARIES) and all(
@@ -394,6 +397,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
                 old = legacy_release.name
             successor = old if old is not None and old != new else old_previous
             retained = [releases / target for target in (new, successor) if target is not None]
+            retained.append(Path(temporary))
             with prune_releases(releases, *retained):
                 if link_target(current) != new:
                     replace_link(current, new)

@@ -171,6 +171,49 @@ class InstallCliTests(unittest.TestCase):
             finally:
                 os.chdir(original)
 
+    def test_symlinked_releases_stage_and_retire_on_release_volume(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            destination.mkdir()
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            release_root = releases.resolve()
+            replacements = []
+            backup_directories = []
+            real_replace = os.replace
+            real_temporary_directory = tempfile.TemporaryDirectory
+
+            def replace(origin, target):
+                replacements.append((Path(origin), Path(target)))
+                real_replace(origin, target)
+
+            def temporary_directory(*args, **kwargs):
+                if kwargs.get('prefix') == install_cli.RETIREMENT_BACKUP_PREFIX:
+                    backup_directories.append(Path(kwargs['dir']))
+                return real_temporary_directory(*args, **kwargs)
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                with mock.patch.object(install_cli.tempfile, 'TemporaryDirectory', side_effect=temporary_directory):
+                    for version in ('first', 'second', 'third'):
+                        self.pair(source, version)
+                        install_cli.install(source, destination)
+
+            launcher_replacements = [(origin, target) for origin, target in replacements
+                                     if target == releases / install_cli.LAUNCHER]
+            release_replacements = [(origin, target) for origin, target in replacements
+                                    if target.parent.resolve().is_relative_to(release_root)]
+            self.assertEqual(len(launcher_replacements), 3)
+            self.assertGreaterEqual(len(release_replacements), len(launcher_replacements))
+            self.assertTrue(all(origin.parent.resolve().is_relative_to(release_root)
+                                for origin, target in release_replacements))
+            self.assertEqual(len(backup_directories), 1)
+            self.assertTrue(backup_directories[0].resolve().is_relative_to(release_root))
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
     def test_linux_unrelated_unreadable_process_does_not_block_pruning(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -18,7 +18,7 @@ use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
     MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml,
-    render_draft_yaml, simulate, synchronize_record, validate,
+    render_draft_yaml, simulate, validate,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -36,7 +36,7 @@ fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejectio
 }
 
 #[tokio::test]
-async fn remote_record_sync_preserves_all_saved_versions() {
+async fn remote_version_sync_is_atomic_and_idempotent() {
     let directory = tempfile::tempdir().expect("flow store directory");
     let source = store::open_app_sql_store(&directory.path().join("source")).expect("source store");
     let target = store::open_app_sql_store(&directory.path().join("target")).expect("target store");
@@ -50,12 +50,25 @@ async fn remote_record_sync_preserves_all_saved_versions() {
     source.save_flow_version(definition.id.clone(), validate).await.expect("second version");
     let record = source.get_flow(definition.id.clone()).await.expect("source record");
     assert_eq!(record.versions.len(), 2);
-    synchronize_record(&target, record.clone()).await.expect("synchronize versions");
-    synchronize_record(&target, record.clone()).await.expect("idempotent synchronization");
+    let first = record.versions[0].clone();
+    let second = record.versions[1].clone();
+    let (first_saved, second_saved) = tokio::join!(
+        target.synchronize_remote_flow_version(first.clone(), validate),
+        target.synchronize_remote_flow_version(second.clone(), validate),
+    );
+    first_saved.expect("first version");
+    second_saved.expect("second version");
+    target.synchronize_remote_flow_version(first, validate).await.expect("idempotent version");
+    let mut conflicting = second;
+    conflicting.definition.name = "Conflicting remote version".to_owned();
+    assert_flow_rejection(
+        target.synchronize_remote_flow_version(conflicting, validate).await,
+        FlowRejection::ExecutionChanged,
+    );
     let copied = target.get_flow(definition.id).await.expect("target record");
     assert_eq!(copied.versions.len(), record.versions.len());
     assert_eq!(copied.versions, record.versions);
-    assert_eq!(copied.draft, record.draft);
+    assert_eq!(copied.summary.latest_version, record.summary.latest_version);
 }
 
 const STUB_OUTCOME_COMPLETED: &str = "completed";

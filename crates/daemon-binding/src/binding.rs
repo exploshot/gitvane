@@ -2860,20 +2860,22 @@ impl ReadHandler for DaemonReadBinding {
                 );
                 let service = FlowService::new(Arc::clone(&store), runner);
                 let result = match operation {
-                    FlowOperation::Start { flow_id, version, mut package, record } => {
+                    FlowOperation::Start { flow_id, version, mut package, definition } => {
                         package.repository_path.clone_from(&grant.repository_path);
-                        if let Some(record) = record {
-                            if record.summary.id != flow_id {
+                        if let Some(definition) = definition {
+                            if definition.id != flow_id {
                                 return Err(Error::Flow {
                                     reason: shared_errors::FlowRejection::Identity,
                                 });
                             }
-                            if !record.versions.iter().any(|entry| entry.number == version) {
-                                return Err(Error::Flow {
-                                    reason: shared_errors::FlowRejection::VersionNotFound,
-                                });
-                            }
-                            workspace_runtime::flows::synchronize_record(store.as_ref(), *record)
+                            store
+                                .synchronize_remote_flow_version(
+                                    shared_types::flow::FlowVersion {
+                                        number: version,
+                                        definition: *definition,
+                                    },
+                                    workspace_runtime::flows::validate,
+                                )
                                 .await?;
                         }
                         FlowResult::Execution(service.start(flow_id, version, package).await?)

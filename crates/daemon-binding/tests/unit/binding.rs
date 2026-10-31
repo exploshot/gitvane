@@ -678,7 +678,7 @@ async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
                 target_branch: "main".to_owned(),
                 plan: Some(vec!["Change code".to_owned()]),
             },
-            record: None,
+            definition: None,
         }),
     };
     assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);

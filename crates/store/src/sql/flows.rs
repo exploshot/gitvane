@@ -15,6 +15,7 @@ const GET_OPERATION: &str = "flow_get";
 const CREATE_OPERATION: &str = "flow_create";
 const DRAFT_OPERATION: &str = "flow_draft_save";
 const VERSION_OPERATION: &str = "flow_version_save";
+const REMOTE_VERSION_OPERATION: &str = "flow_remote_version_save";
 const ARCHIVE_OPERATION: &str = "flow_archive";
 const SIMULATION_OPERATION: &str = "flow_simulation_record";
 const MAX_STORED_FLOWS: i64 = 1_000;
@@ -281,6 +282,66 @@ pub fn save_flow_version(
     })
 }
 
+pub fn synchronize_remote_flow_version(
+    connection: &mut SqliteConnection,
+    version: &FlowVersion,
+    validate: fn(&FlowDefinition) -> Result<()>,
+) -> Result<()> {
+    validate(&version.definition)?;
+    if version.number == 0 {
+        return Err(rejected(FlowRejection::VersionNotFound));
+    }
+    let id = &version.definition.id;
+    let sql_number = i32::try_from(version.number).map_err(|_| rejected(FlowRejection::Version))?;
+    let json = serialize(&version.definition)?;
+    write_transaction(connection, REMOTE_VERSION_OPERATION, VERSION_TABLE, |connection| {
+        let existing = match get_flow(connection, id) {
+            Ok(record) => Some(record),
+            Err(Error::Flow { reason: FlowRejection::NotFound }) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some(record) = &existing {
+            if record.summary.archived {
+                return Err(rejected(FlowRejection::Checkpoint));
+            }
+            if let Some(saved) = record.versions.iter().find(|saved| saved.number == version.number)
+            {
+                if saved.definition != version.definition {
+                    return Err(rejected(FlowRejection::ExecutionChanged));
+                }
+                return Ok(());
+            }
+        } else {
+            let count: i64 = flow_definitions::table
+                .select(count_star())
+                .get_result(connection)
+                .map_err(sql_err(REMOTE_VERSION_OPERATION, FLOW_TABLE))?;
+            if count >= MAX_STORED_FLOWS {
+                return Err(rejected(FlowRejection::Size));
+            }
+            diesel::insert_into(flow_definitions::table)
+                .values(NewFlow { id, name: &version.definition.name, draft_json: &json })
+                .execute(connection)
+                .map_err(sql_err(REMOTE_VERSION_OPERATION, FLOW_TABLE))?;
+        }
+        diesel::insert_into(flow_versions::table)
+            .values(NewVersion { flow_id: id, number: sql_number, definition_json: &json })
+            .execute(connection)
+            .map_err(sql_err(REMOTE_VERSION_OPERATION, VERSION_TABLE))?;
+        if existing.as_ref().is_none_or(|record| record.summary.latest_version < version.number) {
+            let changed =
+                diesel::update(flow_definitions::table.filter(flow_definitions::id.eq(id)))
+                    .set(flow_definitions::latest_version.eq(sql_number))
+                    .execute(connection)
+                    .map_err(sql_err(REMOTE_VERSION_OPERATION, FLOW_TABLE))?;
+            if changed != 1 {
+                return Err(rejected(FlowRejection::NotFound));
+            }
+        }
+        Ok(())
+    })
+}
+
 pub fn set_flow_archived(
     connection: &mut SqliteConnection,
     id: &str,
@@ -350,6 +411,15 @@ impl SqlStore {
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowVersion> {
         self.call(move |connection| save_flow_version(connection, &id, validate)).await
+    }
+
+    pub async fn synchronize_remote_flow_version(
+        &self,
+        version: FlowVersion,
+        validate: fn(&FlowDefinition) -> Result<()>,
+    ) -> Result<()> {
+        self.call(move |connection| synchronize_remote_flow_version(connection, &version, validate))
+            .await
     }
 
     pub async fn set_flow_archived(&self, id: String, archived: bool) -> Result<FlowSummary> {

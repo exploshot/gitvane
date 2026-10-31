@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowLimits, FlowNode, FlowNodeSettings, FlowNodeType, FlowPosition,
-    FlowRecord, FlowSimulation, FlowSimulationEvent,
+    FlowSimulation, FlowSimulationEvent,
 };
 
 use crate::flow_execution::{
@@ -11,7 +11,6 @@ use crate::flow_execution::{
 };
 
 pub const FLOW_SCHEMA_VERSION: u32 = 1;
-const FIRST_SAVED_VERSION: u32 = 1;
 pub const MAX_FLOW_NODES: usize = 60;
 pub const MAX_FLOW_EDGES: usize = 180;
 pub const MAX_FLOW_STEPS: u32 = 500;
@@ -398,64 +397,4 @@ pub async fn ensure_builtin(sql: &store::SqlStore) -> Result<()> {
         }
         Err(error) => Err(error),
     }
-}
-
-pub async fn synchronize_record(sql: &store::SqlStore, record: FlowRecord) -> Result<()> {
-    let id = record.summary.id.clone();
-    validate_draft(&record.draft)?;
-    let version_count = usize::try_from(record.summary.latest_version)
-        .map_err(|_| rejected(FlowRejection::Size))?;
-    if record.summary.archived
-        || record.draft.id != id
-        || record.summary.name != record.draft.name
-        || record.versions.is_empty()
-        || version_count != record.versions.len()
-    {
-        return Err(rejected(FlowRejection::VersionNotFound));
-    }
-    let mut versions = record.versions;
-    versions.sort_by_key(|version| version.number);
-    for (index, version) in versions.iter().enumerate() {
-        let offset = u32::try_from(index).map_err(|_| rejected(FlowRejection::Size))?;
-        let expected =
-            FIRST_SAVED_VERSION.checked_add(offset).ok_or_else(|| rejected(FlowRejection::Size))?;
-        if version.number != expected || version.definition.id != id {
-            return Err(rejected(FlowRejection::VersionNotFound));
-        }
-        validate(&version.definition)?;
-    }
-    ensure_builtin(sql).await?;
-    let existing = match sql.get_flow(id.clone()).await {
-        Ok(existing) => existing,
-        Err(Error::Flow { reason: FlowRejection::NotFound }) => {
-            match sql.create_flow(record.draft.clone()).await {
-                Ok(created) => created,
-                Err(Error::Flow { reason: FlowRejection::DuplicateId }) => {
-                    sql.get_flow(id.clone()).await?
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    if existing.versions.len() > versions.len() {
-        return Err(rejected(FlowRejection::ExecutionChanged));
-    }
-    for (index, version) in existing.versions.iter().enumerate() {
-        if version != &versions[index] {
-            return Err(rejected(FlowRejection::ExecutionChanged));
-        }
-    }
-    for version in versions.into_iter().skip(existing.versions.len()) {
-        sql.save_flow_draft(version.definition.clone()).await?;
-        let saved = sql.save_flow_version(id.clone(), validate).await?;
-        if saved != version {
-            return Err(rejected(FlowRejection::ExecutionChanged));
-        }
-    }
-    sql.save_flow_draft(record.draft).await?;
-    if existing.summary.archived {
-        sql.set_flow_archived(id, false).await?;
-    }
-    Ok(())
 }

@@ -165,6 +165,26 @@ describe('GcFlowsView', () => {
     expect(mocks.startFlowExecution).not.toHaveBeenCalled()
   })
 
+  it('allows remote Run flow when the local agent backend is unavailable', async () => {
+    trackerIpc.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null,
+      fallbackReason: 'missingEntitlement', mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const saved = fixture()
+    saved.versions = [{ number: 1, definition: saved.draft }]
+    mocks.getFlow.mockResolvedValue(saved)
+    const wrapper = mount(GcFlowsView, { props: {
+      repositoryPath: 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901',
+      targetBranch: 'main',
+    } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-ui="flow.isolation-unavailable"]').exists()).toBe(false)
+    expect(trackerIpc.getRepositorySettings).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['permissionDenied', 'Permission denied while reading the packaged guest image.'],
     ['timedOut', 'Reading the packaged guest image timed out.'],

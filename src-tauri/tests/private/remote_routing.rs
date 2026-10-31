@@ -793,7 +793,7 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
         flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
         version: 1,
         package,
-        record: None,
+        definition: None,
     };
     let result = flow(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
     let FlowResult::Execution(execution) = result else { panic!("flow start result") };

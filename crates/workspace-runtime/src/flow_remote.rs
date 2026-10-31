@@ -1,18 +1,41 @@
 use serde::{Deserialize, Serialize};
-use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord};
+use shared_types::flow::{FlowDefinition, FlowExecution, FlowPackage};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FlowOperation {
-    Start { flow_id: String, version: u32, package: FlowPackage, record: Option<Box<FlowRecord>> },
-    Get { id: String },
-    List { flow_id: String },
-    ForRun { run_id: String },
-    Approve { id: String, expected_revision: u64 },
-    Reject { id: String, expected_revision: u64 },
-    Resume { id: String, expected_revision: u64 },
-    Stop { id: String, expected_revision: u64 },
+    Start {
+        flow_id: String,
+        version: u32,
+        package: FlowPackage,
+        definition: Option<Box<FlowDefinition>>,
+    },
+    Get {
+        id: String,
+    },
+    List {
+        flow_id: String,
+    },
+    ForRun {
+        run_id: String,
+    },
+    Approve {
+        id: String,
+        expected_revision: u64,
+    },
+    Reject {
+        id: String,
+        expected_revision: u64,
+    },
+    Resume {
+        id: String,
+        expected_revision: u64,
+    },
+    Stop {
+        id: String,
+        expected_revision: u64,
+    },
 }
 
 impl RpcOperation for FlowOperation {
@@ -57,7 +80,11 @@ impl FlowResult {
             (Self::List(executions), FlowOperation::List { flow_id }) => {
                 executions.iter().all(|execution| execution.flow_id == *flow_id)
             }
-            (Self::ForRun(_), FlowOperation::ForRun { .. }) => true,
+            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => execution
+                .nodes
+                .iter()
+                .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id)),
+            (Self::ForRun(None), FlowOperation::ForRun { .. }) => true,
             _ => false,
         }
     }

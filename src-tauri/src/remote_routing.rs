@@ -92,11 +92,15 @@ pub(crate) async fn flow(
 ) -> Result<FlowResult, IpcError> {
     let route = route.ok_or_else(unsupported)?;
     route.admit_repository(repo_path)?;
+    let expected = operation.clone();
     let mut result =
         match route.request(repo_path, RepositoryOperation::Flow(operation), None).await? {
             RepositoryResult::Flow(result) => result,
             _ => return Err(transport(RESULT_MISMATCH).into()),
         };
+    if !result.matches(&expected) {
+        return Err(transport(RESULT_MISMATCH).into());
+    }
     match &mut result {
         FlowResult::Execution(execution) => {
             execution.package.repository_path = repo_path.to_owned()

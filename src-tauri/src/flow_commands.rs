@@ -79,16 +79,18 @@ pub async fn start_flow_execution(
     vm: State<'_, LocalCheckVmCapability>,
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
-    let record = if remote_routing::is_remote(&flow_package.repository_path)? {
+    let definition = if remote_routing::is_remote(&flow_package.repository_path)? {
         flows::ensure_builtin(&store).await?;
         let record = store.get_flow(flow_id.clone()).await?;
         if record.summary.archived {
             return Err(Error::Flow { reason: FlowRejection::Checkpoint }.into());
         }
-        if !record.versions.iter().any(|entry| entry.number == version) {
-            return Err(Error::Flow { reason: FlowRejection::VersionNotFound }.into());
-        }
-        Some(record)
+        let selected = record
+            .versions
+            .into_iter()
+            .find(|entry| entry.number == version)
+            .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?;
+        Some(Box::new(selected.definition))
     } else {
         None
     };
@@ -98,7 +100,7 @@ pub async fn start_flow_execution(
             flow_id: flow_id.clone(),
             version,
             package: flow_package.clone(),
-            record: record.map(Box::new),
+            definition,
         },
         &window,
     )

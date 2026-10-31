@@ -479,50 +479,85 @@ async fn run_remote_execution(
     command: FlowRunCommand,
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
-    let (operation, name) = match command {
-        FlowRunCommand::List { flow_id } => (FlowOperation::List { flow_id }, FLOW_RUN_LIST),
-        FlowRunCommand::ForRun { run_id } => (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN),
-        FlowRunCommand::Start { id, version, package } => (
-            FlowOperation::Start {
-                flow_id: id,
-                version,
-                package: parse_package(&package)?,
-                record: None,
-            },
-            FLOW_RUN_START,
-        ),
-        FlowRunCommand::Status { id } => (FlowOperation::Get { id }, FLOW_RUN_STATUS),
-        FlowRunCommand::Approve { id, revision } => {
-            (FlowOperation::Approve { id, expected_revision: revision }, FLOW_RUN_APPROVE)
-        }
-        FlowRunCommand::Reject { id, revision } => {
-            (FlowOperation::Reject { id, expected_revision: revision }, FLOW_RUN_REJECT)
-        }
-        FlowRunCommand::Resume { id, revision } => {
-            (FlowOperation::Resume { id, expected_revision: revision }, FLOW_RUN_RESUME)
-        }
-        FlowRunCommand::Stop { id, revision } => {
-            (FlowOperation::Stop { id, expected_revision: revision }, FLOW_RUN_STOP)
-        }
-    };
     let target = Target::open(global).await?;
-    let result = target.flow(operation).await.and_then(|response| match response {
-        FlowResult::Execution(execution) => execution_output(name, &execution),
-        FlowResult::List(executions) => {
-            let text = executions
-                .iter()
-                .map(|execution| {
-                    format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
-                })
-                .collect::<String>();
-            Output::new(name, &executions, text)
-        }
-        FlowResult::ForRun(Some(execution)) => execution_output(name, &execution),
-        FlowResult::ForRun(None) => {
-            Output::new(name, &Option::<FlowExecution>::None, String::new())
-        }
-    });
+    let result = async {
+        let (operation, name) = match command {
+            FlowRunCommand::List { flow_id } => (FlowOperation::List { flow_id }, FLOW_RUN_LIST),
+            FlowRunCommand::ForRun { run_id } => {
+                (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN)
+            }
+            FlowRunCommand::Start { id, version, package } => {
+                let definition = remote_saved_definition(&id, version).await?;
+                (
+                    FlowOperation::Start {
+                        flow_id: id,
+                        version,
+                        package: parse_package(&package)?,
+                        definition,
+                    },
+                    FLOW_RUN_START,
+                )
+            }
+            FlowRunCommand::Status { id } => (FlowOperation::Get { id }, FLOW_RUN_STATUS),
+            FlowRunCommand::Approve { id, revision } => {
+                (FlowOperation::Approve { id, expected_revision: revision }, FLOW_RUN_APPROVE)
+            }
+            FlowRunCommand::Reject { id, revision } => {
+                (FlowOperation::Reject { id, expected_revision: revision }, FLOW_RUN_REJECT)
+            }
+            FlowRunCommand::Resume { id, revision } => {
+                (FlowOperation::Resume { id, expected_revision: revision }, FLOW_RUN_RESUME)
+            }
+            FlowRunCommand::Stop { id, revision } => {
+                (FlowOperation::Stop { id, expected_revision: revision }, FLOW_RUN_STOP)
+            }
+        };
+        target.flow(operation).await.and_then(|response| match response {
+            FlowResult::Execution(execution) => execution_output(name, &execution),
+            FlowResult::List(executions) => {
+                let text = executions
+                    .iter()
+                    .map(|execution| {
+                        format!(
+                            "{}\t{:?}\tr{}\n",
+                            execution.id, execution.state, execution.revision
+                        )
+                    })
+                    .collect::<String>();
+                Output::new(name, &executions, text)
+            }
+            FlowResult::ForRun(Some(execution)) => execution_output(name, &execution),
+            FlowResult::ForRun(None) => {
+                Output::new(name, &Option::<FlowExecution>::None, String::new())
+            }
+        })
+    }
+    .await;
     Failure::settle(result, target.close().await)
+}
+
+async fn remote_saved_definition(
+    id: &str,
+    version: u32,
+) -> Result<Option<Box<FlowDefinition>>, Error> {
+    if id == flows::BUILTIN_FLOW_ID {
+        return Ok(None);
+    }
+    let store = connection()?;
+    let record = match store.get_flow(id.to_owned()).await {
+        Ok(record) => record,
+        Err(Error::Flow { reason: FlowRejection::NotFound }) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if record.summary.archived {
+        return Err(flow_error(FlowRejection::Checkpoint));
+    }
+    let selected = record
+        .versions
+        .into_iter()
+        .find(|entry| entry.number == version)
+        .ok_or_else(|| flow_error(FlowRejection::VersionNotFound))?;
+    Ok(Some(Box::new(selected.definition)))
 }
 
 async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {

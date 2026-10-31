@@ -397,7 +397,7 @@ class CliInstallTests(unittest.TestCase):
         self.assertIn('gitvane_cli::release_lease::launch_current(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::hold_release(&executable)?', main)
         self.assertIn('gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?', main)
-        self.assertIn('pub const LAUNCHER_LEASE_FD: i32 = 63;', release_lease)
+        self.assertIn('pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;', release_lease)
 
     def test_prune_preparation_failure_preserves_current(self):
         self.install_versions(range(2))

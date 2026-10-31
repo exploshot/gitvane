@@ -88,6 +88,11 @@ pub fn materialize_preview_revision_with_record(
         repository.find_commit(oid).map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
     let tree = commit.tree().map_err(|error| git_err(MATERIALIZE_OPERATION, error))?;
     let root = snapshot_root()?;
+    match fs::create_dir(&root) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(io_error()),
+    }
     match fs::symlink_metadata(&root) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             return Err(io_error());
@@ -96,9 +101,6 @@ pub fn materialize_preview_revision_with_record(
             return Err(io_error());
         }
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(&root).map_err(|_| io_error())?;
-        }
         Err(_) => return Err(io_error()),
     }
     fs::set_permissions(&root, fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))

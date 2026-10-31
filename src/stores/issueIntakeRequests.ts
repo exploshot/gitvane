@@ -1,3 +1,4 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { type Ref, watch } from 'vue';
@@ -6,8 +7,8 @@ import { retryCredentialStore } from '@/api/credentialStore';
 import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE } from '@/constants/credentialStore';
 import { credentialCauseForCode } from '@/utils/credentialCauses';
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh';
-import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_FIRST_OFFSET, ISSUE_TRANSIENT_MAX_ATTEMPTS, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
-import { type BackgroundTaskRetry, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
+import { ISSUE_FILTER_IDS, ISSUE_LOOKUP_LIMIT_IDENTITY, ISSUE_MENTION_LOOKUP_LIMIT, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS, ISSUE_SYNC_FAILURE_BACKOFF_MS, ISSUE_SYNC_INTERVAL_MS, ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, ISSUE_TRACKER_FIRST_OFFSET, REPOSITORY_ISSUES_COPY as copy, trackerIssueToastKey } from '@/constants/repositoryIssues';
+import { type BackgroundTaskId, type BackgroundTaskRetry, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks';
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks';
 import { useProvidersStore } from '@/stores/providers';
 import { useMessagesStore } from '@/stores/messages';
@@ -26,16 +27,22 @@ import type { IssueIntakeState, IssueDetailState } from '@/composables/useIssueI
 
 type Navigation = 'initial' | 'refresh' | 'sync' | 'state' | 'next' | 'previous'
 type ProviderIssueFailure = { kind: 'rateLimited'; retryAt: number | null } | { kind: 'unavailable' }
-async function retryBusy<T extends { status: 'ok' | 'error'; error?: unknown }>(request: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
+const TRACKER_MESSAGE_IDENTITY = { list: 'tracker-list', lookup: 'tracker-lookup' } as const
+const ISSUE_READ_SUPERSEDED = Symbol('issue-read-superseded')
+async function retryBusyUntilCurrent<T extends { status: 'ok' | 'error'; error?: unknown }>(
+  request: () => Promise<T>, current: () => boolean): Promise<T> {
+  let delayMs: number = TRANSIENT_READ_RETRY.initialDelayMs
+  for (;;) {
+    if (!current()) throw ISSUE_READ_SUPERSEDED
     try {
       const result = await request()
-      if (result.status !== 'error' || !isTransientBusy(result.error) || attempt >= ISSUE_TRANSIENT_MAX_ATTEMPTS) return result
+      if (!current()) throw ISSUE_READ_SUPERSEDED
+      if (result.status !== 'error' || !isTransientBusy(result.error)) return result
     } catch (reason: unknown) {
-      if (!isTransientBusy(reason) || attempt >= ISSUE_TRANSIENT_MAX_ATTEMPTS) throw reason
+      if (reason === ISSUE_READ_SUPERSEDED || !isTransientBusy(reason)) throw reason
     }
-    await new Promise<void>(resolve => setTimeout(resolve,
-      TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1)))
+    await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+    delayMs = Math.min(ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, delayMs * TRANSIENT_READ_RETRY.multiplier)
   }
 }
 function publishIssueLink(path: string, message: string): void {
@@ -153,8 +160,12 @@ async function openTrackerIssue(path: string, connectionId: string, issueId: str
 async function trackerDetail(path: string, connectionId: string, issueId: string, isCurrent: () => boolean,
   retry: () => Promise<void>): Promise<
   { kind: 'stale' } | { kind: 'unavailableRepository'; reason: unknown }
-  | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
+  | { kind: 'pending' } | { kind: 'failed'; reason: string; code: string | null } | { kind: 'ready'; issue: TrackerIssuePreview }> {
   const key = JSON.stringify(['issue-detail', path, connectionId, issueId])
+  const pending = () => {
+    useMessagesStore().dismissKey(key)
+    return { kind: 'pending' as const }
+  }
   const fail = (reason: string, code: string | null) => {
     useMessagesStore().add({ key,
       failure: { kind: 'issues', repository: path, provider: connectionId, code: code ?? undefined },
@@ -164,9 +175,10 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
     return { kind: 'failed' as const, reason, code }
   }
   try {
-    const result = await commands.getIssueTrackerPreview(path, connectionId, issueId)
+    const result = await retryBusyUntilCurrent(() => commands.getIssueTrackerPreview(path, connectionId, issueId), isCurrent)
     if (!isCurrent()) return { kind: 'stale' }
     if (result.status === 'error') {
+      if (isCredentialPending(ipcErrorCode(result.error))) return pending()
       if (classifyProviderRepositoryError(result.error) === 'unavailable') return { kind: 'unavailableRepository', reason: result.error }
       return fail(copy.connectionUnavailable, ipcErrorCode(result.error) ?? null)
     }
@@ -181,6 +193,7 @@ async function trackerDetail(path: string, connectionId: string, issueId: string
       : outcome.kind === 'signInRequired' ? copy.signInRequired : trackerFailureDetail(outcome.reason), null)
   } catch (error) {
     if (!isCurrent()) return { kind: 'stale' }
+    if (isCredentialPending(ipcErrorCode(error))) return pending()
     if (classifyProviderRepositoryError(error) === 'unavailable') return { kind: 'unavailableRepository', reason: error }
     return fail(copy.connectionUnavailable, ipcErrorCode(error) ?? null)
   }
@@ -193,6 +206,12 @@ function create(context: IssueIntakeRequestsContext) {
     nextCursor, loading, loadError, selectedKey, detailState, menuKey, background, messages,
     generation, detailRequest, trackerRequest, mentionRequest, issueLookupRequest,
     providerRequest, nextSyncAt, clearSyncTimer, scheduleSync } = context
+  let pendingTrackerTask: BackgroundTaskId | null = null
+  function abandonPendingTracker(): void {
+    if (pendingTrackerTask === null) return
+    background.abandon(pendingTrackerTask)
+    pendingTrackerTask = null
+  }
   const stopTrackerNotice = watch(() => props.repoPath !== null && state.value.kind === 'ready'
     && (source.value === ISSUE_SOURCE_IDS.youtrack || source.value === ISSUE_SOURCE_IDS.jira)
     && trackerListReady.value && trackerBindings.value.length === 0
@@ -246,10 +265,20 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   function credentialStoreUnavailable(): void {
+    generation.value += 1
+    clearSyncTimer()
+    loading.value = false
+    trackerLoading.value = false
+    if (props.repoPath !== null) {
+      messages.dismissKey(trackerIssueToastKey(props.repoPath, 'list'))
+      for (const entry of background.failures.filter(entry => entry.repoPath === props.repoPath
+        && entry.subject === copy.trackerIssues)) background.dismiss(entry.id)
+    }
     state.value = { kind: 'credentialStoreUnavailable', message: CREDENTIAL_STORE_COPY.unavailable, code: CREDENTIAL_STORE_PENDING_CODE }
   }
 
   function unavailableRepository(error?: unknown, stateOverride?: IssueIntakeState): void {
+    abandonPendingTracker()
     if (props.repoPath !== null) {
       background.abandonOwner(props.repoPath, ['issues'])
     }
@@ -297,6 +326,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   async function resolve(path: string | null): Promise<void> {
+    abandonPendingTracker()
     const owner = ++generation.value
     providerRequest.value += 1
     context.setRepository(null)
@@ -339,12 +369,11 @@ function create(context: IssueIntakeRequestsContext) {
     void loadTrackers(path, owner)
     if (!isRemoteRepository(path)) void loadMentions(path, owner)
     try {
-      const link = await resolveRepositoryIssueProviderLink(path)
+      const link = await resolveRepositoryIssueProviderLink(path, () => owner === generation.value)
       if (owner !== generation.value) return
       if (link.kind !== 'connected') {
         if (link.kind === 'credentialStoreUnavailable') {
-          if (link.publishedBy === 'providers') state.value = link
-          else credentialStoreUnavailable()
+          credentialStoreUnavailable()
           return
         }
         if (link.kind === 'unavailable') {
@@ -366,7 +395,7 @@ function create(context: IssueIntakeRequestsContext) {
       )
       if (owner !== generation.value) return
       if (mapped.status === 'error') {
-        if (ipcErrorCode(mapped.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(mapped.error))) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(mapped.error) === 'unavailable') { unavailableRepository(mapped.error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, mapped.error)
@@ -383,7 +412,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (owner === generation.value && isRemoteRepository(path)) void loadMentions(path, owner)
     } catch (error) {
       if (owner === generation.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(error))) { credentialStoreUnavailable(); return }
         if (classifyProviderRepositoryError(error) === 'unavailable') { unavailableRepository(error); return }
         state.value = { kind: 'error', message: copy.loadFailed }
         failure(path, false, error)
@@ -395,7 +424,12 @@ function create(context: IssueIntakeRequestsContext) {
 
   function trackerFailure(path: string, connectionId: string, reason?: TrackerIssueListFailure, automatic = false,
     operation: 'list' | 'lookup' = 'list', issueId = '', toast = true): void {
-    trackerError.value = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
+    const detail = reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason)
+    const key = operation === 'list' ? trackerIssueToastKey(path, 'list')
+      : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`
+    const identity = { kind: 'issues' as const,
+      subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY[operation], connectionId, issueId]) }
+    trackerError.value = detail
     if (typeof reason === 'object' && 'rateLimited' in reason) {
       nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + reason.rateLimited.retryAfterSeconds * MILLISECONDS_PER_SECOND)
     } else nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -404,18 +438,20 @@ function create(context: IssueIntakeRequestsContext) {
       identityKey: operation === 'lookup' ? JSON.stringify([path, connectionId, issueId]) : JSON.stringify([path, connectionId]) },
     copy.trackerFailed, { available: () => operation === 'lookup' ? canRetryMention(path) : path === props.repoPath,
       run: () => { if (operation === 'lookup') void loadMentionedIssues(path, generation.value, true, `${connectionId}:${issueId}`)
-        else void loadTrackers(path, generation.value, false, true) } }, true, undefined, toast)
-    if (!automatic) messages.add({ key: operation === 'list' ? trackerIssueToastKey(path, connectionId)
-      : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`,
-      identity: { kind: 'issues', subject: JSON.stringify([path, operation === 'list' ? 'tracker-list' : 'tracker-lookup', connectionId, issueId]) },
+        else void loadTrackers(path, generation.value, false, true) } }, false, undefined, toast, key)
+    if (messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.detail !== detail)) messages.dismissIdentity(identity)
+    if (messages.items.some(item => item.identity.kind === identity.kind
+      && item.identity.subject === identity.subject && item.detail === detail)) return
+    messages.add({ key, identity,
       severity: 'error', source: copy.title,
-      text: copy.trackerFailed, detail: reason === undefined ? copy.connectionUnavailable : trackerFailureDetail(reason),
+      text: copy.trackerFailed, detail,
       action: { label: BACKGROUND_TASK_COPY.retry,
-        identity: operation === 'list' ? trackerIssueToastKey(path, connectionId)
+        identity: operation === 'list' ? trackerIssueToastKey(path, 'list')
           : `${trackerIssueToastKey(path, connectionId)}:mention:${issueId}`,
         disabled: () => operation === 'lookup' ? !canRetryMention(path) : path !== props.repoPath,
         run: async () => { if (operation === 'lookup') await loadMentionedIssues(path, generation.value, false, `${connectionId}:${issueId}`)
-          else await loadTrackers(path, generation.value, false, true) } } })
+          else await loadTrackers(path, generation.value, false, true) } } }, { toast: !automatic || toast })
   }
 
   type MentionLookup = { kind: 'provider'; number: number; key: string }
@@ -456,11 +492,22 @@ function create(context: IssueIntakeRequestsContext) {
     const results = await Promise.allSettled(selected.map(async lookup => {
       if (lookup.kind === 'provider') {
         if (target === null) throw new Error(copy.providerUnavailable)
-        return { kind: 'provider' as const, lookup, result: await retryBusy(() => useProvidersStore().getIssue(target, lookup.number)) }
+        return { kind: 'provider' as const, lookup, result: await retryBusyUntilCurrent(
+          () => useProvidersStore().getIssue(target, lookup.number),
+          () => owner === generation.value && requestId === issueLookupRequest.value && canRetryMention(path)) }
       }
-      return { kind: 'tracker' as const, lookup, result: await retryBusy(() => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId)) }
+      return { kind: 'tracker' as const, lookup, result: await retryBusyUntilCurrent(
+        () => commands.getIssueTrackerPreview(path, lookup.connectionId, lookup.issueId),
+        () => owner === generation.value && requestId === issueLookupRequest.value && canRetryMention(path)) }
     }))
     if (owner !== generation.value || requestId !== issueLookupRequest.value || (filter.value !== ISSUE_FILTER_IDS.mentioned && issueState.value !== ISSUE_STATE_IDS.closed)) return
+    if (results.some(settled => settled.status === 'rejected'
+      ? isCredentialPending(ipcErrorCode(settled.reason))
+      : settled.value.result.status === 'error'
+        && isCredentialPending(ipcErrorCode(settled.value.result.error)))) {
+      credentialStoreUnavailable()
+      return
+    }
     const providerFound = new Map(mentionedProviderIssues.value)
     const trackerFound = new Map(mentionedTrackerIssues.value)
     const failures = new Map(lookupFailures.value)
@@ -502,7 +549,7 @@ function create(context: IssueIntakeRequestsContext) {
       } else if (outcome.kind === 'found') {
         trackerFound.set(lookup.key, outcome.issue)
         failures.delete(lookup.key)
-        messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-lookup', lookup.connectionId, lookup.issueId]) })
+        messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.lookup, lookup.connectionId, lookup.issueId]) })
         background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
           identityKey: JSON.stringify([path, lookup.connectionId, lookup.issueId]) })
       } else {
@@ -517,7 +564,7 @@ function create(context: IssueIntakeRequestsContext) {
             run: () => { void loadMentionedIssues(path, generation.value, true, lookup.key) } })
         }
         else messages.add({ key: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
-          identity: { kind: 'issues', subject: JSON.stringify([path, 'tracker-lookup', lookup.connectionId, lookup.issueId]) },
+          identity: { kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.lookup, lookup.connectionId, lookup.issueId]) },
           severity: 'error', source: copy.title, text: copy.trackerFailed, detail,
           action: { label: BACKGROUND_TASK_COPY.retry,
             identity: `${trackerIssueToastKey(path, lookup.connectionId)}:mention:${lookup.issueId}`,
@@ -536,6 +583,7 @@ function create(context: IssueIntakeRequestsContext) {
   }
 
   async function loadTrackers(path: string, owner: number, more = false, refresh = false, automatic = false): Promise<void> {
+    abandonPendingTracker()
     const requestId = ++trackerRequest.value
     if (isRemoteRepository(path)) {
       trackerBindings.value = []
@@ -562,25 +610,33 @@ function create(context: IssueIntakeRequestsContext) {
     }
     try {
       const [connections, bindings] = await Promise.all([
-        retryBusy(() => useIssueTrackerStore().listConnections()), retryBusy(() => commands.getIssueTrackerBindings(path, refresh)),
+        retryBusyUntilCurrent(() => useIssueTrackerStore().listConnections(),
+          () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
+        retryBusyUntilCurrent(() => commands.getIssueTrackerBindings(path, refresh),
+          () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
       ])
       if (owner !== generation.value || requestId !== trackerRequest.value) return
-      if (connections.status === 'error') {
-        if (ipcErrorCode(connections.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable() }
-        else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
+      if ((connections.status === 'error' && isCredentialPending(ipcErrorCode(connections.error)))
+        || (bindings.status === 'error' && isCredentialPending(ipcErrorCode(bindings.error)))) {
+        credentialUnavailable = true
+        credentialStoreUnavailable()
         return
       }
-      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', 'connections', '']) })
+      if (connections.status === 'error') {
+        failed = true
+        trackerFailure(path, 'connections', undefined, automatic)
+        return
+      }
+      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, 'connections', '']) })
       background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
         identityKey: JSON.stringify([path, 'connections']) })
       if (bindings.status === 'error') {
-        if (ipcErrorCode(bindings.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         unavailable = isUnavailableRepositoryError(bindings.error)
         if (unavailable) unavailableRepository(bindings.error)
         else { failed = true; trackerFailure(path, 'bindings', undefined, automatic) }
         return
       }
-      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', 'bindings', '']) })
+      messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, 'bindings', '']) })
       background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
         identityKey: JSON.stringify([path, 'bindings']) })
       trackerHosts.value = new Map(connections.data.map(connection => [connection.connectionId, new URL(connection.baseUrl).host]))
@@ -612,10 +668,20 @@ function create(context: IssueIntakeRequestsContext) {
             .map(offset => ({ ...request, offset }))
         })
       const results = await Promise.allSettled(requests.map(async request => ({ request,
-        result: await retryBusy(() => assigned ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
-          : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)),
+        result: await retryBusyUntilCurrent(() => assigned
+          ? commands.listAssignedIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset)
+          : commands.listOpenIssueTrackerIssues(path, request.connectionId, request.prefix, request.offset),
+        () => owner === generation.value && requestId === trackerRequest.value && path === props.repoPath),
       })))
       if (owner !== generation.value || requestId !== trackerRequest.value) return
+      if (results.some(settled => settled.status === 'rejected'
+        ? isCredentialPending(ipcErrorCode(settled.reason))
+        : settled.value.result.status === 'error'
+          && isCredentialPending(ipcErrorCode(settled.value.result.error)))) {
+        credentialUnavailable = true
+        credentialStoreUnavailable()
+        return
+      }
       const found = new Map<string, TrackerIssuePreview>((more ? trackerIssues.value : []).map(issue => [`${issue.connectionId}:${issue.issueId}`, issue] as const))
       const offsets = new Map(trackerOffsets.value)
       const pages = new Map(trackerPages.value)
@@ -626,8 +692,8 @@ function create(context: IssueIntakeRequestsContext) {
         if (settled.status === 'rejected') { failedProjects.add(request.key); reportFailure(request.connectionId); continue }
         const outcome = settled.value.result
         if (outcome.status === 'error') {
-          if (ipcErrorCode(outcome.error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable() }
-          else { failedProjects.add(request.key); reportFailure(request.connectionId) }
+          failedProjects.add(request.key)
+          reportFailure(request.connectionId)
           continue
         }
         for (const failure of outcome.data.lookupFailures) {
@@ -658,30 +724,34 @@ function create(context: IssueIntakeRequestsContext) {
       trackerIssues.value = [...found.values()]
       trackerOffsets.value = offsets
       trackerPages.value = pages
-      for (const [connectionId, reason] of reportedFailures) {
-        trackerFailure(path, connectionId, reason, automatic, 'list', '', !hasFreshResult)
-      }
-      for (const connectionId of new Set(requests.map(request => request.connectionId))) {
+      for (const connectionId of connected) {
         if (!reportedFailures.has(connectionId)) {
-          messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, 'tracker-list', connectionId, '']) })
+          messages.dismissIdentity({ kind: 'issues', subject: JSON.stringify([path, TRACKER_MESSAGE_IDENTITY.list, connectionId, '']) })
           background.resolveFailure({ kind: 'issues', repoPath: path, subject: copy.trackerIssues,
             identityKey: JSON.stringify([path, connectionId]) })
         }
       }
+      for (const [connectionId, reason] of reportedFailures) {
+        trackerFailure(path, connectionId, reason, automatic, 'list', '', !hasFreshResult)
+      }
       if (!failed) {
+        messages.dismissKey(trackerIssueToastKey(path, 'list'))
         lastSyncedAt.value = Date.now()
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_INTERVAL_MS)
         scheduleSync()
       }
     } catch (error) {
       if (owner === generation.value && requestId === trackerRequest.value) {
-        if (ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE) { credentialUnavailable = true; credentialStoreUnavailable(); return }
+        if (isCredentialPending(ipcErrorCode(error))) { credentialUnavailable = true; credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailable = true; unavailableRepository(error) }
         else { failed = true; trackerFailure(path, 'connections', undefined, automatic) }
       }
     } finally {
-      if (owner !== generation.value || requestId !== trackerRequest.value || unavailable) background.abandon(taskId)
-      else if (credentialUnavailable) background.fail(taskId, CREDENTIAL_STORE_COPY.unavailable, null, false, CREDENTIAL_STORE_PENDING_CODE)
+      if (credentialUnavailable && !unavailable && path === props.repoPath && requestId === trackerRequest.value) {
+        background.wait(taskId)
+        background.reveal(taskId)
+        pendingTrackerTask = taskId
+      } else if (owner !== generation.value || requestId !== trackerRequest.value || unavailable) background.abandon(taskId)
       else if (failed && automatic) background.abandon(taskId)
       else if (failed) background.fail(taskId, copy.trackerFailed, {
         available: () => owner === generation.value && path === props.repoPath,
@@ -699,7 +769,8 @@ function create(context: IssueIntakeRequestsContext) {
   async function loadMentions(path: string, owner: number, automatic = false): Promise<void> {
     const requestId = ++mentionRequest.value
     try {
-      const branches = await retryBusy(() => commands.listBranches(path))
+      const branches = await retryBusyUntilCurrent(() => commands.listBranches(path),
+        () => owner === generation.value && requestId === mentionRequest.value)
       if (owner !== generation.value || requestId !== mentionRequest.value) return
       if (branches.status === 'error') {
         const unavailable = isRemoteRepository(path)
@@ -766,19 +837,30 @@ function create(context: IssueIntakeRequestsContext) {
     try {
       const result = await background.track(
         { phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'issues', repoPath: path, subject: target.fullPath, identityKey: path },
-        () => retryBusy(() => commands.listProviderIssues(target, pageCursor, requestedState)),
+        async () => {
+          try {
+            return await retryBusyUntilCurrent(() => commands.listProviderIssues(target, pageCursor, requestedState),
+              () => owner === generation.value && requestId === providerRequest.value && path === props.repoPath
+                && context.getRepository() === target && issueState.value === requestedState)
+          } catch (reason: unknown) {
+            if (reason === ISSUE_READ_SUPERSEDED) return null
+            throw reason
+          }
+        },
         {
           publishMessage: automatic,
           toast: automatic,
-          outcome: response => owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
-            || response.status === 'error' && classifyProviderRepositoryError(response.error) === 'unavailable' ? TASK_ABANDONED
+          outcome: response => response === null || owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath
+            || response.status === 'error' && (isCredentialPending(ipcErrorCode(response.error))
+               || classifyProviderRepositoryError(response.error) === 'unavailable') ? TASK_ABANDONED
             : response.status === 'error' ? failedOutcome(response.error) : TASK_SETTLED,
           failure: failedOutcome,
           retry,
         },
       )
-      if (owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
+      if (result === null || owner !== generation.value || requestId !== providerRequest.value || path !== props.repoPath) return
       if (result.status === 'error') {
+        if (isCredentialPending(ipcErrorCode(result.error))) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(result.error)) { unavailableRepository(result.error); return }
         loadError.value = retryCause?.text ?? copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -799,6 +881,7 @@ function create(context: IssueIntakeRequestsContext) {
       if (navigation === 'previous') history.value.pop()
     } catch (error) {
       if (owner === generation.value && requestId === providerRequest.value && path === props.repoPath) {
+        if (isCredentialPending(ipcErrorCode(error))) { credentialStoreUnavailable(); return }
         if (isUnavailableRepositoryError(error)) { unavailableRepository(error); return }
         loadError.value = retryCause?.text ?? copy.loadFailed
         nextSyncAt.value = Math.max(nextSyncAt.value, Date.now() + ISSUE_SYNC_FAILURE_BACKOFF_MS)
@@ -814,7 +897,7 @@ function create(context: IssueIntakeRequestsContext) {
     }
   }
 
-  return { resolve, unavailableRepository, failure, stopTrackerNotice,
+  return { resolve, unavailableRepository, failure, stopTrackerNotice, abandonPendingTracker,
     loadMentionedIssues, loadTrackers, loadMentions, loadPage }
 }
 return { create, trackerDetail, createWorkBranch, openProviderIssue, openTrackerIssue }

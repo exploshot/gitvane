@@ -806,6 +806,23 @@ async fn worker_failure_is_typed_and_retains_a_terminal_job_record() {
 }
 
 #[tokio::test]
+async fn terminal_busy_job_progress_preserves_the_error_code() -> Result<(), Error> {
+    let scheduler = GitScheduler::new(Default::default())?;
+    let id = job("terminal-busy");
+    let result = scheduler
+        .run::<(), _>(GitOperationKind::Read, None, Some(id.clone()), |_| {
+            Err(Error::RepositoryScopeBusy)
+        })
+        .await;
+    assert!(matches!(result, Err(Error::RepositoryScopeBusy)));
+    assert!(matches!(
+        scheduler.poll(&id)?.phase,
+        JobPhase::Failed { code: Some(code), .. } if code == Error::RepositoryScopeBusy.code()
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn indexed_read_keeps_ordinary_reads_available_and_observes_shutdown() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (entered, started) = tokio::sync::oneshot::channel();

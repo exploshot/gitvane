@@ -171,6 +171,7 @@ SERIAL_BUDGET_TESTS = {
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
+        'session::stop_during_worktree_scan_confirms_teardown_and_ends_checks',
     ),
     'agents/worker': (
         'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',

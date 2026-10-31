@@ -48,8 +48,9 @@ use agents::{
     ContainedWorkerSession, GuestCommandSpec, GuestLaunchProfile, GuestMcpAdmission,
     GuestRunLaunch, GuestStdinMode, GuestTask, LaneLaunch, LeaseResult, LeaseService, LeaseStatus,
     RepositoryLeaseFence, RunContext, RunLaunch, RunStartFence, RunnerExitEvidence, RunnerLiveness,
-    RunnerOutputFrame, SystemLeaseClock, WorkerProcessLaunch, WorkerProcessLimits,
-    WorkerProcessProfile, WorkerTiming, WorktreeAuthority, start_owned_contained_worker,
+    RunnerOutputFrame, RunnerStopVerdict, SystemLeaseClock, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile, WorkerTiming, WorktreeAuthority,
+    start_owned_contained_worker,
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
@@ -7191,7 +7192,9 @@ async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() 
     let early_exit = Arc::clone(&fixture.early_exit);
     let (session, events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
-    let handle = session.into_run_handle(events, RunAttempt::new(1)).expect("run handle");
+    let handle = session
+        .into_run_handle(events, RunAttempt::new(STOP_SCAN_RUN_ATTEMPT))
+        .expect("run handle");
     assert_eq!(handle.inspect_micro_vm().await.expect("live probe"), RunnerLiveness::Alive);
     early_exit.store(true, Ordering::Release);
     assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);

@@ -56,6 +56,15 @@ class CargoCacheKeyTests(unittest.TestCase):
         self.assertLess(installer.group().index(install),
                         installer.group().index(".withExec(['cargo', '--version'])"))
 
+    def test_cross_toolchain_installs_pin_the_toolchain_for_cargo(self):
+        lines = SOURCE.read_text().splitlines()
+        install = "subprocess.run(['rustup', 'toolchain', 'install'"
+        pin = ".withEnvVariable('RUSTUP_TOOLCHAIN', RUST_TOOLCHAIN)"
+        sites = [index for index, line in enumerate(lines) if install in line]
+        self.assertGreaterEqual(len(sites), 5)
+        unpinned = [index + 1 for index in sites if lines[index + 1].strip() != pin]
+        self.assertEqual(unpinned, [])
+
     def test_run_values_never_enter_cache_volume_keys(self):
         source = SOURCE.read_text()
         mounts = re.findall(r'dag\.cacheVolume\(([^)]*)\)', source)

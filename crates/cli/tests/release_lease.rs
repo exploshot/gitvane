@@ -78,7 +78,9 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     let directory = root.path().join("searchable");
     fs::create_dir(&directory).unwrap();
     let executable = directory.join(EXECUTABLE_NAME);
-    fs::copy(env!("CARGO_BIN_EXE_gv"), &executable).unwrap();
+    let staged = root.path().join(EXECUTABLE_NAME);
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &staged).unwrap();
+    fs::rename(&staged, &executable).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
     let held = hold_release(&executable).unwrap();
     let output = Command::new(&executable)

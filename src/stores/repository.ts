@@ -260,7 +260,7 @@ function isRefreshTransient(reason: unknown): boolean {
 }
 
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
-  current: () => boolean, retryBusy = true):
+  current: () => boolean, retryBusy: (reason: unknown) => boolean = isTransientBusy):
   Promise<Result<T, IpcError> | { status: 'superseded' }> {
   let identityAttempts = 0
   for (;;) {
@@ -268,12 +268,12 @@ async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { s
     try {
       const result = await read()
       if (result.status !== 'error' || !isRefreshTransient(result.error)
-        || !retryBusy && isTransientBusy(result.error) && !isRepositoryChangeCode(result.error.code)) return result
+        || isTransientBusy(result.error) && !isRepositoryChangeCode(result.error.code) && !retryBusy(result.error)) return result
       if (isRepositoryChangeCode(result.error.code)
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
       if (!isRefreshTransient(reason)
-        || !retryBusy && isTransientBusy(reason) && !isRepositoryChangeCode(ipcErrorCode(reason))) throw reason
+        || isTransientBusy(reason) && !isRepositoryChangeCode(ipcErrorCode(reason)) && !retryBusy(reason)) throw reason
       if (isRepositoryChangeCode(ipcErrorCode(reason))
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }
@@ -1964,17 +1964,17 @@ export const useRepositoryStore = defineStore('repository', {
       const task = tasks.begin({ kind: 'refresh', repoPath, job })
       statusTaskEntries(toRaw(this)).set(taskKey, task)
       try {
-        const result = await retryRefreshRead(async () => {
+        const result = await retryRefreshRead(() => retryTransientRead(async () => {
           if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
           statusAttempted = true
           tasks.setJob(task, job)
-          return retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this)),
-            { retryRepositoryChange: false })
-        }, () => {
+          return fetchRepositoryStatus(repoPath, job, toRaw(this))
+        }, { retryRepositoryChange: false, retrySchedulerSaturated: false }), () => {
           const live = this.resolveTab(scope)
           return live !== null && generation === live.handles.statusGeneration
             && repositoryGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
-        }, false)
+        }, reason => isSchedulerSaturated(reason)
+          || ipcErrorCode(reason) === TRANSIENT_ERROR_CODE.repositoryScopeBusy)
         const live = this.resolveTab(scope)
         if (result.status === 'superseded') { tasks.abandon(task); return }
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration

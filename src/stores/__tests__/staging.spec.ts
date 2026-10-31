@@ -171,9 +171,9 @@ describe('NGG-80 staging', () => {
 
       await store.mutateHunk('opaque-selection', 'stage')
 
+      await vi.waitFor(() => expect(store.loadState).toBe('error'))
       expect(commands.stageHunk).toHaveBeenCalledOnce()
       expect(commands.getRepositoryStatus).toHaveBeenCalledOnce()
-      expect(store.loadState).toBe('error')
       expect(store.error).toEqual(refused)
       expect(store.stagingError).toEqual(refused)
     })

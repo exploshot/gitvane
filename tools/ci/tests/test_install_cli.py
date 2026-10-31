@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 import fcntl
 import os
@@ -20,6 +21,20 @@ class InstallCliTests(unittest.TestCase):
             binary = directory / name
             binary.write_text(f'{version}:{name}')
             binary.chmod(0o700)
+
+    def cross_volume_replace(self, release_root: Path):
+        real_replace = os.replace
+        rejected = []
+
+        def replace(origin, target):
+            source_on_release = Path(origin).parent.resolve().is_relative_to(release_root)
+            target_on_release = Path(target).parent.resolve().is_relative_to(release_root)
+            if source_on_release != target_on_release:
+                rejected.append((Path(origin), Path(target)))
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+            return real_replace(origin, target)
+
+        return replace, rejected
 
     def test_release_layout_source_installs_its_current_release(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -118,6 +133,51 @@ class InstallCliTests(unittest.TestCase):
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
 
+    def test_symlinked_releases_migrates_legacy_binaries_across_volumes(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'new')
+            self.pair(destination, 'legacy')
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            replace, rejected = self.cross_volume_replace(releases.resolve())
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                install_cli.install(source, destination)
+
+            self.assertGreater(len(install_cli.BINARIES), 0)
+            self.assertEqual(len(rejected), len(install_cli.BINARIES))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'legacy:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / install_cli.HELPER_BINARY).read_text(),
+                             f'legacy:{install_cli.HELPER_BINARY}')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'new:gv')
+            self.assertTrue(all((destination / name).is_symlink() for name in install_cli.BINARIES))
+
+    def test_symlinked_releases_restores_legacy_binaries_across_volumes(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'new')
+            self.pair(destination, 'legacy')
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            replace, rejected = self.cross_volume_replace(releases.resolve())
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                with mock.patch.object(install_cli, 'swap_launcher', side_effect=RuntimeError('injected failure')):
+                    with self.assertRaisesRegex(RuntimeError, 'injected failure'):
+                        install_cli.install(source, destination)
+
+            self.assertGreater(len(install_cli.BINARIES), 0)
+            self.assertEqual(len(rejected), 2 * len(install_cli.BINARIES))
+            self.assertTrue(all(not (destination / name).is_symlink() for name in install_cli.BINARIES))
+            self.assertTrue(all((destination / name).read_text() == f'legacy:{name}'
+                                for name in install_cli.BINARIES))
+            self.assertEqual(self.store_builds(destination), set())
+
     def store_builds(self, destination: Path) -> set:
         releases = destination / install_cli.RELEASES
         return {entry.name for entry in releases.iterdir() if entry.is_dir() and not entry.is_symlink()}
@@ -141,6 +201,78 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(self.store_builds(destination), linked)
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+
+    def test_relative_releases_path_prunes_idle_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original = Path.cwd()
+            os.chdir(temporary)
+            try:
+                releases = Path(install_cli.RELEASES)
+                current = releases / 'current-build'
+                previous = releases / 'previous-build'
+                idle = releases / 'idle-build'
+                self.pair(current, 'current')
+                self.pair(previous, 'previous')
+                self.pair(idle, 'idle')
+                (releases / install_cli.CURRENT).symlink_to(current.name, target_is_directory=True)
+                (releases / install_cli.PREVIOUS).symlink_to(previous.name, target_is_directory=True)
+
+                self.assertEqual(sum(entry.is_dir() and not entry.is_symlink()
+                                     for entry in releases.iterdir()), 3)
+                with install_cli.prune_releases(releases, releases / install_cli.CURRENT,
+                                                releases / install_cli.PREVIOUS):
+                    pass
+
+                self.assertFalse(idle.exists())
+                self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'current:gv')
+                self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'previous:gv')
+                self.assertEqual(sum(entry.is_dir() and not entry.is_symlink()
+                                     for entry in releases.iterdir()), 2)
+            finally:
+                os.chdir(original)
+
+    def test_symlinked_releases_stage_and_retire_on_release_volume(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            destination.mkdir()
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            release_root = releases.resolve()
+            replacements = []
+            backup_directories = []
+            real_replace = os.replace
+            real_temporary_directory = tempfile.TemporaryDirectory
+
+            def replace(origin, target):
+                replacements.append((Path(origin), Path(target)))
+                real_replace(origin, target)
+
+            def temporary_directory(*args, **kwargs):
+                if kwargs.get('prefix') == install_cli.RETIREMENT_BACKUP_PREFIX:
+                    backup_directories.append(Path(kwargs['dir']))
+                return real_temporary_directory(*args, **kwargs)
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                with mock.patch.object(install_cli.tempfile, 'TemporaryDirectory', side_effect=temporary_directory):
+                    for version in ('first', 'second', 'third'):
+                        self.pair(source, version)
+                        install_cli.install(source, destination)
+
+            launcher_replacements = [(origin, target) for origin, target in replacements
+                                     if target == releases / install_cli.LAUNCHER]
+            release_replacements = [(origin, target) for origin, target in replacements
+                                    if target.parent.resolve().is_relative_to(release_root)]
+            self.assertEqual(len(launcher_replacements), 3)
+            self.assertGreaterEqual(len(release_replacements), len(launcher_replacements))
+            self.assertTrue(all(origin.parent.resolve().is_relative_to(release_root)
+                                for origin, target in release_replacements))
+            self.assertEqual(len(backup_directories), 1)
+            self.assertTrue(backup_directories[0].resolve().is_relative_to(release_root))
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
 
     def test_linux_unrelated_unreadable_process_does_not_block_pruning(self):
         with tempfile.TemporaryDirectory() as temporary:

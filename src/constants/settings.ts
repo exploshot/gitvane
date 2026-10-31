@@ -544,6 +544,11 @@ export const MODEL_PROVIDER_TOOL_LABELS = {
   codex: MODEL_PROVIDER_COPY.toolCodex,
 } as const
 
+export const MODEL_POOL_SUBSCRIPTION_VENDOR_LABELS: Readonly<Record<string, string>> = {
+  anthropic: MODEL_PROVIDER_TOOL_LABELS.claude_code,
+  openai: MODEL_PROVIDER_TOOL_LABELS.codex,
+}
+
 export const MODEL_PROVIDER_TOOL_MARKS = {
   claude_code: MODEL_PROVIDER_COPY.markClaude,
   codex: MODEL_PROVIDER_COPY.markCodex,

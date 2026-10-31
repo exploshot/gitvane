@@ -3174,7 +3174,6 @@ async fn monitor(inner: Arc<SessionInner>) {
             return;
         }
         tokio::select! {
-            biased;
             exit = inner.backend.wait() => break exit,
             changed = stopped.changed() => {
                 if changed.is_ok() && *stopped.borrow() { return; }
@@ -3182,35 +3181,6 @@ async fn monitor(inner: Arc<SessionInner>) {
             }
             _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                 break Err(failed(MicroVmStage::Stream, &inner.description.session_id));
-            }
-            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
-                match result {
-                    Some(Ok(Ok(()))) => {
-                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
-                    }
-                    Some(Ok(Err(error))) => break Err(error),
-                    Some(Err(_)) | None => {
-                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
-                    }
-                }
-            }
-            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
-                let scan_guard = Arc::clone(&inner.worktree_scan_lock).read_owned().await;
-                if !inner.stopping.load(Ordering::Acquire) {
-                    let share = match lock(&inner.share, &inner.description.session_id)
-                        .and_then(|share| share.as_ref().cloned().ok_or_else(|| {
-                            refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
-                        }))
-                    {
-                        Ok(share) => share,
-                        Err(error) => break Err(error),
-                    };
-                    let revalidator = Arc::clone(&inner.services.worktree_revalidator);
-                    worktree_scans.spawn_blocking(move || {
-                        let _scan_guard = scan_guard;
-                        revalidator(&share)
-                    });
-                }
             }
             result = requests.join_next(), if !requests.is_empty() => {
                 match result {
@@ -3304,6 +3274,32 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Ok(()) => {}
                     Err(error) => break Err(error),
                 }
+            }
+            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {
+                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
+                    }
+                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Err(_)) | None => {
+                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
+                let scan_inner = Arc::clone(&inner);
+                worktree_scans.spawn_blocking(move || {
+                    let _scan_guard = scan_inner.worktree_scan_lock.blocking_read();
+                    if scan_inner.stopping.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    let share = lock(&scan_inner.share, &scan_inner.description.session_id)?
+                        .as_ref()
+                        .cloned()
+                        .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+                    let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
+                    revalidator(&share)
+                });
             }
             _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }

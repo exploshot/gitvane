@@ -175,3 +175,20 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
             self.assertIsNone(args)
             self.assertEqual((destination / 'ngg').read_bytes(), b'previous')
             self.assertEqual((destination / 'source-revision.txt').read_text(), 'previous revision\n')
+
+
+class TauriMacosReleaseProfileTests(unittest.TestCase):
+    def test_release_bundle_links_with_thin_lto_and_parallel_codegen(self):
+        source = (ROOT / 'ci/src/index.ts').read_text()
+        start = source.index('private async tauriMacosExperimentalBuildBody(')
+        end = source.index('@func()', start)
+        builder = source[start:end]
+        self.assertIn("TAURI_MACOS_RELEASE_LTO = 'thin'", source)
+        self.assertIn("TAURI_MACOS_RELEASE_CODEGEN_UNITS = '16'", source)
+        self.assertIn("['CARGO_PROFILE_RELEASE_LTO', TAURI_MACOS_RELEASE_LTO]", source)
+        self.assertIn("['CARGO_PROFILE_RELEASE_CODEGEN_UNITS', TAURI_MACOS_RELEASE_CODEGEN_UNITS]", source)
+        applied = builder.index('TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce(')
+        self.assertLess(applied, builder.index('--bin', applied))
+        self.assertLess(applied, builder.index('.withExec(args)', applied))
+        self.assertIn("const profile = qaMcp ? 'debug' : 'release'", builder)
+

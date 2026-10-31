@@ -475,24 +475,30 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
   }
 
   @func()
-  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
+  async daemonBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
     await this.fetchCargoRegistry(source)
-    return this.daemonBuildBody(source, target)
+    return this.daemonBuildBody(source, target, devGuestPins)
   }
 
-  private async daemonBuildBody(source: Directory, target: string): Promise<Directory> {
+  private async daemonBuildBody(source: Directory, target: string, devGuestPins?: File): Promise<Directory> {
     this.muslPlatform(target)
     const nativeTarget = await this.nativeMuslTarget()
     const cross = target !== nativeTarget
-    const release = `/src/target/${target}/${DAEMON_RELEASE_PROFILE}`
+    const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE
+    const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT
+    const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`
     const cache = `${DAEMON_CACHE_PREFIX}-${nativeTarget}-${target}-${DAEMON_RELEASE_CACHE}`
     const nativeBuilder = this.muslContainer(source, nativeTarget, cache, await this.probedReleaseCargoJobs(source))
       .withExec(['cargo', 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bin', 'verify_daemon_bundle', '--target', nativeTarget])
       .withExec(['install', '-D', `${CARGO_TARGET_PATH}/${nativeTarget}/${DAEMON_RELEASE_PROFILE}/verify_daemon_bundle`, DAEMON_VERIFY_TOOL])
-    const builder = (cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder)
-      .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', DAEMON_RELEASE_PROFILE, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
+    const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder
+    const builder = (devGuestPins === undefined ? base : base
+      .withMountedFile(DAEMON_DEV_GUEST_PINS_PATH, devGuestPins)
+      .withEnvVariable(DEV_GUEST_IMAGE_PINS_VARIABLE, DAEMON_DEV_GUEST_PINS_PATH)
+      .with(container => DAEMON_DEV_PROFILE_OVERRIDES.reduce((current, [name, value]) => current.withEnvVariable(name, value), container)))
+      .withExec([...CARGO_SNAPSHOT, cross ? 'zigbuild' : 'build', '--locked', '--profile', profile, '-p', DAEMON_PACKAGE, '--bins', '--target', target, ...(cross ? ['--features', DAEMON_MUSL_CROSS_FEATURE] : [])])
       .withExec(['mkdir', '/bundle'])
-      .withExec(['cp', `${release}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
+      .withExec(['cp', `${buildOutput}/${DAEMON_BINARY}`, `/bundle/${DAEMON_BINARY}`])
     const runtime = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_RUNTIME_IMAGE)
       .withDirectory('/bundle', builder.directory('/bundle'))

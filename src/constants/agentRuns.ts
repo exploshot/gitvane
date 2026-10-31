@@ -98,6 +98,7 @@ export const AGENT_MAP_COPY = {
   emptyDetail: 'Start an agent task or build a flow to see work move across the map.',
   startFlow: 'Start a flow',
   leaseHolder: 'Lease holder',
+  repositoryConflict: 'Waiting for repository run',
   noLease: 'No lease reported',
   noActivity: 'No recorded activity',
   selectNode: 'Select an agent to inspect its activity.',

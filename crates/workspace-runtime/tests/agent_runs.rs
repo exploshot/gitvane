@@ -2,7 +2,12 @@
 
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::backend::VmStream;
-use agents::microvm::session::McpHostChannel;
+use agents::microvm::overlay::ScratchRoot;
+use agents::microvm::session::{
+    GatewayEgressRequest, GatewayFuture, McpHostChannel, MicroVmRunner, NativeGuestTransport,
+    NativeSessionBackend, SessionArtifactFiles, SessionArtifacts, SessionGateway, SessionServices,
+    SqlSessionRecords, SystemSessionClock,
+};
 use agents::{
     AccountPool, AccountPoolClock, AgentEnvironmentRun, AgentRunFuture, AgentRunner, ApiKeyLane,
     DirectProcessRunner, LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS,
@@ -82,7 +87,7 @@ use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult, exe
 use workspace_runtime::agent_runs::{
     AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
     RunProvenance, RunServices, classify_run_replay, inbox_relay_bind_window_for_test,
-    require_isolation, validate_active_server_definitions,
+    local_run_start_fence_for_test, require_isolation, validate_active_server_definitions,
 };
 use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
@@ -92,7 +97,9 @@ use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_lease_admin::{
+    break_run_repository_lease, hold_repository_lease,
+};
 use workspace_runtime::repository_leases::RepositoryLocalLeasePermit;
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -1302,6 +1309,109 @@ struct DoorbellRunner {
 }
 
 struct CompletedAuthorRunner;
+
+struct RecoverableAuthorRunner {
+    recovery: MicroVmRunner,
+}
+
+struct RecoveryGateway;
+
+impl SessionGateway for RecoveryGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> shared_errors::Result<Vec<u8>> {
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> shared_errors::Result<()> {
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; agents::microvm::protocol::HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+}
+
+fn recovery_microvm_runner(store: Arc<store::SqlStore>, root: &Path) -> MicroVmRunner {
+    const ARTIFACT_BYTES: u64 = 1;
+    const EGRESS_REVISION: u64 = 1;
+    const DIGEST_BYTES: usize = agents::microvm::protocol::MANIFEST_DIGEST_HEX_BYTES / 2;
+    let root = root.canonicalize().expect("canonical recovery root");
+    let unused = root.join("unused-recovery-artifact");
+    let artifacts = SessionArtifacts::new(
+        SessionArtifactFiles {
+            manifest: unused.clone(),
+            manifest_bytes: ARTIFACT_BYTES,
+            kernel: unused.clone(),
+            kernel_sha256: [0; DIGEST_BYTES],
+            kernel_bytes: ARTIFACT_BYTES,
+            base_disk: unused,
+            base_disk_sha256: [0; DIGEST_BYTES],
+            base_disk_bytes: ARTIFACT_BYTES,
+        },
+        None,
+        root.clone(),
+    )
+    .expect("recovery artifacts");
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::new(SqlSessionRecords::new(store)),
+        Arc::new(RecoveryGateway),
+        Arc::new(NativeGuestTransport::new()),
+        Arc::new(SystemSessionClock),
+    );
+    MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        "0".repeat(agents::microvm::protocol::MANIFEST_DIGEST_HEX_BYTES),
+        artifacts,
+        ScratchRoot::new(root).expect("recovery scratch root"),
+        configured_resource_limits().expect("recovery limits"),
+        EGRESS_REVISION,
+        services,
+    )
+    .expect("recovery runner")
+}
+
+impl AgentRunner for RecoverableAuthorRunner {
+    fn isolation(&self) -> IsolationClass {
+        IsolationClass::MicroVm
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        CompletedAuthorRunner.start(context)
+    }
+
+    fn inspect(&self, handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        CompletedAuthorRunner.inspect(handle)
+    }
+
+    fn stop(&self, handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        CompletedAuthorRunner.stop(handle)
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.recovery.recover_lost(run_id, attempt, fence)
+    }
+
+    fn complete_recovery(&self, proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        self.recovery.complete_recovery(proof)
+    }
+}
 
 impl AgentRunner for CompletedAuthorRunner {
     fn isolation(&self) -> IsolationClass {
@@ -3121,6 +3231,38 @@ fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLease
         .expect("run lease")
 }
 
+#[tokio::test]
+async fn late_owner_cannot_publish_after_run_lease_fence_advances() {
+    let fixture = fixture().await;
+    let run_id = AgentRunId::generate().expect("run ID");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
+    let first = Arc::new(hold_run_lease(&fixture, run_id));
+    let old_fence = first.grant().record().fence().get();
+    let lease_id = first.grant().record().holder().lease_id().to_hex();
+    let start_fence = local_run_start_fence_for_test(Arc::clone(&first), Arc::clone(&admission));
+    let launched = AtomicBool::new(false);
+    start_fence
+        .publish(&mut || {
+            launched.store(true, Ordering::Release);
+            Ok(())
+        })
+        .expect("current owner can publish");
+    assert!(launched.swap(false, Ordering::AcqRel));
+    let broken =
+        break_run_repository_lease(Arc::clone(&fixture.scope), admission, run_id, &lease_id)
+            .expect("break old lease");
+    assert_eq!(broken.fence, old_fence);
+    let successor = hold_run_lease(&fixture, run_id);
+    assert!(successor.grant().record().fence().get() > old_fence);
+    let result = start_fence.publish(&mut || {
+        launched.store(true, Ordering::Release);
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::RepositoryLeaseFenced { .. })));
+    assert!(!launched.load(Ordering::Acquire));
+    successor.release().expect("release successor lease");
+}
+
 async fn wait_for_run_lease_release(fixture: &Fixture, run_id: AgentRunId) {
     let admission = Arc::new(fixture.scope.admit(&fixture.path).expect("admission"));
     let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
@@ -3156,6 +3298,13 @@ async fn prepare_for_restart_with_isolation(
 ) -> store::AgentRunRecord {
     let mut request = request(&fixture.path);
     request.required_isolation = isolation;
+    prepare_for_restart_with_request(fixture, request).await
+}
+
+async fn prepare_for_restart_with_request(
+    fixture: &Fixture,
+    request: AgentRunRequest,
+) -> store::AgentRunRecord {
     let queued = fixture.services.admit_queued_for_test(request).await.expect("run");
     let current = fixture.store.get_agent_run(queued.run_id).await.expect("queued row");
     let hold = hold_run_lease(fixture, queued.run_id);
@@ -3178,11 +3327,125 @@ async fn prepare_for_restart_with_isolation(
     prepared
 }
 
+fn author_request(path: &Path) -> AgentRunRequest {
+    let repository = Repository::open(path).expect("repository");
+    let base = repository.head().expect("HEAD").peel_to_commit().expect("base commit");
+    let mut requested = request(path);
+    requested.kind = RunKind::Author;
+    requested.required_isolation = IsolationClass::MicroVm;
+    requested.task_ref = format!("{NEW_AUTHOR_PREFIX}{}:{AUTHOR_TITLE}", base.id());
+    requested
+}
+
 fn restart_with_proof(
     fixture: Fixture,
     run: &store::AgentRunRecord,
 ) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
     restart_with_proofs(fixture, std::slice::from_ref(run))
+}
+
+async fn blocked_microvm_without_session_record(fixture: &Fixture) -> store::AgentRunRecord {
+    let prepared = prepare_for_restart_with_request(fixture, author_request(&fixture.path)).await;
+    let identity = create_agent_worktree(
+        fixture.path.to_str().expect("repository path"),
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let (created, step) = apply_run_transition(
+        &prepared,
+        &RunTransition::WorktreeCreated(identity),
+        prepared.run.updated_at_ms,
+    )
+    .expect("worktree transition");
+    fixture
+        .store
+        .transition_agent_run(prepared.run.run_id, prepared.run.revision, created.clone(), step)
+        .await
+        .expect("persist worktree");
+    let (blocked, step) = apply_run_transition(
+        &created,
+        &RunTransition::RecoveryBlocked(RunFailure::StopUnconfirmed),
+        created.run.updated_at_ms,
+    )
+    .expect("blocked transition");
+    fixture
+        .store
+        .transition_agent_run(created.run.run_id, created.run.revision, blocked.clone(), step)
+        .await
+        .expect("persist blocked run");
+    assert_eq!(fixture.store.list_unsettled_microvms().await.expect("microVM records").len(), 0);
+    blocked
+}
+
+#[tokio::test]
+async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
+    let mut fixture = microvm_fixture().await;
+    let blocked = blocked_microvm_without_session_record(&fixture).await;
+    fixture.services =
+        fixture.services.clone().with_runner_for_test(Arc::new(CompletedAuthorRunner));
+    let queued = fixture.services.submit(author_request(&fixture.path)).await.expect("queued run");
+    let Fixture { _scratch, path: _path, scope, services: original, scheduler, store } = fixture;
+    drop(original);
+    let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
+    let leases = Arc::new(
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            .expect("restart lease service"),
+    );
+    let restarted = RunServices::new(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases,
+        DEFAULT_RUN_CAPACITY,
+        microvm_config(),
+    )
+    .expect("restarted services")
+    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
+    let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
+    assert_eq!(detail.run.state, RunState::Queued);
+    assert_eq!(detail.repository_conflict_run_id, Some(blocked.run.run_id));
+    let queued_rows = store.list_queued_agent_runs_in_admission_order().await.expect("queued rows");
+    assert_eq!(queued_rows.len(), 1);
+    let old_fence = blocked.lease_fence.expect("old fence");
+    let report = restarted.reconcile().await.expect("reconcile");
+    assert_eq!(report.examined, 2);
+    assert_eq!(report.settled, 1);
+    let settled = store.get_agent_run(blocked.run.run_id).await.expect("settled row");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
+    let new_fence = restarted
+        .run_lease_fence_for_test(&settled)
+        .expect("recovery fence")
+        .expect("recorded recovery fence");
+    assert!(new_fence > old_fence);
+    let admitted = wait_for_state(&restarted, queued.run_id, RunState::Completed).await;
+    assert_eq!(admitted.state, RunState::Completed);
+    assert_eq!(admitted.kind, RunKind::Author);
+    assert_eq!(admitted.required_isolation, IsolationClass::MicroVm);
+    let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
+    assert_eq!(detail.repository_conflict_run_id, None);
+}
+
+#[tokio::test]
+async fn fenced_recovery_blocked_run_can_be_cancelled_without_live_handle() {
+    let fixture = microvm_fixture().await;
+    let blocked = blocked_microvm_without_session_record(&fixture).await;
+    let (_scratch, _path, restarted, store) = restart_with_proof(fixture, &blocked);
+    let old_fence = blocked.lease_fence.expect("old fence");
+    let cancelled = restarted
+        .cancel(blocked.run.run_id, blocked.run.revision)
+        .await
+        .expect("cancel blocked run");
+    assert_eq!(cancelled.state, RunState::Cancelled);
+    let persisted = store.get_agent_run(cancelled.run_id).await.expect("cancelled row");
+    assert_eq!(persisted.run.state, RunState::Cancelled);
+    assert_eq!(persisted.run.failure, None);
+    let new_fence = restarted
+        .run_lease_fence_for_test(&persisted)
+        .expect("cancel fence")
+        .expect("recorded cancel fence");
+    assert!(new_fence > old_fence);
 }
 
 fn restart_with_proofs(

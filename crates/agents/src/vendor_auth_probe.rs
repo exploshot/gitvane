@@ -8,7 +8,7 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -37,6 +37,7 @@ const TEMPORARY_NAME_BYTES: usize = 16;
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 const PRIVATE_SETTLEMENT_MODE: u32 = 0o300;
 const PRIVATE_FILE_LINKS: u64 = 1;
+const UNLINKED_FILE_LINKS: u64 = 0;
 const LOCK_FLAGS: OFlags = OFlags::RDWR
     .union(OFlags::CREATE)
     .union(OFlags::NOFOLLOW)
@@ -200,6 +201,49 @@ fn read_managed_bytes_snapshot_with_mode(
     name: &str,
     require_private_mode: bool,
 ) -> Result<Option<(FileIdentity, Vec<u8>)>> {
+    open_managed(directory, name, require_private_mode)
+        .map(|held| held.map(|held| (held.identity, held.bytes)))
+}
+
+struct HeldManagedFile {
+    file: File,
+    identity: FileIdentity,
+    links: u64,
+    bytes: Vec<u8>,
+}
+
+impl HeldManagedFile {
+    fn is_sole_link_of(&self, own: FileIdentity, bytes: &[u8]) -> bool {
+        self.links == PRIVATE_FILE_LINKS
+            && own.same_file(self.identity)
+            && self.bytes.as_slice() == bytes
+    }
+
+    fn is_unlinked_unchanged(&mut self, bytes: &[u8]) -> Result<bool> {
+        self.file.seek(SeekFrom::Start(0)).map_err(|_| unavailable())?;
+        self.bytes = read_managed_bytes(&mut self.file)?;
+        self.links = self.file.metadata().map_err(|_| unavailable())?.nlink();
+        Ok(self.links == UNLINKED_FILE_LINKS && self.bytes.as_slice() == bytes)
+    }
+}
+
+fn read_managed_bytes(file: &mut File) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    Read::by_ref(file)
+        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
+        return Err(unavailable());
+    }
+    Ok(bytes)
+}
+
+fn open_managed(
+    directory: &File,
+    name: &str,
+    require_private_mode: bool,
+) -> Result<Option<HeldManagedFile>> {
     let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -212,15 +256,13 @@ fn read_managed_bytes_snapshot_with_mode(
     {
         return Err(unavailable());
     }
-    let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
-        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
-    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
-        return Err(unavailable());
-    }
-    Ok(Some((FileIdentity::of(&metadata), bytes)))
+    let bytes = read_managed_bytes(&mut file)?;
+    Ok(Some(HeldManagedFile {
+        file,
+        identity: FileIdentity::of(&metadata),
+        links: metadata.nlink(),
+        bytes,
+    }))
 }
 
 fn read_managed_snapshot(directory: &File) -> Result<Option<ManagedSnapshot>> {
@@ -359,25 +401,44 @@ impl PendingPublication<'_> {
 
     fn discard(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
         if self.move_to_settled()? {
-            self.reconcile_settled(own, bytes)?;
+            self.reconcile_settled(own, bytes, || {})?;
         }
         Ok(())
     }
 
-    fn reconcile_settled(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
-        let settled = read_managed_bytes_snapshot_with_mode(
-            &self.settlement,
-            self.settled_name.as_str(),
-            false,
-        );
-        if matches!(settled, Ok(Some((identity, ref current))) if own.same_file(identity) && current.as_slice() == bytes)
-        {
-            unlinkat(&self.settlement, self.settled_name.as_str(), AtFlags::empty())
-                .map_err(|_| Error::CredentialPublicationPreserved { path: self.settled_path() })?;
+    fn reconcile_settled(
+        &self,
+        own: FileIdentity,
+        bytes: &[u8],
+        before_unlink: impl FnOnce(),
+    ) -> Result<()> {
+        let mut settled = match open_managed(&self.settlement, self.settled_name.as_str(), false) {
+            Ok(Some(settled)) if settled.is_sole_link_of(own, bytes) => settled,
+            Ok(_) | Err(_) => {
+                return self.preserve_named(self.settled_name.as_str(), self.settled_path());
+            }
+        };
+        before_unlink();
+        unlinkat(&self.settlement, self.settled_name.as_str(), AtFlags::empty())
+            .map_err(|_| Error::CredentialPublicationPreserved { path: self.settled_path() })?;
+        if settled.is_unlinked_unchanged(bytes)? {
             self.finish()
         } else {
-            self.preserve_named(self.settled_name.as_str(), self.settled_path())
+            self.rescue(&settled.bytes)
         }
+    }
+
+    fn rescue(&self, bytes: &[u8]) -> Result<()> {
+        let mode = Mode::RUSR.union(Mode::WUSR);
+        let mut rescued = File::from(
+            openat(&self.settlement, self.settled_name.as_str(), CREATE_FLAGS, mode)
+                .map_err(|_| unavailable())?,
+        );
+        rescued
+            .write_all(bytes)
+            .and_then(|()| rescued.sync_all())
+            .map_err(|_| Error::CredentialPublicationPreserved { path: self.settled_path() })?;
+        self.preserve_named(self.settled_name.as_str(), self.settled_path())
     }
 }
 
@@ -429,14 +490,16 @@ pub fn replace_selected_cli_credential_if_unchanged(
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
+            before_unlink: || {},
         },
     )
 }
 
-pub struct CredentialPublicationHooks<BeforePublish, AfterPublish, BeforeCleanup> {
+pub struct CredentialPublicationHooks<BeforePublish, AfterPublish, BeforeCleanup, BeforeUnlink> {
     pub before_publish: BeforePublish,
     pub after_publish: AfterPublish,
     pub before_cleanup: BeforeCleanup,
+    pub before_unlink: BeforeUnlink,
 }
 
 #[cfg(feature = "test-support")]
@@ -455,7 +518,12 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         profile,
         expected,
         bytes,
-        CredentialPublicationHooks { before_publish, after_publish, before_cleanup: || {} },
+        CredentialPublicationHooks {
+            before_publish,
+            after_publish,
+            before_cleanup: || {},
+            before_unlink: || {},
+        },
     )
 }
 
@@ -466,7 +534,7 @@ pub fn replace_selected_cli_credential_with_cleanup_for_test(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -484,7 +552,7 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    hooks: CredentialPublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
@@ -638,7 +706,11 @@ fn replace_selected_cli_credential_with_interleaving(
             if !publication.move_to_settled()? {
                 return Err(unavailable());
             }
-            publication.reconcile_settled(previous.identity, &previous.bytes)?;
+            publication.reconcile_settled(
+                previous.identity,
+                &previous.bytes,
+                hooks.before_unlink,
+            )?;
         }
         None => {
             match renameat_with(

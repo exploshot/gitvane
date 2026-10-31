@@ -190,6 +190,14 @@ fn preserved_entries(profile: &Path) -> Vec<String> {
 }
 
 fn temporary_entries(profile: &Path) -> Vec<PathBuf> {
+    settlement_members(profile, TEMPORARY_CREDENTIAL_PREFIX)
+}
+
+fn settled_entries(profile: &Path) -> Vec<PathBuf> {
+    settlement_members(profile, SETTLED_CREDENTIAL_PREFIX)
+}
+
+fn settlement_members(profile: &Path, prefix: &str) -> Vec<PathBuf> {
     let mut entries = Vec::new();
     for settlement in settlement_entries(profile) {
         let directory = profile.join(&settlement);
@@ -200,7 +208,7 @@ fn temporary_entries(profile: &Path) -> Vec<PathBuf> {
         )
         .expect("inspect settlement");
         for entry in profile_entries(&directory) {
-            if entry.starts_with(TEMPORARY_CREDENTIAL_PREFIX) {
+            if entry.starts_with(prefix) {
                 entries.push(PathBuf::from(&settlement).join(entry));
             }
         }
@@ -222,7 +230,34 @@ fn publish_with_cleanup(
         profile,
         expected,
         bytes,
-        CredentialPublicationHooks { before_publish: || {}, after_publish: || {}, before_cleanup },
+        CredentialPublicationHooks {
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup,
+            before_unlink: || {},
+        },
+    )
+}
+
+fn publish_with_unlink(
+    root: &Path,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+    before_unlink: impl FnOnce(),
+) -> shared_errors::Result<CredentialPublication> {
+    replace_selected_cli_credential_with_cleanup_for_test(
+        AccountToolKind::Codex,
+        root,
+        profile,
+        expected,
+        bytes,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup: || {},
+            before_unlink,
+        },
     )
 }
 
@@ -660,8 +695,10 @@ fn host_write_through_preopened_displaced_descriptor_survives_cleanup() {
         .write(true)
         .open(profile.join(MANAGED_CREDENTIAL_FILE))
         .expect("host descriptor");
+    let staged_count = std::cell::Cell::new(0);
     let outcome =
         publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            staged_count.set(temporary_entries(&profile).len());
             host.set_len(0).expect("truncate displaced credential");
             host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
             host.write_all(HOST_LOGIN).expect("host login through descriptor");
@@ -675,8 +712,103 @@ fn host_write_through_preopened_displaced_descriptor_survives_cleanup() {
     assert_eq!(preserved.len(), 1);
     assert_eq!(retained, profile.join(&preserved[0]));
     assert_eq!(std::fs::read(profile.join(&preserved[0])).expect("preserved login"), HOST_LOGIN);
+    assert!(staged_count.get() >= 1);
     assert!(temporary_entries(&profile).is_empty());
     assert!(settlement_entries(&profile).is_empty());
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+}
+
+#[test]
+fn host_write_between_cleanup_verification_and_unlink_is_preserved() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let mut host = std::fs::OpenOptions::new()
+        .write(true)
+        .open(profile.join(MANAGED_CREDENTIAL_FILE))
+        .expect("host descriptor");
+    let settled_count = std::cell::Cell::new(0);
+    let outcome =
+        publish_with_unlink(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            settled_count.set(settled_entries(&profile).len());
+            host.set_len(0).expect("truncate displaced credential");
+            host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
+            host.write_all(HOST_LOGIN).expect("host login through descriptor");
+            host.sync_all().expect("host login sync");
+        });
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(settled_count.get() >= 1);
+    let preserved = preserved_entries(&profile);
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(retained, profile.join(&preserved[0]));
+    assert_eq!(std::fs::read(&retained).expect("preserved login"), HOST_LOGIN);
+    assert!(settled_entries(&profile).is_empty());
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+    assert_eq!(std::fs::read(&vendor).expect("vendor credential"), ORIGINAL_SESSION);
+}
+
+#[test]
+fn host_link_added_between_cleanup_verification_and_unlink_survives() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let displaced = std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("displaced record");
+    let host_link = profile.join(STAGED_LOGIN_FILE);
+    let settled_count = std::cell::Cell::new(0);
+    let outcome =
+        publish_with_unlink(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            let settled = settled_entries(&profile);
+            settled_count.set(settled.len());
+            std::fs::hard_link(profile.join(&settled[0]), &host_link).expect("host link");
+        });
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(settled_count.get() >= 1);
+    assert_eq!(std::fs::read(&host_link).expect("host link"), displaced);
+    let preserved = preserved_entries(&profile);
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(retained, profile.join(&preserved[0]));
+    assert_eq!(std::fs::read(&retained).expect("preserved record"), displaced);
+    assert!(settled_entries(&profile).is_empty());
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+    assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
+}
+
+#[test]
+fn unchanged_displaced_record_is_unlinked_after_verification() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let settled_count = std::cell::Cell::new(0);
+    let outcome =
+        publish_with_unlink(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            settled_count.set(settled_entries(&profile).len());
+        });
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert!(settled_count.get() >= 1);
+    assert!(settled_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+    assert_eq!(preserved_entries(&profile).len(), 0);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
 }
 
@@ -753,6 +885,7 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
                 staged_count.set(temporary_entries(&profile).len());
                 assert!(staged_count.get() >= 1);
             },
+            before_unlink: || {},
         },
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
@@ -841,6 +974,7 @@ fn replaced_first_publication_temporary_file_is_preserved() {
                 std::fs::write(profile.join(relative), HOST_LOGIN)
                     .expect("replace temporary credential");
             },
+            before_unlink: || {},
         },
     );
     let preserved = match outcome {

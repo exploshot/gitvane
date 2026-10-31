@@ -77,7 +77,7 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
 fn direct_fd_63_stays_held() {
     if std::env::var_os(FD_63_TEST_CHILD).is_none() {
         let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "direct_fd_63_stays_held", "--nocapture"])
+            .args(["--exact", "release_lease::direct_fd_63_stays_held", "--nocapture"])
             .env(FD_63_TEST_CHILD, "1")
             .output()
             .unwrap();

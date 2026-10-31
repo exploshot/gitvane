@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use crate::common::{self, assert_failure, create_contained_branch, json_in};
-use agents::SystemLeaseClock;
+use agents::{LeaseClock, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
 use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
@@ -11,7 +11,10 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
@@ -46,6 +49,21 @@ const DATA_DIRECTORY_ENV: &str = "GITVANE_DATA_DIR";
 const SOCKET_BASENAME: &str = "conflict-agent-host.sock";
 const OWNER_MARKER_BASENAME: &str = "conflict-agent-host.active";
 const HOST_ALIVE_RESPONSE: &[u8] = br#"{"status":"alive"}"#;
+
+#[derive(Default)]
+struct TestLeaseClock(AtomicU64);
+
+impl TestLeaseClock {
+    fn set(&self, seconds: u64) {
+        self.0.store(seconds, Ordering::SeqCst);
+    }
+}
+
+impl LeaseClock for TestLeaseClock {
+    fn now(&self) -> Duration {
+        Duration::from_secs(self.0.load(Ordering::SeqCst))
+    }
+}
 
 struct Landed {
     fixture: common::Fixture,
@@ -344,10 +362,8 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
             GrantSource::HostConfiguration,
         )
         .unwrap();
-    let leases = Arc::new(
-        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .unwrap(),
-    );
+    let clock = Arc::new(TestLeaseClock::default());
+    let leases = Arc::new(agents::LeaseService::new(DEFAULT_RUN_CAPACITY, clock.clone()).unwrap());
     let leased_index = 0;
     let leased_path = landed.worktrees[leased_index].canonicalize().unwrap();
     let session = leases.open_session(OWNER).unwrap();
@@ -460,6 +476,49 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
     drop(held);
     durable.release().unwrap();
 
+    let closed = leases.acquire(&session, &worktree, TASK, LEASE_TTL).unwrap();
+    drop(session);
+    let closed_snapshot = leases.snapshot().unwrap();
+    assert_eq!(closed_snapshot.len(), 1);
+    assert_eq!(closed_snapshot[0].status, LeaseStatus::OwnerClosed);
+    let closed_command = daemon_hygiene_command(
+        remote,
+        &landed.fixture.path,
+        &data_dir,
+        &missing_base,
+        &runtime,
+        false,
+    );
+    let (closed_exit, closed_reply) =
+        tokio::task::spawn_blocking(move || run(closed_command)).await.unwrap();
+    assert_eq!(closed_exit, i32::from(EXIT_UNAVAILABLE), "{closed_reply}");
+    assert_failure(&closed_reply, "agent_lease_owner_stale", "unavailable");
+    assert!(closed_reply.get("result").is_none(), "{closed_reply}");
+    assert!(landed.worktrees[leased_index].exists());
+    drop(closed);
+
+    let expiring_session = leases.open_session(OWNER).unwrap();
+    let expired = leases.acquire(&expiring_session, &worktree, TASK, LEASE_TTL).unwrap();
+    clock.set(LEASE_TTL.as_secs());
+    let expired_snapshot = leases.snapshot().unwrap();
+    assert_eq!(expired_snapshot.len(), 1);
+    assert_eq!(expired_snapshot[0].status, LeaseStatus::Expired);
+    let expired_command = daemon_hygiene_command(
+        remote,
+        &landed.fixture.path,
+        &data_dir,
+        &missing_base,
+        &runtime,
+        false,
+    );
+    let (expired_exit, expired_reply) =
+        tokio::task::spawn_blocking(move || run(expired_command)).await.unwrap();
+    assert_eq!(expired_exit, i32::from(EXIT_UNAVAILABLE), "{expired_reply}");
+    assert_failure(&expired_reply, "agent_lease_owner_stale", "unavailable");
+    assert!(expired_reply.get("result").is_none(), "{expired_reply}");
+    assert!(landed.worktrees[leased_index].exists());
+    drop(expired);
+
     let cleanup_command = daemon_hygiene_command(
         remote,
         &landed.fixture.path,
@@ -473,7 +532,7 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool) {
 
     assert_eq!(exit, 0, "{reply}");
     let removed = removed_branches(&reply);
-    assert!(removed_while_held.len() >= MINIMUM_BRANCH_POPULATION, "{held_reply}");
+    assert!(!removed.is_empty(), "{reply}");
     assert_eq!(removed.len(), landed.worktrees.len() - removed_while_held.len(), "{reply}");
     assert_eq!(removed, vec![BRANCHES[leased_index].to_owned()], "{reply}");
     assert!(

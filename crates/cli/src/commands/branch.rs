@@ -5,8 +5,8 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest, BranchRemovalRequest,
-    BranchRenameRequest, BranchUpstreamRequest,
+    AgentLeaseStatus, BranchCreateRequest, BranchDeleteRequest, BranchFastForwardRequest,
+    BranchRemovalRequest, BranchRenameRequest, BranchUpstreamRequest,
 };
 use std::collections::HashSet;
 use std::time::Duration;
@@ -484,12 +484,13 @@ async fn cleanup_branches(
     include_ignored: bool,
     fresh_grace: Duration,
 ) -> Result<Output, Failure> {
-    let leased_paths = target
-        .repository_leases()
-        .await?
-        .into_iter()
-        .map(|lease| lease.worktree_path)
-        .collect::<HashSet<_>>();
+    let leases = target.repository_leases().await?;
+    if leases.iter().any(|lease| {
+        matches!(lease.status, AgentLeaseStatus::OwnerClosed | AgentLeaseStatus::Expired)
+    }) {
+        return Err(shared_errors::Error::AgentLeaseOwnerStale.into());
+    }
+    let leased_paths = leases.into_iter().map(|lease| lease.worktree_path).collect::<HashSet<_>>();
     let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
         &report,
         dry_run,

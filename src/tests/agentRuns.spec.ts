@@ -32,8 +32,11 @@ describe('agent run unavailable state', () => {
     expect(agentRunUnavailableReason('sourceUnavailable' as AgentRun['failure']))
       .toBe(AGENT_RUN_COPY.runSourceUnavailable)
   })
-  it('reports a generic failure for another nonempty run failure', () => {
-    expect(agentRunUnavailableReason('runnerLost' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runFailed)
+  it('names the typed cause for a lost runner', () => {
+    expect(agentRunUnavailableReason('runnerLost' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runnerLost)
+  })
+  it('reports a generic failure for an unknown run failure', () => {
+    expect(agentRunUnavailableReason('notAFailureCode' as AgentRun['failure'])).toBe(AGENT_RUN_COPY.runFailed)
   })
 })
 

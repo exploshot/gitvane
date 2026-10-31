@@ -1,4 +1,5 @@
 from pathlib import Path
+import fcntl
 import os
 import stat
 import subprocess
@@ -230,6 +231,31 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual(len(self.store_builds(destination)), 2)
 
+    def test_direct_nested_release_lease_preserves_its_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            nested = releases / '.staged-direct' / 'build'
+            self.pair(nested, 'active')
+            descriptor = os.open(nested, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_SH)
+                self.pair(source, 'third')
+                install_cli.install(source, destination)
+                self.assertTrue((nested / 'gitvane-structural-helper').is_file())
+                self.assertEqual(len(self.store_builds(destination)), 3)
+            finally:
+                os.close(descriptor)
+            self.pair(source, 'fourth')
+            install_cli.install(source, destination)
+            self.assertFalse(nested.exists())
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
     def test_indirect_link_target_preserves_its_parent_and_build(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -405,7 +431,7 @@ class InstallCliTests(unittest.TestCase):
                              f'{install_cli.RELEASES}/{install_cli.CURRENT}/{helper}')
             self.assert_first_install_intact(destination, launcher_inode)
 
-    def test_failed_post_switch_delete_reports_error_and_keeps_new_release(self):
+    def test_failed_post_switch_delete_restores_prior_links(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -421,8 +447,11 @@ class InstallCliTests(unittest.TestCase):
             driver = (
                 'import sys\n'
                 'import install_cli\n'
+                'remove = install_cli.remove_tree\n'
                 'def refuse(path):\n'
-                '    raise PermissionError("refused " + str(path))\n'
+                '    if path.name.startswith(install_cli.RETIRED_PREFIX):\n'
+                '        raise PermissionError("refused " + str(path))\n'
+                '    remove(path)\n'
                 'install_cli.remove_tree = refuse\n'
                 'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
                 'install_cli.main()\n'
@@ -437,15 +466,49 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(completed.returncode, 1, completed.stderr)
             self.assertIn('cannot clean retired gv releases', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
-            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
             self.assertEqual((releases / install_cli.CURRENT / 'gitvane-structural-helper').read_text(),
-                             'third:gitvane-structural-helper')
-            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+                             'second:gitvane-structural-helper')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'first:gv')
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
-            self.assertEqual(len(self.store_builds(destination)), 3)
+            self.assertEqual(len(self.store_builds(destination)), 2)
             install_cli.install(source, destination)
             self.assertEqual(len(self.store_builds(destination)), 2)
+
+    def test_partial_post_switch_delete_restores_prior_links(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            current = os.readlink(releases / install_cli.CURRENT)
+            previous = os.readlink(releases / install_cli.PREVIOUS)
+            self.pair(source, 'third')
+            remove = install_cli.remove_tree
+
+            def fail_partway(path):
+                if path.name.startswith(install_cli.RETIRED_PREFIX):
+                    retired = list(path.iterdir())
+                    self.assertEqual(len(retired), 1)
+                    install_cli.shutil.rmtree(retired[0])
+                    raise OSError('partial cleanup failed')
+                remove(path)
+
+            with mock.patch.object(install_cli, 'remove_tree', side_effect=fail_partway):
+                with self.assertRaisesRegex(install_cli.RetirementCleanupError,
+                                            'partial cleanup failed'):
+                    install_cli.install(source, destination)
+
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), previous)
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+            self.assertEqual(self.store_builds(destination), {current, previous})
 
     def test_partial_retirement_restores_indirect_previous(self):
         with tempfile.TemporaryDirectory() as temporary:

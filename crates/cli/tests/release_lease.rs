@@ -17,7 +17,7 @@ const RELEASES_NAME: &str = ".gv-releases";
 const CURRENT_NAME: &str = "current";
 const PREVIOUS_NAME: &str = "previous";
 const LAUNCHER_NAME: &str = "launcher";
-const INSTALL_LOCK_NAME: &str = ".install.lock";
+const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
@@ -38,6 +38,21 @@ fn held_release_refuses_exclusive_lock_until_dropped() {
     let executable = release.join(EXECUTABLE_NAME);
     std::fs::write(&executable, b"").unwrap();
     assert!(try_exclusive(&release));
+    let held = hold_release(&executable).unwrap().unwrap();
+    assert!(!try_exclusive(&release));
+    drop(held);
+    assert!(try_exclusive(&release));
+}
+
+#[test]
+fn nested_release_refuses_exclusive_lock_until_dropped() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("nested").join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, b"").unwrap();
     let held = hold_release(&executable).unwrap().unwrap();
     assert!(!try_exclusive(&release));
     drop(held);
@@ -123,6 +138,27 @@ fn native_launcher_runs_without_python_on_path() {
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Standalone GitVane"));
+}
+
+#[test]
+fn native_launcher_accepts_relative_and_nested_current_targets() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("nested").join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
+    fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
+    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    for target in ["./nested/build", "nested/build"] {
+        let current = releases.join(CURRENT_NAME);
+        if current.exists() {
+            fs::remove_file(&current).unwrap();
+        }
+        std::os::unix::fs::symlink(target, &current).unwrap();
+        let output = Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output().unwrap();
+        assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));
+    }
 }
 
 #[test]

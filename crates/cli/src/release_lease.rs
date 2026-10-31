@@ -18,7 +18,7 @@ pub const REPLACED_EXECUTABLE_SUFFIX: &str = " (deleted)";
 const RELEASES_NAME: &str = ".gv-releases";
 const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
-const INSTALL_LOCK_NAME: &str = ".install.lock";
+const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const CURRENT_NAME: &str = "current";
 const CLI_NAME: &str = "gv";
 pub const LAUNCHER_LEASE_FD: i32 = 63;
@@ -72,8 +72,10 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
             if error.kind() == ErrorKind::NotFound
                 && located.is_absolute()
                 && located.file_name() == Some(OsStr::new(CLI_NAME))
-                && located.parent().and_then(Path::parent).and_then(Path::file_name)
-                    == Some(OsStr::new(RELEASES_NAME)) =>
+                && located
+                    .ancestors()
+                    .skip(2)
+                    .any(|ancestor| ancestor.file_name() == Some(OsStr::new(RELEASES_NAME))) =>
         {
             Ok(located)
         }
@@ -105,10 +107,19 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
         reason: LAUNCH_UNAVAILABLE,
     };
     let target = std::fs::read_link(releases.join(CURRENT_NAME)).map_err(|_| unavailable())?;
-    if !matches!(target.components().collect::<Vec<_>>().as_slice(), [Component::Normal(_)]) {
+    if !target.components().any(|component| matches!(component, Component::Normal(_)))
+        || !target
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
         return Err(unavailable());
     }
     let release = releases.join(target);
+    let resolved = std::fs::canonicalize(&release).map_err(|_| unavailable())?;
+    let root = std::fs::canonicalize(releases).map_err(|_| unavailable())?;
+    if resolved == root || !resolved.starts_with(root) {
+        return Err(unavailable());
+    }
     let directory: OwnedFd =
         open(&release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
@@ -137,8 +148,10 @@ pub fn hold_release(executable: &Path) -> Result<Option<File>> {
         reason: RELEASE_UNAVAILABLE,
     };
     let release = executable.parent().ok_or_else(unavailable)?;
-    let Some(releases) =
-        release.parent().filter(|path| path.file_name() == Some(OsStr::new(RELEASES_NAME)))
+    let Some(releases) = release
+        .ancestors()
+        .skip(1)
+        .find(|path| path.file_name() == Some(OsStr::new(RELEASES_NAME)))
     else {
         return Ok(None);
     };

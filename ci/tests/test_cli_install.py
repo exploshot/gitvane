@@ -38,7 +38,7 @@ class CliInstallTests(unittest.TestCase):
                               'import fcntl, os, sys\n'
                               'from pathlib import Path\n'
                               'releases = Path(sys.argv[1]).parent\n'
-                              'with (releases / ".install.lock").open("rb") as guard:\n'
+                              'with (releases / ".gv-install.lock").open("rb") as guard:\n'
                               '    fcntl.flock(guard, fcntl.LOCK_EX)\n'
                               '    binary = releases / os.readlink(releases / "current") / "gv"\n'
                               '    descriptor = os.open(binary.parent, os.O_RDONLY | os.O_DIRECTORY)\n'
@@ -419,15 +419,25 @@ class CliInstallTests(unittest.TestCase):
                          'version-1')
         self.assertEqual(len(self.retained_releases()), 2)
 
-    def test_cleanup_failure_reports_error_after_switch(self):
-        self.install_versions(range(2))
+    def test_cleanup_failure_restores_previous_links(self):
+        previous = self.install_versions(range(2))
+        releases = self.destination / install_cli.RELEASES
         (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
-        with patch.object(install_cli, 'remove_tree', side_effect=OSError('cleanup failed')):
+        remove = install_cli.remove_tree
+
+        def fail_retirement(path):
+            if path.name.startswith(install_cli.RETIRED_PREFIX):
+                raise OSError('cleanup failed')
+            remove(path)
+
+        with patch.object(install_cli, 'remove_tree', side_effect=fail_retirement):
             with self.assertRaisesRegex(install_cli.RetirementCleanupError, 'cleanup failed'):
                 install_cli.install(self.source, self.destination)
+        self.assertEqual(os.readlink(releases / install_cli.CURRENT), previous[-1])
+        self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), previous[-2])
         self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
-                         'version-2')
-        self.assertEqual(len(self.retained_releases()), 3)
+                         'version-1')
+        self.assertEqual(self.retained_releases(), set(previous))
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual(len(self.retained_releases()), 2)
 

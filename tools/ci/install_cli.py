@@ -18,7 +18,7 @@ RELEASES = '.gv-releases'
 CURRENT = 'current'
 PREVIOUS = 'previous'
 LAUNCHER = 'launcher'
-INSTALL_LOCK = '.install.lock'
+INSTALL_LOCK = '.gv-install.lock'
 RETIRED_PREFIX = '.retired-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
@@ -86,9 +86,25 @@ def writable_directories(path: Path) -> None:
         pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
 
 
+def release_directories(path: Path):
+    pending = [path]
+    while pending:
+        directory = pending.pop()
+        yield directory
+        pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
+
+
 def remove_tree(path: Path) -> None:
     writable_directories(path)
     shutil.rmtree(path)
+
+
+def copy_or_link(source: str, destination: str) -> str:
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copy2(source, destination)
+    return destination
 
 
 def release_routes(path: Path) -> set[Path]:
@@ -119,6 +135,21 @@ def idle_release(directory: Path):
         yield idle
     finally:
         os.close(descriptor)
+
+
+def idle_release_tree(directory: Path, leases: contextlib.ExitStack) -> bool:
+    writable_directories(directory)
+    for candidate in release_directories(directory):
+        if not leases.enter_context(idle_release(candidate)):
+            return False
+        if unleased_process_uses_release(candidate):
+            return False
+    return True
+
+
+def unleased_process_uses_tree(directory: Path) -> bool:
+    return any(unleased_process_uses_release(candidate)
+               for candidate in release_directories(directory))
 
 
 def unleased_process_uses_release(directory: Path, process_root: Path = Path('/proc')) -> bool:
@@ -182,13 +213,11 @@ def prune_releases(releases: Path, *retained: Path):
                     for child in sorted(entry.iterdir()):
                         retire(child)
                     return
-                idle = leases.enter_context(idle_release(entry))
-                if idle and not unleased_process_uses_release(entry):
-                    writable_directories(entry)
+                if idle_release_tree(entry, leases):
                     retired = retirement / str(len(moved))
                     os.replace(entry, retired)
                     moved.append((retired, entry))
-                    if unleased_process_uses_release(retired):
+                    if unleased_process_uses_tree(retired):
                         os.replace(retired, entry)
                         moved.pop()
             except OSError as error:
@@ -204,10 +233,30 @@ def prune_releases(releases: Path, *retained: Path):
             retirement.rmdir()
             raise
         else:
-            try:
-                remove_tree(retirement)
-            except OSError as error:
-                raise RetirementCleanupError(f'cannot clean retired gv releases: {error}') from error
+            if not moved:
+                retirement.rmdir()
+                return
+            with tempfile.TemporaryDirectory(prefix='.gv-retirement-backup-', dir=releases.parent) as temporary:
+                snapshot = Path(temporary) / 'retired'
+                try:
+                    shutil.copytree(retirement, snapshot, symlinks=True, copy_function=copy_or_link)
+                except OSError as error:
+                    for retired, original in reversed(moved):
+                        os.replace(retired, original)
+                    retirement.rmdir()
+                    raise RetirementCleanupError(f'cannot prepare gv release cleanup: {error}') from error
+                try:
+                    remove_tree(retirement)
+                except OSError as error:
+                    for retired, original in reversed(moved):
+                        os.replace(snapshot / retired.name, original)
+                    if retirement.exists():
+                        try:
+                            shutil.rmtree(retirement)
+                        except OSError as remaining:
+                            raise RetirementCleanupError(
+                                f'cannot clean retired gv releases: {error}; {remaining}') from error
+                    raise RetirementCleanupError(f'cannot clean retired gv releases: {error}') from error
 
 
 def validate_launcher(releases: Path) -> None:
@@ -253,9 +302,21 @@ def release_source(source: Path) -> Path:
                for targets in (links, old_links)):
         return source
     current = link_target(source / RELEASES / CURRENT)
-    if current is None or Path(current).name != current:
+    if current is None or not safe_release_target(current, source / RELEASES):
         raise ValueError(f'{source} has no current gv release')
     return source / RELEASES / current
+
+
+def safe_release_target(target: str, releases: Path) -> bool:
+    path = Path(target)
+    if path.is_absolute() or not path.parts or '..' in path.parts:
+        return False
+    try:
+        root = releases.resolve(strict=True)
+        resolved = (releases / path).resolve(strict=True)
+    except OSError:
+        return False
+    return resolved != root and resolved.is_relative_to(root)
 
 
 def install(source: Path, destination: Path) -> None:
@@ -342,8 +403,6 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
                 if not managed:
                     for name, path in aliases.items():
                         replace_link(path, links[name])
-        except RetirementCleanupError:
-            raise
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)

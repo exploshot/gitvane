@@ -1,11 +1,11 @@
 use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX,
-    checked_staged_bundle_size, describe_conflict_bundle, guest_stdin_bytes,
+    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
+    guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::conflict_agent::{
     CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES,
@@ -23,7 +23,7 @@ const BUNDLE_PATH: &str = "src/lib.rs";
 const SHA256_HEX_BYTES: usize = 64;
 const TIGHT_LIMIT_BYTES: usize = 1024;
 
-fn bundle(content: Vec<u8>) -> ConflictAgentBundle {
+fn bundle_result(content: Vec<u8>) -> shared_errors::Result<ConflictAgentBundle> {
     ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-2074".to_owned()),
@@ -43,7 +43,10 @@ fn bundle(content: Vec<u8>) -> ConflictAgentBundle {
             },
         }],
     )
-    .expect("sealed bundle")
+}
+
+fn bundle(content: Vec<u8>) -> ConflictAgentBundle {
+    bundle_result(content).expect("sealed bundle")
 }
 
 fn reference_serialization(bundle: &ConflictAgentBundle) -> Vec<u8> {
@@ -145,14 +148,13 @@ fn staged_limit_includes_padding_for_every_allowed_blob() {
 
 #[test]
 fn staged_size_refusal_names_the_limit_and_actual_size() {
-    let limit = MAX_STAGED_CONFLICT_BUNDLE_BYTES;
+    let limit = MAX_CONFLICT_AGENT_BLOB_BYTES;
     let size = limit + 1;
-    let error = checked_staged_bundle_size(size, limit).expect_err("staging limit");
+    let error = bundle_result(vec![BLOB_FILL; size]).expect_err("blob limit");
     assert!(matches!(
         error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        Error::ConflictAgentRefused {
+            reason: ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes },
         } if input_bytes == size && limit_bytes == limit
     ));
     let message = error.to_string();

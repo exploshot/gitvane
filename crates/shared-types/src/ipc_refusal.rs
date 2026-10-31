@@ -116,6 +116,7 @@ impl IpcRefusal {
 #[serde(rename_all = "camelCase")]
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
+    BlobTooLarge { input_bytes: usize, limit_bytes: usize },
     OutsideConflictSet,
     EmptyResolutions,
     AcceptanceRequired,
@@ -127,6 +128,9 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
     fn from(reason: &shared_errors::ConflictAgentRefusal) -> Self {
         match reason {
             shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
+            shared_errors::ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes } => {
+                Self::BlobTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
             shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,
             shared_errors::ConflictAgentRefusal::AcceptanceRequired => Self::AcceptanceRequired,

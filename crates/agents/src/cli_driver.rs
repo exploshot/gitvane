@@ -25,6 +25,7 @@ pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
+const CLAUDE_READ_TOOL: &str = "Read";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const CODEX_APPS_DISABLED: &str = "features.apps=false";
 pub(crate) const CODEX_STDIN_ARGUMENT: &str = "-";
@@ -638,11 +639,11 @@ impl ClaudeCodeDriver {
             "mcp__gitvane__*".to_owned(),
         ];
         if let Some(reference) = &staged_bundle {
-            arguments.push(format!("Read({})", reference.path));
+            arguments.push(format!("{CLAUDE_READ_TOOL}({})", reference.path));
         }
         arguments.extend([
             "--tools".to_owned(),
-            if staged_bundle.is_some() { "Read".to_owned() } else { String::new() },
+            if staged_bundle.is_some() { CLAUDE_READ_TOOL.to_owned() } else { String::new() },
             "--permission-mode".to_owned(),
             "dontAsk".to_owned(),
             "--permission-prompts".to_owned(),

@@ -173,7 +173,7 @@ fn guest_path() -> Result<String> {
     ))
 }
 
-pub fn checked_staged_bundle_size(bytes: usize, limit: usize) -> Result<()> {
+fn checked_staged_bundle_size(bytes: usize, limit: usize) -> Result<()> {
     if bytes > limit {
         return Err(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,

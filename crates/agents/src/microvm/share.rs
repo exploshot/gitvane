@@ -299,7 +299,7 @@ impl WorktreeShare {
                 }
                 Ok(())
             })
-            .and_then(|()| self.publish_verified_file(&file, name));
+            .and_then(|()| self.publish_verified_file(&mut file, name, mode));
         if let Err(error) = written {
             return Err(match self.remove_staged_files_since(staged_start) {
                 Ok(()) => error,
@@ -312,11 +312,17 @@ impl WorktreeShare {
                     .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
             );
             let metadata = file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
-            self.staged_files.push(StagedFile {
-                name: name.to_owned(),
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            });
+            if let Some(staged) = self.staged_files.iter().find(|staged| staged.name == name) {
+                if staged.device != metadata.dev() || staged.inode != metadata.ino() {
+                    return Err(unsafe_worktree(MicroVmStage::Mount));
+                }
+            } else {
+                self.staged_files.push(StagedFile {
+                    name: name.to_owned(),
+                    device: metadata.dev(),
+                    inode: metadata.ino(),
+                });
+            }
             let (digest, bytes) = Self::file_digest(&mut file)?;
             if digest != expected_digest || bytes != expected_bytes {
                 return Err(unsafe_worktree(MicroVmStage::Mount));
@@ -352,17 +358,53 @@ impl WorktreeShare {
         Ok(())
     }
 
-    fn publish_verified_file(&self, file: &File, name: &str) -> Result<()> {
+    fn publish_verified_file(&mut self, file: &mut File, name: &str, mode: RawMode) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
+            let _ = mode;
             let source = format!("/proc/self/fd/{}", file.as_raw_fd());
             linkat(CWD, source.as_str(), &self.directory, name, AtFlags::SYMLINK_FOLLOW)
                 .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
         }
         #[cfg(target_os = "macos")]
         {
-            fclonefileat(file, &self.directory, name, CloneFlags::empty())
-                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+            match fclonefileat(file, &self.directory, name, CloneFlags::empty()) {
+                Ok(()) => Ok(()),
+                Err(
+                    rustix::io::Errno::NOTSUP
+                    | rustix::io::Errno::OPNOTSUPP
+                    | rustix::io::Errno::NOSYS,
+                ) => {
+                    let mut published = File::from(
+                        openat(
+                            &self.directory,
+                            name,
+                            OFlags::WRONLY
+                                | OFlags::CREATE
+                                | OFlags::EXCL
+                                | OFlags::NOFOLLOW
+                                | OFlags::CLOEXEC,
+                            Mode::from_raw_mode(MOUNT_NONCE_MODE),
+                        )
+                        .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
+                    );
+                    let metadata =
+                        published.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                    self.staged_files.push(StagedFile {
+                        name: name.to_owned(),
+                        device: metadata.dev(),
+                        inode: metadata.ino(),
+                    });
+                    file.seek(SeekFrom::Start(0))
+                        .and_then(|_| std::io::copy(file, &mut published))
+                        .and_then(|_| published.sync_all())
+                        .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                    fchmod(&published, Mode::from_raw_mode(mode))
+                        .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+                    published.sync_all().map_err(|_| unsafe_worktree(MicroVmStage::Mount))
+                }
+                Err(_) => Err(unsafe_worktree(MicroVmStage::Mount)),
+            }
         }
     }
 

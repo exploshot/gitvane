@@ -344,7 +344,7 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     let worker_gate = LeaseMutationAdmission::new(Arc::clone(&scope), Arc::clone(&worker_leases));
     let main_admission = Arc::new(scope.admit(&main).unwrap());
     let target_admission = Arc::new(scope.admit(&target).unwrap());
-    let worktree = worker_gate.admit_worktree(target_admission).unwrap();
+    let worktree = worker_gate.admit_worktree(Arc::clone(&target_admission)).unwrap();
     let owner = worker_leases.open_session("worker").unwrap();
     let operation = MutationOperation::CleanupBranch {
         candidate: git_engine::MergeCleanupCandidate {
@@ -353,6 +353,19 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
         },
         condition: git_engine::BranchCleanupCondition::Head,
     };
+    let durable = hold_repository_lease(
+        Arc::clone(&scope),
+        Arc::clone(&target_admission),
+        INCUMBENT_OWNER,
+        INCUMBENT_TASK,
+    )
+    .unwrap();
+    assert!(matches!(
+        cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
+        Err(Error::WorktreeOccupiedByAgent { owner, task_id, .. })
+            if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
+    ));
+    durable.release().unwrap();
     let held = worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).unwrap();
     assert!(matches!(
         cleanup_gate.acquire_for_operation(Arc::clone(&main_admission), &operation),
@@ -360,12 +373,28 @@ fn cleanup_guard_and_independent_worker_lease_exclude_each_other() {
     ));
     drop(held);
 
+    let backend =
+        RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::clone(&main_admission)).unwrap();
+    assert!(backend.live_record().unwrap().is_none());
     let cleanup = cleanup_gate.acquire_for_operation(main_admission, &operation).unwrap();
     assert!(matches!(
         worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)),
         Err(LeaseError::Occupied)
     ));
+    assert!(matches!(
+        hold_repository_lease(
+            Arc::clone(&scope),
+            Arc::clone(&target_admission),
+            INCUMBENT_OWNER,
+            INCUMBENT_TASK,
+        ),
+        Err(Error::RepositoryLeaseBusy)
+    ));
     cleanup.release().unwrap();
+    hold_repository_lease(scope, target_admission, INCUMBENT_OWNER, INCUMBENT_TASK)
+        .unwrap()
+        .release()
+        .unwrap();
     assert!(worker_leases.acquire(&owner, &worktree, "task", Duration::from_secs(60)).is_ok());
 }
 

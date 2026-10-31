@@ -1,7 +1,7 @@
 use crate::mutations::{MutationAdmission, MutationGuard, MutationOperation};
 use crate::repository_leases::{
-    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseHandoff,
-    RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+    HANDOFF_COMMON_ENV, HANDOFF_FD_ENV, HANDOFF_FENCE_ENV, RepositoryLeaseAcquisitionBarrier,
+    RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
 };
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
@@ -136,6 +136,7 @@ struct Guard {
 }
 struct CleanupMutationGuard {
     lock: File,
+    barrier: RepositoryLeaseAcquisitionBarrier,
 }
 
 impl MutationGuard for CleanupMutationGuard {
@@ -144,8 +145,11 @@ impl MutationGuard for CleanupMutationGuard {
     }
 
     fn release(self: Box<Self>) -> Result<(), Error> {
-        flock(&self.lock, FlockOperation::Unlock)
-            .map_err(|_| Error::RepositoryLeaseStateUnavailable)
+        let CleanupMutationGuard { lock, barrier } = *self;
+        let directory = flock(&lock, FlockOperation::Unlock)
+            .map_err(|_| Error::RepositoryLeaseStateUnavailable);
+        let lease = barrier.release().map_err(|_| Error::RepositoryLeaseStateUnavailable);
+        directory.and(lease)
     }
 
     fn execute_with_publication(
@@ -309,9 +313,31 @@ impl MutationAdmission for LeaseMutationAdmission {
         }
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let run_backend = (path.parent() == Some(run_directory.as_path()))
+            .then(|| {
+                RepositoryLocalLeaseBackend::for_run_worktree(
+                    Arc::clone(&self.scope),
+                    Arc::clone(&admission),
+                    path,
+                )
+            })
+            .transpose()?;
+        let barrier =
+            backend.acquisition_barrier().map_err(|error| map_lease_error(&admission, error))?;
+        let record = backend
+            .live_record_with_barrier(&barrier)
+            .map_err(|error| map_lease_error(&admission, error))?;
+        let run_record = run_backend
+            .map(|run_backend| {
+                run_backend
+                    .live_record_with_barrier(&barrier)
+                    .map_err(|error| map_lease_error(&admission, error))
+            })
+            .transpose()?
+            .flatten();
         if let Some(record) =
-            backend.live_record().map_err(|error| map_lease_error(&admission, error))?
-            && record.worktree_path() == path
+            record.into_iter().chain(run_record).find(|record| record.worktree_path() == path)
         {
             return Err(Error::WorktreeOccupiedByAgent {
                 worktree_path: worktree.path,
@@ -320,7 +346,7 @@ impl MutationAdmission for LeaseMutationAdmission {
             });
         }
         self.scope.validate_repository_admission(&admission)?;
-        Ok(Box::new(CleanupMutationGuard { lock }))
+        Ok(Box::new(CleanupMutationGuard { lock, barrier }))
     }
 
     fn acquire(

@@ -210,7 +210,7 @@ const AGENT_RUN: AgentRun = {
 }
 const AGENT_RUN_PAGE: AgentRunPage = { rows: [AGENT_RUN], nextCursor: null }
 const AGENT_RUN_REPLAY: AgentRunReplay = { events: [], nextSequence: 0, gapAfterSequence: null }
-const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
+const AGENT_RUN_DETAIL: AgentRunDetail = { run: AGENT_RUN, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
 const AGENT_WORKTREE_OWNERS: AgentWorktreeOwnershipSnapshot = { state: 'available', value: { rows: [] } }
 const AGENT_GUEST_MANIFEST_SHA256 = '0'.repeat(64)
 const AGENT_SESSION_DESCRIPTION: SessionDescription = {

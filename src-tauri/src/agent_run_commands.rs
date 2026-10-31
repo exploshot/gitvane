@@ -320,16 +320,11 @@ pub async fn get_agent_run_detail(
     after_step_sequence: Option<u64>,
     after_artifact_id: Option<String>,
     limit: u32,
-    _app: AppHandle,
     store: State<'_, Arc<store::SqlStore>>,
+    services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentRunDetail, IpcError> {
     require_granted_run(store.inner(), run_id).await?;
-    let root = workspace_runtime::app_data::app_data_dir().map_err(|_| {
-        IpcError::from(Error::AgentHistory {
-            reason: shared_errors::AgentHistoryRejection::StorageUnavailable,
-        })
-    })?;
-    AgentHistoryService::new(Arc::clone(store.inner()), root)
+    services
         .detail(run_id, after_step_sequence, after_artifact_id, limit)
         .await
         .map_err(IpcError::from)

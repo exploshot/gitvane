@@ -73,7 +73,7 @@ describe('GcAgentMap', () => {
     await wrapper.get('.agents-map-node.run').trigger('click')
     expect(wrapper.emitted('selectRun')?.[0]).toEqual([run.runId])
     await wrapper.setProps({ selectedRunId: run.runId, selectedRun: run,
-      detail: { run, userLayer: null, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
+      detail: { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'missing', steps: [], artifacts: [], nextStepSequence: null, nextArtifactId: null,
         egressDenials: [], egressDenialOverflow: 0 } })
     expect(wrapper.get('.agents-map-inspector').text()).toContain(run.runId.slice(0, AGENT_MAP_LAYOUT.shortId))
     expect(wrapper.get('.agents-map-inspector').text()).not.toContain(AGENT_WORKBENCH_COPY.unknown)
@@ -82,6 +82,18 @@ describe('GcAgentMap', () => {
     expect(wrapper.emitted('openWorkbench')).toHaveLength(1)
     await wrapper.setProps({ runs: [agentRun({ ...run, state: 'failed', revision: run.revision + 1 })] })
     expect(wrapper.get('.agents-map-node.run').attributes('data-state')).toBe('failed')
+  })
+
+  it('shows the blocking run for a queued repository conflict', () => {
+    const conflictId = '00000000000000000000000000000002'
+    const run = agentRun({ state: 'queued' })
+    const detail: AgentRunDetail = { run, repositoryConflictRunId: conflictId, userLayer: null,
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: null,
+      nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
+    const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
+      selectedRun: run, detail } })
+    expect(wrapper.get('[data-ui="agent-workspace.map.repository-conflict"]').text())
+      .toContain(`${AGENT_MAP_COPY.repositoryConflict}: ${conflictId}`)
   })
 
   it('waits for selected run history before reporting its step or worktree availability', async () => {
@@ -97,7 +109,7 @@ describe('GcAgentMap', () => {
     const step: AgentRunDetail['steps'][number] = { runId: run.runId, sequence: 1, eventSequence: 1,
       attempt: 1, revision: 1, runState: 'running', kind: 'admission', state: 'succeeded',
       startedAtMs: 100, finishedAtMs: 150, failure: null }
-    const detail: AgentRunDetail = { run, userLayer: null, worktreeAvailability: 'missing', steps: [step], artifacts: [],
+    const detail: AgentRunDetail = { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'missing', steps: [step], artifacts: [],
       nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
     await wrapper.setProps({ historyPhase: 'ready', detail })
     expect(inspector.get('[data-ui="agent-workspace.map.current-step"]').text()).toContain('admission')
@@ -120,7 +132,7 @@ describe('GcAgentMap', () => {
     const firstStep: AgentRunDetail['steps'][number] = { runId: run.runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
       runState: 'running', kind: 'admission', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }
     const laterStep: AgentRunDetail['steps'][number] = { ...firstStep, sequence: 2, eventSequence: 2, kind: 'execution' }
-    const detail: AgentRunDetail = { run, userLayer: null, worktreeAvailability: 'none', steps: [firstStep], artifacts: [],
+    const detail: AgentRunDetail = { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [firstStep], artifacts: [],
       nextStepSequence: firstStep.sequence, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 }
     const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
       selectedRun: run, detail, partialHistory: true } })

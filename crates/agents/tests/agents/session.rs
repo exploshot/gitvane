@@ -7084,6 +7084,7 @@ async fn worktree_revalidation_refusal_stops_session() {
         })
     }));
     let log = Arc::clone(&fixture.log);
+    let frames_available = Arc::clone(&fixture.frames_available);
     let ready_empty_frames = Arc::clone(&fixture.ready_empty_frames);
     let ready_sequence = Arc::clone(&fixture.ready_sequence);
     let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
@@ -7091,6 +7092,7 @@ async fn worktree_revalidation_refusal_stops_session() {
         .await
         .expect("scan started");
     ready_empty_frames.store(true, Ordering::Release);
+    frames_available.notify_one();
     let ready = tokio::time::timeout(WORKTREE_MONITOR_TEST_DEADLINE, async {
         while ready_sequence.load(Ordering::Acquire) <= FIRST_EVENT_SEQUENCE {
             tokio::task::yield_now().await;

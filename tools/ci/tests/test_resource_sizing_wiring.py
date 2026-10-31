@@ -173,7 +173,15 @@ class ResourceSizingWiringTests(unittest.TestCase):
             r'\.withExec\(\[\.\.\.CARGO_SNAPSHOT, ([^,]+)', build_functions['daemonBuild'])
         self.assertGreater(len(snapshot_verbs), 0)
         self.assertEqual(snapshot_verbs, ["cross ? 'zigbuild' : 'build'"])
-        self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", build_functions['daemonBuild'])
+        linux_build = build_functions['daemonBuild']
+        self.assertEqual(linux_build.count("'--profile', DAEMON_RELEASE_PROFILE"), 1)
+        self.assertEqual(linux_build.count("'--profile', profile"), 1)
+        self.assertIn('const profile = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_PROFILE',
+                      linux_build)
+        self.assertIn('const output = devGuestPins === undefined ? DAEMON_RELEASE_PROFILE : DAEMON_DEV_OUTPUT',
+                      linux_build)
+        self.assertIn('const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`', linux_build)
+        self.assertIn('`${buildOutput}/${DAEMON_BINARY}`', linux_build)
         self.assertNotIn('CARGO_SNAPSHOT', build_functions['daemonMacosBuild'])
         macos_build = build_functions['daemonMacosBuild']
         self.assertEqual(macos_build.count("'--profile', profile"), 2)
@@ -192,8 +200,10 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('target/${output}/verify_daemon_bundle', macos_build)
         self.assertIn('target/${output}/${DAEMON_BINARY}', macos_build)
         makefile = (ROOT / 'Makefile').read_text()
-        self.assertIn('$(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)")', makefile)
-        self.assertIn("build-daemon: DAEMON_DEV_GUEST_PINS requires DAEMON_TARGET=$(DAEMON_TARGET_MACOS)", makefile)
+        dev_pins_argument = '$(if $(DAEMON_DEV_GUEST_PINS),--dev-guest-pins="$(DAEMON_DEV_GUEST_PINS)")'
+        self.assertIn(f'daemon-macos-build --source=. --macos-sdk="$$sdk" {dev_pins_argument}', makefile)
+        self.assertIn(f'daemon-build --source=. --target="$$DAEMON_TARGET" {dev_pins_argument}', makefile)
+        self.assertNotIn('build-daemon: DAEMON_DEV_GUEST_PINS requires DAEMON_TARGET=', makefile)
         self.assertNotIn('daemonBundle', source)
         self.assertNotIn('DAEMON_TEST_PROFILE', source)
         self.assertIn('[profile.test.package."*"]', (ROOT / 'Cargo.toml').read_text())

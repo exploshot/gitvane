@@ -2,7 +2,12 @@
 
 use agents::guest_mcp::effective_configuration_digest;
 use agents::microvm::backend::VmStream;
-use agents::microvm::session::McpHostChannel;
+use agents::microvm::overlay::ScratchRoot;
+use agents::microvm::session::{
+    GatewayEgressRequest, GatewayFuture, McpHostChannel, MicroVmRunner, NativeGuestTransport,
+    NativeSessionBackend, SessionArtifactFiles, SessionArtifacts, SessionGateway, SessionServices,
+    SqlSessionRecords, SystemSessionClock,
+};
 use agents::{
     AccountPool, AccountPoolClock, AgentEnvironmentRun, AgentRunFuture, AgentRunner, ApiKeyLane,
     DirectProcessRunner, LaneDispatcher, LaneLaunch, LeaseService, MAX_LIMIT_ATTEMPTS,
@@ -1302,7 +1307,75 @@ struct DoorbellRunner {
 struct CompletedAuthorRunner;
 
 struct RecoverableAuthorRunner {
-    lost: AgentRunId,
+    recovery: MicroVmRunner,
+}
+
+struct RecoveryGateway;
+
+impl SessionGateway for RecoveryGateway {
+    fn issue(
+        &self,
+        _session: &MicroVmSessionId,
+        _nonce: &[u8],
+        _revision: u64,
+        _account_id: Option<&AccountId>,
+    ) -> shared_errors::Result<Vec<u8>> {
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    }
+
+    fn revoke(&self, _session: &MicroVmSessionId) -> shared_errors::Result<()> {
+        Err(Error::AgentRun { reason: AgentRunError::Persistence })
+    }
+
+    fn request(
+        &self,
+        _session: MicroVmSessionId,
+        _nonce: [u8; agents::microvm::protocol::HOST_NONCE_BYTES],
+        _revision: u64,
+        _request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+}
+
+fn recovery_microvm_runner(store: Arc<store::SqlStore>, root: &Path) -> MicroVmRunner {
+    const ARTIFACT_BYTES: u64 = 1;
+    const EGRESS_REVISION: u64 = 1;
+    const DIGEST_BYTES: usize = agents::microvm::protocol::MANIFEST_DIGEST_HEX_BYTES / 2;
+    let root = root.canonicalize().expect("canonical recovery root");
+    let unused = root.join("unused-recovery-artifact");
+    let artifacts = SessionArtifacts::new(
+        SessionArtifactFiles {
+            manifest: unused.clone(),
+            manifest_bytes: ARTIFACT_BYTES,
+            kernel: unused.clone(),
+            kernel_sha256: [0; DIGEST_BYTES],
+            kernel_bytes: ARTIFACT_BYTES,
+            base_disk: unused,
+            base_disk_sha256: [0; DIGEST_BYTES],
+            base_disk_bytes: ARTIFACT_BYTES,
+        },
+        None,
+        root.clone(),
+    )
+    .expect("recovery artifacts");
+    let services = SessionServices::new(
+        Arc::new(NativeSessionBackend),
+        Arc::new(SqlSessionRecords::new(store)),
+        Arc::new(RecoveryGateway),
+        Arc::new(NativeGuestTransport::new()),
+        Arc::new(SystemSessionClock),
+    );
+    MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        "0".repeat(agents::microvm::protocol::MANIFEST_DIGEST_HEX_BYTES),
+        artifacts,
+        ScratchRoot::new(root).expect("recovery scratch root"),
+        configured_resource_limits().expect("recovery limits"),
+        EGRESS_REVISION,
+        services,
+    )
+    .expect("recovery runner")
 }
 
 impl AgentRunner for RecoverableAuthorRunner {
@@ -1328,11 +1401,11 @@ impl AgentRunner for RecoverableAuthorRunner {
         attempt: RunAttempt,
         fence: RepositoryLeaseFence,
     ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
-        let lost = self.lost;
-        Box::pin(async move {
-            Ok((run_id == lost)
-                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
-        })
+        self.recovery.recover_lost(run_id, attempt, fence)
+    }
+
+    fn complete_recovery(&self, proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        self.recovery.complete_recovery(proof)
     }
 }
 
@@ -3225,6 +3298,7 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
     let queued = fixture.services.submit(author_request(&fixture.path)).await.expect("queued run");
     let Fixture { _scratch, path: _path, scope, services: original, scheduler, store } = fixture;
     drop(original);
+    let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
     let leases = Arc::new(
         LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
             .expect("restart lease service"),
@@ -3238,7 +3312,7 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
         microvm_config(),
     )
     .expect("restarted services")
-    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { lost: blocked.run.run_id }));
+    .with_runner_for_test(Arc::new(RecoverableAuthorRunner { recovery }));
     let detail = restarted.detail(queued.run_id, None, None, PAGE_LIMIT).await.expect("detail");
     assert_eq!(detail.run.state, RunState::Queued);
     assert_eq!(detail.repository_conflict_run_id, Some(blocked.run.run_id));

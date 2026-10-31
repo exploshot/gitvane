@@ -4641,8 +4641,70 @@ async fn runner_recovery_proves_absent_session_never_started() {
 async fn fenced_owner_cannot_launch_after_preparing_record() {
     let fixture = Fixture::new(None);
     let run_id = fixture.spec.description().run_id;
-    let spec = fixture.spec.with_launch_fence(Arc::new(RejectRunStartFence { run_id }));
-    let result = MicroVmSession::start(spec, fixture.services).await;
+    let (_lease, worktree_handle) = contained_service(&fixture);
+    let cli_layer_path = fixture._root.path().join("codex-layer");
+    fs::write(&cli_layer_path, ON_DEMAND_CLI_LAYER_BYTES).expect("codex layer");
+    let cli_layer = GuestLayerDisk::new(
+        CONTAINED_GUEST_PROGRAM.to_owned(),
+        cli_layer_path,
+        sha2::Sha256::digest(ON_DEMAND_CLI_LAYER_BYTES).into(),
+        ON_DEMAND_CLI_LAYER_BYTES.len() as u64,
+    );
+    let context = RunContext {
+        run_id,
+        attempt: RunAttempt::new(RECOVERY_ATTEMPT),
+        account_lease: None,
+        egress_account_id: None,
+        worktree: fixture.worktree.clone(),
+        required_isolation: IsolationClass::MicroVm,
+        lease_fence: RepositoryLeaseFence::new(FENCE).expect("fence"),
+        launch_fence: Arc::new(RejectRunStartFence { run_id }),
+        repository_path: fixture
+            ._root
+            .path()
+            .join("checkout")
+            .to_str()
+            .expect("checkout")
+            .to_owned(),
+        worktree_handle,
+        owner: CONTAINED_OWNER.to_owned(),
+        task: CONTAINED_TASK.to_owned(),
+        input: AgentRunInput::new(
+            BoundedText::new(CONTAINED_TASK.to_owned()).expect("bounded task input"),
+            Vec::new(),
+        )
+        .expect("task input")
+        .with_provider_model(contained_model()),
+        timing: contained_timing(),
+        launch: RunLaunch::Guest(GuestRunLaunch {
+            profile: GuestLaunchProfile {
+                arguments: vec![CODEX_GUEST_OVERRIDE.to_owned()],
+                ..contained_guest_launch()
+            },
+            environment: Vec::new(),
+            limits: WorkerProcessLimits {
+                max_runtime: CONTAINED_RUNTIME,
+                termination_grace: CONTAINED_WAIT,
+                drain_deadline: CONTAINED_WAIT,
+                output_updates: CONTAINED_OUTPUT_CAPACITY,
+            },
+        }),
+        lane_launch: None,
+        guest_mcp: None,
+        environment: None,
+        restored_environment_key: None,
+    };
+    let runner = MicroVmRunner::new(
+        GuestArchitecture::X86_64,
+        MANIFEST_DIGEST.to_owned(),
+        fixture.artifacts.with_layers(vec![cli_layer]),
+        fixture.scratch_root,
+        fixture.limits,
+        REVISION,
+        fixture.services,
+    )
+    .expect("runner");
+    let result = runner.start(context).await;
     let error = result.err().expect("fenced launch refusal");
     assert!(matches!(
         error.root_cause(),

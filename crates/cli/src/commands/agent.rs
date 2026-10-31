@@ -1460,10 +1460,13 @@ fn bounded_output<T: Serialize>(
 
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_line(&detail.run)];
+    if detail.egress_denial_overflow > 0 {
+        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+    }
     if detail.egress_allowed_overflow > 0 {
         lines.push(format!("egress-allowed-overflow\t{}", detail.egress_allowed_overflow));
     }
-    lines.extend(detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
+    let mut allowed_lines = detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
         format!(
             "egress-allowed\t{}\t{}\t{}\t{}",
             field(&allowed.host),
@@ -1471,15 +1474,12 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             allowed.elapsed_ms,
             allowed.observed_at_ms
         )
-    }));
-    if detail.egress_denial_overflow > 0 {
-        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
-    }
+    });
     let mut denials: Vec<_> = detail.egress_denials.iter().collect();
     denials.sort_by(|left, right| {
         right.count.cmp(&left.count).then_with(|| left.host.cmp(&right.host))
     });
-    lines.extend(denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
+    let mut denial_lines = denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
         let port = match denial.port {
             Some(port) => port.to_string(),
             None => "unknown".to_owned(),
@@ -1493,7 +1493,15 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             denial.first_seen_at_ms,
             denial.last_seen_at_ms
         )
-    }));
+    });
+    if let Some(first_denial) = denial_lines.next() {
+        lines.push(first_denial);
+    }
+    if let Some(first_allowed) = allowed_lines.next() {
+        lines.push(first_allowed);
+    }
+    lines.extend(denial_lines);
+    lines.extend(allowed_lines);
     lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
         format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
     }));

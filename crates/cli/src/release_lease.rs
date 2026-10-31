@@ -23,8 +23,12 @@ const CLI_NAME: &str = "gv";
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
 
-fn is_releases_directory(path: &Path) -> bool {
+fn has_install_lock(path: &Path) -> bool {
     path.join(INSTALL_LOCK_NAME).is_file()
+}
+
+fn is_releases_directory(path: &Path) -> bool {
+    has_install_lock(path)
         && path.join(CURRENT_NAME).is_symlink()
         && path.join(LAUNCHER_NAME).is_file()
 }
@@ -88,7 +92,7 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
 
 pub fn launch_current(executable: &Path) -> Result<()> {
     if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
-        || !executable.parent().is_some_and(is_releases_directory)
+        || !executable.parent().is_some_and(has_install_lock)
     {
         return Ok(());
     }
@@ -101,6 +105,9 @@ pub fn launch_current(executable: &Path) -> Result<()> {
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !is_releases_directory(releases) {
+        return Err(unavailable());
+    }
     launch_locked_current(executable, releases)
 }
 
@@ -154,14 +161,16 @@ pub fn hold_release(executable: &Path) -> Result<Option<File>> {
         reason: RELEASE_UNAVAILABLE,
     };
     let release = executable.parent().ok_or_else(unavailable)?;
-    let Some(releases) = release.ancestors().skip(1).find(|path| is_releases_directory(path))
-    else {
+    let Some(releases) = release.ancestors().skip(1).find(|path| has_install_lock(path)) else {
         return Ok(None);
     };
     let install_guard: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&install_guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !is_releases_directory(releases) {
+        return Err(unavailable());
+    }
     if !release.is_dir() {
         launch_locked_current(executable, releases)?;
         return Err(unavailable());

@@ -24,6 +24,7 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
@@ -289,6 +290,50 @@ fn directory_without_install_lock_is_not_a_managed_release() {
         .join("removed")
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert!(resolve_running_executable(&retired).is_err());
+}
+
+#[test]
+fn managed_launcher_without_current_fails_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::write(&launcher, b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, b"").unwrap();
+
+    assert!(launch_current(&launcher).is_err());
+    assert!(hold_release(&executable).is_err());
+}
+
+#[test]
+fn launcher_waits_for_rollback_to_restore_current() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &launcher).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let install_lock: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .unwrap();
+    flock(&install_lock, FlockOperation::LockExclusive).unwrap();
+
+    let mut running = Command::new(&launcher).arg("--help").stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(ROLLBACK_LOCK_WINDOW);
+    assert!(running.try_wait().unwrap().is_none());
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    drop(install_lock);
+
+    let output = running.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
 
 #[test]

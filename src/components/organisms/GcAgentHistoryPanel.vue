@@ -18,7 +18,7 @@ import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolB
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
 const emit = defineEmits<{
   state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }]
-  account: [value: { runId: AgentRunId; accountId: string | null }]
+  account: [value: { runId: AgentRunId; binding: ModelPoolBinding | null }]
 }>()
 const detail = ref<AgentRunDetail | null>(null)
 const agentRuns = useAgentRunsStore()
@@ -45,7 +45,7 @@ const availablePool = computed(() => {
 watch(availablePool, value => {
   const latest = value?.bindings.reduce<ModelPoolBinding | null>(
     (best, binding) => best === null || binding.generation > best.generation ? binding : best, null) ?? null
-  emit('account', { runId: props.runId, accountId: latest?.accountId ?? null })
+  emit('account', { runId: props.runId, binding: latest })
 }, { immediate: true })
 const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])].reverse())
 let generation = 0

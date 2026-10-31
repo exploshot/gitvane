@@ -357,6 +357,24 @@ describe('GcAgentsView', () => {
     expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe(label)
   })
 
+  it.each([
+    ['openai', MODEL_PROVIDER_TOOL_LABELS.codex],
+    ['anthropic', MODEL_PROVIDER_TOOL_LABELS.claude_code],
+  ] as const)('shows the historical %s CLI after its account is removed', async (vendor, label) => {
+    const run = agentRun({ provider: ORIGIN_PROVIDER })
+    const binding = { runId: run.runId, accountId: 'account-removed', generation: 1,
+      lane: 'subscriptionCli', vendor, model: null, version: null,
+      takenAtMs: 1, releasedAtMs: 2, limitSignal: null, limitOutcome: null }
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getModelPoolObservability.mockResolvedValue({ available: { bindings: [binding], accounts: [], capacity: [] } })
+    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'r1', accounts: [],
+      availableCapacity: 0, coolingCapacity: 0, claudeAvailable: true, codexAvailable: true } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe(label)
+  })
+
   it('leaves the Provider tile blank when the run has no account binding', async () => {
     const { wrapper } = mountView()
     await flushPromises()

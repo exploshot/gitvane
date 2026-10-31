@@ -77,7 +77,7 @@ describe('agent runs store', () => {
       severity: 'error',
       failure: { kind: 'agent-run', code: failure },
       source: AGENT_RUN_COPY.runFailed,
-      text: agentRunFailureText(failure as AgentRun['failure']),
+      text: agentRunFailureText(failure as AgentRun['failure'], 'failed'),
     })
     expect(messages[0].text).toContain(message)
     expect(messages[0].text).not.toBe(message)
@@ -129,6 +129,28 @@ describe('agent runs store', () => {
       expect(useMessagesStore().items[0]).toMatchObject({ count: 1 })
     })
 
+    it('publishes a gap failure only after every run page loads', async () => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      const failed = failedRun('runnerLost', 5)
+      mocks.listAgentRuns.mockResolvedValueOnce({ rows: [failed], nextCursor: 'next-page' })
+        .mockRejectedValueOnce(new Error('Later page unavailable'))
+        .mockResolvedValueOnce({ rows: [failed], nextCursor: 'next-page' })
+        .mockResolvedValueOnce({ rows: [], nextCursor: null })
+      receiveEvent()(agentEvent({ sequence: 9, state: 'failed', revision: 5 }))
+      await flushPromises()
+      expect(store.runs[failed.runId].state).toBe('running')
+      expect(useMessagesStore().items.length).toBeGreaterThan(0)
+      expect(useMessagesStore().items.filter(item => item.failure?.kind === 'agent-run')).toHaveLength(0)
+      receiveEvent()(agentEvent({ sequence: 9, state: 'failed', revision: 5 }))
+      await flushPromises()
+      expect(store.runs[failed.runId]).toEqual(failed)
+      const failures = useMessagesStore().items.filter(item => item.failure?.kind === 'agent-run')
+      expect(failures).toHaveLength(1)
+      expect(failures[0]).toMatchObject({ count: 1,
+        text: `${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}` })
+    })
+
     it('publishes again when the failure transitions to a different cause', async () => {
       const store = useAgentRunsStore()
       await store.open(AGENT_TEST_REPOSITORY)
@@ -157,6 +179,19 @@ describe('agent runs store', () => {
       expect.objectContaining({ severity: 'error',
         text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.preflight, AGENT_RUN_COPY.environmentLayerUnavailable) }),
     ]))
+  })
+
+  it('reports a worktree change during reconciliation as a recovery block', async () => {
+    const store = useAgentRunsStore()
+    await store.open(AGENT_TEST_REPOSITORY)
+    mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'recoveryBlocked', revision: 5,
+      failure: 'worktreeChanged' as AgentRun['failure'] }))
+    const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+    receive(agentEvent({ sequence: 1, state: 'recoveryBlocked', revision: 5 }))
+    await flushPromises()
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0].text)
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
   })
 
   it.each(['repository_not_found', 'repository_path_unavailable', 'agent_environment_repository_unavailable', 'repository_endpoint_unsupported'])('clears cached runs when %s makes the repository unavailable', async code => {

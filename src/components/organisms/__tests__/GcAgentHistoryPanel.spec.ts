@@ -116,14 +116,14 @@ describe('GcAgentHistoryPanel', () => {
     const emitted = wrapper.emitted('account') ?? []
     expect(ACCOUNT_IDS.length).toBeGreaterThan(1)
     expect(wrapper.findAll('[data-ui="agent-history.pool-bindings"] li')).toHaveLength(ACCOUNT_IDS.length)
-    expect(emitted.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, accountId: ACCOUNT_IDS[ACCOUNT_IDS.length - 1] }])
+    expect(emitted.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, binding: persistedPool.available.bindings.at(-1) }])
   })
 
   it('emits no account when the pool is unavailable', async () => {
     const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
     await flushPromises()
     expect(mocks.getModelPoolObservability).toHaveBeenCalled()
-    expect(wrapper.emitted('account')?.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, accountId: null }])
+    expect(wrapper.emitted('account')?.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, binding: null }])
   })
 
   it('records a completed run limit without claiming a requeue', async () => {

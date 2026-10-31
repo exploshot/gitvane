@@ -19,7 +19,7 @@ export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailab
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 function publishRunFailure(run: AgentRun): void {
-  const message = agentRunFailureText(run.failure)
+  const message = agentRunFailureText(run.failure, run.state)
   const messages = useMessagesStore()
   messages.dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
   if (message === null) {
@@ -200,7 +200,6 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (!current(path, epoch)) return
       for (const run of page.rows) {
         collected[run.runId] = run
-        reconcileRunFailure(run, announce)
       }
       cursor = page.nextCursor
       if (cursor !== null) {
@@ -209,6 +208,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
     } while (cursor !== null)
     runs.value = collected
+    for (const run of Object.values(collected)) reconcileRunFailure(run, announce)
   }
 
   async function loadOwners(path: string, epoch: number): Promise<void> {

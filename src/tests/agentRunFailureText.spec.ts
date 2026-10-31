@@ -27,7 +27,7 @@ describe('agent run failure text', () => {
     expect(codes.length).toBeGreaterThanOrEqual(MINIMUM_RUN_FAILURES)
     const stages = Object.values(AGENT_RUN_FAILURE_STAGES)
     for (const code of codes) {
-      const text = agentRunFailureText(code as AgentRun['failure'])
+      const text = agentRunFailureText(code as AgentRun['failure'], 'failed')
       expect(text, code).not.toBeNull()
       expect(text, code).not.toBe(AGENT_RUN_COPY.runFailed)
       expect(text, code).not.toContain(AGENT_RUN_COPY.runFailed)
@@ -36,18 +36,25 @@ describe('agent run failure text', () => {
   })
 
   it('names the typed cause and stage for microVM admission and runner loss', () => {
-    expect(agentRunFailureText('admission' as AgentRun['failure']))
+    expect(agentRunFailureText('admission' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.microVmPreflight}: ${AGENT_RUN_COPY.admission}`)
-    expect(agentRunFailureText('runnerLost' as AgentRun['failure']))
+    expect(agentRunFailureText('runnerLost' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`)
   })
 
   it('describes isolation refusal without attributing it to a microVM', () => {
-    expect(agentRunFailureText('isolationUnavailable' as AgentRun['failure']))
+    expect(agentRunFailureText('isolationUnavailable' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.isolationUnavailable}`)
   })
 
+  it('names recovery when a running run loses its worktree authority', () => {
+    expect(agentRunFailureText('worktreeChanged' as AgentRun['failure'], 'recoveryBlocked'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
+    expect(agentRunFailureText('worktreeChanged' as AgentRun['failure'], 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
+  })
+
   it('has no text for a run without a failure', () => {
-    expect(agentRunFailureText(null)).toBeNull()
+    expect(agentRunFailureText(null, 'completed')).toBeNull()
   })
 })

@@ -89,6 +89,7 @@ pub enum GuestBootStage {
     RunTmpfs,
     TmpTmpfs,
     RuntimeDirectory,
+    EgressCertificate,
     WorktreeVirtiofs,
     Services,
 }
@@ -97,7 +98,8 @@ pub enum GuestBootStage {
 #[serde(rename_all = "camelCase")]
 pub enum GuestBootEvent {
     Init(GuestBootStage),
-    InitFailed(GuestBootStage),
+    InitFailed { stage: GuestBootStage, exit_code: u32 },
+    InitUnrecognised,
     TaskStarted,
     TaskListening,
     TaskFailed,

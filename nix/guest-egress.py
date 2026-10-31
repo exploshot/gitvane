@@ -126,8 +126,8 @@ def read_message(stream, deadline=None):
     return exact(stream, length, deadline)
 
 
-def read_message_while_connected(stream, client):
-    deadline = time.monotonic() + FIRST_REPLY_TIMEOUT_SECONDS
+def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SECONDS):
+    deadline = time.monotonic() + timeout
 
     def receive(length):
         result = bytearray()
@@ -606,7 +606,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     raise ValueError("invalid workspace routing response")
                 payload = bytearray(content)
                 while len(payload) < remaining:
-                    chunk = read_message(channel)
+                    chunk = read_message_while_connected(
+                        channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                     if not chunk or len(payload) + len(chunk) > remaining:
                         raise ValueError("invalid egress response length")
                     payload.extend(chunk)
@@ -631,7 +632,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if streaming:
                 streamed = 0
                 while True:
-                    chunk = read_message(channel)
+                    chunk = read_message_while_connected(
+                        channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                     if chunk == bytes((STREAM_END,)):
                         self.wfile.write(HTTP_CHUNK_END)
                         self.wfile.flush()
@@ -649,7 +651,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:
-                content = read_message(channel)
+                content = read_message_while_connected(
+                    channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                 if not content or len(content) > remaining:
                     raise ValueError("invalid egress response length")
                 self.wfile.write(content)

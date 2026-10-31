@@ -3442,15 +3442,19 @@ async fn accept_egress(
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
-    for decision in outcome.decisions {
-        if let Err(error) = inner.emit_egress(decision).await {
-            return send_egress_response(inner, request_id, Err(error), flow).await;
-        }
-    }
     let refresh_failed = matches!(
         &outcome.response,
         Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
     );
+    for decision in outcome.decisions {
+        if let Err(error) = inner.emit_egress(decision).await {
+            send_egress_response(inner, request_id, Err(error), flow).await?;
+            if refresh_failed {
+                return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
+            }
+            return Ok(());
+        }
+    }
     send_egress_response(inner, request_id, outcome.response, flow).await?;
     if refresh_failed {
         return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });

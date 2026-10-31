@@ -1460,6 +1460,18 @@ fn bounded_output<T: Serialize>(
 
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_line(&detail.run)];
+    if detail.egress_allowed_overflow > 0 {
+        lines.push(format!("egress-allowed-overflow\t{}", detail.egress_allowed_overflow));
+    }
+    lines.extend(detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
+        format!(
+            "egress-allowed\t{}\t{}\t{}\t{}",
+            field(&allowed.host),
+            allowed.status,
+            allowed.elapsed_ms,
+            allowed.observed_at_ms
+        )
+    }));
     if detail.egress_denial_overflow > 0 {
         lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
     }

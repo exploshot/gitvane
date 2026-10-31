@@ -3,6 +3,7 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::future::Future;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::net::IpAddr;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,11 @@ use agents::{
 };
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
 use git2::{Repository, Signature};
+use gitvane_core::agent_run_egress::ProviderSessionGateway;
+use providers::egress::{
+    AllowedHost, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressMethod, EgressPolicy, EgressRequest,
+    HttpFuture, HttpResponse, HttpTransport, NoCredentials, PinnedDestination, Resolver,
+};
 use sha2::Digest;
 use shared_errors::microvm::ResidueKind;
 use shared_errors::{
@@ -2658,6 +2664,99 @@ struct FakeGateway {
 }
 
 const SETUP_ALLOWED_HOST: &str = "registry.npmjs.org";
+const REFRESH_REQUEST_URL: &str = "https://auth.openai.com/oauth/token";
+const REAL_GATEWAY_FAILURE_URL: &str = "https://registry.npmjs.org/fail";
+const REAL_GATEWAY_SUCCESS_URL: &str = "https://registry.npmjs.org/ok";
+const REAL_GATEWAY_PUBLIC_ADDRESS: &str = "8.8.8.8";
+const REAL_GATEWAY_UNAVAILABLE_STATUS: u16 = 503;
+const REAL_GATEWAY_REPLY_COUNT: usize = 1;
+const REAL_GATEWAY_DECISION_COUNT: usize = 2;
+
+#[derive(Clone, Copy)]
+enum GatewayFailureMode {
+    Execute,
+    Timeout,
+}
+
+#[derive(Clone)]
+struct RealGatewayResolver;
+
+impl Resolver for RealGatewayResolver {
+    fn resolve(&self, _host: &str) -> Result<Vec<IpAddr>> {
+        Ok(vec![REAL_GATEWAY_PUBLIC_ADDRESS.parse().expect("public address")])
+    }
+
+    fn duplicate(&self) -> Arc<dyn Resolver + Send + Sync> {
+        Arc::new(self.clone())
+    }
+}
+
+struct SelectiveHttpTransport {
+    mode: GatewayFailureMode,
+    started: Arc<Notify>,
+}
+
+impl HttpTransport for SelectiveHttpTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            if request.url == REAL_GATEWAY_FAILURE_URL {
+                self.started.notify_one();
+                match self.mode {
+                    GatewayFailureMode::Execute => Err(Error::MicroVmRefused {
+                        stage: MicroVmStage::Egress,
+                        reason: MicroVmRefusal::EgressDenied,
+                    }),
+                    GatewayFailureMode::Timeout => std::future::pending().await,
+                }
+            } else {
+                Ok(HttpResponse {
+                    status: TEST_EGRESS_OK_STATUS,
+                    location: None,
+                    body: EgressBody::Complete(b"ok".to_vec()),
+                })
+            }
+        })
+    }
+}
+
+struct CapturingGateway {
+    inner: ProviderSessionGateway,
+    capability: Arc<Mutex<Vec<u8>>>,
+}
+
+impl SessionGateway for CapturingGateway {
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        let capability = self.inner.issue(session, nonce, revision, account_id)?;
+        *self.capability.lock().expect("capability") = capability.clone();
+        Ok(capability)
+    }
+
+    fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
+        self.inner.revoke(session)
+    }
+
+    fn request(
+        &self,
+        session: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        self.inner.request(session, nonce, revision, request)
+    }
+}
 
 struct PendingGateway {
     started: Arc<Notify>,
@@ -2690,6 +2789,42 @@ impl SessionGateway for RefreshFailureGateway {
         Box::pin(async {
             Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
         })
+    }
+}
+
+struct SaturatedRefreshGateway {
+    filler: FakeGateway,
+}
+
+impl SessionGateway for SaturatedRefreshGateway {
+    fn issue(
+        &self,
+        session: &MicroVmSessionId,
+        nonce: &[u8],
+        revision: u64,
+        account_id: Option<&AccountId>,
+    ) -> Result<Vec<u8>> {
+        self.filler.issue(session, nonce, revision, account_id)
+    }
+
+    fn revoke(&self, session: &MicroVmSessionId) -> Result<()> {
+        self.filler.revoke(session)
+    }
+
+    fn request(
+        &self,
+        session: MicroVmSessionId,
+        nonce: [u8; HOST_NONCE_BYTES],
+        revision: u64,
+        request: GatewayEgressRequest,
+    ) -> GatewayFuture<'_> {
+        if request.url == REFRESH_REQUEST_URL {
+            Box::pin(async {
+                Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+            })
+        } else {
+            self.filler.request(session, nonce, revision, request)
+        }
     }
 }
 
@@ -7035,7 +7170,7 @@ async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
     let payload = serde_json::to_vec(&serde_json::json!({
         "capability": b"refresh capability",
         "account_id": "101",
-        "url": "https://auth.openai.com/oauth/token",
+        "url": REFRESH_REQUEST_URL,
         "method": "POST",
         "body": [],
     }))
@@ -7075,6 +7210,96 @@ async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
         event,
         SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
     ));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn refresh_failure_keeps_typed_exit_when_decision_event_times_out() {
+    const FILLER_REQUEST_IDS: [u64; 2] = [1, 2];
+    const REFRESH_REQUEST_ID: u64 = 3;
+    const REPLY_FRAMES: usize = 1;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    let fixture = Fixture::new(None);
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::new(SaturatedRefreshGateway {
+            filler: FakeGateway {
+                log: Arc::clone(&fixture.log),
+                request_failure: false,
+                expected_account: None,
+            },
+        }),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let direct_denials = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
+    assert!(direct_denials > 0);
+    let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
+    for _ in 0..direct_denials {
+        session
+            .record_egress_denial(host.clone(), EgressDenyReason::HostNotAllowed)
+            .expect("fill event queue");
+    }
+    for request_id in FILLER_REQUEST_IDS {
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            request_id,
+            egress_request_with_credit(
+                "https://allowed.example.test/",
+                b"fake capability",
+                TEST_EGRESS_MAILBOX_CREDITS,
+            ),
+        );
+        let reply = wait_for_egress_frames(&replies, request_id, REPLY_FRAMES).await;
+        assert_eq!(reply.len(), REPLY_FRAMES);
+        assert_eq!(&reply[0][..STATUS_BYTES], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    }
+    let refresh = serde_json::to_vec(&serde_json::json!({
+        "capability": b"fake capability",
+        "account_id": "101",
+        "url": REFRESH_REQUEST_URL,
+        "method": "POST",
+        "body": [],
+    }))
+    .expect("refresh request");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        REFRESH_REQUEST_ID,
+        egress_json_with_credit(refresh, TEST_EGRESS_MAILBOX_CREDITS),
+    );
+    let reply = wait_for_egress_frames(&replies, REFRESH_REQUEST_ID, REPLY_FRAMES).await;
+    assert_eq!(reply.len(), REPLY_FRAMES);
+    assert_eq!(&reply[0][..STATUS_BYTES], &REAL_GATEWAY_UNAVAILABLE_STATUS.to_be_bytes());
+    let expected_events = direct_denials + FILLER_REQUEST_IDS.len() + 1;
+    let mut typed_exits = 0;
+    for _ in 0..expected_events {
+        let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+            .await
+            .expect("event deadline")
+            .expect("event");
+        if matches!(
+            event,
+            SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
+        ) {
+            typed_exits += 1;
+        }
+    }
+    assert_eq!(typed_exits, 1);
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -7445,6 +7670,131 @@ async fn timed_out_gateway_replies_before_stopping_session() {
         SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. }
     ));
     session.stop(STOP_GRACE).await.expect("stop");
+}
+
+async fn real_gateway_failure_replies_and_keeps_concurrent_peer(mode: GatewayFailureMode) {
+    const FAILURE_REQUEST_ID: u64 = 1;
+    const CONCURRENT_REQUEST_ID: u64 = 2;
+    const FOLLOWUP_REQUEST_ID: u64 = 3;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    let fixture = Fixture::new(None);
+    let capability = Arc::new(Mutex::new(Vec::new()));
+    let started = Arc::new(Notify::new());
+    let gateway = Arc::new(CapturingGateway {
+        inner: ProviderSessionGateway::with_components(
+            EgressPolicy::new(vec![
+                AllowedHost::new(SETUP_ALLOWED_HOST, vec![EgressMethod::Get])
+                    .expect("allowed host"),
+            ]),
+            Arc::new(NoCredentials),
+            Arc::new(RealGatewayResolver),
+            Arc::new(SelectiveHttpTransport { mode, started: Arc::clone(&started) }),
+        ),
+        capability: Arc::clone(&capability),
+    });
+    let services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        gateway,
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let capability = capability.lock().expect("capability").clone();
+    assert!(!capability.is_empty());
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        FAILURE_REQUEST_ID,
+        egress_request_with_credit(
+            REAL_GATEWAY_FAILURE_URL,
+            &capability,
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    tokio::time::timeout(EVENT_WAIT, started.notified()).await.expect("failing exchange started");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        CONCURRENT_REQUEST_ID,
+        egress_request_with_credit(
+            REAL_GATEWAY_SUCCESS_URL,
+            &capability,
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let concurrent =
+        wait_for_egress_frames(&replies, CONCURRENT_REQUEST_ID, REAL_GATEWAY_REPLY_COUNT).await;
+    assert_eq!(concurrent.len(), REAL_GATEWAY_REPLY_COUNT);
+    assert_eq!(&concurrent[0][..STATUS_BYTES], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    if matches!(mode, GatewayFailureMode::Timeout) {
+        tokio::time::pause();
+        tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT).await;
+        tokio::time::resume();
+    }
+    let failed =
+        wait_for_egress_frames(&replies, FAILURE_REQUEST_ID, REAL_GATEWAY_REPLY_COUNT).await;
+    assert_eq!(failed.len(), REAL_GATEWAY_REPLY_COUNT);
+    assert_eq!(&failed[0][..STATUS_BYTES], &REAL_GATEWAY_UNAVAILABLE_STATUS.to_be_bytes());
+    let mut allowed = 0;
+    let mut denied = 0;
+    for _ in 0..REAL_GATEWAY_DECISION_COUNT {
+        let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+            .await
+            .expect("decision deadline")
+            .expect("decision event");
+        match event {
+            SessionEvent::EgressAllowed { host, status, .. }
+                if host.as_str() == SETUP_ALLOWED_HOST && status == TEST_EGRESS_OK_STATUS =>
+            {
+                allowed += 1;
+            }
+            SessionEvent::EgressDenied { host, reason, .. }
+                if host.as_str() == SETUP_ALLOWED_HOST
+                    && reason == EgressDenyReason::TransportFailed =>
+            {
+                denied += 1;
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    assert_eq!(allowed, 1);
+    assert_eq!(denied, 1);
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        FOLLOWUP_REQUEST_ID,
+        egress_request_with_credit(
+            REAL_GATEWAY_SUCCESS_URL,
+            &capability,
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let followup =
+        wait_for_egress_frames(&replies, FOLLOWUP_REQUEST_ID, REAL_GATEWAY_REPLY_COUNT).await;
+    assert_eq!(followup.len(), REAL_GATEWAY_REPLY_COUNT);
+    assert_eq!(&followup[0][..STATUS_BYTES], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn real_gateway_execute_error_answers_concurrent_request() {
+    real_gateway_failure_replies_and_keeps_concurrent_peer(GatewayFailureMode::Execute).await;
+}
+
+#[tokio::test]
+async fn real_gateway_execute_timeout_answers_concurrent_request() {
+    real_gateway_failure_replies_and_keeps_concurrent_peer(GatewayFailureMode::Timeout).await;
 }
 
 #[tokio::test]

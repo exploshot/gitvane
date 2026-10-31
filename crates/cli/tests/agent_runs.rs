@@ -49,7 +49,9 @@ use workspace_runtime::agent_author::{
 };
 use workspace_runtime::agent_history::AgentHistoryService;
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices, record_egress_denial};
+use workspace_runtime::agent_runs::{
+    DEFAULT_RUN_CAPACITY, RunServices, record_egress_allowed, record_egress_denial,
+};
 use workspace_runtime::jobs::GitScheduler;
 
 const RUN_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -1648,7 +1650,7 @@ async fn assert_injected_run_controls(fixture: &RunFixture, run: &AgentRun) {
 }
 
 #[tokio::test]
-async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
+async fn run_detail_text_includes_egress_decisions_and_overflow() {
     let fixture = run_fixture().await;
     let request = request_for(&fixture, AgentRunId::from_bytes([3; 16]));
     let started = run_command(
@@ -1681,6 +1683,14 @@ async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
         .await
         .unwrap();
     }
+    let allowed = EgressHost::try_from("allowed.example.test".to_owned()).unwrap();
+    let allowed_capacity = usize::try_from(store::AGENT_EGRESS_ALLOWED_PER_RUN_MAX).unwrap();
+    assert!(allowed_capacity > 0);
+    for _ in 0..=allowed_capacity {
+        record_egress_allowed(Arc::clone(&fixture.store), run.run_id, &allowed, 201, 37)
+            .await
+            .unwrap();
+    }
     let output = run_command(
         &fixture,
         RunCommand::Detail {
@@ -1694,6 +1704,8 @@ async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
     assert_bounded(&output);
     assert!(output.text.contains("first.example.test"));
     assert!(output.text.contains("egress-denied-overflow\t1"));
+    assert!(output.text.contains("egress-allowed-overflow\t1"));
+    assert!(output.text.contains("egress-allowed\tallowed.example.test\t201\t37\t"));
     let detail: AgentRunDetail = serde_json::from_value(output.result).unwrap();
     assert!(!detail.egress_denials.is_empty());
     let coalesced = detail
@@ -1703,6 +1715,8 @@ async fn run_detail_text_includes_egress_denial_counts_and_overflow() {
         .expect("coalesced denial");
     assert_eq!(coalesced.count, 2);
     assert_eq!(detail.egress_denial_overflow, 1);
+    assert_eq!(detail.egress_allowed.len(), allowed_capacity);
+    assert_eq!(detail.egress_allowed_overflow, 1);
     fixture.services.cancel(run.run_id, detail.run.revision).await.unwrap();
 }
 

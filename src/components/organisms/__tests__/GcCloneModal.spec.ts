@@ -12,6 +12,7 @@ import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useRecentRepositories } from '@/stores/recentRepositories'
+import { useRepositoryStore } from '@/stores/repository'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import type { OpenRepositoryPathResult } from '@/composables/useRepositoryNavigation'
 
@@ -273,7 +274,7 @@ describe('GcCloneModal', () => {
     background.unmount()
   })
 
-  it('keeps one repository-store publication for a failed Background jobs open', async () => {
+  it('keeps a missing cloned repository unavailable without a failure message', async () => {
     navigationMode.actual = true
     const open = mountModal()
     const background = await finishLocalClone(open)
@@ -283,9 +284,11 @@ describe('GcCloneModal', () => {
     await flushPromises()
     expect(openPath).not.toHaveBeenCalled()
     expect(open.wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
-    const published = useMessagesStore(open.pinia).items.filter(item => item.text === REPOSITORY_COPY.unavailableDetail)
-    expect(published).toHaveLength(1)
-    expect(published[0]?.count).toBe(1)
+    const repository = useRepositoryStore(open.pinia)
+    expect(repository.repoPath).toBe(DESTINATION)
+    expect(repository.loadState).toBe('error')
+    expect(repository.error?.message).toBe(REPOSITORY_COPY.unavailableDetail)
+    expect(useMessagesStore(open.pinia).items.filter(item => item.text === REPOSITORY_COPY.unavailableDetail)).toHaveLength(0)
     background.unmount()
   })
 

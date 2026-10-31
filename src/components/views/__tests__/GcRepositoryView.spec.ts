@@ -498,11 +498,8 @@ describe('GcRepositoryView', () => {
     expect(wrapper.find('[data-ui="repo.locate"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="repo.remove-unavailable"]').exists()).toBe(true)
     const failures = useBackgroundTasksStore(pinia).failures.filter(item => item.kind === 'repository-load' && item.repoPath === path)
-    expect(useMessagesStore(pinia).items).toHaveLength(1)
-    expect(useMessagesStore(pinia).items[0]?.severity).toBe('error')
-    expect(useMessagesStore(pinia).items[0]?.action).toBeDefined()
-    expect(failures).toHaveLength(1)
-    expect(failures[0]?.retry).not.toBeNull()
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+    expect(failures).toHaveLength(0)
     expect(useToastStore(pinia).items).toHaveLength(0)
     expect(commands.getRepositoryStatus).not.toHaveBeenCalled()
     expect(commands.getCommitGraph).not.toHaveBeenCalled()
@@ -554,8 +551,8 @@ describe('GcRepositoryView', () => {
       commands.getCommitIdentity, commands.listSubmodules, commands.listSubtrees]
     expect(scopedCommands.length).toBeGreaterThanOrEqual(6)
     expect(scopedCommands.filter(command => command.mock.calls.length > 0)).toHaveLength(0)
-    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(1)
-    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(1)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.code === 'repository_not_in_session')).toHaveLength(0)
+    expect(useBackgroundTasksStore(pinia).failures.filter(failure => failure.kind === 'repository-load')).toHaveLength(0)
   })
 
   it('keeps the session grant for an available recent repository', async () => {

@@ -120,7 +120,7 @@ fn every_registered_error_code_has_a_class() {
 }
 
 #[test]
-fn history_index_retry_reasons_share_a_busy_error_code() {
+fn history_index_reference_changes_have_a_distinct_retry_code() {
     fn assert_busy(reason: HistoryIndexRetry) {
         let error = Error::HistoryIndexRetry { reason };
         assert_eq!(error.code(), "history_index_retry");
@@ -130,6 +130,10 @@ fn history_index_retry_reasons_share_a_busy_error_code() {
     assert_busy(HistoryIndexRetry::PreviousStopping);
     assert_busy(HistoryIndexRetry::WorkersBusy);
     assert_busy(HistoryIndexRetry::CapacityFull);
+    let changed = Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged };
+    assert_eq!(changed.code(), "history_index_references_changed");
+    assert_eq!(changed.class(), ErrorClass::Busy);
+    assert!(changed.to_string().contains("retry shortly"));
 }
 
 #[test]

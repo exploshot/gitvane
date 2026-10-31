@@ -1,9 +1,10 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
 import { defineStore } from 'pinia'
 import { markRaw, watch } from 'vue'
 import { PROVIDER_COPY, PROVIDER_FAILURE_CHECK_OUTCOMES, PROVIDER_JOB_LOG_UNAVAILABLE_CODE, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
-import { CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
-import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_JOB_LOG_BUSY_BACKOFF_MS, REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS, REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
+import { CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { GITHUB_CHANGED_FILES_LIMIT, GITHUB_CHANGED_FILES_PAGE_LIMIT, GITHUB_CHANGED_FILES_PAGE_SIZE, GITHUB_CHANGED_FILES_PAGE_CONCURRENCY, REVIEW_RATE_LIMIT_PATTERN, REVIEW_RATE_LIMIT_RETRY_PATTERN, REVIEW_TAB_COPY } from '@/constants/reviewTabs'
 import { providerReviewTaskKey, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
@@ -246,7 +247,7 @@ function publishJobLogFailure(record: ReviewTabState, checkId: string, jobId: st
         const tab = retryableJobLog(record, checkId, jobId, failureKey)
         if (tab !== null) await useReviewTabsStore().openJobLog(tab.id, checkId, jobId, true)
       },
-    } }, { toast: false })
+    } }, { toast: false, exhaustedTransient: true })
 }
 
 function linkedFilesFailurePrefix(context: WorkspaceReview, baseOid: string | null, headOid: string): string {
@@ -288,21 +289,11 @@ function retireReviewRevisionFailures(context: WorkspaceReview, baseOid: string 
   }
 }
 
-async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean):
-  Promise<Awaited<ReturnType<typeof commands.getProviderJobLog>> | null> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const result = await commands.getProviderJobLog(request)
-      if (!current()) return null
-      if (result.status === 'ok' || !isTransientBusy(result.error) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) return result
-    } catch (reason: unknown) {
-      if (!current()) return null
-      if (!isTransientBusy(reason) || attempt >= REVIEW_JOB_LOG_BUSY_MAX_ATTEMPTS) throw reason
-    }
-    await new Promise<void>(resolve => { setTimeout(resolve,
-      REVIEW_JOB_LOG_BUSY_BACKOFF_MS * REVIEW_JOB_LOG_BUSY_RETRY_MULTIPLIER ** (attempt - 1)) })
-    if (!current()) return null
-  }
+async function readJobLog(request: Parameters<typeof commands.getProviderJobLog>[0], current: () => boolean,
+  cancelled: () => boolean): Promise<Awaited<ReturnType<typeof commands.getProviderJobLog>> | null> {
+  const result = await retryTransientRead(() => commands.getProviderJobLog(request),
+    { wait: () => current() && !cancelled() })
+  return current() ? result : null
 }
 
 function linkedFilesFailureKey(context: WorkspaceReview, detail: ProviderReviewDetail, operation: string): string {
@@ -354,6 +345,7 @@ export interface ReviewTabState {
   filesPagingGeneration: number | null
   filesTaskId: BackgroundTaskId | null
   loadTaskId: BackgroundTaskId | null
+  credentialApprovalTaskId: BackgroundTaskId | null
   linkedRepositoryPath: string | null
   linkedMergeBaseOid: string | null
   linkedMergeBaseKey: string | null
@@ -451,6 +443,17 @@ function publishMissingAccountFailure(context: WorkspaceReview, message: string)
         const tab = currentReviewTab(context)
         if (tab !== null && retryAvailable(tab.record)) await useReviewTabsStore().load(tab.id)
       } } }, { toast: false })
+}
+
+function queueReviewCredentialApproval(record: ReviewTabState): void {
+  const providers = useProvidersStore()
+  if (providers.accountLoadPendingTask !== null
+    || providers.pendingCredentialTasks[record.context.connectionId] !== undefined) return
+  const tasks = useBackgroundTasksStore()
+  const id = tasks.begin({ kind: 'credential-approval', phase: 'queued',
+    identityKey: reviewScope(record.context) })
+  record.credentialApprovalTaskId = id
+  tasks.reveal(id)
 }
 
 function reportCachedOperationFailure(record: ReviewTabState, message: string, operation: string,
@@ -551,14 +554,17 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         detail: null, busy: false, submitting: false, error: null, unavailable: null,
         generation: ++this.sequence, pageCounts: { files: 0, comments: 0, checks: 0, statuses: 0 }, drafts: {}, unavailableJobLogs: {}, receipt: null, section: 'files', selectedPath: null,
         filesPageError: null, filesTruncated: 0, filesAutoPaging: false, filesPaging: false, filesPagingGeneration: null, filesTaskId: null, loadTaskId: null,
+        credentialApprovalTaskId: null,
         linkedRepositoryPath: null, linkedMergeBaseOid: null, linkedMergeBaseKey: null }
     },
     invalidateTasks(record: ReviewTabState, kinds?: readonly BackgroundTaskKind[]): void {
       const tasks = useBackgroundTasksStore()
       if (record.identityKey !== null) tasks.abandonOwner(record.identityKey, kinds)
       if (record.filesTaskId !== null) tasks.abandon(record.filesTaskId)
+      if (record.credentialApprovalTaskId !== null) tasks.abandon(record.credentialApprovalTaskId)
       record.filesTaskId = null
       record.loadTaskId = null
+      record.credentialApprovalTaskId = null
       record.filesAutoPaging = false
       record.filesPaging = false
       record.filesPagingGeneration = null
@@ -602,7 +608,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const failureKey = jobLogFailureKey(record, checkId, jobId)
       const source = { kind: 'component-progress' as const, repoPath: null,
         subject: PROVIDER_COPY.jobLogLoading, identityKey: failureKey }
-      const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE })
+      let cancelled = false
+      const taskId = tasks.begin({ ...source, phase: BACKGROUND_TASK_UNSCHEDULED_PHASE,
+        cancel: () => { cancelled = true } })
       const failLog = (message: string, code: string): void => {
         publishJobLogFailure(record, checkId, jobId, failureKey, message, code)
         tasks.fail(taskId, message, {
@@ -616,8 +624,9 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       }
       try {
         const result = await readJobLog({ repository: repository(record.context), checkId: jobId, searchQuery: null },
-          () => this.records[id] === record && this.jobLogs[id] === current)
+          () => this.records[id] === record && this.jobLogs[id] === current, () => cancelled)
         if (result === null) { tasks.abandon(taskId); return }
+        if (cancelled && result.status === 'error') { tasks.finishClone(taskId, 'cancelled'); return }
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             if (isJobCancelled(result.error)) tasks.finishClone(taskId, 'cancelled')
@@ -712,7 +721,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       this.invalidateTasks(record, PR_LOAD_TASK_KINDS)
       if (!this.available(record)) {
         const providers = useProvidersStore()
-        const credentialPending = () => providers.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE
+        const credentialPending = () => isCredentialPending(providers.accountLoadCode)
           || providers.unavailable.some(account => account.connectionId === record.context.connectionId
             && 'errorCode' in account && account.errorCode === CREDENTIAL_STORE_UNAVAILABLE_CODE && account.credentialStoreReason === 'promptPending')
         if (providers.accountsLoading) {
@@ -728,6 +737,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
             record.unavailable = { kind: 'credentialPending' }
             record.error = null
             record.busy = false
+            queueReviewCredentialApproval(record)
             return false
           }
           const message = providers.error ?? REVIEW_TAB_COPY.unavailable
@@ -748,7 +758,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       const taskId = tasks.begin({ phase: BACKGROUND_TASK_UNSCHEDULED_PHASE, kind: 'pr-load', subject: taskSubject(record.context), identityKey })
       record.loadTaskId = taskId
       try {
-        const result = await retryTransientRead(() => commands.getProviderReview(repository(record.context), record.context.number))
+        const result = await retryTransientRead(() => commands.getProviderReview(repository(record.context), record.context.number),
+          { wait: () => this.current(id, record, generation) })
         if (!this.current(id, record, generation)) return false
         if (!this.available(record)) {
           const message = REVIEW_TAB_COPY.unavailable
@@ -761,14 +772,16 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (result.status === 'error') {
           if (isNonFailureOperation(result.error)) {
             record.error = null
-            record.unavailable = result.error.code === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            record.unavailable = isCredentialPending(result.error.code) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
+            if (record.unavailable?.kind === 'credentialPending') queueReviewCredentialApproval(record)
             return false
           }
           reportCachedLoadFailure(record, result.error.message, 'load', suppressFailureMessage)
           tasks.fail(taskId, result.error.message, { available: retry.available, run: () => { void retry.run() } },
             record.detail === null && !suppressFailureMessage, result.error.code, false,
-            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined)
+            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined,
+            isTransientBusy(result.error))
           return false
         }
         if (record.detail !== null && mergeBaseKey(record.detail) !== mergeBaseKey(result.data)) {
@@ -848,15 +861,17 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (this.current(id, record, generation)) {
           if (isNonFailureOperation(error)) {
             record.error = null
-            record.unavailable = ipcErrorCode(error) === CREDENTIAL_STORE_PENDING_CODE ? { kind: 'credentialPending' } : null
+            record.unavailable = isCredentialPending(ipcErrorCode(error)) ? { kind: 'credentialPending' } : null
             tasks.abandon(taskId)
+            if (record.unavailable?.kind === 'credentialPending') queueReviewCredentialApproval(record)
             return false
           }
           const message = errorMessage(error, PROVIDER_COPY.operationFailed)
           reportCachedLoadFailure(record, message, 'load', suppressFailureMessage)
           tasks.fail(taskId, message, { available: retry.available, run: () => { void retry.run() } },
             record.detail === null && !suppressFailureMessage, ipcErrorCode(error), false,
-            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined)
+            record.detail !== null && !suppressFailureMessage ? `provider-review-refresh:${identityKey}` : undefined,
+            isTransientBusy(error))
         }
         return false
       }
@@ -962,7 +977,8 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       else record.busy = true
       try {
         const result = await retryTransientRead(() => commands.loadProviderReviewPage(
-          repository(record.context), record.context.number, detail.request.headOid, section, cursor))
+          repository(record.context), record.context.number, detail.request.headOid, section, cursor),
+        { wait: () => this.current(id, record, generation) && record.detail === detail })
         if (!this.current(id, record, generation) || record.detail !== detail) return false
         if (!this.available(record)) { failPage(REVIEW_TAB_COPY.unavailable); return false }
         if (result.status === 'error') {
@@ -1057,7 +1073,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       try {
         const results = await Promise.all(cursors.map(pageCursor => retryTransientRead(() => commands.loadProviderReviewPage(
           repository(record.context), record.context.number, detail.request.headOid, 'files', pageCursor,
-        ))))
+        ), { wait: () => this.current(id, record, generation) && record.detail === detail })))
         if (!this.current(id, record, generation) || record.detail !== detail) return false
         if (!this.available(record)) { this.setSectionError(record, detail, 'files', cursor, REVIEW_TAB_COPY.unavailable); return false }
         for (const [index, result] of results.entries()) {
@@ -1170,9 +1186,11 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (detail?.request.baseOid === null || detail?.request.baseOid === undefined
         || detail.request.changedFiles === null) return INCOMPLETE_LINKED_FILES
       const baseOid = detail.request.baseOid
+      const current = () => this.current(id, record, generation) && record.detail === detail
       try {
-        const resolution = await retryTransientRead(() => commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        const resolution = await retryTransientRead(() => commands.resolveReviewTabRepository(record.context.connectionId, record.context.remoteId),
+          { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (resolution.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'repository', resolution.error)
         }
@@ -1181,16 +1199,16 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           resolution.data.repoPath,
           baseOid,
           detail.request.headOid,
-        ))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        ), { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (mergeBase.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'merge-base', mergeBase.error)
         }
         useMessagesStore().dismissKey(linkedFilesFailureKey(record.context, detail, 'merge-base'))
         const diff = await retryTransientRead(() => commandsForOwner(this).listDiffFiles(resolution.data.repoPath, {
           kind: 'treeToTree', oldSha: mergeBase.data, newSha: detail.request.headOid,
-        }, null))
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        }, null), { wait: current })
+        if (!current()) return INCOMPLETE_LINKED_FILES
         if (isSuperseded(diff)) return INTERRUPTED_LINKED_FILES
         if (diff.status === 'error') {
           return publishLinkedFilesFailure(record.context, detail, 'diff', diff.error)
@@ -1225,7 +1243,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
           subject: taskSubject(record.context), identityKey: filesTaskIdentity(record, detail) })
         return RECOVERED_LINKED_FILES
       } catch (reason: unknown) {
-        if (!this.current(id, record, generation)) return INCOMPLETE_LINKED_FILES
+        if (!current()) return INCOMPLETE_LINKED_FILES
         return publishLinkedFilesFailure(record.context, detail, 'request', reason)
       }
     },

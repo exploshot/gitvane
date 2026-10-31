@@ -73,13 +73,11 @@ describe('repository commands', () => {
     expect(refresh).toHaveBeenCalledWith(null, false, expect.objectContaining({ holdsCommandLock: true, lane: READ_LANE.interactive }))
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
   })
-  it('keeps the command lock until the refresh reports fresh status, then releases it before the graph settles', async () => {
+  it('keeps the command lock until the refresh publishes its complete snapshot', async () => {
     const { actions, repository, refresh } = setup()
-    let applyStatus!: () => void
-    let finishRefresh!: (value: boolean) => void
+    let finishRefresh!: () => void
     refresh.mockImplementation((_tab, _skipGraph, options) => new Promise<boolean>(done => {
-      applyStatus = () => options?.onStatusApplied?.()
-      finishRefresh = done
+      finishRefresh = () => { options?.onStatusApplied?.(); done(true) }
     }))
     mocks.createCommit.mockResolvedValue({ status: 'ok', data: { commitOid: sha } })
     const pending = actions.commit('message', 'Reviewer', 'reviewer@example.test')
@@ -87,9 +85,8 @@ describe('repository commands', () => {
     expect(refresh.mock.calls[0]?.[2]?.holdsCommandLock).toBe(true)
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBe(true)
     expect(await actions.createBranch('other', sha)).toBe(false)
-    applyStatus()
+    finishRefresh()
     expect(repository.stagingPending[REPOSITORY_COMMAND_LOCK]).toBeUndefined()
-    finishRefresh(true)
     expect(await pending).toBe(true)
   })
   it('releases the command lock when the refresh fails before applying status', async () => {

@@ -52,6 +52,7 @@ pub struct IndexProgress {
     pub activity_complete: bool,
     pub activity_cancelled: bool,
     pub activity_failure: Option<String>,
+    pub activity_failure_code: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -921,6 +922,7 @@ fn index_snapshot(
             activity_complete: true,
             activity_cancelled: false,
             activity_failure: None,
+            activity_failure_code: None,
         })?;
         return Ok(());
     }
@@ -976,6 +978,7 @@ fn index_snapshot(
             activity_complete: true,
             activity_cancelled: false,
             activity_failure: None,
+            activity_failure_code: None,
         })?;
         if !reused_overlay {
             reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
@@ -1020,6 +1023,7 @@ fn index_snapshot(
                 activity_complete: false,
                 activity_cancelled: false,
                 activity_failure: None,
+                activity_failure_code: None,
             })?;
             Ok(())
         },
@@ -1147,6 +1151,7 @@ fn index_snapshot(
                 activity_complete: false,
                 activity_cancelled: false,
                 activity_failure: None,
+                activity_failure_code: None,
             })?;
             admission.checkpoint()?;
             context.checkpoint()?;
@@ -1228,6 +1233,7 @@ fn index_snapshot(
                     activity_complete: false,
                     activity_cancelled: false,
                     activity_failure: None,
+                    activity_failure_code: None,
                 })?;
             }
         }
@@ -1259,6 +1265,7 @@ fn index_snapshot(
         activity_complete: true,
         activity_cancelled: false,
         activity_failure: None,
+        activity_failure_code: None,
     })?;
     reclaim_history_tail(&db, &worker_key, &token, admission, context, &cancel)?;
     validated_layouts
@@ -1483,7 +1490,10 @@ impl HistoryIndexService {
                 Ok(FileHotspots::SnapshotReplaced)
             }
             Err(Error::HistoryIndexRetry {
-                reason: HistoryIndexRetry::WorkersBusy | HistoryIndexRetry::CapacityFull,
+                reason:
+                    HistoryIndexRetry::WorkersBusy
+                    | HistoryIndexRetry::CapacityFull
+                    | HistoryIndexRetry::ReferencesChanged,
             }) => Ok(FileHotspots::IndexBuilding),
             Err(error) => Err(error),
         }
@@ -1854,6 +1864,7 @@ impl HistoryIndexService {
                             activity_complete: false,
                             activity_cancelled: cancelled,
                             activity_failure: (!cancelled).then(|| error.to_string()),
+                            activity_failure_code: (!cancelled).then(|| error.code().to_owned()),
                         };
                         let error = if cancelled {
                             error

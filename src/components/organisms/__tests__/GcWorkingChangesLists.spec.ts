@@ -167,7 +167,8 @@ describe('working changes groups', () => {
     await wrapper.setProps({ activeUpdating: new Set(['active.ts']) })
     expect(rows(wrapper, 'workdirToIndex')[0].find('[data-diff-counts-updating]').exists()).toBe(true)
     expect(pending).toHaveLength(1)
-    expect(listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' })
+    expect(listDiffFiles).toHaveBeenCalledWith('/repo', { kind: 'indexToHead' }, expect.any(Function))
+    expect(listDiffFiles.mock.calls[0]?.[2]()).toBe(true)
     expect(rows(wrapper, 'workdirToIndex')).toHaveLength(1)
     expect(rows(wrapper, 'workdirToIndex')[0].get('[data-diff-additions]').text()).toBe('+9')
     expect(rows(wrapper, 'indexToHead')).toHaveLength(0)
@@ -304,8 +305,16 @@ describe('working changes groups', () => {
 
   it('clears peer scope on repository and comparison changes and ignores both old requests', async () => {
     const wrapper = create()
+    expect(listDiffFiles).toHaveBeenNthCalledWith(1, '/repo', { kind: 'indexToHead' }, expect.any(Function))
+    expect(listDiffFiles.mock.calls[0]?.[2]()).toBe(true)
     await wrapper.setProps({ repoPath: '/other', entries: [file('other.ts')], stats: {} })
+    expect(listDiffFiles.mock.calls[0]?.[2]()).toBe(false)
+    expect(listDiffFiles).toHaveBeenNthCalledWith(2, '/other', { kind: 'indexToHead' }, expect.any(Function))
+    expect(listDiffFiles.mock.calls[1]?.[2]()).toBe(true)
     await wrapper.setProps({ activeComparison: 'indexToHead', entries: [file('staged-current.ts')] })
+    expect(listDiffFiles.mock.calls[1]?.[2]()).toBe(false)
+    expect(listDiffFiles).toHaveBeenNthCalledWith(3, '/other', { kind: 'workdirToIndex' }, expect.any(Function))
+    expect(listDiffFiles.mock.calls[2]?.[2]()).toBe(true)
     expect(pending).toHaveLength(3)
     expect(rows(wrapper, 'workdirToIndex')).toHaveLength(0)
     await resolve(0, [file('wrong-repo.ts')])
@@ -315,7 +324,7 @@ describe('working changes groups', () => {
     expect(rows(wrapper, 'indexToHead')).toHaveLength(1)
     expect(wrapper.text()).toContain('unstaged-current.ts')
     expect(wrapper.text()).not.toContain('wrong-')
-    expect(listDiffFiles).toHaveBeenLastCalledWith('/other', { kind: 'workdirToIndex' })
+    expect(listDiffFiles).toHaveBeenLastCalledWith('/other', { kind: 'workdirToIndex' }, expect.any(Function))
   })
 
   it('filters old and new names across both groups and collapses each independently', async () => {

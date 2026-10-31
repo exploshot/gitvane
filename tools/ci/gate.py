@@ -168,7 +168,6 @@ def start_child(command, **options):
 
 def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
-    timeout = bounded_seconds()
     process = None
     try:
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -177,7 +176,7 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                                   env=environment, cwd=cwd, text=text)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        stdout, stderr = process.communicate(timeout=timeout)
+        stdout, stderr = process.communicate(timeout=bounded_seconds())
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         if check:
             result.check_returncode()
@@ -770,7 +769,8 @@ def stop(group, deadline=None, red_written=False):
             if group.poll() is None:
                 raise
         try:
-            group.wait(timeout=KILL_WAIT_SECONDS if deadline is not None else STOP_SECONDS)
+            group.wait(timeout=STOP_SECONDS if red_written or deadline is None
+                       else KILL_WAIT_SECONDS)
         except subprocess.TimeoutExpired as error:
             raise GateSilenceTimeout('Gate command remained hung after SIGKILL') from error
         if expired and not red_written:
@@ -899,8 +899,11 @@ def run(args):
                                                 daemon=True))
             for copier in copiers:
                 copier.start()
+            bounded_seconds()
             last_size = 0
-            last_growth = deadline - args.silence_seconds
+            last_growth = time.monotonic()
+            deadline = last_growth + args.silence_seconds
+            SILENCE_DEADLINE.set(deadline)
             last_export_sizes = {}
             activity_path = getattr(args, 'activity_path', None)
             while (process.poll() is None or any(copier.is_alive() for copier in copiers)) and not received:

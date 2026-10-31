@@ -58,7 +58,8 @@ import { useProvidersStore } from '@/stores/providers'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { errorMessage, ipcErrorCode, isNonFailureOperation } from '@/utils/ipcError'
-import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { credentialCauseForCode } from '@/utils/credentialCauses'
 import { PR_DASHBOARD_COPY } from '@/constants/pullRequestDashboard'
 import type {
   PrInboxAccountStatus,
@@ -559,10 +560,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             this.errorCode = code ?? null
             return
           }
-          const message = code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.denied
-            : code === CREDENTIAL_STORE_LOCKED_CODE ? CREDENTIAL_STORE_COPY.locked
-              : reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
-                ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
+          const cause = credentialCauseForCode(code)
+          const message = cause !== null ? cause.text
+            : reason instanceof PullRequestInboxApiError && reason.ipcError.code === 'validation'
+              ? PR_INBOX_COPY.invalidPayload : PR_INBOX_COPY.operationFailed
           this.error = message
           this.errorCode = code ?? null
           useMessagesStore().add({ key: PR_INBOX_LOAD_ERROR_TOAST_KEY,
@@ -570,8 +571,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
             failure: { kind: 'pr-inbox-load', code, provider: 'inbox' },
             severity: 'error', source: PR_INBOX_COPY.tabs, text: message,
             action: {
-              label: code === CREDENTIAL_STORE_UNAVAILABLE_CODE || code === CREDENTIAL_STORE_LOCKED_CODE
-                || code === CREDENTIAL_STORE_DENIED_CODE ? CREDENTIAL_STORE_COPY.retryAccounts : PR_INBOX_COPY.refresh,
+              label: cause !== null ? cause.label
+                : code === CREDENTIAL_STORE_UNAVAILABLE_CODE ? CREDENTIAL_STORE_COPY.retryAccounts : PR_INBOX_COPY.refresh,
               identity: PR_INBOX_LOAD_ERROR_TOAST_KEY,
               run: async () => { await this.retryLoad() },
             } })

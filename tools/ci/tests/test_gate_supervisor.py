@@ -13,6 +13,7 @@ import tarfile
 import time
 import shutil
 import threading
+from types import SimpleNamespace
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
@@ -244,7 +245,7 @@ class GateSupervisorTests(unittest.TestCase):
                           mock.call(group.pid, signal.SIGKILL)])
         self.assertEqual(group.wait.call_args_list,
                          [mock.call(timeout=gate.POST_VERDICT_TERM_SECONDS),
-                          mock.call(timeout=gate.KILL_WAIT_SECONDS)])
+                          mock.call(timeout=gate.STOP_SECONDS)])
 
     def test_stop_timeout_reports_stalled_lane(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -302,6 +303,26 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.raw.read_bytes())
+
+    def test_probe_timeout_excludes_process_launch_time(self):
+        now = [0]
+        process = mock.Mock(returncode=0, stdout=None, stderr=None)
+        process.communicate.return_value = (b'output', b'')
+
+        def launch(*_args, **_kwargs):
+            now[0] = 5
+            return process
+
+        token = gate.SILENCE_DEADLINE.set(10)
+        try:
+            with mock.patch.dict(os.environ, {'GATE_PROBE_SECONDS': '20'}):
+                with mock.patch.object(gate.time, 'monotonic', side_effect=lambda: now[0]):
+                    with mock.patch.object(gate, 'start_child', side_effect=launch):
+                        result = gate.probe_command(['fixture'])
+        finally:
+            gate.SILENCE_DEADLINE.reset(token)
+        self.assertEqual(result.stdout, b'output')
+        process.communicate.assert_called_once_with(timeout=5)
 
     def test_term_ignoring_docker_probe_writes_red_before_kill(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1535,6 +1556,34 @@ class GateSupervisorTests(unittest.TestCase):
                 started = time.monotonic()
                 self.assertEqual(gate.run(args), 0)
                 self.assertGreater(time.monotonic() - started, args.silence_seconds)
+            self.assertFalse(args.log.exists())
+
+    def test_child_receives_full_silence_window_after_bounded_launch(self):
+        launch_elapsed_seconds = 1.8
+        silence_seconds = 2
+        output_delay_seconds = 0.35
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            script = f'import time; time.sleep({output_delay_seconds}); print("ready", flush=True)'
+            args = Arguments(log=root / 'gate.log', raw=root / 'gate.raw.log',
+                             silence_seconds=silence_seconds, stream=False,
+                             command=[sys.executable, '-c', script])
+            clock = {'launch_elapsed_seconds': 0}
+            original_start_child = gate.start_child
+
+            def monotonic():
+                return time.monotonic() + clock['launch_elapsed_seconds']
+
+            def launched_child(*command, **options):
+                process = original_start_child(*command, **options)
+                clock['launch_elapsed_seconds'] = launch_elapsed_seconds
+                return process
+
+            with mock.patch.object(gate, 'time', SimpleNamespace(monotonic=monotonic,
+                                                                 sleep=time.sleep)):
+                with mock.patch.object(gate, 'start_child', side_effect=launched_child):
+                    self.assertEqual(gate.run(args), 0)
+            self.assertEqual(args.raw.read_text(), 'ready\n')
             self.assertFalse(args.log.exists())
 
     def test_noncanonical_supervised_command_cannot_stamp(self):

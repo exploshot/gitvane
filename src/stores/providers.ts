@@ -9,12 +9,11 @@ import { retryCredentialStore } from '@/api/credentialStore'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import {
-  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE,
-  CREDENTIAL_STORE_SERVICE_MISSING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE,
-  CREDENTIAL_STORE_UNKNOWN_CODE, CREDENTIAL_STORE_UNRECOGNISED_CODE,
-  CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
+  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  CREDENTIAL_STORE_UNKNOWN_CODE, CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
   CREDENTIAL_FOCUS_RETRY_FAILURE_KEY,
 } from '@/constants/credentialStore'
+import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES, type CredentialCauseKind } from '@/utils/credentialCauses'
 import { PULL_REQUEST_ERROR_TOAST_KEYS } from '@/constants/pullRequestErrors'
 import {
   PROVIDER_ACCOUNT_LOAD_TOAST_KEY, PROVIDER_CAPABILITY_LABELS, PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL,
@@ -70,19 +69,7 @@ type AccountState =
   | { kind: 'credentialUnrecognised'; account: ProviderAccountUnavailable }
   | { kind: 'unavailable'; account: ProviderAccountUnavailable; code: string }
 
-const CREDENTIAL_CAUSES = {
-  credentialLocked: { code: CREDENTIAL_STORE_LOCKED_CODE, text: CREDENTIAL_STORE_COPY.locked, label: PROVIDER_COPY.retryAccounts },
-  credentialDenied: { code: CREDENTIAL_STORE_DENIED_CODE, text: CREDENTIAL_STORE_COPY.denied, label: PROVIDER_COPY.retryAccounts },
-  credentialServiceMissing: { code: CREDENTIAL_STORE_SERVICE_MISSING_CODE, text: CREDENTIAL_STORE_COPY.serviceMissing,
-    label: CREDENTIAL_STORE_COPY.reconnect },
-  credentialUnrecognised: { code: CREDENTIAL_STORE_UNRECOGNISED_CODE, text: CREDENTIAL_STORE_COPY.unrecognised,
-    label: PROVIDER_COPY.retryAccounts },
-} as const
-
-type CredentialCauseKind = keyof typeof CREDENTIAL_CAUSES
 type CredentialCauseState = Extract<AccountState, { kind: CredentialCauseKind }>
-
-const CREDENTIAL_CAUSE_KINDS = Object.keys(CREDENTIAL_CAUSES) as CredentialCauseKind[]
 
 function isCredentialCauseState(state: AccountState): state is CredentialCauseState {
   return (CREDENTIAL_CAUSE_KINDS as string[]).includes(state.kind)

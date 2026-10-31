@@ -5,9 +5,9 @@ use agents::microvm::session::{
 };
 use providers::egress::{
     AllowedHost, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody, EgressDecision,
-    EgressExchange, EgressMethod, EgressPolicy, EgressRefusal, EgressRequest, EgressService,
-    Gateway, GatewayCapability, HostScopedCredentials, HttpTransport, NoCredentials,
-    PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
+    EgressExchange, EgressExchangeContext, EgressMethod, EgressPolicy, EgressRefusal,
+    EgressRequest, EgressService, Gateway, GatewayCapability, HostScopedCredentials, HttpTransport,
+    NoCredentials, PinnedHttpsTransport, ProfileCredentials, Resolver, SystemResolver,
 };
 use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmSessionId, MicroVmStage, Result};
 use shared_types::AgentNetworkPolicy;
@@ -440,8 +440,7 @@ impl ProviderSessionGateway {
         let exchange = egress
             .service
             .execute_until(
-                deadline,
-                session.clone(),
+                EgressExchangeContext { session: session.clone(), first_reply_deadline: deadline },
                 EgressRequest {
                     url: request.url,
                     method,

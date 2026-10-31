@@ -777,6 +777,11 @@ pub struct EgressService {
     policy: EgressPolicy,
 }
 
+pub struct EgressExchangeContext {
+    pub session: MicroVmSessionId,
+    pub first_reply_deadline: tokio::time::Instant,
+}
+
 impl EgressService {
     pub fn new(policy: EgressPolicy) -> Self {
         Self { policy }
@@ -792,8 +797,10 @@ impl EgressService {
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressExchange> {
         self.execute_until(
-            tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
-            session,
+            EgressExchangeContext {
+                session,
+                first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            },
             request,
             body,
             resolver,
@@ -805,18 +812,18 @@ impl EgressService {
 
     pub async fn execute_until(
         &self,
-        deadline: tokio::time::Instant,
-        session: MicroVmSessionId,
+        context: EgressExchangeContext,
         request: EgressRequest,
         body: &[u8],
         resolver: &(impl Resolver + ?Sized),
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressExchange> {
+        let EgressExchangeContext { session, first_reply_deadline } = context;
         let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
         proxy.current_host = event_host(&request.url);
         let result = tokio::time::timeout_at(
-            deadline,
+            first_reply_deadline,
             Self::execute_checked(
                 &mut proxy,
                 &nonce,

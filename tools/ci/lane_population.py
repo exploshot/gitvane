@@ -207,6 +207,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-daemon', 'owned_process', 21),
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
+    ('agents', 'conflict_delivery', 5),
 )
 TOOLS_CI_TEST_COUNT = 702
 TOOLS_CI_TEST_DIGEST = '87eb5d51dd8541cbc1c21bad7a20a8e64eafea9366672c5379f84c453ba51df7'
@@ -254,6 +255,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime': '553c5a7707b32dd3e57e05f1e68b32e279d9bb6973edc7e2a3cef69c03efdf2d',
     'workspace-runtime+lease-test-support': '35391f5151176b9e1fe74667c7ef15a62060d757705915c2ecc1d2e65da09ab9',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
+    'agents/conflict_delivery': 'd79ccc3e5d726c485bebe2a0130242f9bf5fc3b9a9cba0fe06662d54fcfed8a0',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '58975dd37ea43b0a648355bbd3478bb6198ab4ff1063a66165a0e7ef9483b1eb',

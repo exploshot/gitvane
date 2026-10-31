@@ -1774,6 +1774,7 @@ fn replacing_the_temporary_name_cannot_publish_unverified_bytes() {
         }
     ));
     assert!(!staged.exists());
+    assert!(!share.has_staged_file(TEST_STAGED_BUNDLE_FILE));
     assert_eq!(fs::read(&displaced).expect("verified source"), ATOMIC_BUNDLE_BYTES);
 }
 
@@ -1789,12 +1790,12 @@ fn failed_staged_bundle_cleanup_remains_retryable() {
     let displaced = fixture.identity.canonical_path.join("displaced-conflict-bundle");
     fs::rename(&staged, &displaced).expect("displace staged bundle");
     symlink(&displaced, &staged).expect("replacement symlink");
-    assert_unsafe(share.remove_staged_files(), MicroVmStage::Mount);
+    assert_unsafe(share.release(), MicroVmStage::Mount);
     assert!(share.has_staged_file(staged.file_name().expect("name").to_str().expect("utf8")));
     assert!(fs::symlink_metadata(&staged).expect("replacement entry").file_type().is_symlink());
     fs::remove_file(&staged).expect("remove replacement");
     fs::rename(&displaced, &staged).expect("restore staged bundle");
-    share.remove_staged_files().expect("retry cleanup");
+    share.release().expect("retry cleanup");
     assert!(!share.has_staged_file(staged.file_name().expect("name").to_str().expect("utf8")));
     assert!(!staged.exists());
 }

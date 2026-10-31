@@ -176,8 +176,8 @@ impl WorktreeShare {
             .and_then(|()| {
                 discard_unstarted_microvm_worktree_gitdir(&self.identity.canonical_path)
             });
-        let nonce = self.clear_mount_identity().and(self.remove_staged_files());
-        match (staged, nonce) {
+        let cleanup = self.release();
+        match (staged, cleanup) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
             (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
@@ -312,22 +312,23 @@ impl WorktreeShare {
                     .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
             );
             let metadata = file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?;
+            self.staged_files.push(StagedFile {
+                name: name.to_owned(),
+                device: metadata.dev(),
+                inode: metadata.ino(),
+            });
             let (digest, bytes) = Self::file_digest(&mut file)?;
             if digest != expected_digest || bytes != expected_bytes {
                 return Err(unsafe_worktree(MicroVmStage::Mount));
             }
-            Ok(StagedFile { name: name.to_owned(), device: metadata.dev(), inode: metadata.ino() })
+            Ok(())
         })();
-        let published = match published {
-            Ok(published) => published,
-            Err(error) => {
-                return Err(match self.remove_staged_files_since(staged_start) {
-                    Ok(()) => error,
-                    Err(cleanup) => error.with_cleanup(cleanup),
-                });
-            }
-        };
-        self.staged_files.push(published);
+        if let Err(error) = published {
+            return Err(match self.remove_staged_files_since(staged_start) {
+                Ok(()) => error,
+                Err(cleanup) => error.with_cleanup(cleanup),
+            });
+        }
         let temporary_file = self
             .staged_files
             .iter()
@@ -404,6 +405,16 @@ impl WorktreeShare {
 
     pub fn remove_staged_files(&mut self) -> Result<()> {
         self.remove_staged_files_since(0)
+    }
+
+    pub fn release(&mut self) -> Result<()> {
+        let nonce = self.clear_mount_identity();
+        let staged = self.remove_staged_files();
+        match (nonce, staged) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+            (Err(error), Err(cleanup)) => Err(error.with_cleanup(cleanup)),
+        }
     }
 
     fn remove_staged_files_since(&mut self, first: usize) -> Result<()> {
@@ -528,10 +539,7 @@ fn hex_bytes(bytes: &[u8]) -> String {
 
 impl Drop for WorktreeShare {
     fn drop(&mut self) {
-        if self.mount_nonce.is_some() {
-            let _ = unlinkat(&self.directory, MOUNT_NONCE_FILE, AtFlags::empty());
-        }
-        let _ = self.remove_staged_files();
+        let _ = self.release();
     }
 }
 

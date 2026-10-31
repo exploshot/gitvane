@@ -7,7 +7,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
-use shared_types::conflict_agent::{MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES};
+use shared_types::conflict_agent::{
+    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES,
+    MAX_CONFLICT_AGENT_PATHS,
+};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob, StackId, StackOperationId,
@@ -125,6 +128,19 @@ fn largest_shared_type_blob_is_described_without_a_staging_refusal() {
     let described = describe_conflict_bundle(&bundle).expect("described bundle");
     assert_eq!(described.bytes, MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3) * 4 + overhead);
     assert!(described.bytes > MAX_CONFLICT_AGENT_BLOB_BYTES);
+}
+
+#[test]
+fn staged_limit_includes_padding_for_every_allowed_blob() {
+    const {
+        let blob_count = MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH;
+        let per_blob_encoded_bytes = MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3) * 4;
+        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES == blob_count * per_blob_encoded_bytes);
+        assert!(
+            MAX_STAGED_CONFLICT_BUNDLE_BYTES
+                > (blob_count * MAX_CONFLICT_AGENT_BLOB_BYTES).div_ceil(3) * 4
+        );
+    }
 }
 
 #[test]

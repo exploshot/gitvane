@@ -3990,7 +3990,15 @@ async fn stop_inner_with_failure(
             },
             None => true,
         };
-        let mounts_released = lock(&inner.share, id)?.take().is_some();
+        let mounts_released = {
+            let mut held = lock(&inner.share, id)?;
+            let released =
+                held.as_mut().and_then(Arc::get_mut).is_some_and(|share| share.release().is_ok());
+            if released {
+                held.take();
+            }
+            released
+        };
         if !mounts_released {
             residue.push(residue_item(ResidueKind::Mount, id));
         }

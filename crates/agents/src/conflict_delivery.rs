@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunInput;
-use shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES;
+use shared_types::conflict_agent::{
+    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATHS,
+};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob,
@@ -19,8 +21,10 @@ pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH"
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize =
-    MAX_CONFLICT_AGENT_CONTENT_BYTES.div_ceil(3) * 4;
+pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_PATHS
+    * CONFLICT_AGENT_STAGES_PER_PATH
+    * MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3)
+    * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

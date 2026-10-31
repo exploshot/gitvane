@@ -5875,6 +5875,7 @@ async fn subscription_runner_installs_profile_and_maps_cli_to_guest_tmpfs() {
         assert!(closed < read);
     }
     runner.stop(&handle).await.expect("stop");
+    assert!(!staged_bundle.exists());
 }
 
 #[tokio::test]

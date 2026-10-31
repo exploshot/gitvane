@@ -24,10 +24,11 @@ const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
 const APPARMOR_PROFILE: &str = "gitvane";
-const APPARMOR_PROFILE_LABEL: &str = "gitvane (enforce)";
-const APPARMOR_EXEC: &str = "aa-exec";
-const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
-const APPARMOR_REFUSAL_EXIT: i32 = 93;
+pub const APPARMOR_PROFILE_LABEL: &str = "gitvane (enforce)";
+const APPARMOR_EXEC: &str = "/usr/bin/aa-exec";
+pub const APPARMOR_REQUIRED_ENV: &str = "GITVANE_REQUIRED_APPARMOR_PROFILE";
+pub const APPARMOR_REFUSAL_MARKER: &str = "GITVANE_APPARMOR_PROFILE_UNAVAILABLE";
+pub const APPARMOR_REFUSAL_EXIT: i32 = 93;
 pub const DAEMON_READY_NONCE_ENV: &str = "GITVANE_READY_NONCE";
 pub const DAEMON_READY_NONCE_HEX_BYTES: usize = 32;
 const DAEMON_READY_NONCE_BYTES: usize = DAEMON_READY_NONCE_HEX_BYTES / 2;
@@ -466,12 +467,14 @@ fn command(
     }
     let remote = format!(
         "{DAEMON_READY_NONCE_ENV}='{nonce}'; {RESOURCE_DIRECTORY_ENV}='{resources}'; \
-         export {DAEMON_READY_NONCE_ENV} {RESOURCE_DIRECTORY_ENV}; \
+         export {DAEMON_READY_NONCE_ENV} {RESOURCE_DIRECTORY_ENV}; unset {APPARMOR_REQUIRED_ENV}; \
          gitvane_profile_refusal() {{ printf '%s\\n' '{APPARMOR_REFUSAL_MARKER} {nonce}' >&2; exit {APPARMOR_REFUSAL_EXIT}; }}; \
          if [ -e {APPARMOR_ENABLED} ]; then \
            case \"$(cat {APPARMOR_ENABLED})\" in \
-             Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && command -v {APPARMOR_EXEC} >/dev/null 2>&1 || gitvane_profile_refusal; \
-                exec {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}' ;; \
+             Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
+                {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
+                {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}' || gitvane_profile_refusal; \
+                exit 0 ;; \
              N) ;; \
              *) gitvane_profile_refusal ;; \
            esac; \

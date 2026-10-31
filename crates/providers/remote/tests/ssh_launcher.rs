@@ -57,18 +57,24 @@ impl Fixture {
         if mode != "apparmor-absent" {
             fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
             let profiles: &[u8] =
-                if mode == "apparmor-loaded" { b"gitvane (enforce)\n" } else { b"" };
+                if matches!(mode, "apparmor-loaded" | "apparmor-bypass" | "apparmor-race") {
+                    b"gitvane (enforce)\n"
+                } else {
+                    b""
+                };
             fs::write(fixture.root.path().join("apparmor-profiles"), profiles).unwrap();
         }
-        if mode == "apparmor-loaded" {
+        if matches!(mode, "apparmor-loaded" | "apparmor-bypass" | "apparmor-race") {
             let directory = fixture.root.path().join("bin");
             fs::create_dir(&directory).unwrap();
             let executable = directory.join("aa-exec");
-            fs::write(
-                &executable,
-                b"#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$GITVANE_RESOURCE_DIR/apparmor-argv\"\nshift 3\nexec \"$@\"\n",
-            )
-            .unwrap();
+            let script: &[u8] = match mode {
+                "apparmor-loaded" => b"#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$GITVANE_RESOURCE_DIR/apparmor-argv\"\nprintf 'gitvane (enforce)\\n' >\"$GITVANE_RESOURCE_DIR/apparmor-label\"\nshift 3\nexec \"$@\"\n",
+                "apparmor-bypass" => b"#!/bin/sh\nprintf '%s\\n' \"$@\" >\"$GITVANE_RESOURCE_DIR/apparmor-argv\"\nshift 3\nexec \"$@\"\n",
+                "apparmor-race" => b"#!/bin/sh\nrm \"$GITVANE_FIXTURE_ROOT/apparmor-profiles\"\nexit 1\n",
+                _ => panic!("invalid AppArmor fixture mode"),
+            };
+            fs::write(&executable, script).unwrap();
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
         }
         fixture
@@ -82,7 +88,7 @@ impl Fixture {
         fs::create_dir_all(executable.parent().unwrap()).unwrap();
         fs::write(
             executable,
-            b"#!/bin/sh\nprintf '%s\\n' \"$1\" \"$2\" >\"$GITVANE_RESOURCE_DIR/daemon-started.tmp\"\nmv \"$GITVANE_RESOURCE_DIR/daemon-started.tmp\" \"$GITVANE_RESOURCE_DIR/daemon-started\"\nprintf 'GitVane daemon ready %s\\n' \"$GITVANE_READY_NONCE\"\ncat >/dev/null\n",
+            b"#!/bin/sh\nif [ -n \"${GITVANE_REQUIRED_APPARMOR_PROFILE-}\" ]; then\n  [ \"$(cat \"$GITVANE_RESOURCE_DIR/apparmor-label\" 2>/dev/null)\" = \"$GITVANE_REQUIRED_APPARMOR_PROFILE\" ] || { printf 'GITVANE_APPARMOR_PROFILE_UNAVAILABLE %s\\n' \"$GITVANE_READY_NONCE\" >&2; exit 93; }\nfi\nprintf '%s\\n' \"$1\" \"$2\" >\"$GITVANE_RESOURCE_DIR/daemon-started.tmp\"\nmv \"$GITVANE_RESOURCE_DIR/daemon-started.tmp\" \"$GITVANE_RESOURCE_DIR/daemon-started\"\nprintf 'GitVane daemon ready %s\\n' \"$GITVANE_READY_NONCE\"\ncat >/dev/null\n",
         )
         .unwrap();
         fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
@@ -234,12 +240,14 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
     let expected_command = format!(
         "GITVANE_RESOURCE_DIR='{}'; \
-         export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR; \
+         export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR; unset GITVANE_REQUIRED_APPARMOR_PROFILE; \
          gitvane_profile_refusal() {{ printf '%s\\n' 'GITVANE_APPARMOR_PROFILE_UNAVAILABLE {nonce}' >&2; exit 93; }}; \
          if [ -e /sys/module/apparmor/parameters/enabled ]; then \
            case \"$(cat /sys/module/apparmor/parameters/enabled)\" in \
-             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && command -v aa-exec >/dev/null 2>&1 || gitvane_profile_refusal; \
-                exec aa-exec -p gitvane -- '{}' --serve-owned '{}' ;; \
+             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && [ -x /usr/bin/aa-exec ] || gitvane_profile_refusal; \
+                GITVANE_REQUIRED_APPARMOR_PROFILE='gitvane (enforce)'; export GITVANE_REQUIRED_APPARMOR_PROFILE; \
+                /usr/bin/aa-exec -p gitvane -- '{}' --serve-owned '{}' || gitvane_profile_refusal; \
+                exit 0 ;; \
              N) ;; \
              *) gitvane_profile_refusal ;; \
            esac; \
@@ -289,6 +297,40 @@ async fn loaded_apparmor_profile_transitions_daemon_launch() {
         tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap().code,
         Some(0)
     );
+}
+
+#[tokio::test]
+async fn substituted_aa_exec_cannot_launch_unconfined_daemon() {
+    let fixture = Fixture::shell("apparmor-bypass");
+    let prepared = fixture.shell_receipt();
+    let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    let resources = Path::new(prepared.executable_path()).parent().unwrap();
+    assert!(resources.join("apparmor-argv").exists());
+    assert!(!resources.join("daemon-started").exists());
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+    ));
+}
+
+#[tokio::test]
+async fn profile_disappearing_during_aa_exec_returns_typed_refusal() {
+    let fixture = Fixture::shell("apparmor-race");
+    let prepared = fixture.shell_receipt();
+    let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
+    let error =
+        tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
+    assert!(matches!(&error, Error::AppArmorProfileUnavailable { profile: "gitvane" }));
+    assert!(!fixture.root.path().join("apparmor-profiles").exists());
+    let resources = Path::new(prepared.executable_path()).parent().unwrap();
+    assert!(!resources.join("daemon-started").exists());
+    assert!(matches!(
+        launcher.shutdown().await,
+        Err(Error::AppArmorProfileUnavailable { profile: "gitvane" })
+    ));
 }
 
 #[tokio::test]

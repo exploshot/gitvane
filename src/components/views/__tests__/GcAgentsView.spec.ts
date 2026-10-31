@@ -40,6 +40,10 @@ const mocks = vi.hoisted(() => ({
   startAgentRun: vi.fn(),
 }))
 
+const environmentMocks = vi.hoisted(() => ({
+  getAgentEnvironmentStatus: vi.fn(), rebuildAgentEnvironment: vi.fn(), pruneAgentEnvironments: vi.fn(),
+}))
+
 const busMocks = vi.hoisted(() => ({
   getAgentBusMailboxes: vi.fn(), setAgentBusMailboxMode: vi.fn(),
   listAgentBusHeldDeliveries: vi.fn(), releaseAgentBusHeldDelivery: vi.fn(),
@@ -60,6 +64,7 @@ const commands = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/agentEnvironment', () => environmentMocks)
 vi.mock('@/api/flows', () => flowMocks)
 vi.mock('@/api/agentBus', () => ({
   ...busMocks,
@@ -89,6 +94,10 @@ beforeEach(() => {
   flowMocks.getFlowExecutionForRun.mockReset()
   flowMocks.getFlowExecutionForRun.mockResolvedValue(null)
   for (const mock of Object.values(mocks)) mock.mockReset()
+  for (const mock of Object.values(environmentMocks)) mock.mockReset()
+  environmentMocks.getAgentEnvironmentStatus.mockResolvedValue({
+    configured: false, snapshotKey: null, cached: false, entries: 0, bytes: 0, budgetBytes: 0,
+  })
   for (const mock of Object.values(busMocks)) mock.mockReset()
   busMocks.getAgentBusMailboxes.mockResolvedValue([])
   busMocks.setAgentBusMailboxMode.mockResolvedValue(undefined)
@@ -123,9 +132,11 @@ beforeEach(() => {
   } })
 })
 
-function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null) {
+function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null,
+  options: { repositoryTab?: boolean } = {}) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
+  if (options.repositoryTab && path !== null) useWorkspaceStore(pinia).openRepositoryTab(path)
   repository.repoPath = path
   if (targetRunId !== null) useShellStore(pinia).openAgentRun(targetRunId)
   const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia], stubs: { teleport: true } } })
@@ -1110,7 +1121,7 @@ describe('GcAgentsView', () => {
       steps: [{ runId: agentRun().runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [], nextStepSequence: null, nextArtifactId: null })
-    const { wrapper, pinia } = mountView()
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, null, { repositoryTab: true })
     await flushPromises()
     expect(wrapper.findAll('[data-ui="agent-workspace.console.empty"]')).toHaveLength(1)
     expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
@@ -1746,7 +1757,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.find('[data-ui="agent-runs.unavailable-reason"]').exists()).toBe(false)
     expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
       severity: 'error', failure: { kind: 'agent-run', code: failure },
-      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.sessionUnavailable),
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.session, AGENT_RUN_COPY.sessionUnavailable),
     }])
   })
 

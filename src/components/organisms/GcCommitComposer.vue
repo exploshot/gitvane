@@ -18,7 +18,7 @@ import { COMMIT_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardSh
 import { MESSAGE_INSIGHTS_DEBOUNCE_MS, MESSAGE_INSIGHTS_RETRY_MS, REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { COUPLING_RENAMED_FILE_KIND, COUPLING_STAGED_IGNORED } from '@/constants/repositoryCoupling'
 import { couplingFilePaths } from '@/utils/repositoryCoupling'
-import { errorMessage, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 import { COMMIT_DRAFT_SUSPENSION_NONE, COMMIT_DRAFT_SUSPENSION_STEP } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore, type CommitDraftInput, type TabId } from '@/stores/workspace'
@@ -222,6 +222,7 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
       insightsSuperseded.value = false
       insightsError.value = null
       insightsLoading.value = true
+      let retryScheduled = false
       try {
         const response = await commands.getMessageInsights(repoPath, subject.trim() || null)
         if (cancelled) return
@@ -230,10 +231,13 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
           insightsError.value = null
           insightsUnavailable.value = response.data.availability === 'unavailable'
             ? response.data.unavailableReason ?? 'readFailure' : null
-          if (response.data.availability === 'indexing') timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
+          if (response.data.availability === 'indexing') {
+            retryScheduled = true
+            timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
+          }
         } else {
-          if (isJobSuperseded(response.error)) {
-            insightsSuperseded.value = true
+          if (isNonFailureOperation(response.error) || isTransientBusy(response.error)) {
+            retryScheduled = true
             timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
             return
           }
@@ -242,17 +246,22 @@ watch(() => [props.active, repository.repoPath, repository.loadState, summary.va
         }
       } catch (reason: unknown) {
         if (!cancelled) {
-          if (isJobSuperseded(reason)) {
-            insightsSuperseded.value = true
+          if (isNonFailureOperation(reason) || isTransientBusy(reason)) {
+            retryScheduled = true
             timer = setTimeout(() => { void load() }, MESSAGE_INSIGHTS_RETRY_MS)
           } else { insightsUnavailable.value = null; insightsError.value = errorMessage(reason, copy.messageInsightsUnavailable) }
         }
       } finally {
-        if (!cancelled) insightsLoading.value = false
+        if (!cancelled && !retryScheduled) insightsLoading.value = false
       }
     }
     timer = setTimeout(() => { void load() }, subject ? MESSAGE_INSIGHTS_DEBOUNCE_MS : 0)
-    onCleanup(() => { cancelled = true; if (timer !== null) clearTimeout(timer); insightsLoading.value = false })
+    onCleanup(() => {
+      cancelled = true
+      if (timer !== null) clearTimeout(timer)
+      insightsSuperseded.value = true
+      insightsLoading.value = false
+    })
   }, { immediate: true })
 watch(editing, value => { if (value) optionsOpen.value = true }, { flush: 'sync' })
 watch(() => [headSha.value, draftOwner.value?.key, draftOwner.value?.path, props.active],

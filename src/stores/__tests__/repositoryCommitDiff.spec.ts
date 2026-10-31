@@ -11,6 +11,7 @@ import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 import type { DiffFile } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -53,22 +54,34 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('repository store commit selection', () => {
-  it('publishes commit diff scheduler saturation after the transient bound', async () => {
+  it('keeps a saturated commit diff loading without a Message beyond the old retry budget', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const store = openStore()
     store.registerTab('commit-diff-test')
     const saturated = { code: 'scheduler_saturated', message: 'scheduler saturated' }
-    commands.listDiffFiles.mockResolvedValue({ status: 'error', error: saturated })
+    const saturatedResponses = TRANSIENT_READ_RETRY.attempts * 4
+    for (let index = 0; index < saturatedResponses; index += 1) {
+      commands.listDiffFiles.mockResolvedValueOnce({ status: 'error', error: saturated })
+    }
+    commands.listDiffFiles.mockResolvedValueOnce({ status: 'ok', data: [] })
     const loading = store.selectCommit(childCommit.sha)
     await flushPromises()
-    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    expect(commands.listDiffFiles).toHaveBeenCalledTimes(1)
+    for (let attempt = 1; attempt <= saturatedResponses; attempt += 1) {
+      expect(store.commitDiffLoadState).toBe('loading')
+      expect(useBackgroundTasksStore().tasks.filter(task => task.kind === 'diff')).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+      expect(commands.listDiffFiles).toHaveBeenCalledTimes(attempt + 1)
+      expect(useMessagesStore().items).toHaveLength(0)
     }
     await loading
-    expect(store.commitDiffError).toEqual(saturated)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
+    const jobs = commands.listDiffFiles.mock.calls.map(([, , job]) => job.sequence)
+    expect(new Set(jobs).size).toBe(saturatedResponses + 1)
+    expect(store.commitDiffLoadState).toBe('ready')
+    expect(store.commitDiffError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useToastStore().items).toHaveLength(0)
-    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('retries a failed historical list once while excluding concurrent or successful retries', async () => {

@@ -208,6 +208,9 @@ const DAEMON_DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
+const TAURI_MACOS_RELEASE_LTO = 'thin'
+const TAURI_MACOS_RELEASE_CODEGEN_UNITS = '16'
+const TAURI_MACOS_RELEASE_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_RELEASE_LTO', TAURI_MACOS_RELEASE_LTO], ['CARGO_PROFILE_RELEASE_CODEGEN_UNITS', TAURI_MACOS_RELEASE_CODEGEN_UNITS]]
 const DAEMON_MUSL_CROSS_FEATURE = 'musl-cross'
 const DAEMON_STAGED_BUNDLE = '/staged-bundle'
 const DAEMON_VERIFY_TOOL = '/opt/daemon/verify_daemon_bundle'
@@ -2114,6 +2117,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .with(current => qaMcp ? current : TAURI_MACOS_RELEASE_PROFILE_OVERRIDES.reduce((overridden, [name, value]) => overridden.withEnvVariable(name, value), current))
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-${qaMcp ? CARGO_DEBUG_MCP_PROFILE : CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))

@@ -106,3 +106,4 @@ export const BRANCH_INTEGRATION_OPERATIONS = ['fastForward', 'merge', 'rebase'] 
 export const BRANCH_DRAG_MIME = 'text/plain'
 export const BRANCH_DRAG_MARKER = 'GitVane branch'
 export const BRANCH_INTEGRATION_COMMIT_PAGE_SIZE = 256
+export const BRANCH_INTEGRATION_RECOVERY_RETRY_MS = 1_000

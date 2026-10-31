@@ -79,7 +79,7 @@ describe('GcBackgroundTasks', () => {
     await flushPromises()
     const progress = { repoPath: '/repo', snapshot: 'one', totalCount: 100,
       activityIndexedCount: 100, lineIndexedCount: 20, activityComplete: false,
-      activityCancelled: false, activityFailure: null }
+      activityCancelled: false, activityFailure: null, activityFailureCode: null }
     publish?.({ payload: progress })
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 120, total: 200 })
@@ -109,7 +109,7 @@ describe('GcBackgroundTasks', () => {
     expect(subscribeHistoryProgress).toHaveBeenCalledOnce()
     publish?.({ payload: { repoPath: '/repo', snapshot: 'one', totalCount: 1,
       activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
-      activityCancelled: false, activityFailure: 'Index failed' } })
+      activityCancelled: false, activityFailure: 'Index failed', activityFailureCode: null } })
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures).toEqual([expect.objectContaining({ kind: 'indexing', repoPath: '/repo', message: 'Index failed' })])
     expect(messages.items).toEqual([expect.objectContaining({ text: 'Index failed', count: 1 })])
@@ -135,7 +135,7 @@ describe('GcBackgroundTasks', () => {
     const messageId = messages.items[0]!.id
     const progress = { repoPath: '/repo', snapshot: 'backend-snapshot', totalCount: 1,
       activityIndexedCount: 0, lineIndexedCount: 0, activityComplete: false,
-      activityCancelled: false, activityFailure: null }
+      activityCancelled: false, activityFailure: null, activityFailureCode: null }
     publish?.({ payload: progress })
     expect(tasks.tasks).toHaveLength(1)
     publish?.({ payload: { ...progress, activityFailure: 'Backend failed' } })

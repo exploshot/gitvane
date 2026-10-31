@@ -1638,7 +1638,7 @@ impl Drop for QueuedGuard {
                 state.acquired_slots.clear();
                 state.admission.take();
                 state.progress.phase =
-                    JobPhase::Failed { detail: "job state lock poisoned".to_string() };
+                    JobPhase::Failed { detail: "job state lock poisoned".to_string(), code: None };
                 state.finished = true;
             }
         }
@@ -1880,6 +1880,7 @@ fn finish<T: Clone + Send + 'static>(
             Ok(_) => JobPhase::Succeeded,
             Err(error) => JobPhase::Failed {
                 detail: error.to_string().chars().take(ERROR_BYTES / 4).collect(),
+                code: Some(error.code().to_string()),
             },
         };
     }

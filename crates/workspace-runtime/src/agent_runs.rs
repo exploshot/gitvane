@@ -35,6 +35,7 @@ use git_engine::{
     validate_agent_worktree_directory,
 };
 use rustix::fs::{Mode, OFlags, open};
+use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentHistoryRejection, AgentRunError, AgentRunRequestField, AgentToolingRejection,
     ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
@@ -97,6 +98,7 @@ const RUN_OWNER_PREFIX: &str = "agent-run-";
 const RUN_OUTPUT_ARTIFACT_KIND: &str = "run-output";
 const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
+const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
@@ -493,12 +495,7 @@ async fn guest_exit_failure(
         None => {
             let stderr = signal.stderr_tail.lock().await;
             let text = String::from_utf8_lossy(&stderr);
-            text.lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .map(bounded_cli_diagnostic)
-                .transpose()?
-                .flatten()
+            text.lines().rev().find(|line| !line.trim().is_empty()).and_then(bounded_cli_diagnostic)
         }
     };
     Ok(Some(RunFailure::AgentCliExited {
@@ -712,7 +709,7 @@ fn redact_cli_stderr_text(text: &str) -> String {
     redacted
 }
 
-fn bounded_cli_diagnostic(text: &str) -> Result<Option<CliExitDiagnostic>> {
+fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     let mut bounded = String::new();
     for character in redact_cli_stderr_text(text.trim()).chars() {
         if character.is_control() {
@@ -724,68 +721,82 @@ fn bounded_cli_diagnostic(text: &str) -> Result<Option<CliExitDiagnostic>> {
         bounded.push(character);
     }
     if bounded.is_empty() {
-        return Ok(None);
+        return None;
     }
-    CliExitDiagnostic::try_from(bounded).map(Some)
+    CliExitDiagnostic::try_from(bounded).ok()
 }
 
-fn last_turn_failed_message(
-    run_id: AgentRunId,
-    output: &AgentRunOutput,
-) -> Result<Option<CliExitDiagnostic>> {
+fn last_turn_failed_message(output: &AgentRunOutput) -> Option<CliExitDiagnostic> {
     let mut last = None;
     for line in output.text().as_str().lines() {
         if !line.trim_start().starts_with('{') || !line.contains("\"turn.failed\"") {
             continue;
         }
-        let record: serde_json::Value = serde_json::from_str(line)
-            .map_err(|_| run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }))?;
+        let Some(record) = serde_json::from_str::<serde_json::Value>(line).ok() else {
+            continue;
+        };
         if record.get("type").and_then(serde_json::Value::as_str) == Some("turn.failed") {
             let message = record
                 .pointer("/error/message")
                 .or_else(|| record.get("message"))
                 .and_then(serde_json::Value::as_str);
             if let Some(message) = message {
-                last = bounded_cli_diagnostic(message)?;
+                last = bounded_cli_diagnostic(message);
             }
         }
     }
-    Ok(last)
+    last
 }
 
 async fn failure_artifacts(
     slot: &OutputSlot,
     handle: &RunHandle,
     run_id: AgentRunId,
-    persisted_kinds: &HashSet<String>,
+    persisted_digests: &HashMap<String, String>,
 ) -> Result<Option<(PathBuf, Vec<AgentArtifactWriteInput>)>> {
     let Some(root) = &slot.artifact_root else {
         return Ok(None);
     };
     let mut artifacts = Vec::new();
     let stderr = slot.stderr_tail.lock().await.clone();
-    if !stderr.is_empty() && !persisted_kinds.contains(&slot.stderr_artifact_kind) {
+    if !stderr.is_empty() {
         let mut text = String::new();
         for line in String::from_utf8_lossy(&stderr).split_inclusive('\n') {
             let body = line.trim_end_matches('\n');
             text.push_str(&redact_cli_stderr_text(body));
             text.push_str(&line[body.len()..]);
         }
-        artifacts.push(AgentArtifactWriteInput {
-            kind: slot.stderr_artifact_kind.clone(),
-            bytes: text.into_bytes(),
-            created_at_ms: now_ms()?,
-        });
+        push_changed_failure_artifact(
+            &mut artifacts,
+            persisted_digests,
+            AgentArtifactWriteInput {
+                kind: slot.stderr_artifact_kind.clone(),
+                bytes: text.into_bytes(),
+                created_at_ms: now_ms()?,
+            },
+        );
     }
-    if !persisted_kinds.contains(&slot.serial_artifact_kind)
-        && let Some(serial) = guest_serial_artifact(slot, handle, run_id)?
-    {
-        artifacts.push(serial);
+    if let Some(serial) = guest_serial_artifact(slot, handle, run_id)? {
+        push_changed_failure_artifact(&mut artifacts, persisted_digests, serial);
     }
     if artifacts.is_empty() {
         return Ok(None);
     }
     Ok(Some((root.clone(), artifacts)))
+}
+
+fn push_changed_failure_artifact(
+    artifacts: &mut Vec<AgentArtifactWriteInput>,
+    persisted_digests: &HashMap<String, String>,
+    mut artifact: AgentArtifactWriteInput,
+) {
+    if let Some(digest) = persisted_digests.get(&artifact.kind) {
+        if format!("{:x}", Sha256::digest(&artifact.bytes)) == *digest {
+            return;
+        }
+        artifact.kind.push_str(FINAL_TAIL_ARTIFACT_SUFFIX);
+    }
+    artifacts.push(artifact);
 }
 
 #[cfg(feature = "test-support")]
@@ -1392,7 +1403,7 @@ impl RunServices {
         entry: &LiveRun,
         failure: RunFailure,
     ) -> Result<AgentRun> {
-        let mut persisted_kinds = HashSet::new();
+        let mut persisted_digests = HashMap::new();
         if current.run.state == RunState::RecoveryBlocked
             && entry.output_slot.artifact_root.is_some()
         {
@@ -1402,7 +1413,12 @@ impl RunServices {
                     .store
                     .get_agent_run_detail(current.run.run_id, None, cursor, AGENT_RUN_PAGE_LIMIT)
                     .await?;
-                persisted_kinds.extend(detail.artifacts.into_iter().map(|artifact| artifact.kind));
+                persisted_digests.extend(
+                    detail
+                        .artifacts
+                        .into_iter()
+                        .map(|artifact| (artifact.kind, artifact.sha256_hex)),
+                );
                 match detail.next_artifact_id {
                     Some(next) => cursor = Some(next),
                     None => break,
@@ -1413,7 +1429,7 @@ impl RunServices {
             &entry.output_slot,
             entry.handle.as_ref(),
             current.run.run_id,
-            &persisted_kinds,
+            &persisted_digests,
         )
         .await?;
         self.terminal_transition_with_artifacts(current, RunTransition::Failed(failure), artifacts)
@@ -1509,7 +1525,7 @@ impl RunServices {
                 &entry.output_slot,
                 entry.handle.as_ref(),
                 current.run.run_id,
-                &HashSet::new(),
+                &HashMap::new(),
             )
             .await?
         };
@@ -1542,7 +1558,7 @@ impl RunServices {
                     &entry.output_slot,
                     entry.handle.as_ref(),
                     current.run.run_id,
-                    &HashSet::new(),
+                    &HashMap::new(),
                 )
                 .await?;
                 match self
@@ -3693,18 +3709,10 @@ impl RunServices {
                         .await
                     }
                     .await;
-                    let diagnostic_error = match &result {
-                        Ok((Ok(output), _, _, _)) => {
-                            match last_turn_failed_message(run_id, output) {
-                                Ok(diagnostic) => {
-                                    *diagnostic_signal.diagnostic.lock().await = diagnostic;
-                                    None
-                                }
-                                Err(error) => Some(error),
-                            }
-                        }
-                        _ => None,
-                    };
+                    if let Ok((Ok(output), _, _, _)) = &result {
+                        *diagnostic_signal.diagnostic.lock().await =
+                            last_turn_failed_message(output);
+                    }
                     diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
                     diagnostic_signal.diagnostic_notify.notify_waiters();
                     #[cfg(feature = "test-support")]
@@ -3767,10 +3775,6 @@ impl RunServices {
                         }
                         Ok(None) => output,
                         Err(error) => Err(error),
-                    };
-                    let output = match diagnostic_error {
-                        Some(error) => Err(error),
-                        None => output,
                     };
                     if let Some(context) = cli_session_context {
                         let session = context.and_then(|(tool, model)| {

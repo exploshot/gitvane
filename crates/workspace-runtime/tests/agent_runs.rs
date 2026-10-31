@@ -116,7 +116,9 @@ const CORRUPT_OUTPUT_DROPPED_BYTES: u64 = 1;
 const GUEST_SERIAL_TEST_TAIL: &[u8] = b"guest relay startup trace\n";
 const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
+const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
+const GUEST_STDERR_STOP_OUTPUT: &str = "guest CLI stop diagnostic\n";
 const GUEST_TURN_FAILED_OUTPUT: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
@@ -678,6 +680,8 @@ enum DoorbellFailure {
     SuccessfulArtifactBlocked(Arc<AtomicUsize>),
     CorruptOutput(Arc<AtomicUsize>),
     PartialOutput(Arc<AtomicUsize>),
+    MalformedDiagnostic(Arc<AtomicUsize>),
+    MalformedStderrDiagnostic(Arc<AtomicUsize>),
     OutputDuringStop(Arc<AtomicUsize>),
     StderrDuringStop(Arc<AtomicUsize>),
     PartialOutputStreamError(Arc<AtomicUsize>),
@@ -796,14 +800,25 @@ impl MicroVmBackendHandle for DoorbellGuest {
             self.send_failure.as_ref(),
             Some(
                 DoorbellFailure::PartialOutput(_)
+                    | DoorbellFailure::MalformedDiagnostic(_)
+                    | DoorbellFailure::MalformedStderrDiagnostic(_)
                     | DoorbellFailure::OutputDuringStop(_)
                     | DoorbellFailure::StderrDuringStop(_)
             )
         );
         let output_during_stop =
             matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OutputDuringStop(_)));
-        let stderr_during_stop =
-            matches!(self.send_failure.as_ref(), Some(DoorbellFailure::StderrDuringStop(_)));
+        let stderr_during_stop = matches!(
+            self.send_failure.as_ref(),
+            Some(
+                DoorbellFailure::StderrDuringStop(_)
+                    | DoorbellFailure::RelayClosesWithVmError(_, _, _)
+            )
+        );
+        let stderr_before_stop = matches!(
+            self.send_failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
+        );
         let event_sender = self._event_sender.clone();
         let stop_failures = match &self.send_failure {
             Some(DoorbellFailure::PermanentStopOnce(_, failures)) => Some(Arc::clone(failures)),
@@ -832,14 +847,12 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 tokio::time::sleep(QUEUED_RETRY_WAIT).await;
             }
             if stderr_during_stop {
+                let stderr =
+                    if stderr_before_stop { GUEST_STDERR_STOP_OUTPUT } else { GUEST_STDERR_OUTPUT };
                 event_sender
                     .send(SessionEvent::Stderr {
                         sequence: CORRUPT_OUTPUT_SEQUENCE,
-                        bytes: GUEST_STDERR_OUTPUT
-                            .as_bytes()
-                            .to_vec()
-                            .try_into()
-                            .expect("stderr during stop"),
+                        bytes: stderr.as_bytes().to_vec().try_into().expect("stderr during stop"),
                     })
                     .await
                     .expect("send stderr during stop");
@@ -937,6 +950,15 @@ impl MicroVmBackendHandle for DoorbellGuest {
         let events = self._event_sender.clone();
         let stream_error =
             matches!(failure.as_ref(), Some(DoorbellFailure::PartialOutputStreamError(_)));
+        let malformed_diagnostic = matches!(
+            failure.as_ref(),
+            Some(
+                DoorbellFailure::MalformedDiagnostic(_)
+                    | DoorbellFailure::MalformedStderrDiagnostic(_)
+            )
+        );
+        let malformed_stderr_diagnostic =
+            matches!(failure.as_ref(), Some(DoorbellFailure::MalformedStderrDiagnostic(_)));
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
@@ -1230,21 +1252,29 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 }
                 Some(
                     DoorbellFailure::PartialOutput(attempts)
+                    | DoorbellFailure::MalformedDiagnostic(attempts)
+                    | DoorbellFailure::MalformedStderrDiagnostic(attempts)
                     | DoorbellFailure::PartialOutputStreamError(attempts)
                     | DoorbellFailure::TamperedArtifact(attempts),
                 ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
-                    events
-                        .send(SessionEvent::Stdout {
+                    let output = if malformed_diagnostic {
+                        GUEST_MALFORMED_DIAGNOSTIC_OUTPUT
+                    } else {
+                        GUEST_PARTIAL_OUTPUT
+                    };
+                    let event = if malformed_stderr_diagnostic {
+                        SessionEvent::Stderr {
                             sequence: CORRUPT_OUTPUT_SEQUENCE,
-                            bytes: GUEST_PARTIAL_OUTPUT
-                                .as_bytes()
-                                .to_vec()
-                                .try_into()
-                                .expect("partial bytes"),
-                        })
-                        .await
-                        .expect("partial output event");
+                            bytes: output.as_bytes().to_vec().try_into().expect("diagnostic bytes"),
+                        }
+                    } else {
+                        SessionEvent::Stdout {
+                            sequence: CORRUPT_OUTPUT_SEQUENCE,
+                            bytes: output.as_bytes().to_vec().try_into().expect("partial bytes"),
+                        }
+                    };
+                    events.send(event).await.expect("partial output event");
                     if stream_error {
                         events
                             .send(SessionEvent::Stdout {
@@ -5062,6 +5092,30 @@ async fn failed_guest_run_records_cli_stderr_tail_artifact() {
 }
 
 #[tokio::test]
+async fn malformed_turn_failed_candidate_preserves_validated_output() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::MalformedDiagnostic(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn malformed_stderr_turn_failed_candidate_preserves_validated_output() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    queued_guest_mail_reaches_guest(
+        Some(DoorbellFailure::MalformedStderrDiagnostic(Arc::clone(&attempts))),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
 async fn queued_guest_mail_reports_relay_unavailable_after_bind_window() {
     assert_eq!(inbox_relay_bind_window_for_test(), Duration::from_secs(30));
     let refused = Arc::new(AtomicUsize::new(0));
@@ -5767,6 +5821,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         send_failure.as_ref(),
         Some(
             DoorbellFailure::PartialOutput(_)
+                | DoorbellFailure::MalformedDiagnostic(_)
+                | DoorbellFailure::MalformedStderrDiagnostic(_)
                 | DoorbellFailure::OutputDuringStop(_)
                 | DoorbellFailure::PartialOutputStreamError(_)
                 | DoorbellFailure::TamperedArtifact(_)
@@ -5791,6 +5847,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::ArtifactBlocked(_)
             | DoorbellFailure::CorruptOutput(_)
             | DoorbellFailure::PartialOutput(_)
+            | DoorbellFailure::MalformedDiagnostic(_)
+            | DoorbellFailure::MalformedStderrDiagnostic(_)
             | DoorbellFailure::OutputDuringStop(_)
             | DoorbellFailure::StderrDuringStop(_)
             | DoorbellFailure::PartialOutputStreamError(_)
@@ -6193,13 +6251,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         assert_eq!(blocked.state, RunState::RecoveryBlocked);
         assert_eq!(blocked.failure, expected_failure.clone());
         if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))) {
-            let detail = AgentHistoryService::new(
+            let history = AgentHistoryService::new(
                 Arc::clone(&fixture.store),
                 fixture._scratch.path().to_path_buf(),
-            )
-            .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
-            .await
-            .expect("recovery blocked detail");
+            );
+            let detail = history
+                .detail(running.run_id, None, None, store::AGENT_RUN_PAGE_LIMIT)
+                .await
+                .expect("recovery blocked detail");
             assert_eq!(detail.run.state, RunState::RecoveryBlocked);
             assert!(detail.artifacts.len() >= 2);
             assert_eq!(
@@ -6218,6 +6277,17 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     .count(),
                 1,
             );
+            let stderr = detail
+                .artifacts
+                .iter()
+                .find(|artifact| artifact.kind.starts_with("cli-stderr-tail-"))
+                .expect("recovery stderr artifact");
+            let stderr_chunk = history
+                .artifact_chunk(stderr.id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+                .await
+                .expect("recovery stderr bytes");
+            assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+            assert!(stderr_chunk.eof);
         }
         if read_before_stop {
             let output =
@@ -6281,7 +6351,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     let output = result.expect("failed guest CLI output");
                     assert_eq!(
                         output.text().as_str(),
-                        format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
+                        format!(
+                            "{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}{GUEST_STDERR_STOP_OUTPUT}"
+                        )
                     );
                     assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
                 } else {
@@ -6359,8 +6431,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("partial output deadline");
             let first = first.expect("first partial output");
             let second = second.expect("second partial output");
-            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
-            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            let expected_output = if matches!(
+                send_failure.as_ref(),
+                Some(
+                    DoorbellFailure::MalformedDiagnostic(_)
+                        | DoorbellFailure::MalformedStderrDiagnostic(_)
+                )
+            ) {
+                GUEST_MALFORMED_DIAGNOSTIC_OUTPUT
+            } else {
+                GUEST_PARTIAL_OUTPUT
+            };
+            assert_eq!(first.text().as_str(), expected_output);
+            assert_eq!(second.text().as_str(), expected_output);
             assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             let restarted = RunServices::new(
@@ -6382,8 +6465,8 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             );
             let first = first.expect("first persisted failed output");
             let second = second.expect("second persisted failed output");
-            assert_eq!(first.text().as_str(), GUEST_PARTIAL_OUTPUT);
-            assert_eq!(second.text().as_str(), GUEST_PARTIAL_OUTPUT);
+            assert_eq!(first.text().as_str(), expected_output);
+            assert_eq!(second.text().as_str(), expected_output);
             assert_eq!(first.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             assert_eq!(second.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
             if let Some((path, artifact_id)) = output_artifact {
@@ -6422,10 +6505,20 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .filter(|artifact| artifact.kind.starts_with("guest-serial-tail-"))
             .collect();
         assert!(!serial_artifacts.is_empty());
-        assert_eq!(serial_artifacts.len(), 1);
+        let late_serial = matches!(
+            send_failure.as_ref(),
+            Some(
+                DoorbellFailure::RelayExits(_, _) | DoorbellFailure::RelayExitsAfterDelivery(_, _)
+            )
+        );
+        assert_eq!(serial_artifacts.len(), if late_serial { 2 } else { 1 });
+        let initial_serial = serial_artifacts
+            .iter()
+            .find(|artifact| !artifact.kind.ends_with("-final"))
+            .expect("recovery serial artifact");
         let chunk = history
             .artifact_chunk(
-                serial_artifacts[0].id.clone(),
+                initial_serial.id.clone(),
                 0,
                 (GUEST_SERIAL_TEST_TAIL.len() + GUEST_SERIAL_STOP_TAIL.len()) as u32,
             )
@@ -6433,6 +6526,25 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             .expect("guest serial artifact");
         assert_eq!(chunk.bytes.as_slice(), GUEST_SERIAL_TEST_TAIL);
         assert!(chunk.eof);
+        if late_serial {
+            let final_serial = serial_artifacts
+                .iter()
+                .find(|artifact| artifact.kind.ends_with("-final"))
+                .expect("final serial artifact");
+            let final_chunk = history
+                .artifact_chunk(
+                    final_serial.id.clone(),
+                    0,
+                    (GUEST_SERIAL_TEST_TAIL.len() + GUEST_SERIAL_STOP_TAIL.len()) as u32,
+                )
+                .await
+                .expect("final serial bytes");
+            assert_eq!(
+                final_chunk.bytes.as_slice(),
+                [GUEST_SERIAL_TEST_TAIL, GUEST_SERIAL_STOP_TAIL].concat().as_slice(),
+            );
+            assert!(final_chunk.eof);
+        }
         if matches!(
             send_failure.as_ref(),
             Some(
@@ -6446,12 +6558,39 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .filter(|artifact| artifact.kind == "cli-stderr-tail-1")
                 .collect();
             assert!(!stderr_artifacts.is_empty());
-            assert_eq!(stderr_artifacts.len(), 1);
+            let late_stderr = matches!(
+                send_failure.as_ref(),
+                Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
+            );
+            assert_eq!(stderr_artifacts.len(), if late_stderr { 2 } else { 1 });
+            let initial_stderr = stderr_artifacts
+                .iter()
+                .find(|artifact| !artifact.kind.ends_with("-final"))
+                .expect("initial CLI stderr artifact");
             let stderr_chunk = history
-                .artifact_chunk(stderr_artifacts[0].id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
+                .artifact_chunk(initial_stderr.id.clone(), 0, GUEST_STDERR_OUTPUT.len() as u32)
                 .await
                 .expect("CLI stderr artifact");
             assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
+            if late_stderr {
+                let final_stderr = stderr_artifacts
+                    .iter()
+                    .find(|artifact| artifact.kind.ends_with("-final"))
+                    .expect("final CLI stderr artifact");
+                let final_chunk = history
+                    .artifact_chunk(
+                        final_stderr.id.clone(),
+                        0,
+                        (GUEST_STDERR_OUTPUT.len() + GUEST_STDERR_STOP_OUTPUT.len()) as u32,
+                    )
+                    .await
+                    .expect("final CLI stderr bytes");
+                assert_eq!(
+                    final_chunk.bytes.as_slice(),
+                    format!("{GUEST_STDERR_OUTPUT}{GUEST_STDERR_STOP_OUTPUT}").as_bytes(),
+                );
+                assert!(final_chunk.eof);
+            }
         }
         return;
     }

@@ -407,6 +407,18 @@ pub(crate) fn conditional() {}
             module.EXPECTED_NAME_DIGESTS['agents/cli_driver'],
         )
 
+    def test_conflict_delivery_inventory_matches_source(self):
+        source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/conflict_delivery.rs'
+        names = module.source_parser().source_tests(source)
+        self.assertGreater(len(names), 0)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn('production_limit_refuses_a_sealed_bundle_with_the_actual_size', names)
+        self.assertEqual(len(names), additional_count('agents', 'conflict_delivery'))
+        self.assertEqual(
+            module.source_parser().digest(names, 'agents'),
+            module.EXPECTED_NAME_DIGESTS['agents/conflict_delivery'],
+        )
+
     def test_agent_run_output_inventory_matches_source(self):
         source = Path(__file__).resolve().parents[3] / 'crates/agents/tests/run_output.rs'
         names = re.findall(

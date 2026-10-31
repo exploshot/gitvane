@@ -446,6 +446,7 @@ async fn wait_for_repository_release(fixture: &Fixture) {
 
 struct ProvenDeadRunner {
     direct: DirectProcessRunner,
+    isolation: IsolationClass,
     proofs: Vec<(AgentRunId, shared_types::agent_runtime::RunAttempt)>,
 }
 
@@ -2235,7 +2236,7 @@ impl AgentRunner for RecordingLaneRunner {
 
 impl AgentRunner for ProvenDeadRunner {
     fn isolation(&self) -> IsolationClass {
-        self.direct.isolation()
+        self.isolation
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -3412,6 +3413,8 @@ fn restart_with_proofs(
     runs: &[store::AgentRunRecord],
 ) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
     assert!(!runs.is_empty());
+    let isolation = runs[0].run.required_isolation;
+    assert!(runs.iter().all(|run| run.run.required_isolation == isolation));
     let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
     drop(services);
     drop(store);
@@ -3422,6 +3425,7 @@ fn restart_with_proofs(
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
         direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&reopened)),
+        isolation,
         proofs: runs.iter().map(|run| (run.run.run_id, run.run.attempt)).collect(),
     });
     let restarted = RunServices::new(

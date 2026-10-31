@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -155,8 +155,8 @@ class InstallCliTests(unittest.TestCase):
                     raise PermissionError('unreadable exe')
                 return original_stat(path, *args, **kwargs)
 
-            with patch.object(install_cli.sys, 'platform', 'linux'):
-                with patch.object(Path, 'stat', stat):
+            with mock.patch.object(install_cli.sys, 'platform', 'linux'):
+                with mock.patch.object(Path, 'stat', stat):
                     self.assertFalse(install_cli.unleased_process_uses_release(
                         root / 'release', root / 'proc'))
 
@@ -174,10 +174,117 @@ class InstallCliTests(unittest.TestCase):
                     raise PermissionError('unreadable exe')
                 return original_stat(path, *args, **kwargs)
 
-            with patch.object(install_cli.sys, 'platform', 'linux'):
-                with patch.object(Path, 'stat', stat):
+            with mock.patch.object(install_cli.sys, 'platform', 'linux'):
+                with mock.patch.object(Path, 'stat', stat):
                     with self.assertRaisesRegex(ValueError, 'cannot inspect active gv processes'):
                         install_cli.unleased_process_uses_release(root / 'release', root / 'proc')
+
+    def test_relative_link_targets_preserve_linked_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            second = (releases / install_cli.CURRENT).resolve().name
+            install_cli.replace_link(releases / install_cli.CURRENT, f'./{second}')
+            self.pair(source, 'third')
+
+            install_cli.install(source, destination)
+
+            self.assertTrue((releases / second).is_dir())
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((destination / 'gv').read_text(), 'third:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
+    def test_nested_link_target_preserves_its_parent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            self.pair(source, 'first')
+            install_cli.install(source, destination)
+            first = (releases / install_cli.CURRENT).resolve()
+            self.pair(source, 'second')
+            install_cli.install(source, destination)
+            second = (releases / install_cli.CURRENT).resolve()
+            retained = releases / '.staged-retained'
+            retained.mkdir()
+            os.replace(second, retained / second.name)
+            unlinked = retained / 'unlinked'
+            self.pair(unlinked, 'stale')
+            install_cli.replace_link(releases / install_cli.CURRENT,
+                                     f'{retained.name}/{second.name}')
+            self.pair(source, 'third')
+
+            install_cli.install(source, destination)
+
+            self.assertFalse(first.exists())
+            self.assertTrue((retained / second.name).is_dir())
+            self.assertFalse(unlinked.exists())
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+            self.assertEqual(len(self.store_builds(destination)), 2)
+
+    def test_indirect_link_target_preserves_its_parent_and_build(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            first = (releases / install_cli.PREVIOUS).resolve()
+            second = (releases / install_cli.CURRENT).resolve()
+            parent = releases / '.staged-linked'
+            parent.mkdir()
+            (parent / 'build').symlink_to(f'../{second.name}', target_is_directory=True)
+            self.pair(parent / 'stale', 'stale')
+            install_cli.replace_link(releases / install_cli.CURRENT, f'{parent.name}/build')
+            self.pair(source, 'third')
+
+            install_cli.install(source, destination)
+
+            self.assertFalse(first.exists())
+            self.assertTrue((parent / 'build').is_symlink())
+            self.assertFalse((parent / 'stale').exists())
+            self.assertEqual((second / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
+
+    def test_install_holds_lock_through_prune(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'first')
+            original_prune = install_cli.prune_releases
+
+            def check_lock(releases, *retained):
+                probe = (
+                    'import fcntl, sys\n'
+                    'with open(sys.argv[1], "a+b") as lock:\n'
+                    '    try:\n'
+                    '        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n'
+                    '    except BlockingIOError:\n'
+                    '        print("locked")\n'
+                    '    else:\n'
+                    '        print("unlocked")\n'
+                )
+                completed = subprocess.run(
+                    [sys.executable, '-c', probe, str(releases / install_cli.INSTALL_LOCK)],
+                    capture_output=True, text=True, check=True,
+                )
+                self.assertEqual(completed.stdout.strip(), 'locked')
+                return original_prune(releases, *retained)
+
+            with mock.patch.object(install_cli, 'prune_releases', side_effect=check_lock):
+                install_cli.install(source, destination)
 
     def test_leftover_temp_directories_and_read_only_trees_are_pruned(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -192,8 +299,11 @@ class InstallCliTests(unittest.TestCase):
             for leftover in leftovers:
                 self.pair(leftover / 'nested', 'stale')
                 self.pair(leftover, 'stale')
-                (leftover / 'nested').chmod(stat.S_IRUSR | stat.S_IXUSR)
-                leftover.chmod(stat.S_IRUSR | stat.S_IXUSR)
+                (leftover / 'nested').chmod(0)
+                leftover.chmod(0)
+            present_before = {leftover for leftover in leftovers if leftover.is_dir()}
+            self.assertEqual(len(present_before), 4)
+            self.assertEqual(present_before, set(leftovers))
             self.pair(source, 'second')
 
             try:
@@ -221,7 +331,7 @@ class InstallCliTests(unittest.TestCase):
                 raise OSError(f'refused {target}')
             real_replace(origin, target)
 
-        with patch.object(install_cli.os, 'replace', replace):
+        with mock.patch.object(install_cli.os, 'replace', replace):
             with self.assertRaises(OSError):
                 install_cli.install(source, destination)
         self.assertEqual(len(refused), 1)
@@ -305,6 +415,8 @@ class InstallCliTests(unittest.TestCase):
             install_cli.install(source, destination)
             self.pair(source, 'second')
             install_cli.install(source, destination)
+            prior_current = os.readlink(releases / install_cli.CURRENT)
+            prior_previous = os.readlink(releases / install_cli.PREVIOUS)
             self.pair(source, 'third')
             driver = (
                 'import sys\n'
@@ -334,6 +446,101 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(len(self.store_builds(destination)), 3)
             install_cli.install(source, destination)
             self.assertEqual(len(self.store_builds(destination)), 2)
+
+    def test_partial_retirement_restores_indirect_previous(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            previous_release = (releases / install_cli.PREVIOUS).resolve()
+            nested = releases / '.staged-previous'
+            nested.mkdir()
+            (nested / 'build').symlink_to(f'../{previous_release.name}', target_is_directory=True)
+            install_cli.replace_link(releases / install_cli.PREVIOUS,
+                                     f'{nested.name}/build')
+            prior_current = os.readlink(releases / install_cli.CURRENT)
+            prior_previous = os.readlink(releases / install_cli.PREVIOUS)
+            self.pair(source, 'third')
+            original_replace = os.replace
+            retired = []
+
+            def refuse_previous(origin, target):
+                if Path(target).parent.name.startswith(install_cli.RETIRED_PREFIX):
+                    retired.append(Path(origin).name)
+                    if Path(origin).name == previous_release.name:
+                        raise PermissionError(f'refused {origin}')
+                original_replace(origin, target)
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=refuse_previous):
+                with self.assertRaisesRegex(ValueError, 'cannot prune gv release'):
+                    install_cli.install(source, destination)
+
+            self.assertEqual(retired, [nested.name, previous_release.name])
+            self.assertTrue((nested / 'build').is_symlink())
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
+            for name in install_cli.BINARIES:
+                self.assertEqual((releases / install_cli.CURRENT / name).read_text(), f'second:{name}')
+                self.assertEqual((releases / install_cli.PREVIOUS / name).read_text(), f'first:{name}')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
+
+    def run_refusing(self, source: Path, destination: Path, refused: str):
+        driver = (
+            'import os\n'
+            'import sys\n'
+            'from pathlib import Path\n'
+            'import install_cli\n'
+            'replace = os.replace\n'
+            'refused = sys.argv[3]\n'
+            'def refuse(origin, target):\n'
+            '    if Path(target).parent.name.startswith(install_cli.RETIRED_PREFIX):\n'
+            '        print("retire " + Path(origin).name)\n'
+            '        if Path(origin).name == refused:\n'
+            '            raise PermissionError("refused " + str(origin))\n'
+            '    replace(origin, target)\n'
+            'install_cli.os.replace = refuse\n'
+            'sys.argv = ["install_cli", sys.argv[1], sys.argv[2]]\n'
+            'install_cli.main()\n'
+        )
+        return subprocess.run(
+            [sys.executable, '-c', driver, str(source), str(destination), refused],
+            capture_output=True, text=True, check=False,
+            cwd=Path(install_cli.__file__).parent,
+        )
+
+    def test_failed_retirement_on_third_install_keeps_prior_links_and_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            releases = destination / install_cli.RELEASES
+            for version in ('first', 'second'):
+                self.pair(source, version)
+                install_cli.install(source, destination)
+            prior_current = os.readlink(releases / install_cli.CURRENT)
+            prior_previous = os.readlink(releases / install_cli.PREVIOUS)
+            stale = 'zz-stale'
+            self.assertLess(prior_previous, stale)
+            (releases / stale).mkdir()
+            self.pair(source, 'third')
+
+            completed = self.run_refusing(source, destination, stale)
+
+            retired = completed.stdout.splitlines()
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertIn('cannot prune gv release', completed.stderr)
+            self.assertLess(retired.index(f'retire {prior_previous}'), retired.index(f'retire {stale}'))
+            self.assertTrue((releases / stale).is_dir())
+            self.assertEqual(os.readlink(releases / install_cli.CURRENT), prior_current)
+            self.assertEqual(os.readlink(releases / install_cli.PREVIOUS), prior_previous)
+            for name in install_cli.BINARIES:
+                self.assertEqual((releases / prior_current / name).read_text(), f'second:{name}')
+                self.assertEqual((releases / prior_previous / name).read_text(), f'first:{name}')
+            self.assertEqual((destination / 'gv').read_text(), 'second:gv')
 
 
 if __name__ == '__main__':

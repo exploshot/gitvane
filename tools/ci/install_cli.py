@@ -19,6 +19,7 @@ CURRENT = 'current'
 PREVIOUS = 'previous'
 LAUNCHER = 'launcher'
 INSTALL_LOCK = '.install.lock'
+RETIRED_PREFIX = '.retired-'
 ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 
@@ -77,14 +78,33 @@ def replace_link(path: Path, target: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def make_tree_writable(path: Path) -> None:
-    for directory in [path, *(entry for entry in path.rglob('*') if entry.is_dir() and not entry.is_symlink())]:
+def writable_directories(path: Path) -> None:
+    pending = [path]
+    while pending:
+        directory = pending.pop()
         directory.chmod(directory.lstat().st_mode | stat.S_IRWXU)
+        pending.extend(entry for entry in directory.iterdir() if not entry.is_symlink() and entry.is_dir())
 
 
 def remove_tree(path: Path) -> None:
-    make_tree_writable(path)
+    writable_directories(path)
     shutil.rmtree(path)
+
+
+def release_routes(path: Path) -> set[Path]:
+    routes = set()
+    pending = [path]
+    visited = set()
+    while pending:
+        candidate = pending.pop()
+        if candidate in visited:
+            continue
+        visited.add(candidate)
+        for prefix in (candidate, *candidate.parents):
+            routes.add(prefix.resolve())
+            if prefix.is_symlink():
+                pending.append(prefix.parent / os.readlink(prefix) / candidate.relative_to(prefix))
+    return routes
 
 
 @contextlib.contextmanager
@@ -140,30 +160,43 @@ def installation_lock(releases: Path):
 
 
 @contextlib.contextmanager
-def retire_releases(releases: Path, keep: set[str | None]):
-    retirement = Path(tempfile.mkdtemp(prefix='.retired-', dir=releases))
+def prune_releases(releases: Path, *retained: Path):
+    try:
+        linked = {path.resolve() for path in retained}
+        routes = set().union(*(release_routes(path) for path in retained))
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f'cannot inspect gv release links: {error}') from error
+    retirement = Path(tempfile.mkdtemp(prefix=RETIRED_PREFIX, dir=releases))
     moved = []
     with contextlib.ExitStack() as leases:
+
+        def retire(entry: Path) -> None:
+            if entry == retirement or entry.is_symlink() or not entry.is_dir():
+                return
+            try:
+                resolved = entry.resolve()
+                if resolved in linked:
+                    return
+                entry.chmod(entry.lstat().st_mode | stat.S_IRWXU)
+                if resolved in routes:
+                    for child in sorted(entry.iterdir()):
+                        retire(child)
+                    return
+                idle = leases.enter_context(idle_release(entry))
+                if idle and not unleased_process_uses_release(entry):
+                    writable_directories(entry)
+                    retired = retirement / str(len(moved))
+                    os.replace(entry, retired)
+                    moved.append((retired, entry))
+                    if unleased_process_uses_release(retired):
+                        os.replace(retired, entry)
+                        moved.pop()
+            except OSError as error:
+                raise ValueError(f'cannot prune gv release {entry}: {error}') from error
+
         try:
             for entry in sorted(releases.iterdir()):
-                if entry.name in keep or entry.name in (CURRENT, PREVIOUS):
-                    continue
-                if entry.name == retirement.name:
-                    continue
-                if entry.is_symlink() or not entry.is_dir():
-                    continue
-                try:
-                    idle = leases.enter_context(idle_release(entry))
-                    if idle and not unleased_process_uses_release(entry):
-                        make_tree_writable(entry)
-                        retired = retirement / entry.name
-                        os.replace(entry, retired)
-                        moved.append((retired, entry))
-                        if unleased_process_uses_release(retired):
-                            os.replace(retired, entry)
-                            moved.pop()
-                except OSError as error:
-                    raise ValueError(f'cannot prune gv release {entry}: {error}') from error
+                retire(entry)
             yield
         except Exception:
             for retired, original in reversed(moved):
@@ -183,11 +216,13 @@ def validate_launcher(releases: Path) -> None:
         return
     if launcher.is_symlink() or not launcher.is_file():
         raise ValueError(f'{launcher} is not the gv launcher')
+    candidates = [entry for entry in releases.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    if (releases / CURRENT).is_dir():
+        candidates.append(releases / CURRENT)
     native = any(
-        entry.is_dir() and not entry.is_symlink()
-        and (entry / CLI_BINARY).is_file()
+        (entry / CLI_BINARY).is_file()
         and filecmp.cmp(launcher, entry / CLI_BINARY, shallow=False)
-        for entry in releases.iterdir()
+        for entry in candidates
     )
     if not native and not launcher.read_bytes().startswith(LEGACY_LAUNCHER_PREFIX):
         raise ValueError(f'{launcher} is not the gv launcher')
@@ -224,8 +259,7 @@ def release_source(source: Path) -> Path:
 
 
 def install(source: Path, destination: Path) -> None:
-    source = release_source(source)
-    validate_pair(source)
+    validate_pair(release_source(source))
     destination.mkdir(parents=True, exist_ok=True)
     releases = destination / RELEASES
     releases.mkdir(exist_ok=True)
@@ -234,6 +268,8 @@ def install(source: Path, destination: Path) -> None:
 
 
 def install_locked(source: Path, destination: Path, releases: Path) -> None:
+    source = release_source(source)
+    validate_pair(source)
     legacy_executable = destination / CLI_BINARY
     if (legacy_executable.is_file() and not legacy_executable.is_symlink()
             and unleased_process_uses_release(destination)):
@@ -290,14 +326,14 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
         if legacy:
             validate_pair(destination)
             legacy_release = Path(tempfile.mkdtemp(prefix='.legacy-', dir=releases))
-        keep = {new, old if old != new else old_previous}
         try:
             if legacy_release is not None:
                 for name, path in aliases.items():
                     os.replace(path, legacy_release / name)
                 old = legacy_release.name
-                keep.add(old)
-            with retire_releases(releases, keep):
+            successor = old if old is not None and old != new else old_previous
+            retained = [releases / target for target in (new, successor) if target is not None]
+            with prune_releases(releases, *retained):
                 if link_target(current) != new:
                     replace_link(current, new)
                 if old is not None and old != new:

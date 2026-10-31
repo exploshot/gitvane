@@ -109,6 +109,23 @@ describe('GcAgentHistoryPanel', () => {
     expect(samples[1].text()).toContain(`${AGENT_RUN_COPY.poolCooling}: 2`)
   })
 
+  it('emits the account of the latest binding for the run', async () => {
+    mocks.getModelPoolObservability.mockResolvedValue(persistedPool)
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    const emitted = wrapper.emitted('account') ?? []
+    expect(ACCOUNT_IDS.length).toBeGreaterThan(1)
+    expect(wrapper.findAll('[data-ui="agent-history.pool-bindings"] li')).toHaveLength(ACCOUNT_IDS.length)
+    expect(emitted.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, binding: persistedPool.available.bindings.at(-1) }])
+  })
+
+  it('emits no account when the pool is unavailable', async () => {
+    const wrapper = mount(GcAgentHistoryPanel, { props: { runId: AGENT_TEST_RUN_ID, revision: 0 } })
+    await flushPromises()
+    expect(mocks.getModelPoolObservability).toHaveBeenCalled()
+    expect(wrapper.emitted('account')?.at(-1)).toEqual([{ runId: AGENT_TEST_RUN_ID, binding: null }])
+  })
+
   it('records a completed run limit without claiming a requeue', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({
       run: agentRun({ state: 'completed' }), worktreeAvailability: 'none', steps: [], artifacts: [],

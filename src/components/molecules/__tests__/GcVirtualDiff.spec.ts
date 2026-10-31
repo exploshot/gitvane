@@ -20,7 +20,9 @@ import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import { VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { DiffHunk, DiffLine, DiffSide } from '@/types/generated/bindings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
+import { useMessagesStore } from '@/stores/messages'
 import { BACKGROUND_TASK_JOB_POLL_MS } from '@/constants/backgroundTasks'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { commands as ipcCommands } from '@/api/ipcCommands'
 
 enableAutoUnmount(afterEach)
@@ -161,12 +163,30 @@ describe('GcVirtualDiff', () => {
     expect(failedId).toBeDefined()
     expect(completedId).toBeDefined()
     await wrapper.setProps({ gaps: [{ ...gap, loading: false, error: 'Context unavailable' }, other] })
-    expect(fail).toHaveBeenCalledWith(failedId, 'Context unavailable', null)
+    expect(fail).toHaveBeenCalledWith(failedId, 'Context unavailable', null, true,
+      undefined, false, undefined, false)
     expect(settle).not.toHaveBeenCalledWith(failedId)
     expect(reads().map(task => task.id)).toEqual([completedId])
     await wrapper.setProps({ gaps: [{ ...gap, loading: false, error: 'Context unavailable' }, { ...other, loading: false }] })
     expect(settle).toHaveBeenCalledWith(completedId)
     expect(reads()).toHaveLength(0)
+  })
+
+  it('forwards an exhausted context code from the gap to one typed Message', async () => {
+    const tasks = useBackgroundTasksStore()
+    const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 7, head: [], tail: [],
+      loading: true, job: null, submitted: false, error: null, errorCode: null, allowUp: true, allowDown: false }
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], contextKey: 'busy-context', gaps: [gap] } })
+    expect(tasks.tasks.filter(task => task.subject === DIFF_CONTEXT_COPY.loading)).toMatchObject([{ phase: 'queued' }])
+    expect(useMessagesStore().items).toHaveLength(0)
+    await wrapper.setProps({ gaps: [{ ...gap, loading: false, error: 'queue is full',
+      errorCode: TRANSIENT_ERROR_CODE.schedulerSaturated }] })
+    expect(tasks.tasks.filter(task => task.subject === DIFF_CONTEXT_COPY.loading)).toHaveLength(0)
+    expect(tasks.failures.filter(task => task.subject === DIFF_CONTEXT_COPY.loading)).toHaveLength(1)
+    expect(useMessagesStore().items).toMatchObject([{
+      failure: { code: TRANSIENT_ERROR_CODE.schedulerSaturated }, count: 1,
+    }])
+    expect(useMessagesStore().items).toHaveLength(1)
   })
 
   it('undecorated_line_text_is_identical_to_the_plain_path', async () => {

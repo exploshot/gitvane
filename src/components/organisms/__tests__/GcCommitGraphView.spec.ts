@@ -5,7 +5,6 @@ import { nextTick } from 'vue'
 
 import CommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { useRepositoryStore } from '@/stores/repository'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import type { IpcError } from '@/types/generated/bindings'
@@ -43,8 +42,8 @@ describe('CommitGraphView', () => {
     await nextTick()
 
     expect(wrapper.text()).not.toContain(REPOSITORY_ERROR.message)
-    expect(wrapper.get('[data-ui="graph.unavailable"] [data-repository-unavailable]').text())
-      .toContain(REPOSITORY_UNAVAILABLE_COPY.loadFailure.title)
+    expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(false)
+    expect(wrapper.text()).toBe('')
     expect(wrapper.find('[data-ui="graph.retry"]').exists()).toBe(false)
   })
 
@@ -54,7 +53,7 @@ describe('CommitGraphView', () => {
       commitGraph: [childCommit] })
     await nextTick()
 
-    expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="graph.unavailable"]').exists()).toBe(false)
     expect(wrapper.find('[data-ui="empty-state"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain(REPOSITORY_ERROR.message)
   })

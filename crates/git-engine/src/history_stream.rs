@@ -1,7 +1,7 @@
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use git2::{ObjectType, Oid, Repository};
-use shared_errors::Error;
+use shared_errors::{Error, HistoryIndexRetry};
 use shared_types::{CommitNode, GraphSeedFilter};
 
 use crate::commit_graph::commit_node;
@@ -14,7 +14,6 @@ const MAX_BATCH_NODES: usize = 10_000;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
 const INVALID_BATCH: &str = "history batch size is outside the allowed range";
-const CHANGED_REFS: &str = "repository references changed while capturing history";
 const INVALID_ORDER: &str = "history topology could not be ordered completely";
 const INVALID_COMMITTER: &str = "history commit has an invalid committer timestamp";
 const UNDATED_TIMESTAMP: i64 = 0;
@@ -169,13 +168,15 @@ where
             })
         {
             if attempt + 1 == MAX_REF_CAPTURE_ATTEMPTS {
-                return Err(invalid(CHANGED_REFS));
+                return Err(Error::HistoryIndexRetry {
+                    reason: HistoryIndexRetry::ReferencesChanged,
+                });
             }
             continue;
         }
         return captured_snapshot(before, selected, filter, &mut checkpoint);
     }
-    Err(invalid(CHANGED_REFS))
+    Err(Error::HistoryIndexRetry { reason: HistoryIndexRetry::ReferencesChanged })
 }
 
 fn captured_snapshot<F>(

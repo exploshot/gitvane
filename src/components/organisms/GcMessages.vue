@@ -79,8 +79,8 @@ function sourceFor(item: Message): string {
                 <GcIcon name="close" size="tiny" aria-hidden="true" />
               </GcButton>
             </div>
-            <p class="whitespace-normal break-words" data-ui="messages.text">{{ row.item.text }}</p>
-            <p v-if="row.item.detail && row.item.detail !== row.item.text" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ row.item.detail }}</p>
+            <p v-if="row.item.text !== row.item.source && row.item.text !== sourceFor(row.item)" class="whitespace-normal break-words" data-ui="messages.text">{{ row.item.text }}</p>
+            <p v-if="row.item.detail && row.item.detail !== row.item.text && row.item.detail !== row.item.source && row.item.detail !== sourceFor(row.item)" class="whitespace-normal break-words font-mono text-gc-11 text-tx2">{{ row.item.detail }}</p>
             <div class="flex items-center justify-between gap-gc-6 text-gc-11 text-tx3">
               <time :datetime="new Date(row.item.timestamp).toISOString()">{{ copy.timestamp(row.item.timestamp) }}</time>
               <div class="flex items-center gap-gc-6">

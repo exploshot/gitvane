@@ -5,15 +5,19 @@ import { trackerFailureDetail } from '@/composables/issueErrors'
 import type { IssueBindingFailure } from '@/composables/issueReferences'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { ISSUE_TRACKER_COPY as copy, ISSUE_TRACKER_MUTATION_REPLAY } from '@/constants/issueTracker'
-import { errorMessage, ipcErrorCode, isPendingOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
+import { ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS } from '@/constants/repositoryIssues'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { errorMessage, ipcErrorCode, isNonFailureOperation, isPendingOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
+import { isCredentialPending } from '@/utils/transientErrors'
 import { commands } from '@/api/ipcCommands'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import type { BackgroundTaskId } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
-import type { IpcError, RepositoryTrackerBinding, TrackerConnection, TrackerConnectOutcome, TrackerProjectLookupFailure } from '@/types/generated/bindings'
+import type { IpcError, RepositoryTrackerBinding, Result, TrackerConnection, TrackerConnectOutcome, TrackerProjectLookupFailure } from '@/types/generated/bindings'
 
 type PartialConnection = Extract<TrackerConnectOutcome, { kind: 'partial' }>
 type IssueTrackerOperation = 'load' | 'connect' | 'disconnect' | 'save-prefixes' | 'remove-prefixes'
+const ISSUE_TRACKER_LOAD_IDENTITY = 'issue-tracker-load'
 type MutationWait = { kind: 'credential' | 'busy'; code: IpcError['code']; message: string }
 type MutationResult = MutationWait | { kind: 'failure'; code: IpcError['code']; message: string } | null
 type MutationAction = (isCurrent: () => boolean) => Promise<MutationResult>
@@ -56,6 +60,23 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
   const deferredCredentialReplay = new Set<string>()
   const credentialWaiting = computed(() => [...waiting.values()].some(entry => entry.wait.kind === 'credential'))
   const message = (failure: IpcError) => `${failure.code}: ${failure.message}`
+  async function waitForLoad<T>(read: () => Promise<Result<T, IpcError>>,
+    current: () => boolean): Promise<Result<T, IpcError> | null> {
+    let delayMs: number = TRANSIENT_READ_RETRY.waitDelayMs
+    for (;;) {
+      if (!current()) return null
+      try {
+        const result = await retryTransientRead(read)
+        if (!current()) return null
+        if (result.status !== 'error' || !isCredentialPending(result.error) && !isTransientBusy(result.error)) return result
+      } catch (reason: unknown) {
+        if (!current()) return null
+        if (!isCredentialPending(reason) && !isTransientBusy(reason)) throw reason
+      }
+      await new Promise<void>(resolve => setTimeout(resolve, delayMs))
+      delayMs = Math.min(ISSUE_TRACKER_BUSY_RETRY_MAX_DELAY_MS, delayMs * TRANSIENT_READ_RETRY.multiplier)
+    }
+  }
   function failureScope(operation: IssueTrackerOperation, owner: string | null): string | null {
     return operation === 'connect' || operation === 'disconnect' ? null : owner
   }
@@ -67,13 +88,16 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     return code !== undefined && isIpcErrorCode(code) ? code : 'ipc'
   }
   function publishIssueTrackerFailure(operation: IssueTrackerOperation, code: IpcError['code'], failure: string,
-    subject: string | null = null, owner: string | null = repoPath.value, visible = true): void {
+    subject: string | null = null, owner: string | null = repoPath.value, visible = true,
+    exhaustedTransient = false): void {
+    if (isNonFailureOperation(code)) return
     if (visible) error.value = failure
     const identity = failureIdentity(operation, subject, owner)
     useMessagesStore().add({ key: identity.subject, identity,
       failure: { kind: 'issue-tracker', code, repository: failureScope(operation, owner) },
       severity: 'error', source: copy.title, text: failure,
-      action: operation === 'load' ? { label: copy.retry, run: load } : undefined }, { replace: true })
+      action: operation === 'load' ? { label: copy.retry, run: load } : undefined },
+    { replace: true, exhaustedTransient })
   }
   function dismissIssueTrackerFailure(operation: IssueTrackerOperation, subject: string | null = null,
     owner: string | null = repoPath.value): void {
@@ -85,13 +109,18 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     const token = ++request
     revision.value += 1
     const path = repoPath.value
+    const background = useBackgroundTasksStore()
+    const taskId = background.begin({ kind: 'issues', repoPath: path, subject: copy.title,
+      identityKey: ISSUE_TRACKER_LOAD_IDENTITY })
+    let loaded = false
     loading.value = true; error.value = null; bindingFailure.value = null; bindings.value = []; lookupFailures.value = []
     try {
       const [listed, configured] = await Promise.all([
-        retryTransientRead(() => commands.listIssueTrackerConnections()),
-        path === null ? Promise.resolve(null) : retryTransientRead(() => commands.getIssueTrackerBindings(path, false)),
+        waitForLoad(() => commands.listIssueTrackerConnections(), () => token === request),
+        path === null ? Promise.resolve(null) : waitForLoad(() => commands.getIssueTrackerBindings(path, false),
+          () => token === request),
       ])
-      if (token !== request) return
+      if (token !== request || listed === null) return
       if (listed.status === 'error') { publishIssueTrackerFailure('load', listed.error.code, message(listed.error)); return }
       connections.value = listed.data
       if (configured?.status === 'error') { publishIssueTrackerFailure('load', configured.error.code, message(configured.error)); return }
@@ -114,10 +143,15 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
         failure: { kind: 'issue-tracker-lookup', repository: path }, severity: 'warning', source: copy.title,
         text: copy.failed, detail: trackerFailureDetail(lookup.reason) })
       dismissIssueTrackerFailure('load')
+      loaded = true
     } catch (reason: unknown) {
       if (token === request) publishIssueTrackerFailure('load', reasonCode(reason), errorMessage(reason, copy.unavailable))
     }
-    finally { if (token === request) loading.value = false }
+    finally {
+      if (loaded) background.settle(taskId)
+      else background.abandon(taskId)
+      if (token === request) loading.value = false
+    }
   }
   async function listConnections() {
     return retryTransientRead(() => commands.listIssueTrackerConnections())
@@ -213,7 +247,7 @@ export const useIssueTrackerStore = defineStore('issueTracker', () => {
     if (wait.kind === 'busy' && busyResponses > ISSUE_TRACKER_MUTATION_REPLAY.maxReplays) {
       dropWaiting(key)
       publishIssueTrackerFailure(operation, wait.code, message({ code: wait.code, message: wait.message }), subject,
-        owner, visible)
+        owner, visible, true)
       return
     }
     const tasks = useBackgroundTasksStore()

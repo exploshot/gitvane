@@ -5,27 +5,114 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const RUN_FAILURE_ENUM = /pub enum RunFailure \{([^}]*)\}/
-const MINIMUM_RUN_FAILURES = 40
+const EXPECTED_RUN_FAILURES = 45
 
-function rustRunFailureCodes(): string[] {
-  const body = RUN_FAILURE_ENUM.exec(runtimeSource)?.[1]
-  if (body === undefined) throw new Error('RunFailure enum not found')
-  return body.split(',').map(variant => variant.trim()).filter(variant => variant !== '')
-    .map(variant => variant.charAt(0).toLowerCase() + variant.slice(1))
+function isIdentifierStart(character: string): boolean {
+  const code = character.charCodeAt(0)
+  return code >= 65 && code <= 90 || code >= 97 && code <= 122
+    || character === '_'
+}
+
+function isIdentifierContinue(character: string): boolean {
+  const code = character.charCodeAt(0)
+  return isIdentifierStart(character) || code >= 48 && code <= 57
+}
+
+function rustTokens(source: string): string[] {
+  const tokens: string[] = []
+  let offset = 0
+  while (offset < source.length) {
+    const character = source.charAt(offset)
+    const next = source.charAt(offset + 1)
+    if (character === ' ' || character === '\n' || character === '\r' || character === '\t') {
+      offset += 1
+    } else if (character === '/' && next === '/') {
+      offset = source.indexOf('\n', offset + 2)
+      if (offset < 0) break
+    } else if (character === '/' && next === '*') {
+      let depth = 1
+      offset += 2
+      while (depth > 0 && offset < source.length) {
+        const pair = source.slice(offset, offset + 2)
+        if (pair === '/*') depth += 1
+        if (pair === '*/') depth -= 1
+        offset += pair === '/*' || pair === '*/' ? 2 : 1
+      }
+      if (depth !== 0) throw new Error('Unterminated Rust block comment')
+    } else if (character === '"') {
+      offset += 1
+      while (offset < source.length && source.charAt(offset) !== '"') {
+        offset += source.charAt(offset) === '\\' ? 2 : 1
+      }
+      if (offset >= source.length) throw new Error('Unterminated Rust string')
+      offset += 1
+    } else if (character === 'r' && (next === '#' || next === '"')) {
+      let quote = offset + 1
+      while (source.charAt(quote) === '#') quote += 1
+      if (source.charAt(quote) !== '"') {
+        tokens.push(character)
+        offset += 1
+        continue
+      }
+      const closing = `"${'#'.repeat(quote - offset - 1)}`
+      const end = source.indexOf(closing, quote + 1)
+      if (end < 0) throw new Error('Unterminated Rust raw string')
+      offset = end + closing.length
+    } else if (isIdentifierStart(character)) {
+      const start = offset
+      while (isIdentifierContinue(source.charAt(offset))) offset += 1
+      tokens.push(source.slice(start, offset))
+    } else {
+      tokens.push(character)
+      offset += 1
+    }
+  }
+  return tokens
+}
+
+function rustRunFailureCodes(source: string): string[] {
+  const tokens = rustTokens(source)
+  const declarations: number[] = []
+  for (let index = 0; index < tokens.length - 2; index += 1) {
+    if (tokens[index] === 'pub' && tokens[index + 1] === 'enum' && tokens[index + 2] === 'RunFailure') {
+      declarations.push(index)
+    }
+  }
+  const declaration = declarations[0]
+  if (declaration === undefined || declarations.length !== 1) {
+    throw new Error(`Expected one RunFailure enum, found ${declarations.length}`)
+  }
+  let cursor = declaration + 3
+  if (tokens[cursor] !== '{') throw new Error('RunFailure body not found')
+  cursor += 1
+  const codes: string[] = []
+  while (tokens[cursor] !== '}') {
+    const variant = tokens[cursor]
+    if (variant === undefined || !isIdentifierStart(variant.charAt(0))) {
+      throw new Error('Expected a RunFailure variant')
+    }
+    codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
+    cursor += 1
+    if (tokens[cursor] === '}') break
+    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not a unit variant`)
+    cursor += 1
+  }
+  if (tokens[cursor] !== '}') throw new Error('RunFailure body is not closed')
+  return codes
 }
 
 describe('agent run failure text', () => {
-  const codes = rustRunFailureCodes()
+  const codes = rustRunFailureCodes(runtimeSource)
 
   it('covers every Rust RunFailure variant with a stage', () => {
-    expect(codes.length).toBeGreaterThanOrEqual(MINIMUM_RUN_FAILURES)
+    expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
     expect([...codes].sort()).toEqual([...AGENT_RUN_FAILURE_CODES].sort())
   })
 
   it('names a stage and a typed cause for every variant, never the generic copy', () => {
-    expect(codes.length).toBeGreaterThanOrEqual(MINIMUM_RUN_FAILURES)
+    expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
     const stages = Object.values(AGENT_RUN_FAILURE_STAGES)
+    expect(stages.length).toBeGreaterThan(0)
     for (const code of codes) {
       const text = agentRunFailureText(code as AgentRun['failure'], 'failed')
       expect(text, code).not.toBeNull()
@@ -35,9 +122,9 @@ describe('agent run failure text', () => {
     }
   })
 
-  it('names the typed cause and stage for microVM admission and runner loss', () => {
+  it('names the typed cause and stage for admission and runner loss', () => {
     expect(agentRunFailureText('admission' as AgentRun['failure'], 'failed'))
-      .toBe(`${AGENT_RUN_FAILURE_STAGES.microVmPreflight}: ${AGENT_RUN_COPY.admission}`)
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.admission}: ${AGENT_RUN_COPY.admission}`)
     expect(agentRunFailureText('runnerLost' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`)
   })
@@ -47,11 +134,18 @@ describe('agent run failure text', () => {
       .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.isolationUnavailable}`)
   })
 
-  it('names recovery when a running run loses its worktree authority', () => {
+  it('names worktree changes during recovery and after failure', () => {
     expect(agentRunFailureText('worktreeChanged' as AgentRun['failure'], 'recoveryBlocked'))
-      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.worktreeChanged}`)
     expect(agentRunFailureText('worktreeChanged' as AgentRun['failure'], 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.worktree}: ${AGENT_RUN_COPY.worktreeChanged}`)
+    expect(agentRunFailureText('sourceUnavailable' as AgentRun['failure'], 'failed'))
       .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
+  })
+
+  it('does not label a CLI session failure as a running failure', () => {
+    expect(agentRunFailureText('sessionUnavailable' as AgentRun['failure'], 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.session}: ${AGENT_RUN_COPY.sessionUnavailable}`)
   })
 
   it('has no text for a run without a failure', () => {

@@ -66,7 +66,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     const transition = `${run.state}:${String(run.failure)}`
     if (previous === transition) return
     failureTransitions.set(run.runId, transition)
-    if (announce) publishRunFailure(run)
+    if (announce || previous !== undefined) publishRunFailure(run)
   }
 
   function currentPhase(): AgentRunsPhase {

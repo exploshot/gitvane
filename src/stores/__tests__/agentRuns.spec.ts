@@ -111,7 +111,7 @@ describe('agent runs store', () => {
       expect(messages).toHaveLength(1)
       expect(messages[0]).toMatchObject({
         count: 1,
-        text: `${AGENT_RUN_FAILURE_STAGES.microVmPreflight}: ${AGENT_RUN_COPY.admission}`,
+        text: `${AGENT_RUN_FAILURE_STAGES.admission}: ${AGENT_RUN_COPY.admission}`,
       })
     })
 
@@ -127,6 +127,35 @@ describe('agent runs store', () => {
       await flushPromises()
       expect(useMessagesStore().items).toHaveLength(1)
       expect(useMessagesStore().items[0]).toMatchObject({ count: 1 })
+    })
+
+    it('replaces a published failure changed while the repository was closed', async () => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      mocks.getAgentRun.mockResolvedValueOnce(failedRun('runnerLost', 5))
+      receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, text: `${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`,
+      }])
+      await store.open(null)
+      mocks.listAgentRuns.mockResolvedValueOnce({ rows: [failedRun('runnerLost', 5)], nextCursor: null })
+      await store.open(AGENT_TEST_REPOSITORY)
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, text: `${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerLost}`,
+      }])
+      await store.open(null)
+      mocks.listAgentRuns.mockResolvedValueOnce({ rows: [failedRun('runnerFailed', 6)], nextCursor: null })
+      mocks.getAgentRun.mockResolvedValue(failedRun('runnerFailed', 6))
+      await store.open(AGENT_TEST_REPOSITORY)
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, text: `${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerFailed}`,
+      }])
+      receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 6 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, text: `${AGENT_RUN_FAILURE_STAGES.running}: ${AGENT_RUN_COPY.runnerFailed}`,
+      }])
     })
 
     it('publishes a gap failure only after every run page loads', async () => {
@@ -191,7 +220,7 @@ describe('agent runs store', () => {
     await flushPromises()
     expect(useMessagesStore().items).toHaveLength(1)
     expect(useMessagesStore().items[0].text)
-      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.runSourceUnavailable}`)
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.recovering}: ${AGENT_RUN_COPY.worktreeChanged}`)
   })
 
   it.each(['repository_not_found', 'repository_path_unavailable', 'agent_environment_repository_unavailable', 'repository_endpoint_unsupported'])('clears cached runs when %s makes the repository unavailable', async code => {

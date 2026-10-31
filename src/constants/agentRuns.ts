@@ -265,6 +265,7 @@ export const AGENT_RUN_COPY = {
   invalidRequest: 'The agent run request is invalid.',
   outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
+  worktreeChanged: 'The run worktree changed.',
   sessionUnavailable: 'CLI session unavailable',
   inboxDeliveryFailed: 'Inbox message could not be delivered to the agent.',
   inboxProtocolRejected: 'The agent inbox rejected an invalid protocol frame.',
@@ -378,16 +379,18 @@ export const AGENT_RUN_COPY = {
 } as const
 
 export const AGENT_RUN_FAILURE_STAGES = {
-  microVmPreflight: 'microVM refused at preflight',
+  admission: 'Admission failed',
   preflight: 'Refused at preflight',
   recovering: 'Blocked during recovery',
   running: 'Failed while running',
+  session: 'CLI session failed',
   stopping: 'Failed while stopping',
   saving: 'Failed while saving',
+  worktree: 'Worktree check failed',
 } as const
 export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
 const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureStage>> = {
-  admission: 'microVmPreflight', isolationUnavailable: 'preflight',
+  admission: 'admission', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
   invalidRequest: 'preflight', outputUnread: 'preflight',
   environmentConfigurationInvalid: 'preflight', environmentConfigurationVersion: 'preflight',
@@ -395,13 +398,13 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   environmentSetupFailed: 'preflight', environmentSetupTimedOut: 'preflight',
   environmentNetworkUnavailable: 'preflight', environmentLayerUnavailable: 'preflight',
   environmentRestoreUnavailable: 'preflight', environmentOverlayUnavailable: 'preflight',
-  leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'preflight',
+  leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'worktree',
   sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight',
   modelRejected: 'running', toolDenied: 'running', toolStaleGrant: 'running', toolTimedOut: 'running',
   toolCancelled: 'running', toolResultRejected: 'running', toolPathRejected: 'running',
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
-  sessionUnavailable: 'running', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
+  sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
   inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
   runnerFailed: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
@@ -448,7 +451,7 @@ export function agentRunUnavailableReason(failure: AgentRun['failure']): string 
     case 'environmentLayerUnavailable': return AGENT_RUN_COPY.environmentLayerUnavailable
     case 'environmentRestoreUnavailable': return AGENT_RUN_COPY.environmentRestoreUnavailable
     case 'environmentOverlayUnavailable': return AGENT_RUN_COPY.environmentOverlayUnavailable
-    case 'worktreeChanged': return AGENT_RUN_COPY.runSourceUnavailable
+    case 'worktreeChanged': return AGENT_RUN_COPY.worktreeChanged
     case 'sourceUnavailable': return AGENT_RUN_COPY.runSourceUnavailable
     case 'sessionUnavailable': return AGENT_RUN_COPY.sessionUnavailable
     case 'inboxDeliveryFailed': return AGENT_RUN_COPY.inboxDeliveryFailed

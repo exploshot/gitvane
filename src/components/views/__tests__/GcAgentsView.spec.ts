@@ -1119,7 +1119,7 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
     expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
     expect(JSON.stringify(useBackgroundTasksStore(pinia).$state)).not.toContain(AGENT_WORKBENCH_COPY.logUnavailable)
-    expect(JSON.stringify(useMessagesStore(pinia).items)).not.toContain(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 
   it('shows typed log unavailability when a recorded artifact cannot be read', async () => {

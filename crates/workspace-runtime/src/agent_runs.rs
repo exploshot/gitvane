@@ -1306,7 +1306,7 @@ impl RunServices {
         failure: RunFailure,
     ) -> Result<AgentRun> {
         for attempt in 0..TERMINAL_TRANSITION_RETRIES {
-            match self.terminal_failure_transition(current, entry, failure).await {
+            match self.terminal_failure_transition(current, entry, failure.clone()).await {
                 Ok(run) => return Ok(run),
                 Err(error) if attempt + 1 == TERMINAL_TRANSITION_RETRIES => return Err(error),
                 Err(error) => {
@@ -1410,8 +1410,11 @@ impl RunServices {
             }
             current.clone()
         } else {
-            self.retry_terminal_transition(current, RunTransition::RecoveryBlocked(failure))
-                .await?;
+            self.retry_terminal_transition(
+                current,
+                RunTransition::RecoveryBlocked(failure.clone()),
+            )
+            .await?;
             self.store.get_agent_run(current.run.run_id).await?
         };
         #[cfg(feature = "test-support")]
@@ -3679,8 +3682,8 @@ impl RunServices {
                             Some(RunFailure::Persistence)
                         }
                     };
-                    let recovery_failure = match inbox_failure {
-                        Some(failure) => failure,
+                    let recovery_failure = match inbox_failure.as_ref() {
+                        Some(failure) => failure.clone(),
                         None => RunFailure::Persistence,
                     };
                     let mut entries = live.lock().await;

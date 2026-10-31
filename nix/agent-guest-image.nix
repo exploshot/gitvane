@@ -279,7 +279,7 @@ let
     };
   });
   baseClosure = pkgs.buildPackages.closureInfo {
-    rootPaths = map (runtime: runtime.package) baseRuntimes;
+    rootPaths = map (runtime: runtime.package) baseRuntimes ++ [ init runtimeMount startService ];
   };
   layerClosures = map (runtime: {
     inherit (runtime) name;
@@ -396,12 +396,12 @@ let
     ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_ca \
       -keyout /run/gitvane/egress-ca-key.pem -out /run/gitvane/egress-ca.pem \
-      -days 365 -subj /CN=gitvane-egress-ca >/dev/null 2>&1
+      -days 365 -subj /CN=gitvane-egress-ca >/dev/null
     ${pkgs.openssl}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -nodes -batch \
       -config ${egressCertificateConfig} -extensions egress_leaf \
       -CA /run/gitvane/egress-ca.pem -CAkey /run/gitvane/egress-ca-key.pem \
       -keyout /run/gitvane/egress-key.pem -out /run/gitvane/egress-cert.pem \
-      -days 365 -subj /CN=gitvane-egress >/dev/null 2>&1
+      -days 365 -subj /CN=gitvane-egress >/dev/null
     ${busybox}/bin/rm -f /run/gitvane/egress-ca-key.pem
     ${busybox}/bin/chmod 0400 /run/gitvane/egress-key.pem
     ${busybox}/bin/chmod 0444 /run/gitvane/egress-cert.pem /run/gitvane/egress-ca.pem
@@ -475,6 +475,18 @@ pkgs.stdenvNoCC.mkDerivation {
 ::once:/etc/gitvane/start-service task /bin/gitvane-task-service
 ::once:/etc/gitvane/start-service preview /bin/gitvane-preview-proxy
 INITTAB
+    references=$(grep -Eoh '/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?=-]+' root/init root/etc/gitvane/runtime-mount root/etc/gitvane/start-service root/etc/inittab | LC_ALL=C sort -u)
+    referenceCount=$(printf '%s\n' "$references" | sed '/^$/d' | wc -l)
+    if [ "$referenceCount" -lt 4 ]; then
+      printf 'expected at least 4 guest script store references; found %s\n' "$referenceCount" >&2
+      exit 1
+    fi
+    for storePath in $references; do
+      if [ ! -e "root$storePath" ] || ! grep -Fqx "$storePath" ${baseClosure}/store-paths; then
+        printf 'guest script store reference missing from base closure: %s\n' "$storePath" >&2
+        exit 1
+      fi
+    done
     test -x root${busybox}/sbin/init
     ln -s /init root/sbin/init
     ln -s ${busybox}/bin/chown root/bin/chown

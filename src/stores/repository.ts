@@ -260,18 +260,20 @@ function isRefreshTransient(reason: unknown): boolean {
 }
 
 async function retryRefreshRead<T>(read: () => Promise<Result<T, IpcError> | { status: 'superseded' }>,
-  current: () => boolean):
+  current: () => boolean, retryBusy = true):
   Promise<Result<T, IpcError> | { status: 'superseded' }> {
   let identityAttempts = 0
   for (;;) {
     if (!current()) return { status: 'superseded' }
     try {
       const result = await read()
-      if (result.status !== 'error' || !isRefreshTransient(result.error)) return result
+      if (result.status !== 'error' || !isRefreshTransient(result.error)
+        || !retryBusy && isTransientBusy(result.error) && !isRepositoryChangeCode(result.error.code)) return result
       if (isRepositoryChangeCode(result.error.code)
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) return result
     } catch (reason: unknown) {
-      if (!isRefreshTransient(reason)) throw reason
+      if (!isRefreshTransient(reason)
+        || !retryBusy && isTransientBusy(reason) && !isRepositoryChangeCode(ipcErrorCode(reason))) throw reason
       if (isRepositoryChangeCode(ipcErrorCode(reason))
         && ++identityAttempts >= REPOSITORY_REFRESH.identityRetryAttempts) throw reason
     }
@@ -1889,7 +1891,7 @@ export const useRepositoryStore = defineStore('repository', {
           const retry: BackgroundTaskRetry = { available, run: () => {
             if (available()) void this.mutateStaging(key, operation, scope, waitForRefresh, publishFailure, messageOperation)
           } }
-          tasks.fail(task, error.message, retry, false, error.code)
+          tasks.fail(task, error.message, retry, false, error.code, false, undefined, true)
         }
         return false
       }
@@ -1966,12 +1968,13 @@ export const useRepositoryStore = defineStore('repository', {
           if (statusAttempted) job = await ephemeralJobId(STATUS_JOB_PREFIX, [repoPath])
           statusAttempted = true
           tasks.setJob(task, job)
-          return fetchRepositoryStatus(repoPath, job, toRaw(this))
+          return retryTransientRead(() => fetchRepositoryStatus(repoPath, job, toRaw(this)),
+            { retryRepositoryChange: false })
         }, () => {
           const live = this.resolveTab(scope)
           return live !== null && generation === live.handles.statusGeneration
             && repositoryGeneration === live.handles.loadGeneration && repoPath === live.state.repoPath
-        })
+        }, false)
         const live = this.resolveTab(scope)
         if (result.status === 'superseded') { tasks.abandon(task); return }
         if (result.status === 'ok' && live !== null && generation === live.handles.statusGeneration
@@ -1985,7 +1988,8 @@ export const useRepositoryStore = defineStore('repository', {
           if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) {
             transitionRepositoryUnavailable(live.state, result.error)
           }
-          tasks.fail(task, result.error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), !busy, result.error.code)
+          tasks.fail(task, result.error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }),
+            !busy, result.error.code, false, undefined, busy)
         } else if (!isRepositoryStatus(result.data)) {
           const error: IpcError = { code: 'validation', message: SHELL_COPY.invalidDto }
           live.state.stagingError = error
@@ -2004,7 +2008,8 @@ export const useRepositoryStore = defineStore('repository', {
         if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(error.code)) {
           transitionRepositoryUnavailable(live.state, error)
         }
-        tasks.fail(task, error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }), !busy, error.code)
+        tasks.fail(task, error.message, retryAlways(() => { void this.refreshStagingStatus(scope) }),
+          !busy, error.code, false, undefined, busy)
       } finally {
         const entries = statusTaskEntries(toRaw(this))
         if (entries.get(taskKey) === task) entries.delete(taskKey)
@@ -2075,7 +2080,7 @@ export const useRepositoryStore = defineStore('repository', {
               if (available()) void this.mutateFiles(busyFailure.remaining, verb, owner)
             } }
             tasks.fail(task, STAGING_COPY.failureDetail(failure.path, exhaustedBusy.message),
-              retry, false, exhaustedBusy.code)
+              retry, false, exhaustedBusy.code, false, undefined, true)
           }
           else tasks.fail(task, STAGING_COPY.failureDetail(failure.path, failure.message), null)
         }
@@ -3102,7 +3107,7 @@ export const useRepositoryStore = defineStore('repository', {
             const pending = fetchDiffFiles(repoPath, target, job, toRaw(this))
             tasks.submitted(task, job, () => { void this.loadDiff(true, scope) })
             return pending
-          }, { wait: () => current() !== null && !cancelled })
+          }, { wait: onBusy === undefined ? () => current() !== null && !cancelled : undefined })
           const live = current()
           if (live === null) return
           if (isSuperseded(result)) { live.state.diffLoadState = 'idle'; return }
@@ -3110,6 +3115,11 @@ export const useRepositoryStore = defineStore('repository', {
             live.state.diffLoadState = 'idle'; return
           }
           if (result.status === 'error') {
+            if (onBusy !== undefined && isTransientBusy(result.error)) {
+              live.state.diffLoadState = 'idle'
+              onBusy(result.error)
+              return
+            }
             live.state.diffLoadedFor = loadedFor
             live.state.diffLoadState = 'error'; live.state.diffError = result.error
             publishDiffFailure(repoPath, target, null, result.error, () => this.loadDiff(true, scope))
@@ -3139,6 +3149,11 @@ export const useRepositoryStore = defineStore('repository', {
           if (live === null) return
           const error = repositoryIpcError(reason, SHELL_COPY.ipcFailed)
           if (isJobSuperseded(error)) { live.state.diffLoadState = 'idle'; return }
+          if (onBusy !== undefined && isTransientBusy(error)) {
+            live.state.diffLoadState = 'idle'
+            onBusy(error)
+            return
+          }
           live.state.diffLoadedFor = loadedFor
           live.state.diffLoadState = 'error'; live.state.diffError = error
           publishDiffFailure(repoPath, target, null, error, () => this.loadDiff(true, scope))

@@ -277,6 +277,10 @@ impl PendingPublication<'_> {
         self.profile.join(&self.settlement_name).join(&self.settled_name)
     }
 
+    fn settlement_path(&self) -> PathBuf {
+        self.profile.join(&self.settlement_name)
+    }
+
     fn finish(&self) -> Result<()> {
         unlinkat(self.directory, self.settlement_name.as_str(), AtFlags::REMOVEDIR)
             .map_err(|_| unavailable())?;
@@ -284,9 +288,26 @@ impl PendingPublication<'_> {
     }
 
     fn finish_empty(&self) -> Result<()> {
-        match read_managed_bytes_snapshot(&self.settlement, self.name.as_str()) {
-            Ok(None) => self.finish(),
-            Ok(Some(_)) | Err(_) => self.preserve(),
+        match unlinkat(self.directory, self.settlement_name.as_str(), AtFlags::REMOVEDIR) {
+            Ok(()) => self.directory.sync_all().map_err(|_| unavailable()),
+            Err(rustix::io::Errno::NOTEMPTY) | Err(rustix::io::Errno::EXIST) => {
+                match renameat_with(
+                    &self.settlement,
+                    self.name.as_str(),
+                    &self.settlement,
+                    self.settled_name.as_str(),
+                    RenameFlags::NOREPLACE,
+                ) {
+                    Ok(()) => self.preserve_named(self.settled_name.as_str(), self.settled_path()),
+                    Err(rustix::io::Errno::NOENT) => {
+                        Err(Error::CredentialPublicationPreserved { path: self.settlement_path() })
+                    }
+                    Err(_) => {
+                        Err(Error::CredentialPublicationPreserved { path: self.temporary_path() })
+                    }
+                }
+            }
+            Err(_) => Err(Error::CredentialPublicationPreserved { path: self.settlement_path() }),
         }
     }
 

@@ -837,6 +837,7 @@ fn replaced_first_publication_temporary_file_is_preserved() {
             after_publish: || {},
             before_cleanup: || {
                 let relative = pending.borrow().clone().expect("pending path");
+                assert!(!profile.join(&relative).exists());
                 std::fs::write(profile.join(relative), HOST_LOGIN)
                     .expect("replace temporary credential");
             },
@@ -859,4 +860,5 @@ fn replaced_first_publication_temporary_file_is_preserved() {
     assert_eq!(std::fs::read(&vendor).expect("vendor credential"), ORIGINAL_SESSION);
     assert_eq!(profile_entries(&profile).len(), 4);
     assert!(settlement_entries(&profile).is_empty());
+    assert!(temporary_entries(&profile).is_empty());
 }

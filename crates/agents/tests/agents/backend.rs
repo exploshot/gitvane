@@ -1733,6 +1733,48 @@ fn macos_boot_console_keeps_only_typed_allowlisted_tail_events() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_boot_console_reports_egress_failure_and_unrecognised_stage() {
+    use agents::microvm::backend::macos_guest_boot_events_for_test;
+
+    let events = macos_guest_boot_events_for_test(
+        b"gitvane-init: egress-certificate\ngitvane-init: failed at egress-certificate (exit 9)\ngitvane-init: new-stage\n",
+    );
+    assert_eq!(
+        events,
+        vec![
+            GuestBootEvent::Init(GuestBootStage::EgressCertificate),
+            GuestBootEvent::InitFailed { stage: GuestBootStage::EgressCertificate, exit_code: 9 },
+            GuestBootEvent::InitUnrecognised,
+        ]
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_boot_console_maps_every_guest_init_stage() {
+    use agents::microvm::backend::macos_guest_boot_events_for_test;
+
+    let image = include_str!("../../../../nix/agent-guest-image.nix");
+    let init = image
+        .split_once("init = pkgs.writeScript \"gitvane-guest-init\"")
+        .expect("guest init definition")
+        .1
+        .split_once("  '';\n")
+        .expect("guest init boundary")
+        .0;
+    let stages: Vec<_> =
+        init.lines().filter_map(|line| line.trim().strip_prefix("step ")).collect();
+    assert!(stages.len() >= 12);
+    assert_eq!(stages.len(), stages.iter().collect::<std::collections::HashSet<_>>().len());
+    for stage in stages {
+        let console = format!("gitvane-init: {stage}\n");
+        let events = macos_guest_boot_events_for_test(console.as_bytes());
+        assert!(matches!(events.as_slice(), [GuestBootEvent::Init(_)]), "{stage}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_capture_failure_retries_per_snapshot_key() {
     use agents::microvm::backend::{
         SnapshotFallbackReason, VmStartKind, macos_template_failure_cache_for_test,
@@ -2102,7 +2144,7 @@ fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
         last.as_bytes(),
     ];
     let trace = macos_boot_trace_for_test(&session_id, &chunks).expect("boot trace");
-    assert_eq!(trace.events.len(), 5);
+    assert_eq!(trace.events.len(), 6);
     assert!(!trace.truncated);
     assert_eq!(
         trace.events.iter().map(|event| event.kind.clone()).collect::<Vec<_>>(),
@@ -2115,6 +2157,10 @@ fn macos_boot_trace_timestamps_split_events_and_excludes_console_secrets() {
             BootTraceKind::Runtime {
                 phase: BootPhase::Session,
                 stage: RuntimeBootStage::ScratchFormat,
+            },
+            BootTraceKind::Guest {
+                phase: BootPhase::Session,
+                event: GuestBootEvent::InitUnrecognised,
             },
             BootTraceKind::Guest { phase: BootPhase::Session, event: GuestBootEvent::TaskStarted },
             BootTraceKind::Guest {

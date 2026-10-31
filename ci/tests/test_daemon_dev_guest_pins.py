@@ -51,6 +51,8 @@ class DaemonDevGuestPinsTests(unittest.TestCase):
         self.assertIn('const base = cross ? this.muslCrossContainer(nativeBuilder, nativeTarget, target) : nativeBuilder', body)
         self.assertIn('const buildOutput = `${CARGO_TARGET_PATH}/${target}/${output}`', body)
         self.assertIn('`${buildOutput}/${DAEMON_BINARY}`', body)
+        self.assertIn('.withFile(DAEMON_EXPECTED_GUEST_PINS_PATH, devGuestPins === undefined ? source.file(DAEMON_RELEASE_GUEST_PINS_SOURCE) : devGuestPins)', body)
+        self.assertIn("'/probe.json', DAEMON_EXPECTED_GUEST_PINS_PATH", body)
 
     def test_make_dispatch_passes_optional_file_to_both_daemon_builders(self):
         makefile = (ROOT / 'Makefile').read_text()

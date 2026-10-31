@@ -205,6 +205,8 @@ const DAEMON_RELEASE_PROFILE = 'daemon-release'
 const DAEMON_DEV_PROFILE = 'dev'
 const DAEMON_DEV_OUTPUT = 'debug'
 const DAEMON_DEV_GUEST_PINS_PATH = '/opt/gitvane-dev-guest-pins.txt'
+const DAEMON_EXPECTED_GUEST_PINS_PATH = '/expected-guest-pins.txt'
+const DAEMON_RELEASE_GUEST_PINS_SOURCE = 'crates/workspace-runtime/src/guest_image_pins.txt'
 const DEV_GUEST_IMAGE_PINS_VARIABLE = 'GITVANE_DEV_GUEST_IMAGE_PINS'
 const DAEMON_DEV_PROFILE_OVERRIDES: [string, string][] = [['CARGO_PROFILE_DEV_OPT_LEVEL', '2'], ['CARGO_PROFILE_DEV_DEBUG', '0'], ['CARGO_PROFILE_DEV_STRIP', 'symbols']]
 const DAEMON_RELEASE_CACHE = `rust-1.98-${DAEMON_RELEASE_PROFILE}`
@@ -513,7 +515,8 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
       .withFile('/daemon_bundle.py', source.file('tools/ci/daemon_bundle.py'))
       .withFile('/Cargo.toml', source.file('Cargo.toml'))
       .withFile('/probe.json', dag.directory().withNewFile('probe.json', probeOutput).file('probe.json'))
-      .withExec(['python3', '/daemon_bundle.py', '/bundle', target, '/Cargo.toml', '/verify_daemon_bundle', '/probe.json'])
+      .withFile(DAEMON_EXPECTED_GUEST_PINS_PATH, devGuestPins === undefined ? source.file(DAEMON_RELEASE_GUEST_PINS_SOURCE) : devGuestPins)
+      .withExec(['python3', '/daemon_bundle.py', '/bundle', target, '/Cargo.toml', '/verify_daemon_bundle', '/probe.json', DAEMON_EXPECTED_GUEST_PINS_PATH])
     await validator.sync()
     return validator.directory('/bundle')
   }

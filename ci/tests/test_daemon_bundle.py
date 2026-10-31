@@ -63,11 +63,13 @@ def linux_bundle_fixture(temporary):
     directory = Path(temporary) / 'bundle'
     directory.mkdir()
     binary = directory / 'gitvane-daemon'
-    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE))
+    pins = Path(temporary) / 'expected-guest-pins.txt'
+    pins.write_bytes(b'fixture guest pins')
+    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes())
     binary.chmod(0o755)
     cargo = Path(temporary) / 'Cargo.toml'
     cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')
-    return directory, binary, cargo
+    return directory, binary, cargo, pins
 
 
 def macho():
@@ -243,11 +245,11 @@ class DaemonBundle(unittest.TestCase):
 
     def test_linux_export_contains_manifest_without_executing_target_binary(self):
         with tempfile.TemporaryDirectory() as temporary:
-            directory, binary, cargo = linux_bundle_fixture(temporary)
+            directory, binary, cargo, pins = linux_bundle_fixture(temporary)
             probe = Path(temporary) / 'probe.json'
             probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
             arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
-                         '/native/verify_daemon_bundle', str(probe)]
+                         '/native/verify_daemon_bundle', str(probe), str(pins)]
             with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process', return_value=b'') as run:
                 bundle.main()
             run.assert_called_once_with(['/native/verify_daemon_bundle', str(directory), ARM64_TARGET, VERSION])
@@ -260,16 +262,43 @@ class DaemonBundle(unittest.TestCase):
 
     def test_linux_probe_output_is_bounded_before_manifest_creation(self):
         with tempfile.TemporaryDirectory() as temporary:
-            directory, _, cargo = linux_bundle_fixture(temporary)
+            directory, _, cargo, pins = linux_bundle_fixture(temporary)
             probe = Path(temporary) / 'probe.json'
             probe.write_bytes(b'x' * (bundle.MAX_PROCESS_BYTES + 1))
             arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
-                         '/native/verify_daemon_bundle', str(probe)]
+                         '/native/verify_daemon_bundle', str(probe), str(pins)]
             with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
                 with self.assertRaisesRegex(ValueError, 'probe output exceeded limit'):
                     bundle.main()
             run.assert_not_called()
             self.assertFalse((directory / 'manifest.json').exists())
+
+    def test_linux_export_rejects_missing_or_mismatched_embedded_pins(self):
+        cases = ('missing-argument', 'mismatched', 'empty', 'oversized')
+        self.assertGreater(len(cases), 0)
+        rejected = 0
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
+                directory, _, cargo, pins = linux_bundle_fixture(temporary)
+                probe = Path(temporary) / 'probe.json'
+                probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
+                arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
+                             '/native/verify_daemon_bundle', str(probe)]
+                if case != 'missing-argument':
+                    arguments.append(str(pins))
+                if case == 'mismatched':
+                    pins.write_bytes(b'wrong guest pins')
+                if case == 'empty':
+                    pins.write_bytes(b'')
+                if case == 'oversized':
+                    pins.write_bytes(b'x' * (bundle.MAX_GUEST_PINS_BYTES + 1))
+                with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
+                    with self.assertRaises(ValueError):
+                        bundle.main()
+                run.assert_not_called()
+                self.assertFalse((directory / 'manifest.json').exists())
+                rejected += 1
+        self.assertEqual(rejected, len(cases))
 
     def test_manifest_describes_final_copied_bytes(self):
         with tempfile.TemporaryDirectory() as temporary:

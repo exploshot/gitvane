@@ -14,6 +14,7 @@ import tomllib
 MAX_BINARY_BYTES = 128 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4096
 MAX_PROCESS_BYTES = 4096
+MAX_GUEST_PINS_BYTES = 16384
 PROCESS_TIMEOUT_SECONDS = 15
 CLEANUP_TIMEOUT_SECONDS = 5
 TARGETS = {
@@ -179,7 +180,7 @@ def read_probe(output, target, expected_version):
     return identity
 
 
-def produce(directory, target, expected_version, probe_output):
+def produce(directory, target, expected_version, probe_output, expected_pins=None):
     if target not in TARGETS:
         raise ValueError('unsupported daemon target')
     directory = Path(directory)
@@ -195,6 +196,8 @@ def produce(directory, target, expected_version, probe_output):
     if len(data) != metadata.st_size:
         raise ValueError('daemon binary changed or exceeds size limit')
     verify_elf(data, target)
+    if expected_pins is not None and expected_pins not in data:
+        raise ValueError('daemon binary does not embed expected guest pins')
     identity = read_probe(probe_output, target, expected_version)
     with binary.open('rb') as stream:
         after_probe = stream.read(MAX_BINARY_BYTES + 1)
@@ -315,19 +318,27 @@ def main():
         verify_exported_macos(sys.argv[2], expected_version,
                               refresh_signed=sys.argv[1] == '--refresh-signed-macos')
         return
-    if len(sys.argv) != 6:
-        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> <probe-output>')
+    if len(sys.argv) not in (6, 7):
+        raise ValueError('usage: daemon_bundle.py <directory> <target> <Cargo.toml> <verifier> <probe-output> [expected-pins]')
     directory, target, cargo_manifest, verifier = sys.argv[1:5]
     with open(cargo_manifest, 'rb') as stream:
         expected_version = tomllib.load(stream)['workspace']['package']['version']
     if target == MACOS_TARGET:
+        if len(sys.argv) != 6:
+            raise ValueError('macOS daemon bundle does not accept expected guest pins')
         produce_macos(directory, expected_version, sys.argv[5])
     elif target in TARGETS:
+        if len(sys.argv) != 7:
+            raise ValueError('Linux daemon bundle requires expected guest pins')
+        with open(sys.argv[6], 'rb') as stream:
+            expected_pins = stream.read(MAX_GUEST_PINS_BYTES + 1)
+        if not expected_pins or len(expected_pins) > MAX_GUEST_PINS_BYTES:
+            raise ValueError('expected guest pins file is empty or too large')
         with open(sys.argv[5], 'rb') as stream:
             probe_output = stream.read(MAX_PROCESS_BYTES + 1)
         if len(probe_output) > MAX_PROCESS_BYTES:
             raise ValueError('probe output exceeded limit')
-        produce(directory, target, expected_version, probe_output)
+        produce(directory, target, expected_version, probe_output, expected_pins)
     else:
         raise ValueError('unsupported daemon target or missing native probe')
     bounded_process([verifier, directory, target, expected_version])

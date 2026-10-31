@@ -1,6 +1,4 @@
 import fcntl
-import contextlib
-import io
 import os
 from pathlib import Path
 import shutil
@@ -421,14 +419,12 @@ class CliInstallTests(unittest.TestCase):
                          'version-1')
         self.assertEqual(len(self.retained_releases()), 2)
 
-    def test_cleanup_failure_reports_success_after_switch(self):
+    def test_cleanup_failure_reports_error_after_switch(self):
         self.install_versions(range(2))
         (self.source / HELPER).write_text('#!/bin/sh\nprintf version-2\n')
-        warning = io.StringIO()
-        with contextlib.redirect_stderr(warning):
-            with patch.object(install_cli, 'remove_tree', side_effect=OSError('cleanup failed')):
+        with patch.object(install_cli, 'remove_tree', side_effect=OSError('cleanup failed')):
+            with self.assertRaisesRegex(install_cli.RetirementCleanupError, 'cleanup failed'):
                 install_cli.install(self.source, self.destination)
-        self.assertIn('cannot clean retired gv releases', warning.getvalue())
         self.assertEqual(subprocess.check_output([str(self.destination / 'gv')], text=True),
                          'version-2')
         self.assertEqual(len(self.retained_releases()), 3)

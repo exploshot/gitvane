@@ -1,10 +1,11 @@
 use gitvane_cli::release_lease::{
-    REPLACED_EXECUTABLE_SUFFIX, hold_release, resolve_running_executable,
+    LAUNCHER_LEASE_FD, REPLACED_EXECUTABLE_SUFFIX, close_launcher_lease, hold_release,
+    resolve_running_executable,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
-use std::fs;
-use std::os::fd::OwnedFd;
+use std::fs::{self, File};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -19,6 +20,7 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
@@ -28,21 +30,79 @@ fn try_exclusive(release: &Path) -> bool {
 
 #[test]
 fn held_release_refuses_exclusive_lock_until_dropped() {
-    let release = tempfile::tempdir().unwrap();
-    let executable = release.path().join(EXECUTABLE_NAME);
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
     std::fs::write(&executable, b"").unwrap();
-    assert!(try_exclusive(release.path()));
-    let held = hold_release(&executable).unwrap();
-    assert!(!try_exclusive(release.path()));
+    assert!(try_exclusive(&release));
+    let held = hold_release(&executable).unwrap().unwrap();
+    assert!(!try_exclusive(&release));
     drop(held);
-    assert!(try_exclusive(release.path()));
+    assert!(try_exclusive(&release));
 }
 
 #[test]
 fn missing_release_directory_is_a_typed_error() {
-    let release = tempfile::tempdir().unwrap();
-    let executable = release.path().join("absent").join(EXECUTABLE_NAME);
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    fs::create_dir(&releases).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = releases.join("absent").join(EXECUTABLE_NAME);
     assert!(hold_release(&executable).is_err());
+}
+
+#[test]
+fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("searchable");
+    fs::create_dir(&directory).unwrap();
+    let executable = directory.join(EXECUTABLE_NAME);
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &executable).unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
+    let held = hold_release(&executable).unwrap();
+    let output = Command::new(&executable)
+        .arg("--help")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
+        .output()
+        .unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(held.is_none());
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn direct_fd_63_stays_held() {
+    if std::env::var_os(FD_63_TEST_CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "direct_fd_63_stays_held", "--nocapture"])
+            .env(FD_63_TEST_CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, b"").unwrap();
+    let held = hold_release(&executable).unwrap().unwrap();
+    let held = if held.as_raw_fd() == LAUNCHER_LEASE_FD {
+        held
+    } else {
+        assert!(unsafe { libc::dup2(held.as_raw_fd(), LAUNCHER_LEASE_FD) } >= 0);
+        drop(held);
+        unsafe { File::from_raw_fd(LAUNCHER_LEASE_FD) }
+    };
+    let held = Some(held);
+    close_launcher_lease(&executable, &held).unwrap();
+    assert!(!try_exclusive(&release));
 }
 
 #[test]

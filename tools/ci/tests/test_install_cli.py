@@ -295,7 +295,7 @@ class InstallCliTests(unittest.TestCase):
                              f'{install_cli.RELEASES}/{install_cli.CURRENT}/{helper}')
             self.assert_first_install_intact(destination, launcher_inode)
 
-    def test_failed_post_switch_delete_warns_and_keeps_new_release(self):
+    def test_failed_post_switch_delete_reports_error_and_keeps_new_release(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / 'source'
@@ -322,7 +322,7 @@ class InstallCliTests(unittest.TestCase):
                 cwd=Path(install_cli.__file__).parent,
             )
 
-            self.assertEqual(completed.returncode, 0, completed.stderr)
+            self.assertEqual(completed.returncode, 1, completed.stderr)
             self.assertIn('cannot clean retired gv releases', completed.stderr)
             self.assertTrue((releases / install_cli.CURRENT).is_symlink())
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
@@ -331,6 +331,9 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
+            self.assertEqual(len(self.store_builds(destination)), 3)
+            install_cli.install(source, destination)
+            self.assertEqual(len(self.store_builds(destination)), 2)
 
 
 if __name__ == '__main__':

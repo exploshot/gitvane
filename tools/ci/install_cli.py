@@ -23,6 +23,10 @@ ACTIVE_LEGACY_EXECUTABLE = 'running legacy gv must exit before upgrade'
 LEGACY_LAUNCHER_PREFIX = b'#!/usr/bin/env python3\n'
 
 
+class RetirementCleanupError(ValueError):
+    pass
+
+
 def validate_pair(directory: Path) -> None:
     for name in BINARIES:
         binary = directory / name
@@ -170,7 +174,7 @@ def retire_releases(releases: Path, keep: set[str | None]):
             try:
                 remove_tree(retirement)
             except OSError as error:
-                print(f'install_cli: cannot clean retired gv releases: {error}', file=sys.stderr)
+                raise RetirementCleanupError(f'cannot clean retired gv releases: {error}') from error
 
 
 def validate_launcher(releases: Path) -> None:
@@ -302,6 +306,8 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
                 if not managed:
                     for name, path in aliases.items():
                         replace_link(path, links[name])
+        except RetirementCleanupError:
+            raise
         except Exception:
             if original_current is None:
                 current.unlink(missing_ok=True)

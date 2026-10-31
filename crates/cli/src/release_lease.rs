@@ -131,23 +131,22 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     })
 }
 
-pub fn hold_release(executable: &Path) -> Result<File> {
+pub fn hold_release(executable: &Path) -> Result<Option<File>> {
     let unavailable = || Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: RELEASE_UNAVAILABLE,
     };
     let release = executable.parent().ok_or_else(unavailable)?;
-    let releases = release.parent().ok_or_else(unavailable)?;
-    let install_guard = if releases.file_name() == Some(OsStr::new(RELEASES_NAME)) {
-        let guard: OwnedFd =
-            open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
-                .map_err(|_| unavailable())?;
-        flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
-        Some(guard)
-    } else {
-        None
+    let Some(releases) =
+        release.parent().filter(|path| path.file_name() == Some(OsStr::new(RELEASES_NAME)))
+    else {
+        return Ok(None);
     };
-    if install_guard.is_some() && !release.is_dir() {
+    let install_guard: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&install_guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !release.is_dir() {
         launch_locked_current(executable, releases)?;
         return Err(unavailable());
     }
@@ -156,10 +155,16 @@ pub fn hold_release(executable: &Path) -> Result<File> {
             .map_err(|_| unavailable())?;
     flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
     drop(install_guard);
-    Ok(File::from(directory))
+    Ok(Some(File::from(directory)))
 }
 
-pub fn close_launcher_lease(executable: &Path, release: &File) -> Result<()> {
+pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result<()> {
+    let Some(release) = release else {
+        return Ok(());
+    };
+    if release.as_raw_fd() == LAUNCHER_LEASE_FD {
+        return Ok(());
+    }
     let unavailable = || Error::StructuralHelperUnavailable {
         path: executable.to_path_buf(),
         reason: LAUNCHER_LEASE_UNAVAILABLE,

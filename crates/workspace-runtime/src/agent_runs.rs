@@ -101,6 +101,11 @@ const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const FINAL_TAIL_ARTIFACT_SUFFIX: &str = "-final";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
+const TURN_FAILED_EVENT_MARKER: &str = "\"turn.failed\"";
+const TURN_FAILED_EVENT_TYPE: &str = "turn.failed";
+const CLI_EVENT_TYPE_FIELD: &str = "type";
+const CLI_EVENT_ERROR_MESSAGE_POINTER: &str = "/error/message";
+const CLI_EVENT_MESSAGE_FIELD: &str = "message";
 const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
 const CLI_SESSION_FIELD_SEPARATORS: [char; 2] = [':', '='];
 const CLI_SESSION_KEY_PADDING: [char; 4] = [' ', '\t', '"', '\\'];
@@ -500,9 +505,6 @@ async fn guest_exit_failure(
     signal: &McpHostExitSignal,
     liveness: &RunnerLiveness,
 ) -> Result<Option<RunFailure>> {
-    if !relay_end_evidence(signal) {
-        return Ok(None);
-    }
     let RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code })) = liveness
     else {
         return Ok(None);
@@ -756,16 +758,18 @@ fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
 fn last_turn_failed_message(output: &AgentRunOutput) -> Option<CliExitDiagnostic> {
     let mut last = None;
     for line in output.text().as_str().lines() {
-        if !line.trim_start().starts_with('{') || !line.contains("\"turn.failed\"") {
+        if !line.trim_start().starts_with('{') || !line.contains(TURN_FAILED_EVENT_MARKER) {
             continue;
         }
         let Some(record) = serde_json::from_str::<serde_json::Value>(line).ok() else {
             continue;
         };
-        if record.get("type").and_then(serde_json::Value::as_str) == Some("turn.failed") {
+        if record.get(CLI_EVENT_TYPE_FIELD).and_then(serde_json::Value::as_str)
+            == Some(TURN_FAILED_EVENT_TYPE)
+        {
             let message = record
-                .pointer("/error/message")
-                .or_else(|| record.get("message"))
+                .pointer(CLI_EVENT_ERROR_MESSAGE_POINTER)
+                .or_else(|| record.get(CLI_EVENT_MESSAGE_FIELD))
                 .and_then(serde_json::Value::as_str);
             if let Some(message) = message {
                 last = bounded_cli_diagnostic(message);

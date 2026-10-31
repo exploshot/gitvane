@@ -114,6 +114,10 @@ const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const AGENT_CLI_EXITED_LABEL: &str = "agent-cli-exited";
+const CLI_EXIT_DIAGNOSTIC_LABEL: &str = "diagnostic";
+const RELAY_END_LABEL: &str = "relay-end";
+const INBOX_RELAY_EXITED_LABEL: &str = "inbox-relay-exited";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
@@ -1480,18 +1484,18 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             diagnostic,
             relay_reason,
         }) => {
-            lines.push(format!("agent-cli-exited\t{code}"));
+            lines.push(format!("{AGENT_CLI_EXITED_LABEL}\t{code}"));
             if let Some(diagnostic) = diagnostic {
-                lines.push(format!("diagnostic\t{}", field(diagnostic.as_str())));
+                lines.push(format!("{CLI_EXIT_DIAGNOSTIC_LABEL}\t{}", field(diagnostic.as_str())));
             }
             if let Some(reason) = relay_reason {
-                lines.push(format!("relay-end\t{reason:?}"));
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
             }
         }
         Some(shared_types::agent_runtime::RunFailure::InboxRelayExited { reason }) => {
-            lines.push("inbox-relay-exited".to_owned());
+            lines.push(INBOX_RELAY_EXITED_LABEL.to_owned());
             if let Some(reason) = reason {
-                lines.push(format!("relay-end\t{reason:?}"));
+                lines.push(format!("{RELAY_END_LABEL}\t{reason:?}"));
             }
         }
         _ => {}

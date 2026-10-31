@@ -113,6 +113,7 @@ const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const INBOX_RELAY_TEST_BIND_ATTEMPT: usize = 2;
 const RELAY_SLOW_FIRST_ATTEMPT: Duration = Duration::from_secs(25);
 const RELAY_CLOSE_SETTLEMENT_WAIT: Duration = Duration::from_secs(6);
+const RELAY_TERMINAL_BEFORE_CLOSE_DELAY: Duration = Duration::from_secs(2);
 const RELAY_ATTACH_TEST_BYTES: &[u8] = b"hello\n";
 const MCP_TEST_READ_TIMEOUTS: usize = 3;
 const MCP_TEST_TIMEOUT_DELAY: Duration = Duration::from_millis(1);
@@ -1083,8 +1084,15 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 Some(DoorbellFailure::RelayTerminalBeforeClose(attempts, ready, close)) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     ready.notified().await;
+                    events
+                        .send(SessionEvent::Exited {
+                            sequence: EGRESS_EXIT_SEQUENCE,
+                            outcome: GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
+                        })
+                        .await
+                        .expect("guest exit event");
                     tokio::spawn(async move {
-                        tokio::time::sleep(QUEUED_RETRY_WAIT).await;
+                        tokio::time::sleep(RELAY_TERMINAL_BEFORE_CLOSE_DELAY).await;
                         close.notify_one();
                     });
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
@@ -3864,7 +3872,14 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    let Some(RunFailure::AgentCliExited { code, diagnostic, relay_reason }) = failed.failure else {
+        panic!("expected typed guest CLI exit");
+    };
+    assert_eq!(code, DOORBELL_FAILURE_EXIT_CODE);
+    assert_eq!(relay_reason, None);
+    let diagnostic = diagnostic.expect("stderr exit diagnostic");
+    assert_eq!(diagnostic.as_str(), stderr_expected.lines().last().expect("stderr line"));
+    assert!(!diagnostic.as_str().contains(CLI_STDERR_SESSION_SECRET));
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history
@@ -5540,7 +5555,7 @@ async fn guest_exit_diagnostic_precedes_output_artifact_persistence() {
 }
 
 #[tokio::test]
-async fn relay_close_after_guest_terminal_keeps_relay_failure() {
+async fn guest_exit_before_late_relay_close_keeps_cli_failure() {
     let attempts = Arc::new(AtomicUsize::new(0));
     queued_guest_mail_reaches_guest(
         Some(DoorbellFailure::RelayTerminalBeforeClose(
@@ -6135,7 +6150,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             Some(RunFailure::AgentCliExited {
                 code: GUEST_CLI_EXIT_CODE,
                 diagnostic: None,
-                relay_reason: Some(RelayEndReason::Eof),
+                relay_reason: None,
             })
         }
         Some(
@@ -6165,7 +6180,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             Some(RunFailure::InboxRelayExited { reason: Some(RelayEndReason::WriteError) })
         }
         Some(DoorbellFailure::RelayWriteFailsThenGuestExits(_, _)) => None,
-        Some(DoorbellFailure::TerminalArtifactBlocked(_)) => Some(RunFailure::RunnerLost),
+        Some(DoorbellFailure::TerminalArtifactBlocked(_)) => Some(RunFailure::AgentCliExited {
+            code: DOORBELL_FAILURE_EXIT_CODE,
+            diagnostic: None,
+            relay_reason: None,
+        }),
         Some(DoorbellFailure::SuccessfulArtifactBlocked(_)) => None,
         _ => None,
     };

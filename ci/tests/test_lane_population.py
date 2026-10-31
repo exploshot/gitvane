@@ -589,7 +589,7 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("cross ? 'zigbuild' : 'build'", body)
         self.assertIn("'--profile', DAEMON_RELEASE_PROFILE", body)
         built = body.index("cross ? 'zigbuild' : 'build'")
-        copied = body.index("'cp', `${release}/${DAEMON_BINARY}`")
+        copied = body.index("'cp', `${buildOutput}/${DAEMON_BINARY}`")
         self.assertLess(built, copied)
         runtime = body.split('const runtime =', 1)[1].split('const probeOutput =', 1)[0]
         validator = body.split('const validator =', 1)[1]

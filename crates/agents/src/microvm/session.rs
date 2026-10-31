@@ -3447,7 +3447,15 @@ async fn accept_egress(
             return send_egress_response(inner, request_id, Err(error), flow).await;
         }
     }
-    send_egress_response(inner, request_id, outcome.response, flow).await
+    let refresh_failed = matches!(
+        &outcome.response,
+        Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
+    );
+    send_egress_response(inner, request_id, outcome.response, flow).await?;
+    if refresh_failed {
+        return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
+    }
+    Ok(())
 }
 
 fn egress_event_host(raw: &str) -> Result<EgressHost> {

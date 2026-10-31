@@ -7028,6 +7028,10 @@ async fn pending_egress_does_not_suspend_backend_exit_monitoring() {
 
 #[tokio::test]
 async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
+    const UNAVAILABLE_STATUS: u16 = 503;
+    const REQUEST_ID: u64 = 1;
+    const REPLY_FRAMES: usize = 1;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
     let payload = serde_json::to_vec(&serde_json::json!({
         "capability": b"refresh capability",
         "account_id": "101",
@@ -7050,7 +7054,19 @@ async fn guest_refresh_failure_exits_with_typed_relogin_reason() {
         Arc::clone(&fixture.transport_service),
         Arc::clone(&fixture.clock_service),
     );
+    let replies = Arc::clone(&fixture.egress_replies);
     let (session, mut events) = MicroVmSession::start(fixture.spec, services).await.expect("start");
+    let decision = tokio::time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("decision deadline")
+        .expect("decision event");
+    assert!(matches!(
+        decision,
+        SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. }
+    ));
+    let frames = wait_for_egress_frames(&replies, REQUEST_ID, REPLY_FRAMES).await;
+    assert_eq!(frames.len(), REPLY_FRAMES);
+    assert_eq!(&frames[0][..STATUS_BYTES], &UNAVAILABLE_STATUS.to_be_bytes());
     let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await
         .expect("exit deadline")

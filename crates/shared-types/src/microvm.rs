@@ -312,6 +312,7 @@ pub enum SessionEvent {
         sequence: u64,
         host: EgressHost,
         status: u16,
+        #[serde(rename = "elapsedMs")]
         elapsed_ms: u64,
     },
     Exited {

@@ -1,0 +1,214 @@
+use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use shared_errors::{Error, Result};
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::ErrorKind;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+const RELEASE_UNAVAILABLE: &str = "release directory cannot be held";
+const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be closed";
+const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
+const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
+pub const REPLACED_EXECUTABLE_SUFFIX: &str = " (deleted)";
+const RELEASES_NAME: &str = ".gv-releases";
+const RETIRED_PREFIX: &str = ".retired-";
+const LAUNCHER_NAME: &str = "launcher";
+const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
+const CURRENT_NAME: &str = "current";
+const CLI_NAME: &str = "gv";
+pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
+pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
+
+pub fn running_executable() -> Result<PathBuf> {
+    let reported = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
+        path: PathBuf::from(CLI_NAME),
+        reason: EXECUTABLE_UNAVAILABLE,
+    })?;
+    resolve_running_executable(&reported)
+}
+
+pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: reported.to_path_buf(),
+        reason: EXECUTABLE_UNAVAILABLE,
+    };
+    let located = match std::fs::symlink_metadata(reported) {
+        Ok(_) => reported.to_path_buf(),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            let bytes = reported.as_os_str().as_bytes();
+            let suffix = REPLACED_EXECUTABLE_SUFFIX.as_bytes();
+            if bytes.ends_with(suffix) {
+                PathBuf::from(OsStr::from_bytes(&bytes[..bytes.len() - suffix.len()]))
+            } else {
+                reported.to_path_buf()
+            }
+        }
+        Err(_) => return Err(unavailable()),
+    };
+    let release = located.parent().ok_or_else(unavailable)?;
+    let container = release.parent().ok_or_else(unavailable)?;
+    let located = if container
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| name.starts_with(RETIRED_PREFIX))
+        && container.parent().and_then(Path::file_name) == Some(OsStr::new(RELEASES_NAME))
+        && located.file_name() == Some(OsStr::new(CLI_NAME))
+    {
+        container
+            .parent()
+            .ok_or_else(unavailable)?
+            .join(release.file_name().ok_or_else(unavailable)?)
+            .join(CLI_NAME)
+    } else {
+        located
+    };
+    match std::fs::canonicalize(&located) {
+        Ok(path) => Ok(path),
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                && located.is_absolute()
+                && located.file_name() == Some(OsStr::new(CLI_NAME))
+                && located
+                    .ancestors()
+                    .skip(2)
+                    .any(|ancestor| ancestor.file_name() == Some(OsStr::new(RELEASES_NAME))) =>
+        {
+            Ok(located)
+        }
+        Err(_) => Err(unavailable()),
+    }
+}
+
+pub fn launch_current(executable: &Path) -> Result<()> {
+    if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
+        || executable.parent().and_then(Path::file_name) != Some(OsStr::new(RELEASES_NAME))
+    {
+        return Ok(());
+    }
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: LAUNCH_UNAVAILABLE,
+    };
+    let releases = executable.parent().ok_or_else(unavailable)?;
+    let guard: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    launch_locked_current(executable, releases)
+}
+
+fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: LAUNCH_UNAVAILABLE,
+    };
+    let target = std::fs::read_link(releases.join(CURRENT_NAME)).map_err(|_| unavailable())?;
+    if !target.components().any(|component| matches!(component, Component::Normal(_)))
+        || !target
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(unavailable());
+    }
+    let release = releases.join(target);
+    let resolved = std::fs::canonicalize(&release).map_err(|_| unavailable())?;
+    let root = std::fs::canonicalize(releases).map_err(|_| unavailable())?;
+    if resolved == root || !resolved.starts_with(root) {
+        return Err(unavailable());
+    }
+    let directory: OwnedFd =
+        open(&release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    let inherited =
+        unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD, LAUNCHER_LEASE_MIN_FD) };
+    if inherited < 0 {
+        return Err(unavailable());
+    }
+    let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
+    let binary = release.join(CLI_NAME);
+    let error = Command::new(binary)
+        .args(std::env::args_os().skip(1))
+        .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
+        .exec();
+    Err(Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: if error.kind() == ErrorKind::NotFound {
+            RELEASE_UNAVAILABLE
+        } else {
+            LAUNCH_UNAVAILABLE
+        },
+    })
+}
+
+pub fn hold_release(executable: &Path) -> Result<Option<File>> {
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: RELEASE_UNAVAILABLE,
+    };
+    let release = executable.parent().ok_or_else(unavailable)?;
+    let Some(releases) = release
+        .ancestors()
+        .skip(1)
+        .find(|path| path.file_name() == Some(OsStr::new(RELEASES_NAME)))
+    else {
+        return Ok(None);
+    };
+    let install_guard: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&install_guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !release.is_dir() {
+        launch_locked_current(executable, releases)?;
+        return Err(unavailable());
+    }
+    let directory: OwnedFd =
+        open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())
+            .map_err(|_| unavailable())?;
+    flock(&directory, FlockOperation::LockShared).map_err(|_| unavailable())?;
+    drop(install_guard);
+    Ok(Some(File::from(directory)))
+}
+
+pub fn close_launcher_lease(executable: &Path, release: &Option<File>) -> Result<()> {
+    let Some(release) = release else {
+        return Ok(());
+    };
+    let unavailable = || Error::StructuralHelperUnavailable {
+        path: executable.to_path_buf(),
+        reason: LAUNCHER_LEASE_UNAVAILABLE,
+    };
+    let Some(inherited) = std::env::var_os(LAUNCHER_LEASE_FD_ENV) else {
+        return Ok(());
+    };
+    let inherited =
+        inherited.to_str().ok_or_else(unavailable)?.parse::<i32>().map_err(|_| unavailable())?;
+    if inherited < LAUNCHER_LEASE_MIN_FD {
+        return Err(unavailable());
+    }
+    if release.as_raw_fd() == inherited {
+        return Ok(());
+    }
+    let inherited_metadata = match std::fs::metadata(format!("/dev/fd/{inherited}")) {
+        Ok(metadata) => metadata,
+        Err(error)
+            if error.kind() == ErrorKind::NotFound || error.raw_os_error() == Some(libc::EBADF) =>
+        {
+            return Ok(());
+        }
+        Err(_) => return Err(unavailable()),
+    };
+    let held = release.metadata().map_err(|_| unavailable())?;
+    if inherited_metadata.dev() != held.dev() || inherited_metadata.ino() != held.ino() {
+        return Ok(());
+    }
+    if unsafe { libc::close(inherited) } != 0 {
+        return Err(unavailable());
+    }
+    Ok(())
+}

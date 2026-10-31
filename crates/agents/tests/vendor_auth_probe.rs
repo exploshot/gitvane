@@ -320,8 +320,8 @@ fn first_managed_publish_does_not_replace_a_competing_refresh() {
         vec![
             MANAGED_CREDENTIAL_FILE.to_owned(),
             MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
-            CODEX_CREDENTIAL_FILE.to_owned(),
             preserved[0].clone(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
         ]
     );
 }
@@ -393,9 +393,9 @@ fn existing_managed_publish_restores_a_competing_refresh() {
         vec![
             MANAGED_CREDENTIAL_FILE.to_owned(),
             MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
-            CODEX_CREDENTIAL_FILE.to_owned(),
             preserved[0].clone(),
             preserved[1].clone(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
         ]
     );
 }

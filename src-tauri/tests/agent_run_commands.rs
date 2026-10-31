@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 #[cfg(target_os = "linux")]
 use shared_errors::{GuestImageProbeFailure, MicroVmStage, Result};
-#[cfg(target_os = "linux")]
 use shared_types::AgentCli;
 #[cfg(target_os = "linux")]
 use shared_types::account_registry::{
@@ -625,6 +624,53 @@ async fn agent_settings_refuses_guest_override_for_another_cli() {
         )
         .expect("guest override");
     let status = agent_settings_status_with(launch, IsolationClass::MicroVm, None).await;
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(status.fallback_reason, Some(MicroVmRefusal::InvalidGuestProtocol));
+}
+
+#[tokio::test]
+async fn agent_settings_checks_local_task_cli_when_feature_cli_differs() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
+    settings.agents.feature_cli = AgentCli::Codex;
+    settings.agents.reviewer_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+        .expect("save settings");
+    let mut launch = configured_status_launch();
+    launch
+        .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "codex".to_owned(), Vec::new(), Vec::new())
+        .expect("guest profile");
+    let services = Arc::new(
+        RunServices::new(
+            Arc::new(RepositoryScope::default()),
+            store,
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("leases"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("services")
+        .with_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::MicroVm))),
+    );
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("feature status"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("plan status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(services));
+    let status =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("settings status");
     assert_eq!(status.effective_backend, None);
     assert_eq!(status.fallback_reason, Some(MicroVmRefusal::InvalidGuestProtocol));
 }

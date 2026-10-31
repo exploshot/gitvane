@@ -61,6 +61,8 @@ const MIGRATION_APP_DATA_DIRECTORY_MODE: u32 = 0o700;
 const MIGRATION_LOCK_FILE_MODE: u32 = 0o600;
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
+const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\nexit 0\n";
+const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -727,6 +729,94 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
     )
     .await
     .expect("daemon run lifecycle deadline");
+}
+
+#[tokio::test]
+async fn daemon_starts_local_task_with_default_profile_without_override() {
+    if !agents::os_sandbox::available() {
+        return;
+    }
+    let root = setup();
+    let data = root.path().join("app-data");
+    let store = store::open_app_sql_store(&data).expect("app store");
+    assert!(store::load_local_task_launch_override(&store).expect("local task override").is_none());
+    let repository_path = root.path().join("repository");
+    let repository =
+        git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
+            .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        &store,
+        repository.common(),
+        true,
+    )
+    .expect("sandbox opt in");
+    drop(store);
+    let bin = root.path().join("bin");
+    std::fs::create_dir(&bin).expect("CLI directory");
+    let cli = bin.join("codex");
+    std::fs::write(&cli, DEFAULT_CODEX_CLI).expect("CLI executable");
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(DEFAULT_CODEX_CLI_MODE))
+        .expect("CLI permissions");
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
+    let path = std::env::join_paths(paths).expect("daemon PATH");
+    let mut daemon = Running(
+        daemon_command(root.path(), None)
+            .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+            .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
+            .env("PATH", path)
+            .env_remove("GITVANE_AGENT_RUNNER_PROFILES")
+            .spawn()
+            .expect("daemon process"),
+    );
+    let stdout = daemon.0.stdout.take().expect("daemon stdout");
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).expect("ready line");
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready)
+            .await
+            .expect("ready timeout")
+            .expect("ready task")
+            .trim(),
+        "GitVane daemon ready"
+    );
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
+            if reply["status"] == "success" {
+                break;
+            }
+            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("run host ready timeout");
+    let run_id = AgentRunId::from_bytes([DAEMON_RUN_SEED; 16]);
+    let request = AgentRunRequest::new(
+        run_id,
+        root.path().join("repository").to_str().expect("repository path").to_owned(),
+        RunKind::LocalTask,
+        TASK_REF.to_owned(),
+        IsolationClass::OsSandbox,
+        AgentRunInput::new(
+            BoundedText::new(TASK_INPUT.to_owned()).expect("task input"),
+            Vec::new(),
+        )
+        .expect("run input"),
+    )
+    .expect("run request");
+    let started = gv_run(
+        root.path(),
+        &["start", "--request", &serde_json::to_string(&request).expect("request")],
+    )
+    .await;
+    assert_eq!(started.run_id, run_id);
+    assert_eq!(started.required_isolation, IsolationClass::OsSandbox);
+    assert_eq!(started.state, RunState::Queued);
 }
 
 #[tokio::test]

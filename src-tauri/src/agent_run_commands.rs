@@ -199,7 +199,7 @@ pub async fn get_agent_settings_status(
     services: State<'_, Arc<RunServices>>,
 ) -> std::result::Result<AgentSettingsStatus, IpcError> {
     let (effective_backend, fallback_reason) =
-        services.isolation_status_for(RunKind::Author, None).map_err(IpcError::from)?;
+        services.isolation_status_for(RunKind::LocalTask, None).map_err(IpcError::from)?;
     let guest_layer_root = services.guest_layer_root();
     let (codex_installed, claude_code_installed) =
         tool_availabilities_for_backend(effective_backend, guest_layer_root)

@@ -10,7 +10,8 @@ import { retryTransientRead } from '@/utils/ipcError'
 export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null, lane: ReadLane = READ_LANE.interactive): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
   for (let attempt = 0; attempt < GRAPH_SEED_FILTER.maxFetchAttempts; attempt += 1) {
-    const result = await retryTransientRead(() => commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane }))
+    const result = await retryTransientRead(() => commands.getCommitGraph(repoPath, { seedFilter: filter, pinnedSha, lane }),
+      { retryRepositoryChange: false })
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current
@@ -27,11 +28,11 @@ export function fetchRepositoryStatus(repoPath: string, job: JobId | null, owner
 }
 
 export function fetchDiffFiles(repoPath: string, target: DiffTarget, job: JobId | null, owner: object): Promise<Result<DiffFileSummary[], IpcError>> {
-  return retryTransientRead(() => commandsForOwner(owner).listDiffFiles(repoPath, target, job))
+  return commandsForOwner(owner).listDiffFiles(repoPath, target, job)
 }
 
 export function fetchDiffFile(repoPath: string, target: DiffTarget, path: string, job: JobId | null, owner: object): Promise<Result<DiffFile, IpcError>> {
-  return retryTransientRead(() => commandsForOwner(owner).getDiffFile(repoPath, target, path, job))
+  return commandsForOwner(owner).getDiffFile(repoPath, target, path, job)
 }
 
 export function fetchSubmodules(repoPath: string, job: JobId, owner: object): Promise<Result<SubmoduleListing, IpcError>> {

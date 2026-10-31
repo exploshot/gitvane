@@ -128,7 +128,16 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
         },
         ["kind", "point", "reason"]
     );
-    check!(JobPhase, JobPhase::Failed { detail: "revwalk".into() }, ["detail", "kind"]);
+    check!(
+        JobPhase,
+        JobPhase::Failed { detail: "revwalk".into(), code: None },
+        ["code", "detail", "kind"]
+    );
+    check!(
+        JobPhase,
+        JobPhase::Failed { detail: "workers busy".into(), code: Some("index_busy".into()) },
+        ["code", "detail", "kind"]
+    );
     check!(
         JobProgress,
         JobProgress {

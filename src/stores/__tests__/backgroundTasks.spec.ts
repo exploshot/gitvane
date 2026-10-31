@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, ref } from 'vue'
 
-import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS } from '@/constants/backgroundTasks'
+import { BACKGROUND_TASK_COPY, BACKGROUND_TASK_REVEAL_MS, BACKGROUND_TASK_JOB_POLL_MS, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS, BACKGROUND_TASK_JOB_NOT_FOUND_CODE } from '@/constants/backgroundTasks'
 import { retryAlways, TASK_ABANDONED, TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useMessagesStore } from '@/stores/messages'
 import { useToastStore } from '@/stores/toasts'
@@ -13,6 +13,7 @@ import { IPC_JOB_SUPERSEDED_ERROR_CODE } from '@/constants/ipcContract'
 import { INDEX_BUSY_ERROR_CODE } from '@/constants/indexedHistory'
 import { MESSAGE_COPY, MESSAGE_DEDUPE_WINDOW_MS } from '@/constants/messages'
 import { CREDENTIAL_STORE_DENIED_CODE, CREDENTIAL_STORE_LOCKED_CODE, CREDENTIAL_STORE_PENDING_CODE, CREDENTIAL_STORE_UNAVAILABLE_CODE } from '@/constants/credentialStore'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 
 const REPO = '/repo'
 const MAILBOX_RUN = 'mailbox-run'
@@ -118,16 +119,22 @@ describe('background tasks store', () => {
     scope.stop()
   })
 
-  it('publishes one failed gap task after it stops loading', () => {
+  it.each([
+    ['busy', TRANSIENT_ERROR_CODE.schedulerSaturated],
+    ['real', 'ipc'],
+  ] as const)('keeps a %s stopped gap failure in Background and publishes one typed Message', (_kind, code) => {
     const tasks = useBackgroundTasksStore()
     const gaps = ref([{ key: 'file:0', loading: true, error: null as string | null,
-      job: null, submitted: false }])
+      code: null as string | null, job: null, submitted: false, replay: vi.fn() }])
     const stop = tasks.observeGaps(() => gaps.value)
     expect(tasks.tasks).toHaveLength(1)
-    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable', job: null, submitted: false }]
+    gaps.value = [{ key: 'file:0', loading: false, error: 'Context unavailable',
+      code, job: null, submitted: false, replay: vi.fn() }]
     expect(tasks.tasks).toHaveLength(0)
-    expect(useMessagesStore().items).toMatchObject([{ text: 'Context unavailable', count: 1 }])
+    expect(tasks.failures).toHaveLength(1)
     expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]).toMatchObject({ text: 'Context unavailable', count: 1,
+      failure: { code } })
     stop()
   })
 
@@ -226,13 +233,29 @@ describe('background tasks store', () => {
     expect(useToastStore().items).toHaveLength(2)
   })
 
-  it('publishes exhausted worker contention for its indexing unit', () => {
+  it.each([INDEX_BUSY_ERROR_CODE, TRANSIENT_ERROR_CODE.schedulerSaturated])('releases transient %s without a retry or poller', async code => {
     const tasks = useBackgroundTasksStore()
-    const id = tasks.begin({ kind: 'indexing', phase: 'queued', repoPath: REPO })
-    expect(tasks.fail(id, 'workers busy', null, true, INDEX_BUSY_ERROR_CODE)).not.toBeNull()
+    const id = tasks.begin({ kind: 'indexing', phase: 'running', repoPath: REPO })
+    tasks.report(id, 1, 2)
+    expect(tasks.fail(id, 'workers busy', null, true, code)).toBeNull()
     expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('retries a queued busy task without recording a failure', async () => {
+    const tasks = useBackgroundTasksStore()
+    const id = tasks.begin({ kind: 'indexing', phase: 'running', repoPath: REPO })
+    const rerun = vi.fn(() => { tasks.settle(id) })
+    tasks.fail(id, 'workers busy', retryAlways(rerun), true, INDEX_BUSY_ERROR_CODE)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(rerun).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('uses a failure title instead of a progress label and clears matching messages on success', () => {
@@ -303,8 +326,8 @@ describe('background tasks store', () => {
       job: { queryKey: 'status', sequence: 1 } })
     const diff = tasks.begin({ kind: 'diff', repoPath: REPO,
       job: { queryKey: 'diff', sequence: 2 } })
-    tasks.submitted(status, { queryKey: 'status', sequence: 1 })
-    tasks.submitted(diff, { queryKey: 'diff', sequence: 2 })
+    tasks.submitted(status, { queryKey: 'status', sequence: 1 }, vi.fn())
+    tasks.submitted(diff, { queryKey: 'diff', sequence: 2 }, vi.fn())
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(tasks.queued.map(task => task.id)).toEqual([status, diff])
     expect(tasks.running).toHaveLength(0)
@@ -328,8 +351,8 @@ describe('background tasks store', () => {
     }))
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
-    tasks.submitted(first, firstJob)
-    tasks.submitted(second, secondJob)
+    tasks.submitted(first, firstJob, vi.fn())
+    tasks.submitted(second, secondJob, vi.fn())
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_REVEAL_MS)
     expect(tasks.tasks).toHaveLength(2)
     expect(tasks.running).toHaveLength(1)
@@ -357,12 +380,34 @@ describe('background tasks store', () => {
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(getJobProgress).not.toHaveBeenCalled()
     registered = true
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     expect(tasks.failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
+    tasks.settle(id)
+  })
+
+  it('replaces polling when a retried status read receives a fresh job', async () => {
+    const tasks = useBackgroundTasksStore()
+    const firstJob = { queryKey: 'repository-status', sequence: 1 }
+    const secondJob = { queryKey: 'repository-status', sequence: 2 }
+    getJobProgress.mockImplementation(async job => ({ status: 'ok', data: {
+      job, phase: { kind: 'running' }, completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'refresh', repoPath: REPO })
+    tasks.submitted(id, firstJob, vi.fn())
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(1)
+    tasks.setJob(id, secondJob)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(1)
+    tasks.submitted(id, secondJob, vi.fn())
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledTimes(2)
+    expect(getJobProgress).toHaveBeenLastCalledWith(secondJob)
+    expect(tasks.tasks).toHaveLength(1)
     tasks.settle(id)
   })
 
@@ -376,7 +421,7 @@ describe('background tasks store', () => {
     }))
     const id = tasks.begin({ kind: 'component-progress', repoPath: REPO, phase: 'running' })
     tasks.reveal(id)
-    tasks.submitted(id, firstJob)
+    tasks.submitted(id, firstJob, vi.fn())
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.phase).toBe('queued')
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
@@ -389,7 +434,7 @@ describe('background tasks store', () => {
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(2)
-    tasks.submitted(id, secondJob)
+    tasks.submitted(id, secondJob, vi.fn())
     expect(tasks.tasks[0]?.progress).toBeNull()
     responses[1]?.resolve({ status: 'error', error: { code: 'provider', message: 'Old page failed' } })
     await Promise.resolve()
@@ -429,7 +474,7 @@ describe('background tasks store', () => {
     const job = { queryKey: 'tracked-submission', sequence: 1 }
     let resolve!: (value: string) => void
     const pending = new Promise<string>(done => { resolve = done })
-    const tracked = tasks.track({ kind: 'refresh', repoPath: REPO, job }, () => pending)
+    const tracked = tasks.track({ kind: 'refresh', repoPath: REPO, job }, () => pending, { retryJob: vi.fn() })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(1)
     expect(getJobProgress).not.toHaveBeenCalled()
@@ -443,13 +488,14 @@ describe('background tasks store', () => {
     const tasks = useBackgroundTasksStore()
     const job = { queryKey: 'guest-layer-fetch', sequence: 1 }
     getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
-      code: 'job_not_found', message: 'Job is not registered',
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
     } }).mockResolvedValue({ status: 'ok', data: {
       job, phase: { kind: 'running' }, completedUnits: 1, totalUnits: 2,
     } })
     let resolve!: (value: string) => void
     const pending = new Promise<string>(done => { resolve = done })
-    const tracked = tasks.track({ kind: 'guest-layer', job }, () => pending, { pollDuringRun: true })
+    const tracked = tasks.track({ kind: 'guest-layer', job }, () => pending,
+      { pollDuringRun: true, retryJob: vi.fn() })
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
@@ -458,6 +504,45 @@ describe('background tasks store', () => {
     expect(tasks.tasks[0]?.progress).toEqual({ completed: 1, total: 2 })
     resolve('done')
     await tracked
+    expect(tasks.tasks).toHaveLength(0)
+  })
+
+  it.each(['fetch', 'pull', 'push'] as const)('retries %s after admission is saturated without publishing a missing job', async kind => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: `${kind}-admission`, sequence: 1 }
+    const retryRun = vi.fn()
+    let available = false
+    const retry = { available: () => available, run: retryRun }
+    getJobProgress.mockResolvedValue({ status: 'error', error: {
+      code: BACKGROUND_TASK_JOB_NOT_FOUND_CODE, message: 'Job is not registered',
+    } })
+    let resolve!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    const pending = new Promise<{ status: 'error'; error: { code: string; message: string } }>(done => { resolve = done })
+    const tracked = tasks.track({ kind, repoPath: REPO, job }, () => pending,
+      { pollDuringRun: true, retryJob: retryRun, retry,
+        outcome: result => taskFailed(result.error.message, result.error.code) })
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    resolve({ status: 'error', error: { code: TRANSIENT_ERROR_CODE.schedulerSaturated,
+      message: 'Scheduler is busy' } })
+    await tracked
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]).toMatchObject({ phase: 'queued', job: null })
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(retryRun).not.toHaveBeenCalled()
+    expect(tasks.tasks).toHaveLength(1)
+    available = true
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(retryRun).toHaveBeenCalledOnce()
     expect(tasks.tasks).toHaveLength(0)
   })
 
@@ -470,7 +555,8 @@ describe('background tasks store', () => {
     } })
     let reject!: (reason: Error) => void
     const pending = new Promise<string>((_, fail) => { reject = fail })
-    const tracked = tasks.track({ kind: 'guest-layer', repoPath: REPO, job }, () => pending, { pollDuringRun: true })
+    const tracked = tasks.track({ kind: 'guest-layer', repoPath: REPO, job }, () => pending,
+      { pollDuringRun: true, retryJob: vi.fn() })
 
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(getJobProgress).toHaveBeenCalledOnce()
@@ -494,7 +580,7 @@ describe('background tasks store', () => {
       status: 'error', error: { code: 'provider', message: 'Progress unavailable' },
     })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     expect(tasks.tasks).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(0)
@@ -517,7 +603,7 @@ describe('background tasks store', () => {
       job, phase: { kind: 'succeeded' }, completedUnits: 2, totalUnits: 2,
     } })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.failures).toHaveLength(0)
@@ -534,25 +620,197 @@ describe('background tasks store', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('publishes one retryable polling failure after the busy limit', async () => {
+  it('requeues a terminal busy job and resubmits its operation without publishing a failure', async () => {
     const tasks = useBackgroundTasksStore()
-    const job = { queryKey: 'always-busy-poll', sequence: 1 }
-    getJobProgress.mockResolvedValue({ status: 'error', error: {
-      code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+    const job = { queryKey: 'terminal-busy', sequence: 1 }
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE }
+        : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'indexing', repoPath: REPO, job })
+    const retry = vi.fn(() => tasks.submitted(id, retriedJob, vi.fn()))
+    tasks.submitted(id, job, retry)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(retry).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(retriedJob)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a pending job phase queued until its operation is resubmitted', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-approval', sequence: 1 }
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Waiting for approval', code: CREDENTIAL_STORE_PENDING_CODE }
+        : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    const retry = vi.fn(() => tasks.submitted(id, retriedJob, vi.fn()))
+    tasks.submitted(id, job, retry)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(retry).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(retriedJob)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps polling a pending progress read until approval clears', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'pending-progress', sequence: 1 }
+    getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+      code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for approval',
+    } }).mockResolvedValueOnce({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 1, totalUnits: 1,
+    } })
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    tasks.submitted(id, job, vi.fn())
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(getJobProgress).toHaveBeenCalledTimes(2)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a pending job queued when replay still needs approval', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'replay-approval', sequence: 1 }
+    const retriedJob = { queryKey: job.queryKey, sequence: 2 }
+    getJobProgress.mockImplementation((current: typeof job) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === job.sequence
+        ? { kind: 'failed', detail: 'Waiting for approval', code: CREDENTIAL_STORE_PENDING_CODE }
+        : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const id = tasks.begin({ kind: 'issues', repoPath: REPO, job })
+    const retry = vi.fn().mockImplementationOnce(() => {
+      throw { code: CREDENTIAL_STORE_PENDING_CODE, message: 'Waiting for approval' }
+    }).mockImplementationOnce(() => tasks.submitted(id, retriedJob, vi.fn()))
+    tasks.submitted(id, job, retry)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 3)
+    expect(retry).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toMatchObject([{ phase: 'queued', job }])
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 7)
+    expect(retry).toHaveBeenCalledTimes(2)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('keeps a busy observed job through replay and until its request settles', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = ref({ queryKey: 'terminal-observed-busy', sequence: 1 })
+    const active = ref(true)
+    const replay = vi.fn(() => { job.value = { queryKey: job.value.queryKey, sequence: 2 } })
+    getJobProgress.mockImplementation((current: typeof job.value) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence === 1
+        ? { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE } : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const stop = tasks.observeStatus({ kind: 'diff', repoPath: () => REPO, active: () => active.value,
+      job: () => job.value, retryJob: replay })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledOnce()
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.tasks[0]?.phase).toBe('queued')
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2)
+    expect(replay).toHaveBeenCalledOnce()
+    expect(tasks.tasks[0]?.job?.sequence).toBe(2)
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(getJobProgress).toHaveBeenCalledWith(job.value)
+    expect(tasks.tasks).toHaveLength(1)
+    active.value = false
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
+    stop()
+  })
+
+  it('retains replay when a fresh job also ends busy', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = ref({ queryKey: 'repeated-terminal-busy', sequence: 1 })
+    const active = ref(true)
+    const replay = vi.fn(() => { job.value = { queryKey: job.value.queryKey, sequence: job.value.sequence + 1 } })
+    getJobProgress.mockImplementation((current: typeof job.value) => Promise.resolve({ status: 'ok', data: {
+      job: current, phase: current.sequence < 3
+        ? { kind: 'failed', detail: 'Workers busy', code: INDEX_BUSY_ERROR_CODE } : { kind: 'succeeded' },
+      completedUnits: 0, totalUnits: null,
+    } }))
+    const stop = tasks.observeStatus({ kind: 'diff', repoPath: () => REPO, active: () => active.value,
+      job: () => job.value, retryJob: replay })
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 7)
+    expect(replay).toHaveBeenCalledTimes(2)
+    expect(job.value.sequence).toBe(3)
+    expect(tasks.tasks).toHaveLength(1)
+    active.value = false
+    expect(tasks.tasks).toHaveLength(0)
+    stop()
+  })
+
+  it('publishes a terminal job phase with its typed failure code', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'terminal-provider-failure', sequence: 1 }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'failed', detail: 'Provider unavailable', code: 'provider' },
+      completedUnits: 0, totalUnits: null,
     } })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
+    await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(1)
+    expect(useMessagesStore().items).toEqual([expect.objectContaining({
+      text: 'Provider unavailable', failure: expect.objectContaining({ code: 'provider' }),
+    })])
+  })
+
+  it('keeps polling after the busy backoff reaches its cap', async () => {
+    const tasks = useBackgroundTasksStore()
+    const job = { queryKey: 'always-busy-poll', sequence: 1 }
+    for (let attempt = 0; attempt < BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS; attempt += 1) {
+      getJobProgress.mockResolvedValueOnce({ status: 'error', error: {
+        code: INDEX_BUSY_ERROR_CODE, message: 'Workers busy',
+      } })
+    }
+    getJobProgress.mockResolvedValue({ status: 'ok', data: {
+      job, phase: { kind: 'succeeded' }, completedUnits: 1, totalUnits: 1,
+    } })
+    const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
+    tasks.submitted(id, job, vi.fn())
     for (let attempt = 0; attempt < BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS; attempt += 1) {
       await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempt)
     }
     expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
-    expect(tasks.tasks).toHaveLength(0)
-    expect(tasks.failures).toHaveLength(1)
-    expect(tasks.failures[0]?.retry?.available()).toBe(true)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.failure?.code).toBe(INDEX_BUSY_ERROR_CODE)
+    expect(tasks.tasks).toHaveLength(1)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS * 2 ** BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
-    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+    expect(getJobProgress).toHaveBeenCalledTimes(BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS + 1)
+    expect(tasks.tasks).toHaveLength(0)
+    expect(tasks.failures).toHaveLength(0)
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('drops a cancelled progress poll without a failure when cancellation was not requested', async () => {
@@ -560,7 +818,7 @@ describe('background tasks store', () => {
     const job = { queryKey: 'cancelled-poll', sequence: 1 }
     getJobProgress.mockResolvedValue({ status: 'error', error: { code: 'job_cancelled', message: 'Job cancelled' } })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.cancelling).toBe(false)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
@@ -577,7 +835,7 @@ describe('background tasks store', () => {
     })
     const id = tasks.begin({ kind: 'diff', repoPath: REPO })
     expect(getJobProgress).not.toHaveBeenCalled()
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(0)
     expect(tasks.failures.map(failure => failure.message)).toEqual(['Worktree unavailable'])
@@ -590,7 +848,7 @@ describe('background tasks store', () => {
     const job = { queryKey: 'rejected-poll', sequence: 1 }
     getJobProgress.mockRejectedValue(new Error('Progress connection lost'))
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     expect(tasks.tasks).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(BACKGROUND_TASK_JOB_POLL_MS)
     expect(tasks.tasks).toHaveLength(0)
@@ -607,7 +865,7 @@ describe('background tasks store', () => {
     const responses: Array<(value: unknown) => void> = []
     getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(1)
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
@@ -638,7 +896,7 @@ describe('background tasks store', () => {
       responses.push({ resolve, reject })
     }))
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(1)
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
@@ -661,7 +919,7 @@ describe('background tasks store', () => {
     const responses: Array<(value: unknown) => void> = []
     getJobProgress.mockImplementation(() => new Promise(resolve => { responses.push(resolve) }))
     const id = tasks.begin({ kind: 'diff', repoPath: REPO, job })
-    tasks.submitted(id, job)
+    tasks.submitted(id, job, vi.fn())
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
     expect(responses).toHaveLength(1)
     vi.advanceTimersByTime(BACKGROUND_TASK_JOB_POLL_MS)
@@ -685,7 +943,7 @@ describe('background tasks store', () => {
     const secondCancel = vi.fn()
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: firstCancel })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job, cancel: secondCancel })
-    tasks.submitted(first, job)
+    tasks.submitted(first, job, vi.fn())
     expect(tasks.tasks).toHaveLength(1)
     expect(tasks.tasks[0]?.phase).toBe('queued')
     tasks.setPhase(first, 'running')
@@ -705,8 +963,8 @@ describe('background tasks store', () => {
     const secondJob = { queryKey: 'second-diff', sequence: 2 }
     const first = tasks.begin({ kind: 'diff', repoPath: REPO, job: firstJob })
     const second = tasks.begin({ kind: 'diff', repoPath: REPO, job: secondJob })
-    tasks.submitted(first, firstJob)
-    tasks.submitted(second, secondJob)
+    tasks.submitted(first, firstJob, vi.fn())
+    tasks.submitted(second, secondJob, vi.fn())
     supersededJob.value = firstJob
     await Promise.resolve()
     expect(tasks.tasks).toHaveLength(1)

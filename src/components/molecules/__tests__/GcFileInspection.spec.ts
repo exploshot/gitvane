@@ -1,6 +1,6 @@
 import { useMessagesStore } from '@/stores/messages'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 import GcFileInspection from '@/components/organisms/GcFileInspection.vue'
@@ -8,7 +8,8 @@ import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useToastStore } from '@/stores/toasts'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFileInspectionStore } from '@/stores/fileInspection'
-import { FILE_INSPECTION_BUSY_MAX_ATTEMPTS } from '@/constants/fileInspection'
+import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
+import { transientRetryDelayMs } from '@/utils/ipcError'
 
 const commands = vi.hoisted(() => ({
   getFileHistory: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 const selected = { repoPath: '/repo', path: 'new.txt', revision: 'revision' }
 
 describe('GcFileInspection', () => {
+  afterEach(() => vi.useRealTimers())
   beforeEach(() => {
     vi.clearAllMocks()
     setActivePinia(createPinia())
@@ -90,15 +92,28 @@ describe('GcFileInspection', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('publishes one retryable history failure after the busy bound', async () => {
+  it('keeps file history pending through busy responses beyond the old bound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const busy = { code: 'repository_scope_busy', message: 'Repository busy' }
-    commands.getFileHistory.mockResolvedValue({ status: 'error', error: busy })
-    const read = useFileInspectionStore().readHistory(selected.repoPath, selected.path, selected.revision)
-    expect(await read.result).toEqual({ kind: 'failed', message: busy.message })
-    expect(commands.getFileHistory).toHaveBeenCalledTimes(FILE_INSPECTION_BUSY_MAX_ATTEMPTS)
-    expect(useBackgroundTasksStore().failures).toHaveLength(1)
-    expect(useMessagesStore().items).toHaveLength(1)
-    expect(useMessagesStore().items[0]?.action).toBeDefined()
+    const entry = { sha: '1234567890', path: 'new.txt', previousPath: null,
+      parentSha: null, summary: 'recovered history', timestamp: 100 }
+    const busyResponses = TRANSIENT_READ_RETRY.attempts * 2
+    commands.getFileHistory.mockImplementation(async () => commands.getFileHistory.mock.calls.length > busyResponses
+      ? { status: 'ok', data: [entry] } : { status: 'error', error: busy })
+    const wrapper = mount(GcFileInspection, { props: selected })
+    await wrapper.findAll('button').find(button => button.text() === 'File history')?.trigger('click')
+    await flushPromises()
+    expect(useBackgroundTasksStore().tasks).toMatchObject([{ phase: 'queued' }])
+    for (let attempt = 1; attempt <= busyResponses; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(transientRetryDelayMs(attempt))
+      expect(useBackgroundTasksStore().failures).toHaveLength(0)
+      expect(useMessagesStore().items).toHaveLength(0)
+    }
+    await flushPromises()
+    expect(commands.getFileHistory).toHaveBeenCalledTimes(busyResponses + 1)
+    expect(wrapper.text()).toContain(entry.summary)
+    expect(wrapper.text()).not.toContain(busy.message)
+    expect(useBackgroundTasksStore().tasks).toHaveLength(0)
   })
 
   it('opens a rename history entry using its commit and historical path', async () => {

@@ -1,5 +1,7 @@
 use crate::AgentRunFuture;
-use crate::conflict_delivery::{guest_stdin_bytes, staged_bundle_reference};
+use crate::conflict_delivery::{
+    STAGED_CONFLICT_BUNDLE_PATH_ENV, guest_stdin_bytes, staged_bundle_reference,
+};
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
@@ -636,7 +638,7 @@ impl ClaudeCodeDriver {
             "mcp__gitvane__*".to_owned(),
         ];
         if let Some(reference) = &staged_bundle {
-            arguments.push(format!("Read(/{})", reference.path));
+            arguments.push(format!("Read({})", reference.path));
         }
         arguments.extend([
             "--tools".to_owned(),
@@ -647,6 +649,9 @@ impl ClaudeCodeDriver {
             "none".to_owned(),
         ]);
         let mut environment = request.environment.clone();
+        if let Some(reference) = &staged_bundle {
+            environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path.clone()));
+        }
         if let Some(account) = egress_account {
             environment.push((
                 ANTHROPIC_BASE_URL_KEY.to_owned(),
@@ -725,6 +730,8 @@ impl CodexDriver {
     ) -> Result<GuestCommandSpec> {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CODEX_ENV_KEY)?;
+        let stdin = guest_stdin(&request.input)?;
+        let staged_bundle = staged_bundle_reference(&stdin)?;
         let mut arguments = vec![
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),
@@ -764,11 +771,15 @@ impl CodexDriver {
             ]);
         }
         arguments.push(CODEX_STDIN_ARGUMENT.to_owned());
+        let mut environment = request.environment.clone();
+        if let Some(reference) = staged_bundle {
+            environment.push((STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), reference.path));
+        }
         Ok(GuestCommandSpec {
             program: CODEX_PROGRAM,
             arguments,
-            environment: request.environment.clone(),
-            stdin: guest_stdin(&request.input)?,
+            environment,
+            stdin,
             stdin_mode: GuestStdinMode::ClosedAfterPayload,
             input: request.input.clone(),
             resume_session: session_id.cloned(),

@@ -23,6 +23,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <linux/vm_sockets.h>
+#include <linux/capability.h>
+#include <sys/syscall.h>
 
 #define TASK_PORT 1024
 #define MAX_REQUEST_BYTES 524288
@@ -82,6 +84,11 @@
 #define OUTPUT_TIMEOUT 2
 #define FRAME_PARTIAL_TIMEOUT 3
 #define TASK_ROOT "/worktree"
+#define CONFLICT_BUNDLE_ENV "GITVANE_CONFLICT_BUNDLE_PATH"
+#define CONFLICT_BUNDLE_PREFIX TASK_ROOT "/.gitvane-conflict-bundle-"
+#define CONFLICT_BUNDLE_SUFFIX ".json"
+#define CONFLICT_BUNDLE_NONCE_HEX_BYTES (PROFILE_NONCE_BYTES * 2)
+#define CAPABILITY_WORD_BITS 32
 #define SETUP_STAGE_NAME "GITVANE_SETUP_STAGE"
 #define SETUP_STAGE_PREFIX ".gitvane-setup-"
 #define SETUP_OUTPUT_DIRECTORY "/scratch/agent-setup-output"
@@ -1154,6 +1161,60 @@ static int prepare_agent_workspace(const struct task *task)
         || mount("overlay", TASK_ROOT, "overlay",
             MS_NODEV | MS_NOSUID, options) != 0) {
         return -1;
+    }
+    const char *bundle = NULL;
+    for (size_t index = 0; task->environment[index] != NULL; index++) {
+        const char *entry = task->environment[index];
+        if (strncmp(entry, CONFLICT_BUNDLE_ENV "=", sizeof(CONFLICT_BUNDLE_ENV)) == 0) {
+            if (bundle != NULL) { return -1; }
+            bundle = entry + sizeof(CONFLICT_BUNDLE_ENV);
+        }
+    }
+    if (bundle != NULL) {
+        const size_t prefix = sizeof(CONFLICT_BUNDLE_PREFIX) - 1;
+        const size_t suffix = sizeof(CONFLICT_BUNDLE_SUFFIX) - 1;
+        if (strncmp(bundle, CONFLICT_BUNDLE_PREFIX, prefix) != 0
+            || strlen(bundle) != prefix + CONFLICT_BUNDLE_NONCE_HEX_BYTES + suffix
+            || strcmp(bundle + prefix + CONFLICT_BUNDLE_NONCE_HEX_BYTES,
+                CONFLICT_BUNDLE_SUFFIX) != 0) { return -1; }
+        for (size_t index = 0; index < CONFLICT_BUNDLE_NONCE_HEX_BYTES; index++) {
+            char value = bundle[prefix + index];
+            if (!((value >= '0' && value <= '9')
+                || (value >= 'a' && value <= 'f')
+                || (value >= 'A' && value <= 'F'))) { return -1; }
+        }
+        int file = open(bundle, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (file < 0) { return -1; }
+        struct stat metadata;
+        char source[SETUP_STAGE_PATH_BYTES];
+        length = snprintf(source, sizeof(source), "/proc/self/fd/%d", file);
+        int mounted = fstat(file, &metadata) == 0 && S_ISREG(metadata.st_mode)
+            && length > 0 && (size_t)length < sizeof(source)
+            && mount(source, bundle, NULL, MS_BIND, NULL) == 0
+            && mount(NULL, bundle, NULL,
+                MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
+                NULL) == 0;
+        int closed = close(file);
+        if (!mounted || closed != 0) { return -1; }
+        if (prctl(PR_CAPBSET_DROP, CAP_SYS_ADMIN, 0, 0, 0) != 0
+            || prctl(PR_CAPBSET_DROP, CAP_SYS_PTRACE, 0, 0, 0) != 0
+            || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) { return -1; }
+        struct __user_cap_header_struct header = {
+            .version = _LINUX_CAPABILITY_VERSION_3, .pid = 0
+        };
+        struct __user_cap_data_struct capabilities[_LINUX_CAPABILITY_U32S_3];
+        if (syscall(SYS_capget, &header, capabilities) != 0) { return -1; }
+        unsigned admin_index = CAP_SYS_ADMIN / CAPABILITY_WORD_BITS;
+        unsigned admin_mask = 1U << (CAP_SYS_ADMIN % CAPABILITY_WORD_BITS);
+        unsigned ptrace_index = CAP_SYS_PTRACE / CAPABILITY_WORD_BITS;
+        unsigned ptrace_mask = 1U << (CAP_SYS_PTRACE % CAPABILITY_WORD_BITS);
+        capabilities[admin_index].effective &= ~admin_mask;
+        capabilities[admin_index].permitted &= ~admin_mask;
+        capabilities[admin_index].inheritable &= ~admin_mask;
+        capabilities[ptrace_index].effective &= ~ptrace_mask;
+        capabilities[ptrace_index].permitted &= ~ptrace_mask;
+        capabilities[ptrace_index].inheritable &= ~ptrace_mask;
+        if (syscall(SYS_capset, &header, capabilities) != 0) { return -1; }
     }
     return 0;
 }

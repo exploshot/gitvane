@@ -1,5 +1,6 @@
 use agents::conflict_delivery::{
-    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, STAGED_CONFLICT_BUNDLE_PATH_ENV,
+    describe_conflict_bundle,
 };
 use agents::microvm::task_protocol::{
     GuestTaskProtocol, MAX_INPUT_BYTES, checked_guest_task_input,
@@ -866,6 +867,10 @@ fn conflict_bundle_above_the_stdin_limit_launches_with_a_bounded_reference() -> 
         assert_eq!(staged.sha256, reference.sha256);
         assert_eq!(staged.bytes, reference.bytes);
         assert!(staged.path.contains(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
+        assert_eq!(
+            command.environment.iter().find(|(key, _)| key == STAGED_CONFLICT_BUNDLE_PATH_ENV),
+            Some(&(STAGED_CONFLICT_BUNDLE_PATH_ENV.to_owned(), staged.path))
+        );
     }
     Ok(())
 }
@@ -884,7 +889,7 @@ fn claude_conflict_launch_can_read_only_its_staged_bundle() -> Result<()> {
         .position(|argument| argument == "--allowedTools")
         .expect("allowed tools flag");
     assert_eq!(command.arguments[allowed + 1], "mcp__gitvane__*");
-    assert_eq!(command.arguments[allowed + 2], format!("Read(/{})", reference.path));
+    assert_eq!(command.arguments[allowed + 2], format!("Read({})", reference.path));
     assert_eq!(command.arguments[allowed + 3], "--tools");
     assert_eq!(command.arguments[allowed + 4], "Read");
     assert_eq!(command.arguments[allowed + 5], "--permission-mode");

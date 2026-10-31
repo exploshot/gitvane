@@ -36,6 +36,7 @@ use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
     ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
+use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, staged_bundle_reference};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
     AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
@@ -4218,9 +4219,27 @@ pub fn guest_subscription_command(
             ));
         }
     };
+    let reference = if command.input.conflict_bundle().is_some() {
+        Some(staged_bundle_reference(&command.stdin)?.ok_or_else(|| {
+            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
+        })?)
+    } else {
+        None
+    };
     let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
-    let expected = allowed.iter().copied().collect::<BTreeSet<_>>();
-    if command.environment.len() != allowed.len() || actual != expected {
+    let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
+    if let Some(reference) = &reference {
+        expected.insert(STAGED_CONFLICT_BUNDLE_PATH_ENV);
+        if !command.environment.iter().any(|(name, value)| {
+            name == STAGED_CONFLICT_BUNDLE_PATH_ENV && value == &reference.path
+        }) {
+            return Err(refused(
+                MicroVmStage::Preflight,
+                MicroVmRefusal::InvalidGuestLaunchEnvironment,
+            ));
+        }
+    }
+    if command.environment.len() != expected.len() || actual != expected {
         return Err(refused(
             MicroVmStage::Preflight,
             MicroVmRefusal::InvalidGuestLaunchEnvironment,

@@ -1,6 +1,6 @@
 use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
-    guest_stdin_bytes,
+    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX,
+    checked_staged_bundle_size, describe_conflict_bundle, guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
@@ -118,23 +118,30 @@ fn blob_content_is_base64_text_not_a_number_array() {
 }
 
 #[test]
-fn production_limit_refuses_a_sealed_bundle_with_the_actual_size() {
-    let content = vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES];
-    assert!(content.len() <= MAX_CONFLICT_AGENT_BLOB_BYTES);
+fn largest_shared_type_blob_is_described_without_a_staging_refusal() {
+    let overhead = describe_conflict_bundle(&bundle(Vec::new())).expect("empty content").bytes;
+    let content = vec![BLOB_FILL; MAX_CONFLICT_AGENT_BLOB_BYTES];
     let bundle = bundle(content);
-    let size = reference_serialization(&bundle).len();
-    assert!(size > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
-    let error = describe_conflict_bundle(&bundle).expect_err("production limit");
+    let described = describe_conflict_bundle(&bundle).expect("described bundle");
+    assert_eq!(described.bytes, MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3) * 4 + overhead);
+    assert!(described.bytes > MAX_CONFLICT_AGENT_BLOB_BYTES);
+}
+
+#[test]
+fn staged_size_refusal_names_the_limit_and_actual_size() {
+    let limit = MAX_STAGED_CONFLICT_BUNDLE_BYTES;
+    let size = limit + 1;
+    let error = checked_staged_bundle_size(size, limit).expect_err("staging limit");
     assert!(matches!(
         error,
         Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == size && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+        } if input_bytes == size && limit_bytes == limit
     ));
     let message = error.to_string();
     assert!(message.contains(&size.to_string()));
-    assert!(message.contains(&MAX_STAGED_CONFLICT_BUNDLE_BYTES.to_string()));
+    assert!(message.contains(&limit.to_string()));
 }
 
 #[test]

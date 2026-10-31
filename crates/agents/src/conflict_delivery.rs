@@ -1,5 +1,5 @@
 use crate::microvm::protocol::{HOST_NONCE_BYTES, SHARE_MOUNT_POINT};
-use crate::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
+use crate::microvm::share::WorktreeShare;
 use base64::display::Base64Display;
 use base64::engine::general_purpose::STANDARD;
 use rustix::fs::RawMode;
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunInput;
+use shared_types::conflict_agent::MAX_CONFLICT_AGENT_CONTENT_BYTES;
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob,
@@ -14,10 +15,12 @@ use shared_types::{
 use std::io::{self, BufWriter, Write};
 
 pub const STAGED_CONFLICT_BUNDLE_FILE_PREFIX: &str = ".gitvane-conflict-bundle-";
+pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH";
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_ANCHORED_FILE_BYTES as usize;
+pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize =
+    MAX_CONFLICT_AGENT_CONTENT_BYTES.div_ceil(3) * 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,13 +169,13 @@ fn guest_path() -> Result<String> {
     ))
 }
 
-fn checked_size(bytes: usize) -> Result<()> {
-    if bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES {
+pub fn checked_staged_bundle_size(bytes: usize, limit: usize) -> Result<()> {
+    if bytes > limit {
         return Err(Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::GuestTaskInputTooLarge {
                 input_bytes: bytes,
-                limit_bytes: MAX_STAGED_CONFLICT_BUNDLE_BYTES,
+                limit_bytes: limit,
             },
         });
     }
@@ -182,7 +185,18 @@ fn checked_size(bytes: usize) -> Result<()> {
 pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
     let mut counter = CountingWriter::default();
     serialize_guest_bundle(bundle, &mut counter).map_err(|_| protocol_rejected())?;
-    checked_size(counter.bytes)?;
+    let content_bytes = bundle
+        .paths()
+        .iter()
+        .flat_map(|path| [&path.stages.ancestor, &path.stages.ours, &path.stages.theirs])
+        .flatten()
+        .try_fold(0_usize, |total, blob| {
+            total.checked_add(blob.content.len().div_ceil(3) * 4).ok_or_else(protocol_rejected)
+        })?;
+    let overhead = counter.bytes.checked_sub(content_bytes).ok_or_else(protocol_rejected)?;
+    let limit =
+        MAX_STAGED_CONFLICT_BUNDLE_BYTES.checked_add(overhead).ok_or_else(protocol_rejected)?;
+    checked_staged_bundle_size(counter.bytes, limit)?;
     let mut digest = DigestWriter::new(io::sink());
     serialize_guest_bundle(bundle, &mut digest).map_err(|_| protocol_rejected())?;
     let (sha256, bytes) = digest.finish().map_err(|_| protocol_rejected())?;

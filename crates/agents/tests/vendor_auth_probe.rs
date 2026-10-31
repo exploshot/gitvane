@@ -301,19 +301,24 @@ fn first_managed_publish_does_not_replace_a_competing_refresh() {
                 || {},
             );
             assert_eq!(competing.expect("competing publication"), CredentialPublication::Published);
+            let mut host = host_descriptor.borrow_mut();
+            let host = host.as_mut().expect("host descriptor");
+            host.set_len(0).expect("truncate retained credential");
+            host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
+            host.write_all(HOST_LOGIN).expect("host login through descriptor");
+            host.sync_all().expect("host login sync");
         },
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
     let preserved = preserved_entries(&profile);
     assert_eq!(preserved.len(), 1);
-    let mut host = host_descriptor.into_inner().expect("host descriptor");
-    host.set_len(0).expect("truncate retained credential");
-    host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
-    host.write_all(HOST_LOGIN).expect("host login through descriptor");
-    host.sync_all().expect("host login sync");
+    assert_eq!(retained, profile.join(&preserved[0]));
     assert_eq!(std::fs::read(profile.join(&preserved[0])).expect("preserved login"), HOST_LOGIN);
     assert_eq!(
         profile_entries(&profile),
@@ -387,14 +392,12 @@ fn existing_managed_publish_restores_a_competing_refresh() {
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
     let preserved = preserved_entries(&profile);
-    assert_eq!(preserved.len(), 2);
+    assert_eq!(preserved.len(), 0);
     assert_eq!(
         profile_entries(&profile),
         vec![
             MANAGED_CREDENTIAL_FILE.to_owned(),
             MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
-            preserved[0].clone(),
-            preserved[1].clone(),
             CODEX_CREDENTIAL_FILE.to_owned(),
         ]
     );
@@ -557,6 +560,7 @@ fn repeated_managed_publication_removes_private_temporary_files() {
         publish(&root, &profile, || {}, || {}).expect("first publication"),
         CredentialPublication::Published
     );
+    let staged_count = std::cell::Cell::new(0);
     let outcome =
         publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
             let settlements = settlement_entries(&profile);
@@ -566,15 +570,17 @@ fn repeated_managed_publication_removes_private_temporary_files() {
                 .permissions()
                 .mode();
             assert_eq!(mode & PERMISSION_BITS, PRIVATE_SETTLEMENT_MODE);
-            assert_eq!(temporary_entries(&profile).len(), 1);
+            staged_count.set(temporary_entries(&profile).len());
+            assert_eq!(staged_count.get(), 1);
         });
     assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert!(staged_count.get() >= 1);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&vendor).expect("vendor credential"), ORIGINAL_SESSION);
     assert!(settlement_entries(&profile).is_empty());
     assert!(temporary_entries(&profile).is_empty());
-    assert_eq!(preserved_entries(&profile).len(), 1);
-    assert_eq!(profile_entries(&profile).len(), 4);
+    assert_eq!(preserved_entries(&profile).len(), 0);
+    assert_eq!(profile_entries(&profile).len(), 3);
 }
 
 #[test]
@@ -586,15 +592,19 @@ fn host_login_during_managed_cleanup_survives() {
         publish(&root, &profile, || {}, || {}).expect("first publication"),
         CredentialPublication::Published
     );
+    let staged_count = std::cell::Cell::new(0);
     let outcome =
         publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            staged_count.set(temporary_entries(&profile).len());
+            assert!(staged_count.get() >= 1);
             std::fs::write(&vendor, HOST_LOGIN).expect("concurrent host login");
         });
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentLoginRestored);
+    assert!(staged_count.get() >= 1);
     assert_eq!(effective(&root, &profile), HOST_LOGIN);
     assert_eq!(std::fs::read(&vendor).expect("vendor credential"), HOST_LOGIN);
-    assert_eq!(preserved_entries(&profile).len(), 1);
-    assert_eq!(profile_entries(&profile).len(), 4);
+    assert_eq!(preserved_entries(&profile).len(), 0);
+    assert_eq!(profile_entries(&profile).len(), 3);
     assert!(settlement_entries(&profile).is_empty());
     assert!(temporary_entries(&profile).is_empty());
 }
@@ -651,14 +661,19 @@ fn host_write_through_preopened_displaced_descriptor_survives_cleanup() {
         .open(profile.join(MANAGED_CREDENTIAL_FILE))
         .expect("host descriptor");
     let outcome =
-        publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {});
-    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
-    host.set_len(0).expect("truncate displaced credential");
-    host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
-    host.write_all(HOST_LOGIN).expect("host login through descriptor");
-    host.sync_all().expect("host login sync");
+        publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            host.set_len(0).expect("truncate displaced credential");
+            host.seek(SeekFrom::Start(0)).expect("reset host descriptor");
+            host.write_all(HOST_LOGIN).expect("host login through descriptor");
+            host.sync_all().expect("host login sync");
+        });
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
     let preserved = preserved_entries(&profile);
     assert_eq!(preserved.len(), 1);
+    assert_eq!(retained, profile.join(&preserved[0]));
     assert_eq!(std::fs::read(profile.join(&preserved[0])).expect("preserved login"), HOST_LOGIN);
     assert!(temporary_entries(&profile).is_empty());
     assert!(settlement_entries(&profile).is_empty());
@@ -744,7 +759,7 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
     assert!(staged_count.get() >= 1);
     assert!(temporary_entries(&profile).is_empty());
     assert!(settlement_entries(&profile).is_empty());
-    assert_eq!(preserved_entries(&profile).len(), 1);
+    assert_eq!(preserved_entries(&profile).len(), 0);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
 }
 
@@ -757,6 +772,7 @@ fn private_cleanup_restores_directory_permissions_and_reconciles_credential() {
         publish(&root, &profile, || {}, || {}).expect("first publication"),
         CredentialPublication::Published
     );
+    let staged_count = std::cell::Cell::new(0);
     let outcome =
         publish_with_cleanup(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
             let settlements = settlement_entries(&profile);
@@ -764,6 +780,7 @@ fn private_cleanup_restores_directory_permissions_and_reconciles_credential() {
             let directory = profile.join(&settlements[0]);
             let pending = temporary_entries(&profile);
             assert_eq!(pending.len(), 1);
+            staged_count.set(pending.len());
             std::fs::set_permissions(
                 profile.join(&pending[0]),
                 std::fs::Permissions::from_mode(ALTERED_CREDENTIAL_MODE),
@@ -776,11 +793,12 @@ fn private_cleanup_restores_directory_permissions_and_reconciles_credential() {
             .expect("block cleanup");
         });
     assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert!(staged_count.get() >= 1);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&vendor).expect("vendor credential"), ORIGINAL_SESSION);
     assert!(temporary_entries(&profile).is_empty());
     assert!(settlement_entries(&profile).is_empty());
-    assert_eq!(preserved_entries(&profile).len(), 1);
+    assert_eq!(preserved_entries(&profile).len(), 0);
 }
 
 #[test]

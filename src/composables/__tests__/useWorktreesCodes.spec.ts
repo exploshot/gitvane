@@ -7,6 +7,7 @@ describe('worktree IPC error codes', () => {
     'agent_history_artifact_missing',
     'agent_history_artifact_digest_mismatch',
     'agent_history_storage_unavailable',
+    'agent_lease_owner_stale',
     'advisory_corpus_sync_busy',
     'file_inspection_refused',
     'repository_lease_foreign_control_record',

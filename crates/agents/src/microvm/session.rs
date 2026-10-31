@@ -2880,25 +2880,45 @@ impl MicroVmSession {
         .map_err(|_| failed(MicroVmStage::Stream, &self.inner.description.session_id))?
     }
 
-    async fn launch_cli(
-        &self,
-        command: &GuestCommandSpec,
-        environment_overlay: bool,
-    ) -> Result<()> {
-        lock(&self.inner.share, &self.inner.description.session_id)?
-            .as_mut()
-            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
-            .and_then(|share| {
-                crate::conflict_delivery::stage_for_launch(share, &command.input, &command.stdin)
-            })?;
+    async fn launch_cli(&self, command: GuestCommandSpec, environment_overlay: bool) -> Result<()> {
         let runtime = self.inner.limits.runtime;
-        let request = task_protocol::encode_cli_request(
-            command,
-            runtime,
-            crate::MAX_WORKER_OUTPUT_UPDATES,
-            environment_overlay,
-        )?;
-        self.launch_guest_request(request, command.stdin_mode).await
+        let stdin_mode = command.stdin_mode;
+        let request = if command.input.conflict_bundle().is_some() {
+            let inner = Arc::clone(&self.inner);
+            tokio::task::spawn_blocking(move || {
+                {
+                    let _scan_guard = inner.worktree_scan_lock.blocking_write();
+                    let mut share = lock(&inner.share, &inner.description.session_id)?;
+                    let share = share.as_mut().ok_or_else(|| {
+                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
+                    })?;
+                    let share = Arc::get_mut(share).ok_or_else(|| {
+                        failed(MicroVmStage::Mount, &inner.description.session_id)
+                    })?;
+                    crate::conflict_delivery::stage_for_launch(
+                        share,
+                        &command.input,
+                        &command.stdin,
+                    )?;
+                }
+                task_protocol::encode_cli_request(
+                    &command,
+                    runtime,
+                    crate::MAX_WORKER_OUTPUT_UPDATES,
+                    environment_overlay,
+                )
+            })
+            .await
+            .map_err(|_| failed(MicroVmStage::Mount, &self.inner.description.session_id))??
+        } else {
+            task_protocol::encode_cli_request(
+                &command,
+                runtime,
+                crate::MAX_WORKER_OUTPUT_UPDATES,
+                environment_overlay,
+            )?
+        };
+        self.launch_guest_request(request, stdin_mode).await
     }
 
     async fn launch_guest_request(
@@ -5519,7 +5539,7 @@ impl AgentRunner for MicroVmRunner {
             };
             let environment_overlay =
                 environment.as_ref().is_some_and(|plan| !plan.setup.is_empty());
-            if let Err(error) = session.launch_cli(&guest_command, environment_overlay).await {
+            if let Err(error) = session.launch_cli(guest_command, environment_overlay).await {
                 return Err(stop_after_launch_failure(&session, error).await);
             }
             let handle = session.into_run_handle_with_guest(events, attempt, guest_mcp)?;

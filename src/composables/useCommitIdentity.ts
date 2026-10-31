@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, watch } from 'vue'
 
-import { errorMessage, ipcErrorCode, isJobSuperseded } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode, isJobSuperseded, retryTransientRead } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/api/ipcCommands'
@@ -32,8 +32,7 @@ export function useCommitIdentity() {
     loading.value = false; missing.value = false; error.value = null; errorCode.value = null; cancelled.value = false
     overridden.value = false
   }
-  // see NGG-136: a deliberate author edit outranks the configured default,
-  // including an emptied field, which stays an invalid draft.
+  // see NGG-136
   function applyOverride(nextName: string, nextEmail: string): void {
     name.value = nextName; email.value = nextEmail
     editing.value = true; overridden.value = true
@@ -59,7 +58,7 @@ export function useCommitIdentity() {
       && repository.loadGeneration === generation
     loading.value = true
     try {
-      const result = await commands.getCommitIdentity(path)
+      const result = await retryTransientRead(() => commands.getCommitIdentity(path), { wait: current })
       if (!current()) return
       if (result.status === 'error') {
         if (isJobSuperseded(result.error)) { cancelled.value = true; return }

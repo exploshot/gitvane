@@ -1,3 +1,4 @@
+import { isCredentialPending } from '@/utils/transientErrors'
 import { defineStore } from 'pinia'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { isTauri } from '@tauri-apps/api/core'
@@ -8,9 +9,8 @@ import { retryCredentialStore } from '@/api/credentialStore'
 import { invalidateProviderMapping } from '@/composables/providerRepositoryMappingCache'
 import { errorMessage, ipcErrorCode, isNonFailureOperation, isTransientBusy, retryTransientRead } from '@/utils/ipcError'
 import {
-  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_PENDING_CODE,
-  CREDENTIAL_STORE_UNAVAILABLE_CODE, CREDENTIAL_STORE_UNKNOWN_CODE,
-  CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
+  CREDENTIAL_STORE_CAUSE_KEY_PREFIX, CREDENTIAL_STORE_COPY, CREDENTIAL_STORE_UNAVAILABLE_CODE,
+  CREDENTIAL_STORE_UNKNOWN_CODE, CREDENTIAL_WARNING_EVENT, CREDENTIAL_WARNING_KEY, CREDENTIAL_WARNING_LISTENER_KEY, CREDENTIAL_WARNING_MAX_LENGTH,
   CREDENTIAL_FOCUS_RETRY_FAILURE_KEY,
 } from '@/constants/credentialStore'
 import { CREDENTIAL_CAUSE_KINDS, CREDENTIAL_CAUSES, type CredentialCauseKind } from '@/utils/credentialCauses'
@@ -157,7 +157,7 @@ export const useProvidersStore = defineStore('providers', {
     reportAccountLoadFailure(reason: unknown): void {
       this.accountsLoaded = false
       this.accountLoadCode = ipcErrorCode(reason) ?? null
-      if (this.accountLoadCode === CREDENTIAL_STORE_PENDING_CODE) {
+      if (isCredentialPending(this.accountLoadCode)) {
         this.accountLoadDetails = null
         this.error = null
         if (this.accountLoadPendingTask === null) {
@@ -180,7 +180,7 @@ export const useProvidersStore = defineStore('providers', {
         failure: { kind: 'provider-account', code: this.accountLoadCode ?? undefined },
         source: PROVIDER_COPY.operationFailedTitle, text: message, detail: this.accountLoadDetails,
         action: { label: PROVIDER_COPY.retryAccounts, identity: PROVIDER_ACCOUNT_LOAD_TOAST_KEY,
-          run: () => this.loadAccounts() } }, { toast: false })
+          run: () => this.loadAccounts() } }, { toast: false, exhaustedTransient: true })
     },
     async copySignInCode(code: string, isCurrent: () => boolean): Promise<boolean> {
       try {
@@ -347,7 +347,8 @@ export const useProvidersStore = defineStore('providers', {
       this.accountLoadDetails = null
       this.accountLoadCode = null
       try {
-        const result = await retryTransientRead(() => commands.listProviderAccounts())
+        const result = await retryTransientRead(() => commands.listProviderAccounts(),
+          { wait: () => request === this.accountLoadGeneration })
         if (request !== this.accountLoadGeneration) return
         if (result.status === 'error') {
           this.reportAccountLoadFailure(result.error)

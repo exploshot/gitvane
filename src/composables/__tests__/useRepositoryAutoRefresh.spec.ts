@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 
 import { useRepositoryAutoRefresh } from '@/composables/useRepositoryAutoRefresh'
+import { TRANSIENT_ERROR_CODE } from '@/utils/transientErrors'
 import { clearGraphSeedFilters, seedGraphFilter } from '@/composables/graphSeedFilter'
-import { REPOSITORY_REFRESH, REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { REPOSITORY_REFRESH, REFRESH_COPY, TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import type { RepositoryLoadResult } from '@/stores/repository'
@@ -14,14 +15,15 @@ import { useStacksStore } from '@/stores/stacks'
 import { linearStackFixture } from '@/tests/support/stackFixtures'
 import { control, internals } from '../../../qa/ipc-mock'
 
-const { getToken, stackRevision, listStacks, reconcileStack } = vi.hoisted(() => ({
-  getToken: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), reconcileStack: vi.fn(),
+const { getToken, stackRevision, listStacks, reconcileStack, getWorktreeOverlaps } = vi.hoisted(() => ({
+  getToken: vi.fn(), stackRevision: vi.fn(), listStacks: vi.fn(), reconcileStack: vi.fn(), getWorktreeOverlaps: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands: {
   getRepositoryChangeToken: getToken,
   stackRevision,
   listStacksForRepository: listStacks,
   reconcileStack,
+  getWorktreeOverlaps,
 } }))
 
 interface WatchInstance { rebuild: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; invalidate: () => void }
@@ -47,6 +49,9 @@ beforeEach(() => {
   stackRevision.mockReset().mockResolvedValue({ status: 'ok', data: 0 })
   listStacks.mockReset().mockResolvedValue({ status: 'ok', data: { stacks: [], candidates: [], rejected: [], discoveryState: 'available' } })
   reconcileStack.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  getWorktreeOverlaps.mockReset().mockResolvedValue({ status: 'ok', data: {
+    generation: 'overlap-generation', overlaps: [], unavailable: [], truncated: [],
+  } })
   clearGraphSeedFilters()
   watchInstances.clear()
   visibility = 'visible'
@@ -242,23 +247,30 @@ describe('automatic repository refresh', () => {
     expect(refresh).toHaveBeenLastCalledWith(tabId, false)
   })
 
-  it('restores the refresh state and retries after a busy change-token read', async () => {
+  it.each(['result', 'rejection'] as const)('keeps a saturated change-token %s pending through repeated reads', async response => {
     const { store, refresh } = setup()
     await flushPromises()
-    const busy = { code: 'repository_scope_busy', message: 'Repository metadata is changing.' }
-    getToken.mockRejectedValueOnce(busy)
+    const busy = { code: TRANSIENT_ERROR_CODE.schedulerSaturated, message: 'Repository scheduler is busy.' }
+    const busyReads = TRANSIENT_READ_RETRY.attempts + 1
+    for (let attempt = 0; attempt < busyReads; attempt += 1) {
+      if (response === 'result') getToken.mockResolvedValueOnce({ status: 'error', error: busy })
+      else getToken.mockRejectedValueOnce(busy)
+    }
 
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
 
-    expect(store.refreshState).toBe('ready')
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(store.refreshState).toBe('loading')
     expect(store.refreshError).toBeNull()
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.filter(item => item.failure?.code === busy.code)).toHaveLength(0)
 
-    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
-    expect(getToken).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs * busyReads)
+    expect(getToken).toHaveBeenCalledTimes(busyReads + 2)
     expect(refresh).toHaveBeenCalledTimes(2)
     expect(store.refreshState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
 
   it('reschedules the shorter fallback check when the native watcher fails', async () => {
@@ -422,6 +434,32 @@ describe('automatic repository refresh', () => {
     expect(refresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.intervalMs)
     expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('retries an identity change during the token read without disabling the repository', async () => {
+    const identity = { code: 'repository_identity_changed', message: 'Repository changed.' }
+    getToken.mockResolvedValueOnce({ status: 'error', error: identity })
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(getToken).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(refresh).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(REPOSITORY_REFRESH.watchRetryInitialMs)
+    expect(getToken).toHaveBeenCalledTimes(2)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(getWorktreeOverlaps).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(useMessagesStore().items).toHaveLength(0)
+  })
+  it('keeps a wrapped identity rejection out of the message centre', async () => {
+    const identity = { ipcError: { code: 'repository_identity_changed', message: 'Repository changed.' } }
+    stackRevision.mockRejectedValueOnce(identity)
+    const { store, refresh } = setup()
+    await flushPromises()
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(store.loadState).toBe('ready')
+    expect(store.refreshError).toBeNull()
+    expect(useMessagesStore().items).toHaveLength(0)
   })
   it('preserves the message of a rejected token check with an unfamiliar code', async () => {
     const failure = { code: 'future_error_code', message: 'Authentication expired' }

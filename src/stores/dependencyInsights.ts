@@ -16,7 +16,7 @@ import type {
   DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, IpcError, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, isSchedulerSaturated } from '@/utils/ipcError'
 import { useMessagesStore } from '@/stores/messages'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { mapDependencyDiff } from '@/utils/dependencyDiffMapping'
@@ -358,7 +358,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
     applyScheduledCorpus(snapshot: ScheduledCorpusSnapshot): void {
       if (snapshot.generation <= this.schedulerGeneration) return
       this.schedulerGeneration = snapshot.generation
-      if (snapshot.error?.code === 'scheduler_saturated') return
+      if (isSchedulerSaturated(snapshot.error)) return
       this.schedulerFailed = snapshot.error !== null
       if (snapshot.error !== null) {
         const failure = failed(snapshot.error).message

@@ -21,8 +21,9 @@ use workspace_runtime::local_checks::LocalCheckGuest;
 use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
 use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
+use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
-use crate::remote_connections::{RemoteConnectionService, RemoteWindowRegistry};
+use crate::remote_connections::service::RemoteConnectionService;
 
 const REMOTE_FLOW_RESULT: &str = "remote flow result mismatch";
 

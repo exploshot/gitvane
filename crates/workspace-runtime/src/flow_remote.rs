@@ -1,0 +1,64 @@
+use serde::{Deserialize, Serialize};
+use shared_types::flow::{FlowExecution, FlowPackage, FlowRecord};
+use shared_types::remote_protocol::{RpcMethod, RpcOperation};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
+pub enum FlowOperation {
+    Start { flow_id: String, version: u32, package: FlowPackage, record: Option<FlowRecord> },
+    Get { id: String },
+    List { flow_id: String },
+    ForRun { run_id: String },
+    Approve { id: String, expected_revision: u64 },
+    Reject { id: String, expected_revision: u64 },
+    Resume { id: String, expected_revision: u64 },
+    Stop { id: String, expected_revision: u64 },
+}
+
+impl RpcOperation for FlowOperation {
+    fn method(&self) -> RpcMethod {
+        match self {
+            Self::Get { .. } | Self::List { .. } | Self::ForRun { .. } => RpcMethod::RepositoryRead,
+            Self::Start { .. }
+            | Self::Approve { .. }
+            | Self::Reject { .. }
+            | Self::Resume { .. }
+            | Self::Stop { .. } => RpcMethod::RepositoryMutation,
+        }
+    }
+
+    fn interrupted_outcome_unknown(&self) -> bool {
+        !matches!(self, Self::Get { .. } | Self::List { .. } | Self::ForRun { .. })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
+pub enum FlowResult {
+    Execution(FlowExecution),
+    List(Vec<FlowExecution>),
+    ForRun(Option<FlowExecution>),
+}
+
+impl FlowResult {
+    pub fn matches(&self, operation: &FlowOperation) -> bool {
+        match (self, operation) {
+            (Self::Execution(execution), FlowOperation::Start { flow_id, version, .. }) => {
+                execution.flow_id == *flow_id && execution.version == *version
+            }
+            (
+                Self::Execution(execution),
+                FlowOperation::Get { id }
+                | FlowOperation::Approve { id, .. }
+                | FlowOperation::Reject { id, .. }
+                | FlowOperation::Resume { id, .. }
+                | FlowOperation::Stop { id, .. },
+            ) => execution.id == *id,
+            (Self::List(executions), FlowOperation::List { flow_id }) => {
+                executions.iter().all(|execution| execution.flow_id == *flow_id)
+            }
+            (Self::ForRun(_), FlowOperation::ForRun { .. }) => true,
+            _ => false,
+        }
+    }
+}

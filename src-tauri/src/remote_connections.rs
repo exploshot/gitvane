@@ -43,6 +43,7 @@ use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
+use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -532,7 +533,13 @@ impl RemoteConnections {
             let state = self.state.lock().map_err(|_| transport(STATE_UNAVAILABLE))?;
             if matches!(
                 &operation,
-                RepositoryOperation::Read(_) | RepositoryOperation::ReadInLane { .. }
+                RepositoryOperation::Read(_)
+                    | RepositoryOperation::ReadInLane { .. }
+                    | RepositoryOperation::Flow(
+                        FlowOperation::Get { .. }
+                            | FlowOperation::List { .. }
+                            | FlowOperation::ForRun { .. },
+                    )
             ) {
                 state.read_binding(owner, endpoint)?
             } else {
@@ -1200,6 +1207,11 @@ fn fenced(operation: &RepositoryOperation) -> bool {
         operation,
         RepositoryOperation::Read(_)
             | RepositoryOperation::ReadInLane { .. }
+            | RepositoryOperation::Flow(
+                FlowOperation::Get { .. }
+                    | FlowOperation::List { .. }
+                    | FlowOperation::ForRun { .. },
+            )
             | RepositoryOperation::WorkerControl(WorkerControlOperation::ListProfiles {})
             | RepositoryOperation::LeaseControl(LeaseControlOperation::List {})
     )

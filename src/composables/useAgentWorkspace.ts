@@ -171,7 +171,8 @@ watch(() => [surface.value, repository.repoPath, runList.value.map(run => run.ru
     return
   }
   try {
-    const linked = await Promise.all(runList.value.map(async run => ({ runId: run.runId, execution: await getFlowExecutionForRun(run.runId) })))
+    const linked = await Promise.all(runList.value.map(async run => ({ runId: run.runId,
+      execution: await getFlowExecutionForRun(run.runId, repository.repoPath) })))
     if (generation !== flowMapGeneration) return
     flowLinks.value = Object.fromEntries(linked.filter(item => item.execution !== null)
       .map(item => [item.runId, item.execution as FlowExecution]))

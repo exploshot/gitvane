@@ -18,7 +18,7 @@ use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
 use workspace_runtime::flows::{
     MAX_FLOW_AGENTS, MAX_FLOW_EDGES, MAX_FLOW_NODES, MAX_FLOW_RETRIES, MAX_FLOW_STEPS,
     MAX_FLOW_YAML_BYTES, built_in_definition, ensure_builtin, export_yaml, import_yaml,
-    render_draft_yaml, simulate, validate,
+    render_draft_yaml, simulate, synchronize_record, validate,
 };
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
@@ -33,6 +33,29 @@ fn assert_flow_rejection<T: std::fmt::Debug>(result: Result<T, Error>, reason: F
 
 fn rejects(definition: &shared_types::flow::FlowDefinition, reason: FlowRejection) {
     assert_flow_rejection(validate(definition), reason);
+}
+
+#[tokio::test]
+async fn remote_record_sync_preserves_all_saved_versions() {
+    let directory = tempfile::tempdir().expect("flow store directory");
+    let source = store::open_app_sql_store(&directory.path().join("source")).expect("source store");
+    let target = store::open_app_sql_store(&directory.path().join("target")).expect("target store");
+    let mut definition = built_in_definition();
+    definition.id = "remote-flow-sync".to_owned();
+    definition.name = "Remote flow first".to_owned();
+    source.create_flow(definition.clone()).await.expect("create flow");
+    source.save_flow_version(definition.id.clone(), validate).await.expect("first version");
+    definition.name = "Remote flow second".to_owned();
+    source.save_flow_draft(definition.clone()).await.expect("second draft");
+    source.save_flow_version(definition.id.clone(), validate).await.expect("second version");
+    let record = source.get_flow(definition.id.clone()).await.expect("source record");
+    assert_eq!(record.versions.len(), 2);
+    synchronize_record(&target, record.clone()).await.expect("synchronize versions");
+    synchronize_record(&target, record.clone()).await.expect("idempotent synchronization");
+    let copied = target.get_flow(definition.id).await.expect("target record");
+    assert_eq!(copied.versions.len(), record.versions.len());
+    assert_eq!(copied.versions, record.versions);
+    assert_eq!(copied.draft, record.draft);
 }
 
 const STUB_OUTCOME_COMPLETED: &str = "completed";

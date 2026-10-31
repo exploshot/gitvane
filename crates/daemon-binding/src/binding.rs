@@ -11,6 +11,7 @@ use agents::{OwnedProcess, start_owned_process_with_start_check};
 use gitvane_core::conflict_agent::{self, PausedNodeTarget};
 use shared_errors::{MicroVmRefusal, MicroVmStage, WorkerError, WorkerResult};
 use shared_types::AgentWorktreeLease;
+use shared_types::flow::FlowExecution;
 use shared_types::remote_leases::{
     LeaseControlOperation, LeaseControlResult, RemoteLeaseId, RemoteLeaseList,
 };
@@ -24,7 +25,11 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use workspace_runtime::agent_leases::{break_admitted_lease, list_admitted_leases};
 use workspace_runtime::agent_run_remote::{self, AgentRunResult, PERSISTENT_AGENT_RUN_HOST};
 use workspace_runtime::agent_runs::RunServices;
+use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
+use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
+use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::mutations::execute_admitted_guarded_mutation;
 use workspace_runtime::repository_lease_admin::{
@@ -258,6 +263,14 @@ struct Grant {
     operations_drained: Notify,
     revoked: Cancellation,
     label: Option<ProtocolText>,
+}
+
+fn require_flow_grant(execution: &FlowExecution, grant: &Grant) -> Result<()> {
+    if execution.package.repository_path == grant.repository_path {
+        Ok(())
+    } else {
+        Err(Error::RepositoryNotInSession { path: None })
+    }
 }
 
 struct GrantOperation {
@@ -2829,6 +2842,87 @@ impl ReadHandler for DaemonReadBinding {
                     agent_run_remote::execute(&services, &grant.admission, operation).await?;
                 return Ok(RepositoryResult::AgentRun(result));
             }
+            RepositoryOperation::Flow(operation) => {
+                stop.checkpoint()?;
+                let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
+                    reason: AgentRunError::IsolationUnavailable {
+                        required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                    },
+                })?;
+                let (runs, store) = host.current()?;
+                let guest =
+                    self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
+                        Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
+                    });
+                let runner = Arc::new(
+                    LiveFlowRunner::new(runs, Arc::clone(&store), guest)
+                        .with_repository_scope(Arc::clone(&self.scope)),
+                );
+                let service = FlowService::new(Arc::clone(&store), runner);
+                let result = match operation {
+                    FlowOperation::Start { flow_id, version, mut package, record } => {
+                        package.repository_path.clone_from(&grant.repository_path);
+                        if let Some(record) = record {
+                            if record.summary.id != flow_id {
+                                return Err(Error::Flow {
+                                    reason: shared_errors::FlowRejection::Identity,
+                                });
+                            }
+                            if !record.versions.iter().any(|entry| entry.number == version) {
+                                return Err(Error::Flow {
+                                    reason: shared_errors::FlowRejection::VersionNotFound,
+                                });
+                            }
+                            workspace_runtime::flows::synchronize_record(store.as_ref(), record)
+                                .await?;
+                        }
+                        FlowResult::Execution(service.start(flow_id, version, package).await?)
+                    }
+                    FlowOperation::Get { id } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.get(id).await?)
+                    }
+                    FlowOperation::List { flow_id } => {
+                        let listed = store.list_flow_executions(flow_id).await?;
+                        let mut executions = Vec::new();
+                        for execution in listed {
+                            if execution.package.repository_path == grant.repository_path {
+                                executions.push(service.get(execution.id).await?);
+                            }
+                        }
+                        FlowResult::List(executions)
+                    }
+                    FlowOperation::ForRun { run_id } => {
+                        shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
+                        let execution = store.get_flow_execution_for_run(run_id).await?;
+                        let execution = match execution {
+                            Some(execution) => {
+                                require_flow_grant(&execution, &grant)?;
+                                Some(service.get(execution.id).await?)
+                            }
+                            None => None,
+                        };
+                        FlowResult::ForRun(execution)
+                    }
+                    FlowOperation::Approve { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.approve(id, expected_revision).await?)
+                    }
+                    FlowOperation::Reject { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.reject(id, expected_revision).await?)
+                    }
+                    FlowOperation::Resume { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.resume(id, expected_revision).await?)
+                    }
+                    FlowOperation::Stop { id, expected_revision } => {
+                        require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
+                        FlowResult::Execution(service.stop(id, expected_revision).await?)
+                    }
+                };
+                return Ok(RepositoryResult::Flow(result));
+            }
             RepositoryOperation::ConflictDispatch {
                 operation_id,
                 branch_name,
@@ -2987,6 +3081,7 @@ impl ReadHandler for DaemonReadBinding {
                 | RepositoryOperation::LeaseControl(_)
                 | RepositoryOperation::WorkerControl(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::AgentRun(_) => Err(refusal(SESSION_REFUSED)),
+                RepositoryOperation::Flow(_) => Err(refusal(SESSION_REFUSED)),
                 RepositoryOperation::ConflictDispatch { .. } => Err(refusal(SESSION_REFUSED)),
             }
         };

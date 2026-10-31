@@ -2,7 +2,7 @@ use super::read_jobs::{
     JobKind, READ_JOB_CAPACITY, READ_SEQUENCE_CAPACITY, ReadJobs, TransportSettlement,
 };
 use super::routing::{
-    RemoteRoute, cancel_job, list_leases, list_worker_profiles, poll_job, read, read_job,
+    RemoteRoute, cancel_job, flow, list_leases, list_worker_profiles, poll_job, read, read_job,
     repository_transport, reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
@@ -17,6 +17,7 @@ use crate::ipc::dispatch::{
 use providers_remote::{InvalidationReceiver, ReadHandler, TransportLimits};
 use shared_errors::Result as BackendResult;
 use shared_types::endpoint::REMOTE_SCHEME;
+use shared_types::flow::FlowPackage;
 use shared_types::remote_catalog::RepositoryGrants;
 use shared_types::remote_connect::decode_remote_connect_intent;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseList};
@@ -36,6 +37,7 @@ use shared_types::{
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::file_hotspots::FileHotspots;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::jobs::JobLane;
 use workspace_runtime::message_insights::{MessageInsightsSample, SAMPLE_LIMIT, analyze};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -76,6 +78,7 @@ const LEASE_REMAINING_MS: u64 = 60_000;
 const TYPED_FAILURE_REQUEST_ID: u64 = 1;
 
 const LEASE_COMMAND: &str = "list_agent_worktree_leases";
+const FLOW_COMMAND: &str = "start_flow_execution";
 const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
@@ -202,6 +205,19 @@ impl Script {
                 self.record(operation.command_name());
                 let operation = self.scripted(operation);
                 Ok(RepositoryResult::Transport(self.transport(operation, cancellation).await))
+            }
+            RepositoryOperation::Flow(FlowOperation::Start { version, package, .. }) => {
+                self.record(FLOW_COMMAND);
+                let mut package = package;
+                package.repository_path = WORKTREE_PATH.to_owned();
+                let execution = workspace_runtime::flow_execution::start(
+                    LEASE_ID.to_owned(),
+                    version,
+                    workspace_runtime::flows::built_in_definition(),
+                    package,
+                    1,
+                )?;
+                Ok(RepositoryResult::Flow(FlowResult::Execution(execution)))
             }
             _ => Err(Error::RemoteTransport { reason: UNSCRIPTED }),
         }
@@ -761,6 +777,30 @@ impl Harness {
             fixture.joined().await;
         }
     }
+}
+
+#[tokio::test]
+async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
+    let harness = Harness::new(1).await;
+    let package = FlowPackage {
+        repository_path: harness.endpoint.clone(),
+        title: SUMMARY.to_owned(),
+        brief: SUMMARY.to_owned(),
+        target_branch: BRANCH.to_owned(),
+        plan: None,
+    };
+    let operation = FlowOperation::Start {
+        flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        version: 1,
+        package,
+        record: None,
+    };
+    let result = flow(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
+    let FlowResult::Execution(execution) = result else { panic!("flow start result") };
+    assert_eq!(execution.package.repository_path, harness.endpoint);
+    assert_eq!(harness.observed(0).len(), 1);
+    assert_eq!(harness.observed(0), vec![FLOW_COMMAND]);
+    harness.finish().await;
 }
 
 #[tokio::test]

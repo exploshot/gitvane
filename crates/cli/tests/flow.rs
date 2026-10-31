@@ -176,7 +176,8 @@ async fn flow_validation_runs_without_opening_a_repository() {
         workspace_runtime::flows::export_yaml(&workspace_runtime::flows::built_in_definition())
             .expect("built-in YAML");
     std::fs::write(&path, yaml).expect("write YAML");
-    let result = gitvane_cli::commands::flow::run(FlowCommand::Validate { path }).await;
+    let result =
+        gitvane_cli::commands::flow::run(FlowCommand::Validate { path }, &Default::default()).await;
     assert!(result.is_ok());
 }
 
@@ -294,6 +295,47 @@ fn run_flow_failure(directory: &std::path::Path, arguments: &[&str]) -> serde_js
         .expect("run invalid gv flow command");
     assert!(!output.status.success());
     serde_json::from_slice(&output.stdout).expect("flow failure JSON")
+}
+
+#[test]
+fn remote_flow_commands_never_open_a_local_flow_store() {
+    let directory = tempfile::tempdir().expect("flow fixture directory");
+    let data_file = directory.path().join("unusable-data-file");
+    std::fs::write(&data_file, b"not a directory").expect("data file");
+    let runtime = directory.path().join("missing-daemon-runtime");
+    let runtime = runtime.to_str().expect("runtime path");
+    let failed = run_flow_failure(
+        &data_file,
+        &["flow", "run", "status", "missing-execution", "--remote", runtime, "--grant", "fixture"],
+    );
+    assert_eq!(failed["code"], "remote_session_unavailable");
+    let package = serde_json::json!({
+        "repositoryPath": "/client/repository",
+        "title": "Implement issue",
+        "brief": "Change code",
+        "targetBranch": "main",
+        "plan": null
+    })
+    .to_string();
+    let failed_start = run_flow_failure(
+        &data_file,
+        &[
+            "flow",
+            "run",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            "1",
+            "--package",
+            &package,
+            "--remote",
+            runtime,
+            "--grant",
+            "fixture",
+        ],
+    );
+    assert_eq!(failed_start["code"], "remote_session_unavailable");
+    assert!(data_file.is_file());
 }
 
 fn run_flow_json(directory: &std::path::Path, arguments: &[&str]) -> serde_json::Value {

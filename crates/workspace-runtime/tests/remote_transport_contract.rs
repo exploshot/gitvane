@@ -1,11 +1,46 @@
 use serde_json::{Value, json};
+use shared_types::flow::FlowPackage;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::{FetchRequest, PushRequest};
+use workspace_runtime::flow_remote::FlowOperation;
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::TransportOperation;
 
 fn request(operation: &str, request: Value) -> Value {
     json!({"kind":"transport","request":{"operation":operation,"parameters":{"request":request}}})
+}
+
+#[test]
+fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
+    let package = FlowPackage {
+        repository_path: "/client/repository".to_owned(),
+        title: "Implement issue".to_owned(),
+        brief: "Change code".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+    };
+    let operations = [
+        RepositoryOperation::Flow(FlowOperation::Start {
+            flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            version: 1,
+            package,
+            record: None,
+        }),
+        RepositoryOperation::Flow(FlowOperation::Get { id: "execution-id".to_owned() }),
+    ];
+    assert_eq!(operations.len(), 2);
+    assert_eq!(operations[0].method(), RpcMethod::RepositoryMutation);
+    assert_eq!(operations[1].method(), RpcMethod::RepositoryRead);
+    assert!(operations[0].interrupted_outcome_unknown());
+    assert!(!operations[1].interrupted_outcome_unknown());
+    let mut checked = 0;
+    for operation in operations {
+        let encoded = serde_json::to_value(&operation).unwrap();
+        assert_eq!(encoded["kind"], "flow");
+        assert!(serde_json::from_value::<RepositoryOperation>(encoded).is_ok());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
 }
 fn fetch() -> Value {
     json!({"remoteName":"origin","refspecs":["+refs/heads/*:refs/remotes/origin/*"],"prune":true,"downloadTags":false})
@@ -157,7 +192,7 @@ fn transport_crosses_current_framing_with_bound_grant_and_response() {
         ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
         RequestId, RpcRequest, RpcResponse, RpcSuccess, ServerWelcome,
     };
-    assert_eq!(REMOTE_PROTOCOL_VERSION, 17);
+    assert_eq!(REMOTE_PROTOCOL_VERSION, 18);
     let nonce = HandshakeNonce::try_from("transport-client-nonce".to_owned()).unwrap();
     let hello = ClientHello {
         protocol_version: REMOTE_PROTOCOL_VERSION,

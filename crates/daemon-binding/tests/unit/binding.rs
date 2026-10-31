@@ -1,5 +1,6 @@
 use super::*;
 use providers_remote::MAX_PENDING_WORKER_FRAMES;
+use shared_types::flow::FlowPackage;
 use shared_types::remote_workers::{WorkerOutcome, WorkerProfileLabel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -638,6 +639,75 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
     let binding = binding.with_conflict_host(Arc::new(services), store);
     let refused = binding.execute(request, Cancellation::default()).await.unwrap_err();
     assert_eq!(refused.code(), "conflict_agent_refused");
+}
+
+#[tokio::test]
+async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-start-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Start {
+            flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            version: 1,
+            package: FlowPackage {
+                repository_path: "/untrusted/client/path".to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            record: None,
+        }),
+    };
+    assert_eq!(binding.resolve_grant(&request).unwrap(), request.grant_id);
+    let result = binding.execute(request, Cancellation::default()).await.unwrap();
+    let RepositoryResult::Flow(FlowResult::Execution(execution)) = result else {
+        panic!("daemon flow execution result");
+    };
+    let canonical = std::fs::canonicalize(root.path()).unwrap();
+    assert_eq!(execution.package.repository_path, canonical.to_str().unwrap());
+    let persisted = store.get_flow_execution(execution.id.clone()).await.unwrap();
+    assert_eq!(persisted.id, execution.id);
+    assert!(!persisted.events.is_empty());
+    let other = tempfile::tempdir().unwrap();
+    git2::Repository::init(other.path()).unwrap();
+    let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
+    let read = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id,
+        incarnation: session.incarnation,
+        id: RequestId::new(2).unwrap(),
+        grant_id: other_grant,
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(FlowOperation::Get { id: execution.id }),
+    };
+    assert!(matches!(
+        binding.execute(read, Cancellation::default()).await,
+        Err(Error::RepositoryNotInSession { .. })
+    ));
 }
 
 #[tokio::test]

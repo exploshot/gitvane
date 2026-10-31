@@ -710,8 +710,8 @@ describe('GcFlowsView', () => {
     mocks.getFlowExecution.mockResolvedValue(failed)
     const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', executionId: failed.id } })
     await flushPromises()
-    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(failed.flowId)
-    expect(mocks.getFlowExecution).toHaveBeenCalledWith(failed.id)
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(failed.flowId, '/tmp/example')
+    expect(mocks.getFlowExecution).toHaveBeenCalledWith(failed.id, '/tmp/example')
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).toContain(failed.package.title)
     const failures = useMessagesStore().items.filter(item => item.text === 'Linked execution refused')
     expect(failures).toHaveLength(1)
@@ -808,7 +808,7 @@ describe('GcFlowsView', () => {
       runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
     } })
     await flushPromises()
-    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1', null)
     expect(wrapper.find('[data-ui="flow.execution-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
   })
@@ -856,7 +856,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-flow="other"] button').trigger('click')
     await flushPromises()
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
-    expect(mocks.listFlowExecutions).toHaveBeenCalledWith('other')
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith('other', null)
     expect(wrapper.get('[data-ui="flow.executions"]').findAll('[data-execution]')).toHaveLength(1)
     expect(wrapper.find('[data-execution="execution-2"]').exists()).toBe(true)
     expect(wrapper.find('[data-execution="execution-1"]').exists()).toBe(false)
@@ -875,7 +875,7 @@ describe('GcFlowsView', () => {
       runId: 'run-1', runDetail: null, runHistoryPhase: 'ready', showRun: true,
     } })
     await flushPromises()
-    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1')
+    expect(mocks.getFlowExecutionForRun).toHaveBeenCalledWith('run-1', null)
     expect(wrapper.get('[data-ui="flow.tab.runs"]').attributes('aria-selected')).toBe('true')
     expect(useMessagesStore().items.some(item => item.text.includes('Execution history unavailable.'))).toBe(true)
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
@@ -884,7 +884,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.selected-run"]').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.checkpoint-approve"]').trigger('click')
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
     expect(wrapper.find('[data-ui="flow.execution-panel"]').exists()).toBe(false)
     expect(wrapper.find('[data-execution]').exists()).toBe(false)
     expect(useMessagesStore().items.some(item => item.text.includes('Execution history unavailable.'))).toBe(true)
@@ -1013,7 +1013,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.findAll('[data-ui="flow.canvas-checkpoint"]')).toHaveLength(1)
     await wrapper.get(`[data-ui="flow.canvas-${action}"]`).trigger('click')
     await flushPromises()
-    expect(mocks[method]).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks[method]).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
   })
 
   it('does not turn a retry double click into delivery approval', async () => {
@@ -1031,7 +1031,7 @@ describe('GcFlowsView', () => {
     mocks.listFlowExecutions.mockResolvedValue([delivery])
     wrapper.get('[data-ui="flow.canvas-approve"]').element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith(retry.id, retry.revision)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith(retry.id, retry.revision, '/tmp/example')
     expect(flowExecutionGraph(delivery).nodes.find(node => node.id === 'worker')?.run?.checkpointRevision)
       .toBe(delivery.revision)
     wrapper.get('[data-ui="flow.canvas-approve"]').element.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
@@ -1052,7 +1052,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     wrapper.getComponent(GcNodeCanvas).vm.$emit('checkpoint', 'approve', 'worker', 4)
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith(execution.id, 4)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith(execution.id, 4, '/tmp/example')
     expect(useMessagesStore().items.length).toBeGreaterThan(0)
     expect(useMessagesStore().items.some(item => item.text === FLOW_VALIDATION_COPY.flow_execution_changed)).toBe(true)
     expect(wrapper.get('[data-ui="flow.execution-panel"]').text()).not.toContain(FLOW_VALIDATION_COPY.flow_execution_changed)
@@ -1083,7 +1083,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     await wrapper.get('[data-ui="flow.checkpoint-approve"]').trigger('click')
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
   })
 
   it('rejects a checkpoint from the node panel with the pinned revision', async () => {
@@ -1096,7 +1096,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     await wrapper.get('[data-ui="flow.checkpoint-reject"]').trigger('click')
     await flushPromises()
-    expect(mocks.rejectFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks.rejectFlowExecution).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
   })
 
   it('resumes an interrupted execution and keeps stop available', async () => {
@@ -1114,7 +1114,7 @@ describe('GcFlowsView', () => {
     expect(wrapper.find('[data-ui="flow.checkpoint-reject"]').exists()).toBe(false)
     await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
   })
 
   it('offers retry after approved delivery becomes unavailable', async () => {
@@ -1135,7 +1135,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     await wrapper.get('[data-ui="flow.checkpoint-resume"]').trigger('click')
     await flushPromises()
-    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 6)
+    expect(mocks.approveFlowExecution).toHaveBeenCalledWith('execution-1', 6, '/tmp/example')
   })
 
   it('keeps stop available while an execution is running', async () => {
@@ -1149,7 +1149,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
     await wrapper.get('[data-ui="flow.checkpoint-stop"]').trigger('click')
     await flushPromises()
-    expect(mocks.stopFlowExecution).toHaveBeenCalledWith('execution-1', 4)
+    expect(mocks.stopFlowExecution).toHaveBeenCalledWith('execution-1', 4, '/tmp/example')
   })
   it('shows the selected recorded run path and artifacts separately from flow definitions', async () => {
     const run = agentRun()

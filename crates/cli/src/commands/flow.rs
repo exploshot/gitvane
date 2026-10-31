@@ -12,6 +12,7 @@ use shared_types::flow::{
 };
 use workspace_runtime::flow_execution::{FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::LiveFlowRunner;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::FlowService;
 use workspace_runtime::flows;
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
@@ -46,6 +47,9 @@ const FLOW_RUN_STOP: &str = "flow.run.stop";
 const PACKAGE_INVALID: &str = "flow execution package is invalid";
 const PACKAGE_TOO_LARGE: &str = "flow execution package exceeds the size limit";
 const MAX_PACKAGE_JSON_BYTES: usize = 8 * 1024 * 1024;
+const REMOTE_FLOW_ARGUMENTS: &str =
+    "remote flows require --remote and --grant without --repo or --daemon";
+const REMOTE_FLOW_COMMAND: &str = "flow command is unavailable for remote repositories";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum FlowCommand {
@@ -471,7 +475,85 @@ async fn run_execution(
     }
 }
 
-pub async fn run(command: FlowCommand) -> Result<Output, Failure> {
+async fn run_remote_execution(
+    command: FlowRunCommand,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
+    let (operation, name) = match command {
+        FlowRunCommand::List { flow_id } => (FlowOperation::List { flow_id }, FLOW_RUN_LIST),
+        FlowRunCommand::ForRun { run_id } => (FlowOperation::ForRun { run_id }, FLOW_RUN_FOR_RUN),
+        FlowRunCommand::Start { id, version, package } => (
+            FlowOperation::Start {
+                flow_id: id,
+                version,
+                package: parse_package(&package)?,
+                record: None,
+            },
+            FLOW_RUN_START,
+        ),
+        FlowRunCommand::Status { id } => (FlowOperation::Get { id }, FLOW_RUN_STATUS),
+        FlowRunCommand::Approve { id, revision } => {
+            (FlowOperation::Approve { id, expected_revision: revision }, FLOW_RUN_APPROVE)
+        }
+        FlowRunCommand::Reject { id, revision } => {
+            (FlowOperation::Reject { id, expected_revision: revision }, FLOW_RUN_REJECT)
+        }
+        FlowRunCommand::Resume { id, revision } => {
+            (FlowOperation::Resume { id, expected_revision: revision }, FLOW_RUN_RESUME)
+        }
+        FlowRunCommand::Stop { id, revision } => {
+            (FlowOperation::Stop { id, expected_revision: revision }, FLOW_RUN_STOP)
+        }
+    };
+    let target = Target::open(global).await?;
+    let result = target.flow(operation).await.and_then(|response| match response {
+        FlowResult::Execution(execution) => execution_output(name, &execution),
+        FlowResult::List(executions) => {
+            let text = executions
+                .iter()
+                .map(|execution| {
+                    format!("{}\t{:?}\tr{}\n", execution.id, execution.state, execution.revision)
+                })
+                .collect::<String>();
+            Output::new(name, &executions, text)
+        }
+        FlowResult::ForRun(Some(execution)) => execution_output(name, &execution),
+        FlowResult::ForRun(None) => {
+            Output::new(name, &Option::<FlowExecution>::None, String::new())
+        }
+    });
+    Failure::settle(result, target.close().await)
+}
+
+async fn run_remote(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    let execution = match command {
+        FlowCommand::Run { command } => command,
+        FlowCommand::Start { id, version, package } => {
+            FlowRunCommand::Start { id, version, package }
+        }
+        FlowCommand::Status { id } => FlowRunCommand::Status { id },
+        FlowCommand::Approve { id, revision } => FlowRunCommand::Approve { id, revision },
+        FlowCommand::Reject { id, revision } => FlowRunCommand::Reject { id, revision },
+        FlowCommand::Stop { id, revision } => FlowRunCommand::Stop { id, revision },
+        _ => return Err(Error::Validation { reason: REMOTE_FLOW_COMMAND.to_owned() }.into()),
+    };
+    run_remote_execution(execution, global).await
+}
+
+pub async fn run(command: FlowCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+    if global.remote.is_some() || global.grant.is_some() {
+        if global.remote.is_none()
+            || global.grant.is_none()
+            || global.repo.is_some()
+            || global.daemon.is_some()
+        {
+            return Err(Error::Validation { reason: REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
+        }
+        return run_remote(command, global).await;
+    }
+    if global.daemon.is_some() {
+        return Err(Error::Validation { reason: REMOTE_FLOW_ARGUMENTS.to_owned() }.into());
+    }
     let command = match command {
         FlowCommand::Validate { path } => {
             let yaml = read_yaml(&path)?;

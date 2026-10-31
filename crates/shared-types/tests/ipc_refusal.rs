@@ -111,6 +111,20 @@ fn isolation_refusal_without_a_recorded_reason_stays_untagged() {
     );
 }
 
+#[test]
+fn unrelated_agent_run_refusal_rejects_a_micro_vm_reason() {
+    let error = Error::AgentRun { reason: AgentRunError::InvalidRequest };
+    let invalid = IpcRefusal::AgentRun {
+        reason: IpcAgentRunRefusal::InvalidRequest,
+        micro_vm_refusal: Some(MicroVmRefusal::MissingKvm),
+    };
+    assert!(!invalid.matches_code(error.code()));
+    let typed = RpcTypedFailure::from_error(&error).expect("typed failure");
+    let mut wire = serde_json::to_value(typed).expect("typed wire");
+    wire["refusal"]["microVmRefusal"] = json!("missingKvm");
+    assert!(serde_json::from_value::<RpcTypedFailure>(wire).is_err());
+}
+
 const TOOLING_CODE_PREFIX: &str = "agent_tooling_";
 const TOOLING_KIND: &str = "agentTooling";
 

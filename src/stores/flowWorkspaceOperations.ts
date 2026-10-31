@@ -23,6 +23,16 @@ function flowFailureText(reason: unknown): string {
   return FLOW_COPY.operationFailed
 }
 
+function flowExecutionFailureText(outcome: string | null, state: 'unavailable' | 'needs_attention'): string {
+  if (outcome === null) return FLOW_COPY.executionStates[state]
+  if (!outcome.startsWith(FLOW_COPY.isolationRefusalPrefix)) return outcome
+  const suffix = outcome.slice(FLOW_COPY.isolationRefusalPrefix.length)
+  if (!suffix.startsWith(FLOW_COPY.isolationRefusalReasonSeparator)) return FLOW_COPY.isolationUnavailable
+  const refusal = suffix.slice(FLOW_COPY.isolationRefusalReasonSeparator.length).trim()
+  if (refusal.length === 0) return FLOW_COPY.isolationUnavailable
+  return `${FLOW_COPY.isolationUnavailable} ${FLOW_COPY.isolationRefusalReasonLabel} ${refusal}`
+}
+
 export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperations', () => {
   const backgroundTasks = useBackgroundTasksStore()
   const executionFailureVersions = new Map<string, string>()
@@ -48,8 +58,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
       }
       const failed = [...execution.events].reverse().find(event => event.state === 'failed')
       const outcome = failed?.outcome
-      const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
-        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.executionStates[execution.state]
+      const reason = flowExecutionFailureText(outcome ?? null, execution.state)
       const version = JSON.stringify([execution.state, failed?.sequence ?? null, reason])
       if (executionFailureVersions.get(identity) === version) continue
       executionFailureVersions.set(identity, version)

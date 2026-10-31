@@ -83,7 +83,11 @@ impl IpcRefusal {
         match self {
             Self::ConflictAgent { .. } => code == "conflict_agent_refused",
             Self::AgentBus { reason } => code == reason.code(),
-            Self::AgentRun { reason, .. } => code == reason.code(),
+            Self::AgentRun { reason, micro_vm_refusal } => {
+                code == reason.code()
+                    && (micro_vm_refusal.is_none()
+                        || *reason == IpcAgentRunRefusal::IsolationUnavailable)
+            }
             Self::AgentTooling { reason } => code == reason.code(),
             Self::Stash { .. } => code == "stash_mutation_refused",
             Self::SubmoduleUrl { .. } => code == "submodule_url_unusable",

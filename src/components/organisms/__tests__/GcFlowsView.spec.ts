@@ -815,6 +815,27 @@ describe('GcFlowsView', () => {
     expect(useMessagesStore().items.every(item => !item.text.includes('MicroVm'))).toBe(true)
   })
 
+  it.each([
+    'guest image unavailable',
+    'invalid guest digest',
+    'KVM unavailable',
+  ])('keeps a recorded %s reason in the message centre', async (recordedReason) => {
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed',
+      outcome: `${FLOW_COPY.isolationRefusalPrefix}: ${recordedReason}`, attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([failed])
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', targetBranch: 'main' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    const expected = `${FLOW_COPY.isolationUnavailable} ${FLOW_COPY.isolationRefusalReasonLabel} ${recordedReason}`
+    const failures = useMessagesStore().items.filter(item => item.text === expected)
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.count).toBe(1)
+    expect(useMessagesStore().items.every(item => !item.text.includes('MicroVm'))).toBe(true)
+  })
+
   it('keeps a user-rejected flow out of the message centre', async () => {
     const rejected = executionFixture()
     rejected.state = 'rejected'

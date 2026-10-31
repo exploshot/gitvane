@@ -340,7 +340,10 @@ fn micro_vm_refusal_of(error: &Error) -> Option<MicroVmRefusal> {
 
 fn micro_vm_refusal_in(refusal: Option<&IpcRefusal>) -> Option<MicroVmRefusal> {
     match refusal {
-        Some(IpcRefusal::AgentRun { micro_vm_refusal, .. }) => *micro_vm_refusal,
+        Some(IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal,
+        }) => *micro_vm_refusal,
         _ => None,
     }
 }

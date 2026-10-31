@@ -13,10 +13,13 @@ import {
   AGENT_HISTORY_MAX_ARTIFACT_BYTES, AGENT_POOL_OBSERVABILITY_REFRESH_MS, AGENT_RUN_COPY,
 } from '@/constants/agentRuns'
 import { UI_LOCALE } from '@/constants/locale'
-import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolObservability } from '@/types/generated/bindings'
+import type { AgentArtifact, AgentRunDetail, AgentRunId, LimitSignal, ModelPoolBinding, ModelPoolObservability } from '@/types/generated/bindings'
 
 const props = defineProps<{ runId: AgentRunId; revision: number }>()
-const emit = defineEmits<{ state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }] }>()
+const emit = defineEmits<{
+  state: [value: { phase: 'loading' | 'ready' | 'unavailable' | 'error'; detail: AgentRunDetail | null }]
+  account: [value: { runId: AgentRunId; binding: ModelPoolBinding | null }]
+}>()
 const detail = ref<AgentRunDetail | null>(null)
 const agentRuns = useAgentRunsStore()
 const phase = ref<'loading' | 'ready' | 'unavailable' | 'error'>('loading')
@@ -39,6 +42,11 @@ const availablePool = computed(() => {
   const value = pool.value
   return value !== null && value !== 'unavailable' ? value.available : null
 })
+watch(availablePool, value => {
+  const latest = value?.bindings.reduce<ModelPoolBinding | null>(
+    (best, binding) => best === null || binding.generation > best.generation ? binding : best, null) ?? null
+  emit('account', { runId: props.runId, binding: latest })
+}, { immediate: true })
 const capacitySeries = computed(() => [...(availablePool.value?.capacity ?? [])].reverse())
 let generation = 0
 let historyReloadInFlight = false

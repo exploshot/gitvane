@@ -10,6 +10,7 @@ import { deriveAgentMap } from '@/composables/useAgentMap'
 import type { AgentMapFlowExecution } from '@/composables/useAgentMap'
 import { AGENT_MAP_COPY, AGENT_MAP_LAYOUT, AGENT_WORKBENCH_COPY } from '@/constants/agentRuns'
 import { visibleRepositoryText } from '@/utils/visibleRepositoryText'
+import type { AgentRecordedLogPhase } from '@/constants/agentRuns'
 import type { AgentRunsPhase } from '@/stores/agentRuns'
 import type { AgentRun, AgentRunDetail, AgentRunId, AgentWorktreeOwnership } from '@/types/generated/bindings'
 import type { NodeCanvasGraph } from '@/types/nodeCanvas'
@@ -25,7 +26,7 @@ const props = defineProps<{
   selectedRunUnavailable: boolean
   historyPhase: 'loading' | 'ready' | 'unavailable' | 'error'
   detail: AgentRunDetail | null
-  recordedLog: { phase: 'loading' | 'ready' | 'unavailable'; text: string }
+  recordedLog: { phase: AgentRecordedLogPhase; text: string }
   partialHistory: boolean
   loadingMore: boolean
 }>()
@@ -152,7 +153,7 @@ function selectNode(id: string): void {
     </div>
     <GcAgentWorkerConsole v-if="phase === 'ready' && selectedRunId !== null" :key="selectedRunId" context="map"
       :run-id="selectedRunId" :history-phase="historyPhase" :log="recordedLog"
-      :partial="partialHistory"
+      :partial-artifacts="detail !== null && detail.nextArtifactId !== null"
       :loading-more="loadingMore" :run-unavailable="selectedRunUnavailable" @load-more="emit('loadMore')" />
   </GcSurface>
 </template>

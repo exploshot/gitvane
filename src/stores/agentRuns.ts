@@ -5,7 +5,7 @@ import {
   AgentRunApiError, cancelAgentRun, getAgentRun, getAgentRunDetail, getAgentRunReplay, getModelPoolObservability, listAgentRuns,
   listAgentWorktreeOwners, pauseAgentRun, resumeAgentRun, subscribeAgentRuns,
 } from '@/api/agentRuns'
-import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunFailureCode, agentRunGroup, agentRunUnavailableReason } from '@/constants/agentRuns'
+import { AGENT_RUN_ALREADY_ADMITTED_CODE, AGENT_RUN_COPY, AGENT_RUN_GROUPS, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, agentRunFailureCode, agentRunFailureText, agentRunGroup } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { TASK_SETTLED, taskFailed, useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
@@ -19,12 +19,13 @@ export type AgentRunsPhase = 'idle' | 'loading' | 'ready' | 'repositoryUnavailab
 export type AgentRunAction = 'pause' | 'resume' | 'checkInbox' | 'cancel'
 
 function publishRunFailure(run: AgentRun): void {
-  const message = agentRunUnavailableReason(run.failure)
+  const message = agentRunFailureText(run.failure, run.state)
+  const messages = useMessagesStore()
+  messages.dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
   if (message === null) {
-    useMessagesStore().dismissIdentity({ kind: 'agent-run', subject: run.runId }, { kind: 'agent-run' })
     return
   }
-  useMessagesStore().add({ key: `agent-run:${run.runId}`,
+  messages.add({ key: `agent-run:${run.runId}`,
     identity: { kind: 'agent-run', subject: run.runId }, severity: 'error',
     failure: { kind: 'agent-run', code: agentRunFailureCode(run.failure) ?? AGENT_RUN_COPY.runFailed },
     source: AGENT_RUN_COPY.runFailed, text: message })
@@ -52,6 +53,21 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
   let unsubscribe: (() => void) | null = null
   let queue: Promise<void> = Promise.resolve()
   const reportedMissingRuns = new Set<AgentRunId>()
+  const failureTransitions = new Map<AgentRunId, string>()
+
+  function reconcileRunFailure(run: AgentRun, announce: boolean): void {
+    const previous = failureTransitions.get(run.runId)
+    if (run.failure === null) {
+      if (previous === undefined) return
+      failureTransitions.delete(run.runId)
+      publishRunFailure(run)
+      return
+    }
+    const transition = `${run.state}:${String(run.failure)}`
+    if (previous === transition) return
+    failureTransitions.set(run.runId, transition)
+    if (announce || previous !== undefined) publishRunFailure(run)
+  }
 
   function currentPhase(): AgentRunsPhase {
     return phase.value
@@ -175,7 +191,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         run: () => openTracked(path) } })
   }
 
-  async function loadRows(path: string, epoch: number): Promise<void> {
+  async function loadRows(path: string, epoch: number, announce: boolean): Promise<void> {
     const collected: Record<string, AgentRun> = {}
     const cursors = new Set<string>()
     let cursor: string | null = null
@@ -184,7 +200,6 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (!current(path, epoch)) return
       for (const run of page.rows) {
         collected[run.runId] = run
-        publishRunFailure(run)
       }
       cursor = page.nextCursor
       if (cursor !== null) {
@@ -193,6 +208,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       }
     } while (cursor !== null)
     runs.value = collected
+    for (const run of Object.values(collected)) reconcileRunFailure(run, announce)
   }
 
   async function loadOwners(path: string, epoch: number): Promise<void> {
@@ -214,14 +230,14 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     useMessagesStore().dismissKey(`agent-runs:${path}:ownership`)
   }
 
-  async function refetch(path: string, epoch: number): Promise<void> {
+  async function refetch(path: string, epoch: number, announce: boolean): Promise<void> {
     await loadOwners(path, epoch)
-    if (current(path, epoch) && phase.value !== 'repositoryUnavailable') await loadRows(path, epoch)
+    if (current(path, epoch) && phase.value !== 'repositoryUnavailable') await loadRows(path, epoch, announce)
   }
 
   async function recoverGap(path: string, epoch: number, nextSequence: number): Promise<void> {
     if (!current(path, epoch) || nextSequence <= lastSequence.value) return
-    await refetch(path, epoch)
+    await refetch(path, epoch, true)
     if (current(path, epoch) && phase.value !== 'repositoryUnavailable') {
       lastSequence.value = Math.max(lastSequence.value, nextSequence)
     }
@@ -234,7 +250,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       if (!current(path, epoch)) return
       if (run.runId !== event.runId) throw new Error(AGENT_RUN_COPY.failed)
       runs.value[event.runId] = run
-      publishRunFailure(run)
+      reconcileRunFailure(run, true)
     } else if (event.revision >= known.revision) {
       if (event.revision > known.revision || event.state !== known.state
         || event.state === 'failed' || event.state === 'recoveryBlocked' || known.failure !== null) {
@@ -244,7 +260,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
         const latest = runs.value[event.runId]
         if (latest === undefined || revised.revision >= latest.revision) {
           runs.value[event.runId] = revised
-          publishRunFailure(revised)
+          reconcileRunFailure(revised, true)
         }
       }
     }
@@ -300,7 +316,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
     phase.value = 'loading'
     const epoch = generation
     try {
-      await refetch(path, epoch)
+      await refetch(path, epoch, false)
       if (!current(path, epoch) || currentPhase() !== 'loading') return
       await replay(path, epoch)
       if (!current(path, epoch) || currentPhase() !== 'loading') return
@@ -355,7 +371,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
       const currentRun = runs.value[updated.runId]
       if (currentRun === undefined || updated.revision >= currentRun.revision) {
         runs.value[updated.runId] = updated
-        publishRunFailure(updated)
+        reconcileRunFailure(updated, true)
       }
       await loadOwners(path, epoch)
     } catch (reason) {
@@ -367,7 +383,7 @@ export const useAgentRunsStore = defineStore('agentRuns', () => {
           const known = runs.value[run.runId]
           if (current(path, epoch) && (known === undefined || updated.revision >= known.revision)) {
             runs.value[run.runId] = updated
-            publishRunFailure(updated)
+            reconcileRunFailure(updated, true)
           }
         } catch (refreshError) { publishOperationFailure(refreshError, path, epoch) }
       } else publishOperationFailure(reason, path, epoch)

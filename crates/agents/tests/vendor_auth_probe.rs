@@ -15,6 +15,7 @@ const CLAUDE_CREDENTIAL_FILE: &str = ".credentials.json";
 const CREDENTIAL_BYTES: &[u8] = b"credential";
 const VALID_CREDENTIAL_BYTES: &[u8] = br#"{"session":"present"}"#;
 const OVERSIZED_CREDENTIAL_BYTES: usize = 1_048_577;
+const OVERSIZED_MANAGED_CREDENTIAL_BYTES: u64 = 4 * 1_048_576 + 1_025;
 const ORIGINAL_SESSION: &[u8] = br#"{"session":"original"}"#;
 const REFRESHED_SESSION: &[u8] = br#"{"session":"refreshed"}"#;
 const COMPETING_REFRESH: &[u8] = br#"{"session":"competing-refresh"}"#;
@@ -30,6 +31,7 @@ const PUBLICATION_WAIT: Duration = Duration::from_millis(500);
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const SETTLED_CREDENTIAL_PREFIX: &str = ".settled-";
+const RESCUE_CREDENTIAL_PREFIX: &str = ".rescue-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const SETTLEMENT_INSPECTION_MODE: u32 = 0o700;
 const PRIVATE_SETTLEMENT_MODE: u32 = 0o300;
@@ -234,7 +236,9 @@ fn publish_with_cleanup(
             before_publish: || {},
             after_publish: || {},
             before_cleanup,
+            before_settlement: |_| {},
             before_unlink: || {},
+            after_unlink: || {},
         },
     )
 }
@@ -256,7 +260,9 @@ fn publish_with_unlink(
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
+            before_settlement: |_| {},
             before_unlink,
+            after_unlink: || {},
         },
     )
 }
@@ -757,6 +763,162 @@ fn host_write_between_cleanup_verification_and_unlink_is_preserved() {
 }
 
 #[test]
+fn host_replacement_between_cleanup_verification_and_unlink_is_preserved() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let settled_count = std::cell::Cell::new(0);
+    let outcome =
+        publish_with_unlink(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            let settled = settled_entries(&profile);
+            settled_count.set(settled.len());
+            assert_eq!(settled_count.get(), 1);
+            let staged = profile.join(STAGED_LOGIN_FILE);
+            std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+            std::fs::rename(&staged, profile.join(&settled[0])).expect("replace settled path");
+        });
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(settled_count.get() >= 1);
+    assert_eq!(std::fs::read(&retained).expect("preserved login"), HOST_LOGIN);
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+}
+
+#[test]
+fn oversized_host_write_before_cleanup_removal_is_preserved() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let host = std::fs::OpenOptions::new()
+        .write(true)
+        .open(profile.join(MANAGED_CREDENTIAL_FILE))
+        .expect("host descriptor");
+    let settled_count = std::cell::Cell::new(0);
+    let outcome =
+        publish_with_unlink(&root, &profile, REFRESHED_SESSION, COMPETING_REFRESH, || {
+            settled_count.set(settled_entries(&profile).len());
+            assert_eq!(settled_count.get(), 1);
+            host.set_len(OVERSIZED_MANAGED_CREDENTIAL_BYTES).expect("oversized host write");
+            host.sync_all().expect("host sync");
+        });
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(settled_count.get() >= 1);
+    assert_eq!(
+        std::fs::metadata(&retained).expect("preserved login").len(),
+        OVERSIZED_MANAGED_CREDENTIAL_BYTES
+    );
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+}
+
+#[test]
+fn failed_settlement_rename_reconciles_own_temporary_file() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let staged_count = std::cell::Cell::new(0);
+    let collision = std::cell::RefCell::new(None::<PathBuf>);
+    let outcome = replace_selected_cli_credential_with_cleanup_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        COMPETING_REFRESH,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup: || {
+                staged_count.set(temporary_entries(&profile).len());
+                assert_eq!(staged_count.get(), 1);
+            },
+            before_settlement: |path: &Path| {
+                std::fs::write(path, HOST_LOGIN).expect("settlement collision");
+                *collision.borrow_mut() = Some(path.to_path_buf());
+            },
+            before_unlink: || {},
+            after_unlink: || {},
+        },
+    );
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(staged_count.get() >= 1);
+    assert_eq!(
+        std::fs::read(collision.into_inner().expect("collision path")).expect("login"),
+        HOST_LOGIN
+    );
+    assert_eq!(settlement_entries(&profile).len(), 1);
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(retained.exists());
+}
+
+#[test]
+fn oversized_host_write_after_first_unlink_keeps_full_inode() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    assert_eq!(
+        publish(&root, &profile, || {}, || {}).expect("first publication"),
+        CredentialPublication::Published
+    );
+    let host = std::fs::OpenOptions::new()
+        .write(true)
+        .open(profile.join(MANAGED_CREDENTIAL_FILE))
+        .expect("host descriptor");
+    let backup_count = std::cell::Cell::new(0);
+    let outcome = replace_selected_cli_credential_with_cleanup_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        COMPETING_REFRESH,
+        CredentialPublicationHooks {
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup: || {},
+            before_settlement: |_| {},
+            before_unlink: || {},
+            after_unlink: || {
+                backup_count.set(settlement_members(&profile, RESCUE_CREDENTIAL_PREFIX).len());
+                assert_eq!(backup_count.get(), 1);
+                host.set_len(OVERSIZED_MANAGED_CREDENTIAL_BYTES).expect("oversized host write");
+                host.sync_all().expect("host sync");
+            },
+        },
+    );
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(backup_count.get() >= 1);
+    assert_eq!(
+        std::fs::metadata(&retained).expect("preserved login").len(),
+        OVERSIZED_MANAGED_CREDENTIAL_BYTES
+    );
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+}
+
+#[test]
 fn host_link_added_between_cleanup_verification_and_unlink_survives() {
     let (_temporary, root, profile) = profile();
     let vendor = profile.join(CODEX_CREDENTIAL_FILE);
@@ -885,7 +1047,9 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
                 staged_count.set(temporary_entries(&profile).len());
                 assert!(staged_count.get() >= 1);
             },
+            before_settlement: |_| {},
             before_unlink: || {},
+            after_unlink: || {},
         },
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
@@ -974,7 +1138,9 @@ fn replaced_first_publication_temporary_file_is_preserved() {
                 std::fs::write(profile.join(relative), HOST_LOGIN)
                     .expect("replace temporary credential");
             },
+            before_settlement: |_| {},
             before_unlink: || {},
+            after_unlink: || {},
         },
     );
     let preserved = match outcome {

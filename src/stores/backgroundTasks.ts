@@ -378,33 +378,33 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           busyJobPoll(id, sequence, job, { code })
           current.phase = 'queued'
           current.progress = null
+          const timer = jobTimers.get(id)
+          if (timer !== undefined) clearInterval(timer)
+          jobTimers.delete(id)
           const retry = busyRetries.get(current.id)
           if (retry === undefined) return
-          const scheduleRetry = (): void => {
-            if (busyRetryTimers.has(current.id)) return
-            const delay = Math.max(0, (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now())
-            busyRetryTimers.set(current.id, setTimeout(() => {
-              busyRetryTimers.delete(current.id)
-              const activeJob = find(id)?.job
-              if (activeJob === null || activeJob === undefined
-                || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
-              try {
-                retry()
-              } catch (reason: unknown) {
-                if (isTransientBusy(reason) || isCredentialPending(reason)) {
-                  const backoff = busyPolls.get(id)
-                  if (backoff === undefined) {
-                    fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
+          if (!busyRetryTimers.has(current.id)) {
+            const schedule = (): void => {
+              const delay = Math.max(BACKGROUND_TASK_JOB_POLL_MS, (busyPolls.get(id)?.nextAt ?? Date.now()) - Date.now())
+              busyRetryTimers.set(current.id, setTimeout(() => {
+                busyRetryTimers.delete(current.id)
+                const activeJob = find(id)?.job
+                if (activeJob === null || activeJob === undefined
+                  || activeJob.queryKey !== job.queryKey || activeJob.sequence !== job.sequence) return
+                try {
+                  retry()
+                } catch (reason: unknown) {
+                  if (isTransientBusy(reason) || isCredentialPending(reason)) {
+                    const attempts = Math.min((busyPolls.get(id)?.attempts ?? 0) + 1, BACKGROUND_TASK_JOB_BUSY_MAX_ATTEMPTS)
+                    busyPolls.set(id, { attempts, nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** attempts })
+                    schedule()
                     return
                   }
-                  busyPolls.set(id, { attempts: backoff.attempts,
-                    nextAt: Date.now() + BACKGROUND_TASK_JOB_POLL_MS * 2 ** backoff.attempts })
-                  scheduleRetry()
-                  return
+                  fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
                 }
-                fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), null, true, ipcErrorCode(reason))
-              }
-            }, delay))
+              }, delay))
+            }
+            schedule()
           }
           scheduleRetry()
           return
@@ -982,6 +982,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
         busyPolls.delete(id)
         task.job = null
       }
+      if (retry === null && !jobTimers.has(id) && !busyRetryTimers.has(task.id)) {
+        abandon(id)
+        return null
+      }
       task.phase = 'queued'
       task.queuedAt = Date.now()
       task.queuedWaitMs = null
@@ -1087,11 +1091,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       else abandon(id)
       return value
     } catch (reason: unknown) {
-      const code = ipcErrorCode(reason)
       const outcome = tracking.failure?.(reason)
       store.fail(id, outcome?.kind === 'failed' ? outcome.message : errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure),
         tracking.retry ?? null, tracking.publishMessage !== false,
-        outcome?.kind === 'failed' ? outcome.code : code, tracking.toast ?? false, undefined,
+        outcome?.kind === 'failed' ? outcome.code : ipcErrorCode(reason), tracking.toast ?? false, undefined,
         tracking.exhaustedTransient)
       throw reason
     } finally {

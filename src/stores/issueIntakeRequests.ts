@@ -749,6 +749,7 @@ function create(context: IssueIntakeRequestsContext) {
     } finally {
       if (credentialUnavailable && !unavailable && path === props.repoPath && requestId === trackerRequest.value) {
         background.wait(taskId)
+        background.reveal(taskId)
         pendingTrackerTask = taskId
       } else if (owner !== generation.value || requestId !== trackerRequest.value || unavailable) background.abandon(taskId)
       else if (failed && automatic) background.abandon(taskId)

@@ -67,11 +67,11 @@ export const useFileInspectionStore = defineStore('fileInspection', () => {
           const response = await operation(repoPath, path, revision, submitJob)
           activeJob = null
           if (cancelled || response.status !== 'error' || !isTransientBusy(response.error)) return response
-          tasks.fail(id, response.error.message, null, true, ipcErrorCode(response.error))
+          tasks.wait(id)
         } catch (reason: unknown) {
           activeJob = null
           if (cancelled || !isTransientBusy(reason)) throw reason
-          tasks.fail(id, errorMessage(reason, COPY.unavailable), null, true, ipcErrorCode(reason))
+          tasks.wait(id)
         }
         await new Promise<void>(resolve => setTimeout(resolve, transientRetryDelayMs(attempt)))
       }

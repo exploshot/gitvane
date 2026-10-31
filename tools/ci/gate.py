@@ -953,7 +953,7 @@ def run(args):
                         return 1
                     termination_complete = True
                     for copier in copiers:
-                        copier.join(timeout=STOP_SECONDS)
+                        copier.join(timeout=KILL_WAIT_SECONDS)
                     print(f'gate-silence: {RED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(min(POLL_SECONDS,

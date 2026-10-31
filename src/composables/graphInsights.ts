@@ -2,9 +2,10 @@ import { commandsForOwner } from '@/api/ipcCommands'
 import { isSuperseded } from '@/utils/superseded'
 import type { Superseded } from '@/utils/superseded'
 import { unwrapIpc } from '@/api/ipcResult'
-import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome, JobId } from '@/types/generated/bindings'
+import type { GraphDateMap, GraphDateMapOutcome, GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRangeOutcome, IpcError, JobId, Result } from '@/types/generated/bindings'
 import { GRAPH_MINIMAP_MAX_BINS } from '@/constants/graphInsights'
-import { retryTransientRead } from '@/utils/ipcError'
+import { abandonedWait, retryTransientRead } from '@/utils/ipcError'
+import { issueJobId } from '@/utils/jobId'
 
 export type { GraphHeatMetric, GraphHeatRangeOutcome, GraphDateMap, GraphDateSelection } from '@/types/generated/bindings'
 
@@ -38,17 +39,29 @@ export function graphDateWindow(selection: GraphDateSelection | null): { first: 
   return { first, count: last - first + 1 }
 }
 
+async function retryInsightRead<T>(job: JobId, wait: () => boolean,
+  read: (currentJob: JobId) => Promise<Result<T, IpcError>>, onJob?: (currentJob: JobId) => void): Promise<Result<T, IpcError>> {
+  let submitted = false
+  return retryTransientRead(async () => {
+    const currentJob = submitted ? await issueJobId(job.queryKey) : job
+    submitted = true
+    if (!wait()) return abandonedWait<T>()
+    onJob?.(currentJob)
+    return read(currentJob)
+  }, { wait, retryRepositoryChange: false })
+}
+
 export const graphInsightsIpc = {
-  dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object): Promise<GraphDateMapOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, job))
+  dateMap: async (repoPath: string, snapshot: string, job: JobId, owner: object, wait: () => boolean, onJob?: (currentJob: JobId) => void): Promise<GraphDateMapOutcome | Superseded> => {
+    const result = await retryInsightRead(job, wait, currentJob => commandsForOwner(owner).getGraphDateMap(repoPath, snapshot, currentJob), onJob)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object): Promise<GraphDateSelectionOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, job))
+  dateSelection: async (repoPath: string, snapshot: string, fromTimestamp: number, toTimestamp: number, job: JobId, owner: object, wait: () => boolean, onJob?: (currentJob: JobId) => void): Promise<GraphDateSelectionOutcome | Superseded> => {
+    const result = await retryInsightRead(job, wait, currentJob => commandsForOwner(owner).getGraphDateSelection(repoPath, { snapshot, fromTimestamp, toTimestamp }, currentJob), onJob)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
-  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object): Promise<GraphHeatRangeOutcome | Superseded> => {
-    const result = await retryTransientRead(() => commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, job))
+  heatRange: async (repoPath: string, snapshot: string, start: number, count: number, metric: GraphHeatMetric, job: JobId, owner: object, wait: () => boolean, onJob?: (currentJob: JobId) => void): Promise<GraphHeatRangeOutcome | Superseded> => {
+    const result = await retryInsightRead(job, wait, currentJob => commandsForOwner(owner).getGraphHeatRange(repoPath, { snapshot, start, count, metric }, currentJob), onJob)
     return isSuperseded(result) ? result : unwrapIpc(result)
   },
 }

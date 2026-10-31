@@ -155,7 +155,7 @@ describe('branch integration recovery', () => {
     await integration.recover('/repo')
     expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(1)
     expect(useMessagesStore().items.find(item => item.detail === message)?.text).toBe(BRANCH_INTEGRATION_COPY.recoveryFailed)
-    expect(useMessagesStore().items.find(item => item.detail === message)?.source).toBe(BRANCH_INTEGRATION_COPY.recoveryFailed)
+    expect(useMessagesStore().items.find(item => item.detail === message)?.source).toBe(BRANCH_INTEGRATION_COPY.resultTitle)
     expect(useToastStore().items).toHaveLength(1)
     expect(integration.error).toBeNull()
     expect(dialog.getComponent(GcModal).props('open')).toBe(false)

@@ -50,8 +50,6 @@ EXPECTED_IGNORED_TESTS = {
         'session::live_guest_reads_embedded_manifest_from_base_image',
         'session::live_guest_selected_cli_profile_stays_in_tmpfs_and_is_revoked',
         'session::live_guest_agent_reads_file_written_by_setup_overlay',
-        'session::live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle',
-        'session::live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle',
         'session::live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives',
         'session::live_guest_large_stdout_survives_delayed_reader_in_order',
         'session::live_guest_egress_selected_model_package_and_denials_reach_run_stream',
@@ -173,6 +171,7 @@ SERIAL_BUDGET_TESTS = {
         'backend::preview_forwarding_releases_idle_stream_slots_and_stops_promptly',
         'session::native_handshake_reader_rejects_silent_guest_within_deadline',
         'session::guest_mcp_exchange_times_out_and_closes_session',
+        'session::stop_during_worktree_scan_confirms_teardown_and_ends_checks',
     ),
     'agents/worker': (
         'non_cooperative_job_keeps_quarantined_lease_until_thread_finishes',
@@ -183,7 +182,7 @@ DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILI
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 85),
     'git-engine': ('git_engine_integration', 2334),
-    'agents': ('agents_integration', 489),
+    'agents': ('agents_integration', 492),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 1095),
     'ngg': ('ngg_integration', 688),
@@ -193,7 +192,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1306),
     'gitvane-cli': ('gitvane_cli_integration', 1368),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 483, 'git-engine': 2330, 'ngg': 679, 'shared-types': 460, 'workspace-runtime': 1311, 'gitvane-cli': 1368}
+MACOS_CONSOLIDATED_TESTS = {'agents': 486, 'git-engine': 2330, 'ngg': 679, 'shared-types': 460, 'workspace-runtime': 1311, 'gitvane-cli': 1368}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1333}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 12),
@@ -233,7 +232,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'agent-mcp': 'eb83a17c366f580ef7567c2717a2350aef7369e7417a2d699b6dd03f5299214a',
     'git-engine': '75e739fe9097e327a17ae457d0f9a3360fd404ec9d000dbb96426ce832375b2c',
-    'agents': '4b921d01f091ce3c0ab76150f34ce0b94caa435958394a1ec8b964cd8aabf6b9',
+    'agents': '326895bead6303db35a8182b9ac08f88a6ac3d2b85daee9a873cf69eaab65f96',
     'ngg': '68a8437227cc3a509c0b9d397d5240b91c8e1bbfb32aa10c832f071969361782',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
     'gitvane-core/remote_consent': 'aeee09e0d1756c4e0403481fbf27e7d4d109d98ce360b35ce3b8fff59da09ca0',
@@ -259,7 +258,7 @@ EXPECTED_NAME_DIGESTS = {
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '58975dd37ea43b0a648355bbd3478bb6198ab4ff1063a66165a0e7ef9483b1eb',
-    'agents': '7abbf9e4caf328af17e2a359cc0a4e04371c06682499f82d61409c210184f831',
+    'agents': '3df710a7910bfc43ead171337438133f1807ba095eebbf8c4e54c41a170038fd',
     'ngg': 'f72ecc110b653c661ac3c8d712d3ef56d1f2421e90ee98fbe9eb1f76f678feac',
     'shared-types': '56a3e8bd555d8596eb3cc0b39fe997b73a8de300bf08bc1127d7b5d1e1ed7b2c',
     'gitvane-cli': 'c9db8117419b77f260182a3452727b0ac301fcdbb72f84168d17ece8dd2247d2',

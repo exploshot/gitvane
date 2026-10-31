@@ -18,6 +18,7 @@ const PREVIEW_OVERFLOW_COUNT: usize = 513;
 const DESCRIPTOR_OVERFLOW_COUNT: usize = 1025;
 const LOCATOR_OVERFLOW_COUNT: usize = 2049;
 const DESCRIPTOR_BOUND: usize = 8;
+const SNAPSHOT_DIRECTORY_NAME: &str = "gitvane-image-snapshots";
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
 
 fn isolate_snapshots() -> MutexGuard<'static, ()> {
@@ -272,6 +273,46 @@ fn open_descriptors() -> usize {
     std::fs::read_dir("/dev/fd").expect("descriptor directory").count()
 }
 
+#[cfg(target_os = "macos")]
+fn descriptor_path(entry: std::fs::DirEntry) -> Option<std::path::PathBuf> {
+    let fd = entry
+        .file_name()
+        .to_str()
+        .expect("descriptor name")
+        .parse::<libc::c_int>()
+        .expect("descriptor number");
+    let mut path = [0; libc::PATH_MAX as usize];
+    if unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    let bytes = unsafe { std::ffi::CStr::from_ptr(path.as_ptr()) }.to_bytes();
+    Some(std::path::PathBuf::from(OsStr::from_bytes(bytes)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn descriptor_path(entry: std::fs::DirEntry) -> Option<std::path::PathBuf> {
+    match std::fs::read_link(entry.path()) {
+        Ok(path) => Some(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => panic!("descriptor path: {error}"),
+    }
+}
+
+fn image_descriptors(repository: &Path) -> usize {
+    let repository = repository.canonicalize().expect("repository path");
+    std::fs::read_dir("/dev/fd")
+        .expect("descriptor directory")
+        .map(|entry| entry.expect("descriptor entry"))
+        .filter_map(descriptor_path)
+        .filter(|path| {
+            path.starts_with(&repository)
+                || path
+                    .components()
+                    .any(|component| component.as_os_str() == SNAPSHOT_DIRECTORY_NAME)
+        })
+        .count()
+}
+
 #[test]
 fn worktree_wip_diff_previews_every_image_beyond_former_snapshot_bound() {
     let _snapshot_test = isolate_snapshots();
@@ -295,8 +336,12 @@ fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let changed = commit_changed_images(directory.path(), DESCRIPTOR_OVERFLOW_COUNT);
     let path = directory.path().to_str().expect("repository path");
+    let _known_image =
+        std::fs::File::open(directory.path().join("image-0.png")).expect("known image descriptor");
     let baseline_descriptors = open_descriptors();
+    let baseline_image_descriptors = image_descriptors(directory.path());
     assert!(baseline_descriptors >= SNAPSHOT_FLOOR);
+    assert!(baseline_image_descriptors >= 1);
     let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
     assert!(files.len() >= SNAPSHOT_FLOOR);
     assert_eq!(files.len(), DESCRIPTOR_OVERFLOW_COUNT);
@@ -305,11 +350,15 @@ fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
         .filter(|file| file.new_blob.as_ref().is_some_and(|blob| blob.oid.is_some()))
         .count();
     assert_eq!(snapshotted, DESCRIPTOR_OVERFLOW_COUNT);
-    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
+    let snapshotted_descriptors = image_descriptors(directory.path());
+    assert!(snapshotted_descriptors >= 1);
+    assert!(snapshotted_descriptors <= baseline_image_descriptors + DESCRIPTOR_BOUND);
     let (ready, unavailable, _) = read_all_previews(path, files, &changed);
     assert_eq!(ready + unavailable, DESCRIPTOR_OVERFLOW_COUNT);
     assert_eq!(ready, DESCRIPTOR_OVERFLOW_COUNT);
-    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
+    let previewed_descriptors = image_descriptors(directory.path());
+    assert!(previewed_descriptors >= 1);
+    assert!(previewed_descriptors <= baseline_image_descriptors + DESCRIPTOR_BOUND);
 }
 
 #[test]

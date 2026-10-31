@@ -24,6 +24,22 @@ const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
+const HELPER_STUB: &str = concat!("#!", "/bin/sh\nexit 0\n");
+
+fn install_native_launcher(root: &Path) -> PathBuf {
+    let source = root.join("source");
+    let destination = root.join("bin");
+    fs::create_dir(&source).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_gv"), source.join(EXECUTABLE_NAME)).unwrap();
+    let helper = source.join(HELPER_NAME);
+    fs::write(&helper, HELPER_STUB).unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let installer = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci/install_cli.py");
+    let output =
+        Command::new("python3").arg(installer).arg(&source).arg(&destination).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    destination.join(RELEASES_NAME)
+}
 
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
@@ -196,16 +212,10 @@ fn launcher_preserves_occupied_fd_63() {
 #[test]
 fn native_launcher_runs_without_python_on_path() {
     let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(".gv-releases");
-    let current = releases.join("build");
-    std::fs::create_dir_all(&current).unwrap();
-    std::fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
-    std::fs::copy(executable, releases.join("launcher")).unwrap();
-    std::fs::copy(executable, current.join("gv")).unwrap();
-    std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
-    let output = Command::new(releases.join("launcher"))
+    let releases = install_native_launcher(root.path());
+    let output = Command::new(releases.join(LAUNCHER_NAME))
         .arg("--help")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
         .env("PATH", "/nonexistent")
         .output()
         .unwrap();
@@ -216,20 +226,20 @@ fn native_launcher_runs_without_python_on_path() {
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
     let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(RELEASES_NAME);
+    let releases = install_native_launcher(root.path());
+    let original = releases.join(fs::read_link(releases.join(CURRENT_NAME)).unwrap());
     let release = releases.join("nested").join("build");
-    fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
-    fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
-    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    fs::create_dir(release.parent().unwrap()).unwrap();
+    fs::rename(original, &release).unwrap();
     for target in ["./nested/build", "nested/build"] {
         let current = releases.join(CURRENT_NAME);
-        if current.exists() {
-            fs::remove_file(&current).unwrap();
-        }
+        fs::remove_file(&current).unwrap();
         std::os::unix::fs::symlink(target, &current).unwrap();
-        let output = Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output().unwrap();
+        let output = Command::new(releases.join(LAUNCHER_NAME))
+            .arg("--help")
+            .env("GITVANE_DATA_DIR", root.path().join("data"))
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));
     }
 }

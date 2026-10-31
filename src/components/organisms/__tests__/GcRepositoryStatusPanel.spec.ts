@@ -365,27 +365,38 @@ describe('GcRepositoryStatusPanel', () => {
     expect(sidebar.exists()).toBe(true)
   })
 
-  it('publishes one scheduler-saturated status load with the sidebar and panel mounted', async () => {
+  it('keeps scheduler-saturated status queued with the sidebar and panel mounted', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const error = { code: 'scheduler_saturated', message: 'Status scheduler is full' }
-    fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
+    fetchRepositoryStatus.mockResolvedValueOnce({ status: 'error', error })
+      .mockResolvedValueOnce({ status: 'error', error })
+      .mockResolvedValueOnce({ status: 'error', error })
+      .mockResolvedValue({ status: 'ok', data: emptyStatus })
     const { pinia, store, messages, wrapper } = mountPanel()
     const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
 
     const loading = store.loadRepository(REPO_PATH)
     await flushPromises()
 
-    for (let attempt = 1; attempt < TRANSIENT_READ_RETRY.attempts; attempt += 1) {
-      await vi.advanceTimersByTimeAsync(TRANSIENT_READ_RETRY.initialDelayMs
-        * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
+    expect(fetchRepositoryStatus).toHaveBeenCalledOnce()
+    expect(store.status).toBeNull()
+    expect(wrapper.attributes('aria-busy')).toBe('true')
+    expect(messages.items.filter(item => item.text === error.message)).toHaveLength(0)
+    for (let attempt = 1; attempt <= TRANSIENT_READ_RETRY.attempts; attempt += 1) {
+      await vi.advanceTimersByTimeAsync(attempt >= TRANSIENT_READ_RETRY.attempts
+        ? TRANSIENT_READ_RETRY.waitDelayMs
+        : TRANSIENT_READ_RETRY.initialDelayMs * TRANSIENT_READ_RETRY.multiplier ** (attempt - 1))
     }
     await loading
+    await flushPromises()
 
     const published = messages.items.filter(item => item.text === error.message)
-    expect(published).toHaveLength(1)
-    expect(published[0]?.count).toBe(1)
-    expect(published[0]?.failure?.code).toBe(error.code)
-    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
+    expect(fetchRepositoryStatus).toHaveBeenCalledTimes(TRANSIENT_READ_RETRY.attempts + 1)
+    expect(store.status).toEqual(emptyStatus)
+    expect(store.loadState).toBe('ready')
+    expect(published).toHaveLength(0)
+    expect(wrapper.attributes('aria-busy')).toBe('false')
+    expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
     expect(sidebar.exists()).toBe(true)
   })
 

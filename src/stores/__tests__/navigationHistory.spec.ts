@@ -10,10 +10,11 @@ import type { NavigationEntry } from '@/stores/shell'
 import { useShellStore } from '@/stores/shell'
 import type { TabId } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
-  listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
+  getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(), issueJobSequence: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -53,6 +54,8 @@ beforeEach(() => {
   commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: childCommit.sha })
+  commands.issueJobSequence.mockResolvedValue({ status: 'ok', data: 1 })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
   commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: null })
 })

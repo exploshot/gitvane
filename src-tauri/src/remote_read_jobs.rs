@@ -40,7 +40,7 @@ pub(super) enum JobKind {
 pub(super) enum TransportSettlement {
     Succeeded,
     HostCancelled,
-    Failed(String),
+    Failed { detail: String, code: String },
     OutcomeUnknown,
 }
 
@@ -213,7 +213,7 @@ impl ReadJobs {
         job: &JobId,
         registration: ReadRegistration,
         current: bool,
-        failure: Option<String>,
+        failure: Option<(String, String)>,
     ) -> Result<()> {
         let entry = self.registered(job, registration)?;
         if !current {
@@ -225,7 +225,7 @@ impl ReadJobs {
             return Err(cancelled(job, reason));
         }
         entry.progress.phase = match failure {
-            Some(detail) => JobPhase::Failed { detail },
+            Some((detail, code)) => JobPhase::Failed { detail, code: Some(code) },
             None => JobPhase::Succeeded,
         };
         Ok(())
@@ -247,7 +247,9 @@ impl ReadJobs {
                 reason: *entry.cancellation.get_or_insert(JobCancellationReason::SchedulerShutdown),
                 point: JobCancellationPoint::ReadCheckpoint,
             },
-            TransportSettlement::Failed(detail) => JobPhase::Failed { detail },
+            TransportSettlement::Failed { detail, code } => {
+                JobPhase::Failed { detail, code: Some(code) }
+            }
             TransportSettlement::OutcomeUnknown => outcome_unknown(),
         };
         Ok(())
@@ -353,7 +355,7 @@ impl ReadJobs {
 }
 
 fn outcome_unknown() -> JobPhase {
-    JobPhase::Failed { detail: super::OUTCOME_UNKNOWN.to_owned() }
+    JobPhase::Failed { detail: super::OUTCOME_UNKNOWN.to_owned(), code: None }
 }
 fn terminal(phase: &JobPhase) -> bool {
     matches!(phase, JobPhase::Succeeded | JobPhase::Failed { .. } | JobPhase::Cancelled { .. })

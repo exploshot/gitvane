@@ -3,9 +3,10 @@ import { listen } from '@tauri-apps/api/event'
 import { watch } from 'vue'
 import type { Ref } from 'vue'
 
-import { errorMessage } from '@/utils/ipcError'
+import { errorMessage, ipcErrorCode } from '@/utils/ipcError'
 import { commands } from '@/api/ipcCommands'
 import { REPOSITORY_REFRESH, REPOSITORY_UNAVAILABLE_ERROR_CODES, REPOSITORY_UNAVAILABLE_REASON_COPY, REPOSITORY_WATCH_COPY, repositoryPollingMessage } from '@/constants/repositoryRefresh'
+import { isRepositoryChangeCode } from '@/utils/transientErrors'
 import { useRepositoryStore } from '@/stores/repository'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useSettingsStore } from '@/stores/settings'
@@ -44,6 +45,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   let reportedFallback = false
   let reportedPath = repoPath.value
   let invalidationTimer: ReturnType<typeof setTimeout> | undefined
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let retryDelay: number = REPOSITORY_REFRESH.watchRetryInitialMs
 
   function setStatus(status: RepositoryWatchStatus): void {
     store.setTabWatchStatus(tabId, status)
@@ -87,9 +90,22 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     }
   }
 
-  async function restart(): Promise<void> {
+  function retry(): void {
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      void restart(true)
+    }, retryDelay)
+    retryDelay = Math.min(REPOSITORY_REFRESH.watchRetryMaxMs,
+      retryDelay * REPOSITORY_REFRESH.watchRetryMultiplier)
+  }
+
+  async function restart(retrying = false): Promise<void> {
     if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)
     invalidationTimer = undefined
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    retryTimer = undefined
+    if (!retrying) retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
     const requestEpoch = ++epoch
     const previous = current
     current = null
@@ -107,7 +123,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       const result = await commands.watchRepository(path, generation, tabId)
       if (result.status === 'error') {
         if (active && requestEpoch === epoch) {
-          if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) markRepositoryUnavailable(null, result.error.message)
+          if (isRepositoryChangeCode(result.error.code)) retry()
+          else if (REPOSITORY_UNAVAILABLE_ERROR_CODES.has(result.error.code)) markRepositoryUnavailable(null, result.error.message)
           else unavailable(result.error)
         }
         return
@@ -122,8 +139,14 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
         throw new Error(REPOSITORY_WATCH_COPY.mismatchedSubscription)
       }
       current = result.data
+      retryDelay = REPOSITORY_REFRESH.watchRetryInitialMs
       setStatus({ kind: 'active', message: REPOSITORY_WATCH_COPY.active })
-    } catch (reason: unknown) { if (active && requestEpoch === epoch) unavailable(reason) }
+    } catch (reason: unknown) {
+      if (active && requestEpoch === epoch) {
+        if (isRepositoryChangeCode(ipcErrorCode(reason))) retry()
+        else unavailable(reason)
+      }
+    }
   }
 
   function start(): void {
@@ -170,6 +193,8 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
   function stop(): void {
     if (invalidationTimer !== undefined) clearTimeout(invalidationTimer)
     invalidationTimer = undefined
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    retryTimer = undefined
     active = false
     epoch += 1
     stopWatchingInputs()

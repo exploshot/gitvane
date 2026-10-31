@@ -1,15 +1,17 @@
 import { MILLISECONDS_PER_SECOND } from '@/constants/time'
+export { isRepositoryChangeCode } from '@/utils/transientErrors'
 export const REPOSITORY_REFRESH = {
   intervalMs: 15_000,
   reconciliationMs: 60_000,
   watchRetryInitialMs: 1_000,
   watchRetryMaxMs: 15_000,
   watchRetryMultiplier: 2,
+  identityRetryAttempts: 6,
   refBurstSettleMs: 150,
   tokenPattern: /^[a-f0-9]{40}$/,
 } as const
 
-export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2 } as const
+export const TRANSIENT_READ_RETRY = { attempts: 3, initialDelayMs: 10, multiplier: 2, waitDelayMs: 250 } as const
 export const READ_LANE = {
   interactive: 'interactive',
   background: 'background',
@@ -46,6 +48,7 @@ export function isRepositoryChangeToken(value: unknown): value is string {
 export const REFRESH_COPY = {
   failed: 'Automatic refresh failed. The displayed repository state may be out of date.',
   invalid: 'The application returned an invalid repository change token.',
+  changedDuringCapture: 'The repository changed while refreshing.',
   invalidStackRevision: 'The application returned an invalid stack revision.',
   retry: 'Retry refresh',
 } as const
@@ -59,6 +62,7 @@ export const REPOSITORY_SETTINGS_TASK_IDENTITY = {
 export const REPOSITORY_SESSION_ERROR_CODE = 'repository_not_in_session'
 export const REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE = 'repository_path_unavailable'
 export const REMOTE_SESSION_UNAVAILABLE_ERROR_CODE = 'remote_connect'
+
 
 export const REPOSITORY_LOSS_ERROR_CODES: ReadonlySet<string> = new Set([
   'repository_not_found', REPOSITORY_PATH_UNAVAILABLE_ERROR_CODE,

@@ -99,7 +99,8 @@ use workspace_runtime::repository_scope::{
 };
 
 const AGENT_WORKERS: usize = 4;
-const DOORBELL_FAILURE_EXIT_CODE: i32 = 1;
+const DOORBELL_FAILURE_EXIT_CODE: i32 = 2;
+const GUEST_CLI_EXIT_CODE: i32 = 1;
 const DOORBELL_RELAY_NOT_BOUND_EXIT_CODE: i32 = 1;
 const SUCCESS_GUEST_EXIT_CODE: i32 = 0;
 const INBOX_RELAY_TEST_BIND_ATTEMPT: usize = 2;
@@ -1005,7 +1006,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     ready.notify_one();
                     closed.notified().await;
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return Err(Error::MicroVmRefused {
                         stage: MicroVmStage::Stream,
@@ -1042,7 +1043,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         .expect("send guest stderr");
                     tokio::time::sleep(QUEUED_RETRY_WAIT).await;
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return Err(Error::MicroVmFailed {
                         stage: MicroVmStage::Stream,
@@ -1059,7 +1060,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         close.notify_one();
                     });
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
-                        GuestExit::Code { code: DOORBELL_FAILURE_EXIT_CODE },
+                        GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
                     return std::future::pending().await;
                 }
@@ -5747,6 +5748,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     output_before_finish: Option<Arc<RunGate>>,
     read_while_running: bool,
 ) {
+    assert_ne!(DOORBELL_FAILURE_EXIT_CODE, DOORBELL_RELAY_NOT_BOUND_EXIT_CODE);
     let failure_injection = transition_failures.clone();
     let expect_no_output = matches!(
         send_failure.as_ref(),
@@ -5799,7 +5801,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         ) => Some(RunFailure::InboxDeliveryFailed),
         Some(DoorbellFailure::RelayClosesWithVmError(_, _, _)) => {
             Some(RunFailure::AgentCliExited {
-                code: DOORBELL_FAILURE_EXIT_CODE,
+                code: GUEST_CLI_EXIT_CODE,
                 diagnostic: Some(
                     shared_types::agent_runtime::CliExitDiagnostic::try_from(
                         GUEST_TURN_FAILED_MESSAGE.to_owned(),
@@ -5811,7 +5813,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         Some(DoorbellFailure::RelayTerminalBeforeClose(_, _, _)) => {
             Some(RunFailure::AgentCliExited {
-                code: DOORBELL_FAILURE_EXIT_CODE,
+                code: GUEST_CLI_EXIT_CODE,
                 diagnostic: None,
                 relay_reason: Some(RelayEndReason::Eof),
             })
@@ -5832,7 +5834,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         Some(DoorbellFailure::Transient(_, _)) => Some(RunFailure::InboxDeliveryFailed),
         Some(DoorbellFailure::RelayClosesCleanly(_, _)) => Some(RunFailure::AgentCliExited {
-            code: DOORBELL_FAILURE_EXIT_CODE,
+            code: GUEST_CLI_EXIT_CODE,
             diagnostic: None,
             relay_reason: Some(RelayEndReason::Eof),
         }),
@@ -6269,12 +6271,25 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
                 ));
             } else {
-                assert!(matches!(
-                    tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
-                        .await
-                        .expect("failed output deadline"),
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
+                let result = tokio::time::timeout(LIVE_STATE_DEADLINE, read.as_mut())
+                    .await
+                    .expect("failed output deadline");
+                if matches!(
+                    send_failure.as_ref(),
+                    Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
+                ) {
+                    let output = result.expect("failed guest CLI output");
+                    assert_eq!(
+                        output.text().as_str(),
+                        format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
+                    );
+                    assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
+                } else {
+                    assert!(matches!(
+                        result,
+                        Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
+                    ));
+                }
             }
         }
         if expect_no_output && !read_while_running {

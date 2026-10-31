@@ -394,6 +394,7 @@ pub enum RunFailure {
     AgentCliExited {
         code: i32,
         diagnostic: Option<CliExitDiagnostic>,
+        #[serde(rename = "relayReason")]
         relay_reason: Option<RelayEndReason>,
     },
     InboxProtocolRejected,

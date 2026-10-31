@@ -471,6 +471,9 @@ async fn guest_exit_failure(
     signal: &McpHostExitSignal,
     liveness: &RunnerLiveness,
 ) -> Result<Option<RunFailure>> {
+    if !relay_end_evidence(signal) {
+        return Ok(None);
+    }
     let RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Code { code })) = liveness
     else {
         return Ok(None);

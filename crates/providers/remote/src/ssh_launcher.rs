@@ -102,8 +102,7 @@ impl SshDaemonLauncher {
             child,
             worker_stop,
             sender,
-            ready_sender,
-            ready_line,
+            (ready_sender, ready_line),
             profile_refusal,
             stderr_sender,
             config.graceful_timeout,
@@ -194,8 +193,7 @@ async fn supervise(
     mut child: tokio::process::Child,
     stop: Cancellation,
     state: watch::Sender<State>,
-    ready: watch::Sender<bool>,
-    ready_line: Vec<u8>,
+    readiness: (watch::Sender<bool>, Vec<u8>),
     profile_refusal: Vec<u8>,
     stderr_tail: watch::Sender<SshStderrTail>,
     grace: Duration,
@@ -208,7 +206,7 @@ async fn supervise(
     match child.stdout.take() {
         Some(pipe) => {
             readers.spawn(async move {
-                (Stream::Stdout, read_output(pipe, None, Some((ready, ready_line))).await)
+                (Stream::Stdout, read_output(pipe, None, Some(readiness)).await)
             });
         }
         None => append(&mut failure, Error::SupervisorStopped),

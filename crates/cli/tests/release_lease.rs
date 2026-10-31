@@ -76,7 +76,7 @@ fn missing_release_directory_is_a_typed_error() {
 #[test]
 fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     let binary = Path::new(env!("CARGO_BIN_EXE_gv"));
-    let root = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let directory = root.path().join("searchable");
     fs::create_dir(&directory).unwrap();
     let executable = directory.join(EXECUTABLE_NAME);
@@ -207,14 +207,14 @@ fn launcher_preserves_occupied_fd_63() {
 
 #[test]
 fn native_launcher_runs_without_python_on_path() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let releases = root.path().join(".gv-releases");
     let current = releases.join("build");
     std::fs::create_dir_all(&current).unwrap();
     std::fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     std::fs::copy(executable, releases.join("launcher")).unwrap();
-    std::fs::copy(executable, current.join("gv")).unwrap();
+    std::fs::hard_link(executable, current.join("gv")).unwrap();
     std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
     let output = Command::new(releases.join("launcher"))
         .arg("--help")
@@ -227,14 +227,14 @@ fn native_launcher_runs_without_python_on_path() {
 
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("nested").join("build");
     fs::create_dir_all(&release).unwrap();
     fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
-    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    fs::hard_link(executable, release.join(EXECUTABLE_NAME)).unwrap();
     for target in ["./nested/build", "nested/build"] {
         let current = releases.join(CURRENT_NAME);
         if current.exists() {

@@ -7,7 +7,7 @@ use shared_types::flow::{
     FlowDefinition, FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary,
     FlowVersion,
 };
-use tauri::{AppHandle, Runtime, State, Window};
+use tauri::{AppHandle, Manager, Runtime, State, Window};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
@@ -31,12 +31,12 @@ async fn remote_flow(
     repo_path: Option<&str>,
     operation: FlowOperation,
     window: &Window,
-    remote: &RemoteConnectionService,
-    windows: &RemoteWindowRegistry,
 ) -> Result<Option<FlowResult>, IpcError> {
     match repo_path {
         Some(path) if remote_routing::is_remote(path)? => {
-            let route = RemoteRoute::new(window, remote, windows);
+            let remote = window.app_handle().state::<RemoteConnectionService>();
+            let windows = window.app_handle().state::<RemoteWindowRegistry>();
+            let route = RemoteRoute::new(window, remote.inner(), windows.inner());
             remote_routing::flow(Some(route), path, operation).await.map(Some)
         }
         _ => Ok(None),
@@ -77,10 +77,7 @@ pub async fn start_flow_execution(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
-    app: AppHandle,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FlowExecution, IpcError> {
     let record = if remote_routing::is_remote(&flow_package.repository_path)? {
         flows::ensure_builtin(&store).await?;
@@ -104,15 +101,21 @@ pub async fn start_flow_execution(
             record: record.map(Box::new),
         },
         &window,
-        remote.inner(),
-        windows.inner(),
     )
     .await?
     {
         return remote_execution(result);
     }
-    start_flow_execution_with_runtime(flow_id, version, flow_package, store, services, vm, app)
-        .await
+    start_flow_execution_with_runtime(
+        flow_id,
+        version,
+        flow_package,
+        store,
+        services,
+        vm,
+        window.app_handle().clone(),
+    )
+    .await
 }
 
 pub async fn start_flow_execution_with_runtime<R: Runtime>(
@@ -140,23 +143,18 @@ pub async fn approve_flow_execution(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
-    app: AppHandle,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
         repo_path.as_deref(),
         FlowOperation::Approve { id: id.clone(), expected_revision },
         &window,
-        remote.inner(),
-        windows.inner(),
     )
     .await?
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &vm, window.app_handle())
         .approve(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -171,23 +169,18 @@ pub async fn reject_flow_execution(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
-    app: AppHandle,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
         repo_path.as_deref(),
         FlowOperation::Reject { id: id.clone(), expected_revision },
         &window,
-        remote.inner(),
-        windows.inner(),
     )
     .await?
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &vm, window.app_handle())
         .reject(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -202,23 +195,18 @@ pub async fn stop_flow_execution(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     vm: State<'_, LocalCheckVmCapability>,
-    app: AppHandle,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
         repo_path.as_deref(),
         FlowOperation::Stop { id: id.clone(), expected_revision },
         &window,
-        remote.inner(),
-        windows.inner(),
     )
     .await?
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &vm, window.app_handle())
         .stop(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -231,17 +219,10 @@ pub async fn list_flow_executions(
     flow_id: String,
     repo_path: Option<String>,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<FlowExecution>, IpcError> {
-    if let Some(result) = remote_flow(
-        repo_path.as_deref(),
-        FlowOperation::List { flow_id: flow_id.clone() },
-        &window,
-        remote.inner(),
-        windows.inner(),
-    )
-    .await?
+    if let Some(result) =
+        remote_flow(repo_path.as_deref(), FlowOperation::List { flow_id: flow_id.clone() }, &window)
+            .await?
     {
         return match result {
             FlowResult::List(executions) => Ok(executions),
@@ -258,17 +239,9 @@ pub async fn get_flow_execution(
     id: String,
     repo_path: Option<String>,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<FlowExecution, IpcError> {
-    if let Some(result) = remote_flow(
-        repo_path.as_deref(),
-        FlowOperation::Get { id: id.clone() },
-        &window,
-        remote.inner(),
-        windows.inner(),
-    )
-    .await?
+    if let Some(result) =
+        remote_flow(repo_path.as_deref(), FlowOperation::Get { id: id.clone() }, &window).await?
     {
         return remote_execution(result);
     }
@@ -282,17 +255,10 @@ pub async fn get_flow_execution_for_run(
     run_id: String,
     repo_path: Option<String>,
     window: Window,
-    remote: State<'_, RemoteConnectionService>,
-    windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Option<FlowExecution>, IpcError> {
-    if let Some(result) = remote_flow(
-        repo_path.as_deref(),
-        FlowOperation::ForRun { run_id: run_id.clone() },
-        &window,
-        remote.inner(),
-        windows.inner(),
-    )
-    .await?
+    if let Some(result) =
+        remote_flow(repo_path.as_deref(), FlowOperation::ForRun { run_id: run_id.clone() }, &window)
+            .await?
     {
         return match result {
             FlowResult::ForRun(execution) => Ok(execution),

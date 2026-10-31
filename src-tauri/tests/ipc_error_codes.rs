@@ -126,17 +126,16 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
 
 #[test]
 fn agent_lease_and_remote_grant_errors_keep_distinct_ipc_codes() {
-    let cases = [
-        (Error::AgentLeaseAdvisoryBusy, IpcErrorCode::AgentLeaseAdvisoryBusy),
-        (Error::AgentLeaseAdvisoryInvalidFile, IpcErrorCode::AgentLeaseAdvisoryInvalidFile),
-        (Error::RemoteGrantRevoked, IpcErrorCode::RemoteGrantRevoked),
-    ];
-
-    for (error, expected) in cases {
+    fn assert_code(error: Error, expected: IpcErrorCode) {
         let ipc = IpcError::from(&error);
         assert_eq!(ipc.code, expected);
         assert_eq!(serde_json::to_value(expected).unwrap().as_str(), Some(error.code()));
     }
+
+    assert_code(Error::AgentLeaseAdvisoryBusy, IpcErrorCode::AgentLeaseAdvisoryBusy);
+    assert_code(Error::AgentLeaseAdvisoryInvalidFile, IpcErrorCode::AgentLeaseAdvisoryInvalidFile);
+    assert_code(Error::AgentLeaseOwnerStale, IpcErrorCode::AgentLeaseOwnerStale);
+    assert_code(Error::RemoteGrantRevoked, IpcErrorCode::RemoteGrantRevoked);
 }
 
 #[test]

@@ -688,6 +688,14 @@ pub trait MutationGuard: Send {
 pub trait MutationAdmission: Send + Sync {
     fn acquire(&self, admission: Arc<RepositoryAdmission>)
     -> Result<Box<dyn MutationGuard>, Error>;
+
+    fn acquire_for_operation(
+        &self,
+        admission: Arc<RepositoryAdmission>,
+        _operation: &MutationOperation,
+    ) -> Result<Box<dyn MutationGuard>, Error> {
+        self.acquire(admission)
+    }
 }
 
 pub fn guarded_mutation_path(
@@ -770,7 +778,7 @@ where
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
             external_checkpoint()?;
-            let guard = gate.acquire(Arc::clone(&admission))?;
+            let guard = gate.acquire_for_operation(Arc::clone(&admission), &operation)?;
             let (path, guard) = guarded_mutation_path(admission.canonical(), guard)?;
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {

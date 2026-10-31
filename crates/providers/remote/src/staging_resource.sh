@@ -1,8 +1,11 @@
 digest_hex_bytes=64
 nonce_hex_bytes=32
 private_file_mode=384
-private_executable_mode=448
 app_data_directory=gitvane-data
+system_sidecar_root=/usr/lib/GitVane
+root_uid=0
+non_root_write_mode=18
+single_link=1
 [ "$#" = 9 ] || fail
 [ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
 [ "${#5}" = "$digest_hex_bytes" ] || fail
@@ -31,14 +34,33 @@ case "$kind" in
         fi
         private_directory "$data"
         parent="$data"
+        directory="$parent/$kind"
+        if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
+            if mkdir -m 700 -- "$directory"; then :; else private_directory "$directory"; fi
+        fi
+        private_directory "$directory"
         ;;
-    sidecars) parent="$installed" ;;
+    sidecars)
+        for directory in "$system_sidecar_root" "$system_sidecar_root/sidecars"; do
+            [ -d "$directory" ] && [ ! -L "$directory" ] || fail
+            metadata "$directory"
+            [ "$owner" = "$root_uid" ] && [ "$((mode & non_root_write_mode))" -eq 0 ] || fail
+        done
+        destination="$system_sidecar_root/$6"
+        [ -f "$destination" ] && [ ! -L "$destination" ] || fail
+        metadata "$destination"
+        [ "$owner" = "$root_uid" ] && [ "$links" = "$single_link" ] && [ "$((mode & non_root_write_mode))" -eq 0 ] || fail
+        case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x "$destination" ] || fail ;; esac
+        size=$(wc -c < "$destination")
+        [ "$size" -eq "$7" ] || fail
+        case "$os" in
+            linux) checksum=$(sha256sum < "$destination") ;;
+            macos) checksum=$(shasum -a 256 < "$destination") ;;
+        esac
+        [ "$checksum" = "$8  -" ] || fail
+        exit 0
+        ;;
 esac
-directory="$parent/$kind"
-if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then
-    if mkdir -m 700 -- "$directory"; then :; else private_directory "$directory"; fi
-fi
-private_directory "$directory"
 temporary="$parent/.resource-$9"
 (set -C; : > "$temporary") || fail
 trap 'rm -f -- "$temporary"' EXIT
@@ -50,7 +72,6 @@ case "$os" in
     macos) checksum=$(shasum -a 256 < "$temporary") ;;
 esac
 [ "$checksum" = "$8  -" ] || fail
-case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) chmod 700 -- "$temporary" || fail ;; esac
 destination="$parent/$6"
 if [ -e "$destination" ] || [ -L "$destination" ]; then
     [ -f "$destination" ] || fail

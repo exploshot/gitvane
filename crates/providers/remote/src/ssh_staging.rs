@@ -193,6 +193,11 @@ async fn stage_resource_files(
     stop: Cancellation,
 ) -> Result<()> {
     for resource in bundle.into_files() {
+        let input = if resource.name.starts_with("sidecars/") {
+            Input::ResourceCheck
+        } else {
+            Input::File(resource.file)
+        };
         let mut random = [0_u8; 16];
         getrandom::fill(&mut random).map_err(|_| Error::ResourceBundleUnavailable)?;
         let nonce: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -204,15 +209,9 @@ async fn stage_resource_files(
             resource.digest,
             nonce,
         ]);
-        let capture = execute(
-            &capabilities.trust,
-            RESOURCE,
-            &arguments,
-            Input::File(resource.file),
-            stop.clone(),
-            Phase::Upload,
-        )
-        .await?;
+        let capture =
+            execute(&capabilities.trust, RESOURCE, &arguments, input, stop.clone(), Phase::Upload)
+                .await?;
         match capture.status {
             Err(Error::Exited { code: Some(POLICY_REFUSAL_EXIT), .. }) => {
                 return Err(Error::ResourceBundleUnavailable);
@@ -524,7 +523,7 @@ async fn execute(
     stop: Cancellation,
     phase: Phase,
 ) -> Result<Capture> {
-    let limit = if matches!(&payload, Input::File(_)) {
+    let limit = if matches!(&payload, Input::File(_) | Input::ResourceCheck) {
         RESOURCE_LIMIT
     } else if phase == Phase::Preparation {
         PREPARATION_LIMIT
@@ -549,7 +548,7 @@ async fn execute(
     let mut writer = tokio::spawn(async move {
         let mut payload = payload;
         match &mut payload {
-            Input::Empty => {}
+            Input::Empty | Input::ResourceCheck => {}
             Input::Artifact(artifact) => input.write_all(artifact.bytes()).await?,
             Input::Bootstrap(frame) => input.write_all(frame.as_bytes()).await?,
             Input::File(file) => {
@@ -789,6 +788,7 @@ fn invalid_probe() -> Error {
 
 pub(crate) enum Input {
     Empty,
+    ResourceCheck,
     Artifact(Arc<VerifiedDaemonArtifact>),
     Bootstrap(DaemonBootstrapFrame),
     File(std::fs::File),

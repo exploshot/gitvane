@@ -34,6 +34,7 @@ const RENEWED_AT: i64 = 2;
 const PREPARED_FILE_MODE: u32 = 0o600;
 const PREPARED_DIRECTORY_MODE: u32 = 0o700;
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
+const SYSTEM_SIDECARS: &str = "trusted-resources/sidecars";
 
 fn installed_resources(fixture: &Fixture) -> PathBuf {
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -45,6 +46,23 @@ fn installed_resources(fixture: &Fixture) -> PathBuf {
 
 fn staged_guest_resources(fixture: &Fixture) -> PathBuf {
     fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY).join("guest-image")
+}
+
+fn system_sidecars(fixture: &Fixture) -> PathBuf {
+    fixture.root.path().join(SYSTEM_SIDECARS)
+}
+
+fn provision_system_sidecars(fixture: &Fixture, resources: &Path) {
+    let destination = system_sidecars(fixture);
+    fs::create_dir_all(&destination).unwrap();
+    let names = ["cloud-hypervisor", "virtiofsd", "manifest.json"];
+    for name in names {
+        let target = destination.join(name);
+        fs::copy(resources.join("sidecars").join(name), &target).unwrap();
+        let mode = if name == "manifest.json" { 0o644 } else { 0o755 };
+        fs::set_permissions(target, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
 }
 
 fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
@@ -301,6 +319,7 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
     let fixture = Fixture::new("normal", HELPER);
     assert!(!include_str!("../../../workspace-runtime/src/guest_image_pins.txt").is_empty());
     let resources = resource_fixture(fixture.root.path());
+    provision_system_sidecars(&fixture, &resources);
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
     let owner = prepare_and_launch_with_resources(
@@ -315,7 +334,7 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
     let installed = installed_resources(&fixture);
     let app_data = fixture.runtime().parent().unwrap().join(APP_DATA_DIRECTORY);
     assert!(matches!(
-        MicroVmBundle::locate(&installed, &app_data),
+        MicroVmBundle::locate(&fixture.root.path().join("trusted-resources"), &app_data),
         Err(Error::MicroVmRefused {
             stage: MicroVmStage::Artifact,
             reason: MicroVmRefusal::InvalidGuestDigest,
@@ -323,7 +342,8 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
     ));
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
     assert!(!installed.join("guest-image").exists());
-    assert_eq!(fs::read(installed.join("sidecars/virtiofsd")).unwrap(), SIDECAR_BYTES);
+    assert!(!installed.join("sidecars").exists());
+    assert_eq!(fs::read(system_sidecars(&fixture).join("virtiofsd")).unwrap(), SIDECAR_BYTES);
     owner.shutdown().await.unwrap();
 }
 
@@ -331,6 +351,7 @@ async fn remote_staged_bundle_reaches_worker_path_and_refuses_unpinned_guest() {
 async fn running_daemon_receives_guest_bundle_only_after_contained_task_request() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
+    provision_system_sidecars(&fixture, &resources);
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
     let owner =
@@ -352,6 +373,7 @@ async fn running_daemon_receives_guest_bundle_only_after_contained_task_request(
         .unwrap();
     assert_eq!(fs::read(staged_guest_resources(&fixture).join("kernel")).unwrap(), KERNEL_BYTES);
     assert!(!installed.join("guest-image").exists());
+    assert!(!installed.join("sidecars").exists());
     owner.shutdown().await.unwrap();
 }
 
@@ -359,6 +381,7 @@ async fn running_daemon_receives_guest_bundle_only_after_contained_task_request(
 async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
+    provision_system_sidecars(&fixture, &resources);
     let missing = resources.join("guest-image/kernel");
     fs::remove_file(&missing).unwrap();
     assert!(matches!(
@@ -384,8 +407,7 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     .unwrap();
     fixture.marker("serving").await;
     owner.shutdown().await.unwrap();
-    fs::write(installed_resources(&fixture).join("sidecars/virtiofsd"), b"corrupted sidecar")
-        .unwrap();
+    fs::write(system_sidecars(&fixture).join("virtiofsd"), b"corrupted sidecar").unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
     let consent = resource_token(&fixture, &bundle);
     let result = prepare_and_launch_with_resources(
@@ -397,6 +419,24 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
     .await;
     assert!(matches!(result, Err(RemoteConnectError::ResourceBundleUnavailable)));
     assert!(!fixture.runtime().exists());
+}
+
+#[tokio::test]
+async fn missing_system_sidecars_refuse_resource_staging() {
+    let fixture = Fixture::new("normal", HELPER);
+    let resources = resource_fixture(fixture.root.path());
+    fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
+    let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+    let consent = resource_token(&fixture, &bundle);
+    let result = prepare_and_launch_with_resources(
+        fixture.staged().await,
+        fixture.config.intent.clone(),
+        bundle,
+        &consent,
+    )
+    .await;
+    assert!(matches!(result, Err(RemoteConnectError::ResourceBundleUnavailable)));
+    assert!(!installed_resources(&fixture).join("sidecars").exists());
 }
 
 unsafe extern "C" {

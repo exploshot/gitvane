@@ -322,11 +322,13 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
     let guest_response: serde_json::Value = serde_json::from_slice(&body).expect("guest response");
     assert_eq!(guest_response["refresh_token"], guest_handle);
     assert_ne!(guest_response["refresh_token"], "new-refresh");
-    let requests = transport.requests.lock().expect("requests");
-    assert_eq!(requests.len(), 1);
-    let outbound: serde_json::Value = serde_json::from_slice(&requests[0]).expect("outbound JSON");
-    assert_eq!(outbound["refresh_token"], "old-refresh");
-    drop(requests);
+    {
+        let requests = transport.requests.lock().expect("requests");
+        assert_eq!(requests.len(), 1);
+        let outbound: serde_json::Value =
+            serde_json::from_slice(&requests[0]).expect("outbound JSON");
+        assert_eq!(outbound["refresh_token"], "old-refresh");
+    }
     let effective = read_selected_cli_credential(AccountToolKind::Codex, &profile_root, &directory)
         .expect("host credential");
     let effective: serde_json::Value = serde_json::from_slice(&effective).expect("host JSON");

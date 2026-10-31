@@ -2873,7 +2873,7 @@ impl ReadHandler for DaemonReadBinding {
                                     reason: shared_errors::FlowRejection::VersionNotFound,
                                 });
                             }
-                            workspace_runtime::flows::synchronize_record(store.as_ref(), record)
+                            workspace_runtime::flows::synchronize_record(store.as_ref(), *record)
                                 .await?;
                         }
                         FlowResult::Execution(service.start(flow_id, version, package).await?)

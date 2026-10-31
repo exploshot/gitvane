@@ -5,7 +5,7 @@ use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "request", rename_all = "camelCase", deny_unknown_fields)]
 pub enum FlowOperation {
-    Start { flow_id: String, version: u32, package: FlowPackage, record: Option<FlowRecord> },
+    Start { flow_id: String, version: u32, package: FlowPackage, record: Option<Box<FlowRecord>> },
     Get { id: String },
     List { flow_id: String },
     ForRun { run_id: String },

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use shared_types::flow::FlowPackage;
+use shared_types::flow::{FlowPackage, FlowRecord, FlowSummary, FlowVersion};
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
 use shared_types::{FetchRequest, PushRequest};
 use workspace_runtime::flow_remote::FlowOperation;
@@ -23,7 +23,7 @@ fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
         RepositoryOperation::Flow(FlowOperation::Start {
             flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
             version: 1,
-            package,
+            package: package.clone(),
             record: None,
         }),
         RepositoryOperation::Flow(FlowOperation::Get { id: "execution-id".to_owned() }),
@@ -41,6 +41,28 @@ fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
         checked += 1;
     }
     assert_eq!(checked, 2);
+    let definition = workspace_runtime::flows::built_in_definition();
+    let record = FlowRecord {
+        summary: FlowSummary {
+            id: definition.id.clone(),
+            name: definition.name.clone(),
+            archived: false,
+            latest_version: 1,
+        },
+        draft: definition.clone(),
+        versions: vec![FlowVersion { number: 1, definition }],
+        simulations: Vec::new(),
+    };
+    let with_record = RepositoryOperation::Flow(FlowOperation::Start {
+        flow_id: record.summary.id.clone(),
+        version: 1,
+        package,
+        record: Some(Box::new(record.clone())),
+    });
+    let encoded = serde_json::to_value(&with_record).unwrap();
+    assert_eq!(encoded["request"]["request"]["record"], serde_json::to_value(record).unwrap());
+    let decoded: RepositoryOperation = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
 }
 fn fetch() -> Value {
     json!({"remoteName":"origin","refspecs":["+refs/heads/*:refs/remotes/origin/*"],"prune":true,"downloadTags":false})

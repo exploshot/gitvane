@@ -100,7 +100,7 @@ pub async fn start_flow_execution(
             flow_id: flow_id.clone(),
             version,
             package: flow_package.clone(),
-            record,
+            record: record.map(Box::new),
         },
         &window,
         remote.inner(),

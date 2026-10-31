@@ -2886,29 +2886,33 @@ impl MicroVmSession {
     ) -> Result<()> {
         let bundle_descriptor =
             crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
-        lock(&self.inner.share, &self.inner.description.session_id)?
-            .as_mut()
-            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
-            .and_then(|share| {
-                crate::conflict_delivery::stage_for_launch(share, &command.input, &command.stdin)
-            })?;
-        let runtime = self.inner.limits.runtime;
-        let request = task_protocol::encode_cli_request(
-            command,
-            runtime,
-            crate::MAX_WORKER_OUTPUT_UPDATES,
-            environment_overlay,
-        )?;
-        lock(&self.inner.share, &self.inner.description.session_id)?
-            .as_mut()
-            .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))
-            .and_then(|share| {
-                crate::conflict_delivery::verify_staged_for_launch(
-                    share,
-                    &command.input,
-                    &command.stdin,
-                )
-            })?;
+        let request = {
+            let _scan_guard = self.inner.worktree_scan_lock.write().await;
+            let mut held_share = lock(&self.inner.share, &self.inner.description.session_id)?;
+            let share = held_share
+                .as_mut()
+                .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+            let share = Arc::get_mut(share)
+                .ok_or_else(|| failed(MicroVmStage::Mount, &self.inner.description.session_id))?;
+            crate::conflict_delivery::stage_for_launch(
+                &mut *share,
+                &command.input,
+                &command.stdin,
+            )?;
+            let runtime = self.inner.limits.runtime;
+            let request = task_protocol::encode_cli_request(
+                command,
+                runtime,
+                crate::MAX_WORKER_OUTPUT_UPDATES,
+                environment_overlay,
+            )?;
+            crate::conflict_delivery::verify_staged_for_launch(
+                &mut *share,
+                &command.input,
+                &command.stdin,
+            )?;
+            request
+        };
         self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
     }
 

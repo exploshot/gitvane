@@ -69,6 +69,22 @@ pub fn repository() -> Fixture {
     Fixture { temp, path, repo, head }
 }
 
+pub fn create_contained_branch(fixture: &Fixture, name: &str) {
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let branch_tip = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "branch work", &tree, &[&parent])
+        .unwrap();
+    let branch_commit = fixture.repo.find_commit(branch_tip).unwrap();
+    fixture.repo.branch(name, &branch_commit, false).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "base followup", &tree, &[&branch_commit])
+        .unwrap();
+}
+
 pub fn two_hunk_repository() -> (Fixture, usize) {
     let fixture = repository();
     let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();

@@ -237,3 +237,27 @@ fn outbound_codec_rejects_invalid_failure_pairings_and_occupied_text() {
         assert!(binding.encode_response(&response, &request).is_err());
     }
 }
+
+#[test]
+fn repository_listing_round_trips_and_is_answered_only_by_a_listing() {
+    let operation = LeaseControlOperation::ListRepository {};
+    assert_eq!(operation.method(), RpcMethod::RepositoryLeaseControl);
+    assert_eq!(serde_json::to_value(&operation).unwrap(), json!({"kind":"listRepository"}));
+    assert_eq!(
+        serde_json::from_value::<LeaseControlOperation>(json!({"kind":"listRepository"})).unwrap(),
+        operation
+    );
+    assert!(
+        serde_json::from_value::<LeaseControlOperation>(
+            json!({"kind":"listRepository","worktreePath":"/other"})
+        )
+        .is_err()
+    );
+    let listed = LeaseControlResult::Listed {
+        leases: RemoteLeaseList::try_from(Vec::<shared_types::AgentWorktreeLease>::new()).unwrap(),
+    };
+    assert!(listed.matches(&operation));
+    let broken: LeaseControlResult =
+        serde_json::from_value(json!({"kind":"breakRequested","leaseId":ID})).unwrap();
+    assert!(!broken.matches(&operation));
+}

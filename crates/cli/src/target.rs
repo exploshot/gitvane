@@ -112,7 +112,11 @@ const DIFF_PROGRESS_POLL: Duration = Duration::from_millis(25);
 const DIFF_QUERY_OPERATION: &str = "get_diff";
 const DIFF_PROGRESS_LABEL: &str = "Diff progress";
 const HISTORY_INDEX_STATE: &str = "commit index progress";
-const GUI_PROCESS: &str = "the GitVane GUI process";
+const UNTRUSTED_GUI_HOST: &str = "a GitVane GUI host in a directory that is not private";
+const UNREADABLE_GUI_HOST: &str = "a GitVane GUI host that did not answer";
+const UNTRUSTED_DAEMON_RUNTIME: &str = "a gitvane-daemon runtime that is not private";
+const UNREADABLE_DAEMON: &str = "a gitvane-daemon that did not answer";
+const REPOSITORY_LEASE_COMMAND: &str = "agent.lease.repository";
 const JOB_STATE: &str = "live job registry";
 const JOB_OWNER: &str =
     "the GitVane GUI or a reachable gitvane-daemon; select its runtime with --daemon";
@@ -671,10 +675,7 @@ impl Target {
 
     pub async fn agent_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
         match self {
-            Self::Local(local) => {
-                let host = local_agent_lease_host().await?;
-                host.agent_leases(local.path().to_path_buf()).await.map_err(agent_lease_host_error)
-            }
+            Self::Local(local) => local.repository_leases().await,
             Self::Remote(remote) => {
                 match remote
                     .request(RepositoryOperation::LeaseControl(LeaseControlOperation::List {}))
@@ -686,6 +687,13 @@ impl Target {
                     _ => Err(result_mismatch("agent.lease.list")),
                 }
             }
+        }
+    }
+
+    pub async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        match self {
+            Self::Local(local) => local.repository_leases().await,
+            Self::Remote(remote) => remote.repository_leases().await,
         }
     }
 
@@ -910,20 +918,37 @@ pub fn preview_mapping_unavailable(error: &Failure) -> Option<PreviewMappingUnav
 }
 
 async fn local_agent_lease_host() -> Result<HostClient, Failure> {
+    live_agent_lease_host().await?.ok_or_else(agent_lease_registry_unavailable)
+}
+
+async fn live_agent_lease_host() -> Result<Option<HostClient>, Failure> {
     let data_dir = data_dir::app_data_dir()?;
-    HostClient::discover(data_dir)
-        .await
-        .map_err(|_| agent_lease_registry_unavailable())?
-        .ok_or_else(agent_lease_registry_unavailable)
+    HostClient::discover(data_dir).await.map_err(|error| match error {
+        Error::ProcessStateUnavailable { .. } | Error::AgentLeaseOwnerStale => {
+            Failure::Local(error)
+        }
+        _ => agent_lease_registry_untrusted(),
+    })
+}
+
+fn agent_lease_registry_untrusted() -> Failure {
+    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: UNTRUSTED_GUI_HOST }.into()
 }
 
 fn agent_lease_registry_unavailable() -> Failure {
-    Error::ProcessStateUnavailable { state: AGENT_LEASE_REGISTRY, owner: GUI_PROCESS }.into()
+    Error::AgentLeaseOwnerStale.into()
 }
 
 fn agent_lease_host_error(error: HostDispatchError) -> Failure {
     match error {
-        HostDispatchError::Unavailable(_) => agent_lease_registry_unavailable(),
+        HostDispatchError::Unavailable(Error::AgentLeaseOwnerStale) => {
+            Error::AgentLeaseOwnerStale.into()
+        }
+        HostDispatchError::Unavailable(_) => Error::ProcessStateUnavailable {
+            state: AGENT_LEASE_REGISTRY,
+            owner: UNREADABLE_GUI_HOST,
+        }
+        .into(),
         HostDispatchError::Failure(failure) => Failure::Host {
             code: failure.code,
             class: failure.class.into(),
@@ -1016,6 +1041,30 @@ pub fn canonicalized_repository_path(
 }
 
 impl Local {
+    async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        let mut leases = Vec::new();
+        if let Some(host) = live_agent_lease_host().await? {
+            leases.extend(
+                host.agent_leases(self.path.clone()).await.map_err(agent_lease_host_error)?,
+            );
+        }
+        let daemon = Remote::discover_for_repository_with_lease_guard(
+            &self.path,
+            self.owner_runtime.as_deref(),
+        )
+        .await?;
+        if let Some(remote) = daemon {
+            let listed = remote.repository_leases().await;
+            let closed = remote.client.shutdown().await;
+            for lease in Failure::settle(listed, closed)? {
+                if !leases.iter().any(|known| known.lease_id == lease.lease_id) {
+                    leases.push(lease);
+                }
+            }
+        }
+        Ok(leases)
+    }
+
     pub fn scheduler(&self) -> &GitScheduler {
         &self.scheduler
     }
@@ -1571,6 +1620,18 @@ pub async fn settle_transport_result(
 }
 
 impl Remote {
+    async fn repository_leases(&self) -> Result<Vec<AgentWorktreeLease>, Failure> {
+        match self
+            .request(RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {}))
+            .await?
+        {
+            RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                Ok(leases.leases().to_vec())
+            }
+            _ => Err(result_mismatch(REPOSITORY_LEASE_COMMAND)),
+        }
+    }
+
     pub async fn disconnected(&self) {
         self.client.clone_progress_disconnected().await;
     }
@@ -1604,6 +1665,21 @@ impl Remote {
         repository: &Path,
         runtime: Option<&Path>,
     ) -> Result<Option<Self>, Failure> {
+        Self::discover_for_repository_checked(repository, runtime, false).await
+    }
+
+    async fn discover_for_repository_with_lease_guard(
+        repository: &Path,
+        runtime: Option<&Path>,
+    ) -> Result<Option<Self>, Failure> {
+        Self::discover_for_repository_checked(repository, runtime, true).await
+    }
+
+    async fn discover_for_repository_checked(
+        repository: &Path,
+        runtime: Option<&Path>,
+        guard_lease_state: bool,
+    ) -> Result<Option<Self>, Failure> {
         let explicit = runtime
             .map(|path| path.as_os_str().to_owned())
             .or_else(|| std::env::var_os(DAEMON_RUNTIME_DIRECTORY_ENV));
@@ -1620,6 +1696,9 @@ impl Remote {
                 match std::fs::read_dir(&base) {
                     Ok(entries) => {
                         if !private_runtime_directory(&base)? {
+                            if guard_lease_state {
+                                return Err(Error::AgentLeaseOwnerStale.into());
+                            }
                             return Ok(None);
                         }
                         let mut candidates = Vec::new();
@@ -1641,6 +1720,7 @@ impl Remote {
                                 }
                             }
                         }
+                        candidates.sort();
                         candidates
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
@@ -1651,13 +1731,27 @@ impl Remote {
             }
         };
         let mut selected = None;
+        let mut stale_owner = false;
         for runtime in candidates {
             let private = match private_runtime_directory(&runtime) {
                 Ok(private) => private,
+                Err(Failure::Local(Error::Validation { .. })) if guard_lease_state => {
+                    return Err(Error::ProcessStateUnavailable {
+                        state: AGENT_LEASE_REGISTRY,
+                        owner: UNTRUSTED_DAEMON_RUNTIME,
+                    }
+                    .into());
+                }
                 Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
                 Err(error) => return Err(error),
             };
             if !private {
+                if guard_lease_state {
+                    if explicit.is_some() {
+                        return Err(Error::AgentLeaseOwnerStale.into());
+                    }
+                    stale_owner = true;
+                }
                 continue;
             }
             let socket = runtime.join(SOCKET_NAME);
@@ -1668,17 +1762,38 @@ impl Remote {
                     Ok(Ok(stream)) => stream,
                     Ok(Err(error)) => {
                         if daemon_socket_absent(&socket, &error)? {
+                            if guard_lease_state {
+                                if explicit.is_some() {
+                                    return Err(Error::AgentLeaseOwnerStale.into());
+                                }
+                                stale_owner = true;
+                            }
                             continue;
                         }
                         return Err(daemon_io(DAEMON_SOCKET_CONNECT, &socket, error));
+                    }
+                    Err(_) if guard_lease_state => {
+                        return Err(Error::ProcessStateUnavailable {
+                            state: AGENT_LEASE_REGISTRY,
+                            owner: UNREADABLE_DAEMON,
+                        }
+                        .into());
                     }
                     Err(_) => continue,
                 };
             let token_path = runtime.join(TOKEN_NAME);
             let token = match read_token(&token_path) {
                 Ok(token) => token,
-                Err(Failure::Local(Error::Validation { .. })) if explicit.is_none() => continue,
-                Err(_) if explicit.is_none() && absent_token(&token_path)? => continue,
+                Err(Failure::Local(Error::Validation { .. }))
+                    if explicit.is_none() && !guard_lease_state =>
+                {
+                    continue;
+                }
+                Err(_)
+                    if explicit.is_none() && !guard_lease_state && absent_token(&token_path)? =>
+                {
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
             let secret = AuthSecret::from_bytes(token);
@@ -1695,9 +1810,16 @@ impl Remote {
             {
                 Ok(Ok(client)) => client,
                 Ok(Err(error)) if explicit.is_some() => return Err(error.into()),
+                Ok(Err(error)) if guard_lease_state => return Err(error.into()),
+                Err(_) if guard_lease_state => {
+                    return Err(Error::ProcessStateUnavailable {
+                        state: AGENT_LEASE_REGISTRY,
+                        owner: UNREADABLE_DAEMON,
+                    }
+                    .into());
+                }
                 Err(_) if explicit.is_some() => return Err(daemon_error()),
-                Ok(Err(_)) => continue,
-                Err(_) => continue,
+                Ok(Err(_)) | Err(_) => continue,
             };
             let mut matches = client
                 .repository_grants()
@@ -1715,8 +1837,14 @@ impl Remote {
                 (Some(_), None) => {
                     return Err(Error::RepositoryNotInSession { path: None }.into());
                 }
+                (None, _) if guard_lease_state && explicit.is_some() => {
+                    return Err(Error::RepositoryNotInSession { path: None }.into());
+                }
                 (None, _) => {}
             }
+        }
+        if selected.is_none() && stale_owner {
+            return Err(Error::AgentLeaseOwnerStale.into());
         }
         Ok(selected)
     }

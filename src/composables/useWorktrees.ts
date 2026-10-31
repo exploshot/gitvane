@@ -46,6 +46,7 @@ export const IPC_ERROR_CODES = [
   'repository_uri_invalid', 'repository_endpoint_unsupported', 'remote_protocol', 'remote_protocol_version_mismatch', 'remote_clone', 'worktree_locked_by_agent', 'worktree_occupied_by_agent',
   'refused', 'busy', 'internal',
   'agent_lease_not_found', 'agent_lease_advisory_busy', 'agent_lease_advisory_invalid_file',
+  'agent_lease_owner_stale',
   'remote_grant_revoked', 'remote_connect', 'remote_daemon_artifact_unavailable', 'ssh_config', 'remote_directory', 'remote_host_specs',
   'file_inspection_refused', 'git_directory_access_refused', 'non_regular_file_access_refused', 'executable_file_access_refused',
   'workdir_file_replaced', 'repository_configuration', 'account_registry', 'review_anchor_rejected',

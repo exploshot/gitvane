@@ -236,7 +236,7 @@ fn publish_with_cleanup(
             before_publish: || {},
             after_publish: || {},
             before_cleanup,
-            before_settlement: |_| {},
+            before_settlement: |_: &Path| {},
             before_unlink: || {},
             after_unlink: || {},
         },
@@ -260,7 +260,7 @@ fn publish_with_unlink(
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
-            before_settlement: |_| {},
+            before_settlement: |_: &Path| {},
             before_unlink,
             after_unlink: || {},
         },
@@ -895,7 +895,7 @@ fn oversized_host_write_after_first_unlink_keeps_full_inode() {
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
-            before_settlement: |_| {},
+            before_settlement: |_: &Path| {},
             before_unlink: || {},
             after_unlink: || {
                 backup_count.set(settlement_members(&profile, RESCUE_CREDENTIAL_PREFIX).len());
@@ -1047,7 +1047,7 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
                 staged_count.set(temporary_entries(&profile).len());
                 assert!(staged_count.get() >= 1);
             },
-            before_settlement: |_| {},
+            before_settlement: |_: &Path| {},
             before_unlink: || {},
             after_unlink: || {},
         },
@@ -1138,7 +1138,7 @@ fn replaced_first_publication_temporary_file_is_preserved() {
                 std::fs::write(profile.join(relative), HOST_LOGIN)
                     .expect("replace temporary credential");
             },
-            before_settlement: |_| {},
+            before_settlement: |_: &Path| {},
             before_unlink: || {},
             after_unlink: || {},
         },

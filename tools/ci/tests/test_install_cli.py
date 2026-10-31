@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 import fcntl
 import os
@@ -20,6 +21,20 @@ class InstallCliTests(unittest.TestCase):
             binary = directory / name
             binary.write_text(f'{version}:{name}')
             binary.chmod(0o700)
+
+    def cross_volume_replace(self, release_root: Path):
+        real_replace = os.replace
+        rejected = []
+
+        def replace(origin, target):
+            source_on_release = Path(origin).parent.resolve().is_relative_to(release_root)
+            target_on_release = Path(target).parent.resolve().is_relative_to(release_root)
+            if source_on_release != target_on_release:
+                rejected.append((Path(origin), Path(target)))
+                raise OSError(errno.EXDEV, os.strerror(errno.EXDEV))
+            return real_replace(origin, target)
+
+        return replace, rejected
 
     def test_release_layout_source_installs_its_current_release(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -117,6 +132,51 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual(os.readlink(destination / 'gv'),
                              f'{install_cli.RELEASES}/{install_cli.LAUNCHER}')
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'second:gv')
+
+    def test_symlinked_releases_migrates_legacy_binaries_across_volumes(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'new')
+            self.pair(destination, 'legacy')
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            replace, rejected = self.cross_volume_replace(releases.resolve())
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                install_cli.install(source, destination)
+
+            self.assertGreater(len(install_cli.BINARIES), 0)
+            self.assertEqual(len(rejected), len(install_cli.BINARIES))
+            self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'legacy:gv')
+            self.assertEqual((releases / install_cli.PREVIOUS / install_cli.HELPER_BINARY).read_text(),
+                             f'legacy:{install_cli.HELPER_BINARY}')
+            self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'new:gv')
+            self.assertTrue(all((destination / name).is_symlink() for name in install_cli.BINARIES))
+
+    def test_symlinked_releases_restores_legacy_binaries_across_volumes(self):
+        with tempfile.TemporaryDirectory() as temporary, tempfile.TemporaryDirectory() as release_temporary:
+            root = Path(temporary)
+            source = root / 'source'
+            destination = root / 'bin'
+            self.pair(source, 'new')
+            self.pair(destination, 'legacy')
+            releases = destination / install_cli.RELEASES
+            releases.symlink_to(release_temporary, target_is_directory=True)
+            replace, rejected = self.cross_volume_replace(releases.resolve())
+
+            with mock.patch.object(install_cli.os, 'replace', side_effect=replace):
+                with mock.patch.object(install_cli, 'swap_launcher', side_effect=RuntimeError('injected failure')):
+                    with self.assertRaisesRegex(RuntimeError, 'injected failure'):
+                        install_cli.install(source, destination)
+
+            self.assertGreater(len(install_cli.BINARIES), 0)
+            self.assertEqual(len(rejected), 2 * len(install_cli.BINARIES))
+            self.assertTrue(all(not (destination / name).is_symlink() for name in install_cli.BINARIES))
+            self.assertTrue(all((destination / name).read_text() == f'legacy:{name}'
+                                for name in install_cli.BINARIES))
+            self.assertEqual(self.store_builds(destination), set())
 
     def store_builds(self, destination: Path) -> set:
         releases = destination / install_cli.RELEASES

@@ -1,5 +1,6 @@
 import argparse
 import contextlib
+import errno
 import fcntl
 import filecmp
 import hashlib
@@ -107,6 +108,19 @@ def copy_or_link(source: str, destination: str) -> str:
     except OSError:
         shutil.copy2(source, destination)
     return destination
+
+
+def replace_across_volumes(source: Path, destination: Path) -> None:
+    try:
+        os.replace(source, destination)
+    except OSError as error:
+        if error.errno != errno.EXDEV:
+            raise
+        with tempfile.TemporaryDirectory(prefix=STAGED_PREFIX, dir=destination.parent) as temporary:
+            staged = Path(temporary) / destination.name
+            shutil.copy2(source, staged)
+            os.replace(staged, destination)
+        source.unlink()
 
 
 def release_routes(path: Path) -> set[Path]:
@@ -393,7 +407,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
         try:
             if legacy_release is not None:
                 for name, path in aliases.items():
-                    os.replace(path, legacy_release / name)
+                    replace_across_volumes(path, legacy_release / name)
                 old = legacy_release.name
             successor = old if old is not None and old != new else old_previous
             retained = [releases / target for target in (new, successor) if target is not None]
@@ -421,7 +435,7 @@ def install_added(source: Path, destination: Path, releases: Path, new: str) -> 
                 for name, path in aliases.items():
                     moved = legacy_release / name
                     if moved.exists():
-                        os.replace(moved, path)
+                        replace_across_volumes(moved, path)
                 legacy_release.rmdir()
             else:
                 for name, backup in backups.items():

@@ -108,7 +108,8 @@ if [ -f "$root/shim-apparmor-fixture" ]; then
 	remote=$(printf '%s' "$remote" | sed \
 		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
 		-e "s@/sys/kernel/security/apparmor/profiles@$root/apparmor-profiles@g" \
-		-e "s@/usr/bin/aa-exec@$root/bin/aa-exec@g")
+		-e "s@/usr/bin/aa-exec@$root/bin/aa-exec@g" \
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g")
 	PATH="$root/bin:$PATH"
 	export PATH
 fi

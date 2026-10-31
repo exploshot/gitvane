@@ -21,6 +21,7 @@ const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
+const LINUX_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
 const APPARMOR_PROFILE: &str = "gitvane";
@@ -471,10 +472,13 @@ fn command(
          gitvane_profile_refusal() {{ printf '%s\\n' '{APPARMOR_REFUSAL_MARKER} {nonce}' >&2; exit {APPARMOR_REFUSAL_EXIT}; }}; \
          if [ -e {APPARMOR_ENABLED} ]; then \
            case \"$(cat {APPARMOR_ENABLED})\" in \
-             Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
-                {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
-                {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}' || gitvane_profile_refusal; \
-                exit 0 ;; \
+              Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
+                 {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
+                 {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; export {RESOURCE_DIRECTORY_ENV}; \
+                 {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}'; status=$?; \
+                 if [ \"$status\" -eq 0 ]; then exit 0; fi; \
+                 if [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES}; then exit \"$status\"; fi; \
+                 gitvane_profile_refusal ;; \
              N) ;; \
              *) gitvane_profile_refusal ;; \
            esac; \

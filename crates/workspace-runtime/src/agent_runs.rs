@@ -6436,8 +6436,13 @@ impl RunServices {
         }
         let old_fence = RepositoryLeaseFence::new(record.lease_fence.ok_or_else(persistence)?)
             .map_err(|_| persistence())?;
-        let proof = self
-            .runner()
+        let runner =
+            self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
+                run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", record.run.required_isolation),
+                })
+            })?;
+        let proof = runner
             .recover_lost(record.run.run_id, record.run.attempt, old_fence)
             .await?
             .ok_or_else(|| {
@@ -6457,9 +6462,12 @@ impl RunServices {
         let intent = self.terminal_transition(&record, RunTransition::CancelRequested).await?;
         let current = self.store.get_agent_run(intent.run_id).await?;
         let mut cancelled = self.terminal_transition(&current, RunTransition::Cancelled).await?;
-        if let Err(error) = self.runner().complete_recovery(proof).await {
+        if let Err(error) = runner.complete_recovery(proof).await {
             eprintln!("agent run recovery completion unavailable: {error}");
-            self.pending_recovery_proofs.lock().await.insert(cancelled.run_id, proof);
+            self.pending_recovery_proofs
+                .lock()
+                .await
+                .insert(cancelled.run_id, PendingRecoveryProof { runner, proof });
         }
         if cancelled.worktree_id.is_some() && cancelled.disposition == WorktreeDisposition::Active {
             let current = self.store.get_agent_run(cancelled.run_id).await?;

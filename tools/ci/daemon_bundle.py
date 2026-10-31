@@ -31,6 +31,9 @@ MACHO_CODE_SIGNATURE = 0x1d
 MACHO_SEGMENT_HEADER_SIZE = 72
 ELF_HEADER_SIZE = 64
 PROGRAM_HEADER_SIZE = 56
+PROGRAM_FILE_OFFSET = 8
+PROGRAM_FILE_SIZE_OFFSET = 32
+PROGRAM_MEMORY_SIZE_OFFSET = 40
 PT_LOAD = 1
 PT_DYNAMIC = 2
 PT_INTERP = 3
@@ -101,18 +104,21 @@ def verify_elf(data, target):
             or phnum == 0 or phnum == 65535 or phoff < ELF_HEADER_SIZE
             or phoff + phnum * phentsize > len(data)):
         raise ValueError('invalid ELF architecture or program header table')
-    loads = 0
+    loads = []
     for index in range(phnum):
         header = phoff + index * phentsize
         segment_type = struct.unpack_from('<I', data, header)[0]
-        offset = struct.unpack_from('<Q', data, header + 8)[0]
-        size = struct.unpack_from('<Q', data, header + 32)[0]
+        offset = struct.unpack_from('<Q', data, header + PROGRAM_FILE_OFFSET)[0]
+        size = struct.unpack_from('<Q', data, header + PROGRAM_FILE_SIZE_OFFSET)[0]
         if offset + size > len(data):
             raise ValueError('ELF segment exceeds file')
         if segment_type == PT_INTERP:
             raise ValueError('ELF requires a dynamic interpreter')
         if segment_type == PT_LOAD and size > 0:
-            loads += 1
+            memory_size = struct.unpack_from('<Q', data, header + PROGRAM_MEMORY_SIZE_OFFSET)[0]
+            if size > memory_size:
+                raise ValueError('ELF load segment exceeds mapped memory')
+            loads.append((offset, offset + size))
         if segment_type == PT_DYNAMIC:
             if size == 0 or size % 16 != 0:
                 raise ValueError('invalid ELF dynamic table')
@@ -126,8 +132,9 @@ def verify_elf(data, target):
                     break
             if not terminated:
                 raise ValueError('unterminated ELF dynamic table')
-    if loads == 0:
+    if not loads:
         raise ValueError('ELF has no populated load segment')
+    return loads
 
 
 def verify_macho(data):
@@ -195,8 +202,9 @@ def produce(directory, target, expected_version, probe_output, expected_pins=Non
         data = stream.read(MAX_BINARY_BYTES + 1)
     if len(data) != metadata.st_size:
         raise ValueError('daemon binary changed or exceeds size limit')
-    verify_elf(data, target)
-    if expected_pins is not None and expected_pins not in data:
+    loads = verify_elf(data, target)
+    if expected_pins is not None and (not expected_pins or not any(
+            expected_pins in data[start:end] for start, end in loads)):
         raise ValueError('daemon binary does not embed expected guest pins')
     identity = read_probe(probe_output, target, expected_version)
     with binary.open('rb') as stream:

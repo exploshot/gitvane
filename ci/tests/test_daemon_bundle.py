@@ -21,6 +21,9 @@ ARM64_TARGET = 'aarch64-unknown-linux-musl'
 ARM64_ELF_MACHINE = 183
 MACOS_TARGET = 'aarch64-apple-darwin'
 VERSION = '0.1.0'
+PT_NOTE = 4
+ELF_PADDING_BYTES = 32
+SECOND_PROGRAM_HEADER = bundle.ELF_HEADER_SIZE + bundle.PROGRAM_HEADER_SIZE
 
 
 def install_make_fixture(directory, overrides=''):
@@ -41,7 +44,7 @@ def install_make_fixture(directory, overrides=''):
 
 def elf(machine=62, extra_type=None, dynamic_tag=0):
     count = 1 if extra_type is None else 2
-    data = bytearray(64 + 56 * count + 32)
+    data = bytearray(bundle.ELF_HEADER_SIZE + bundle.PROGRAM_HEADER_SIZE * count + ELF_PADDING_BYTES)
     data[:7] = b'\x7fELF\x02\x01\x01'
     struct.pack_into('<HHI', data, 16, 2, machine, 1)
     struct.pack_into('<Q', data, 32, 64)
@@ -65,7 +68,9 @@ def linux_bundle_fixture(temporary):
     binary = directory / 'gitvane-daemon'
     pins = Path(temporary) / 'expected-guest-pins.txt'
     pins.write_bytes(b'fixture guest pins')
-    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes())
+    data = elf(machine=ARM64_ELF_MACHINE)
+    data[-pins.stat().st_size:] = pins.read_bytes()
+    binary.write_bytes(data)
     binary.chmod(0o755)
     cargo = Path(temporary) / 'Cargo.toml'
     cargo.write_text('[workspace.package]\nversion = "0.1.0"\n')
@@ -274,12 +279,22 @@ class DaemonBundle(unittest.TestCase):
             self.assertFalse((directory / 'manifest.json').exists())
 
     def test_linux_export_rejects_missing_or_mismatched_embedded_pins(self):
-        cases = ('missing-argument', 'mismatched', 'empty', 'oversized')
+        expected_errors = {
+            'missing-argument': 'requires expected guest pins',
+            'mismatched': 'does not embed expected guest pins',
+            'empty': 'empty or too large',
+            'oversized': 'empty or too large',
+            'trailing-overlay': 'does not embed expected guest pins',
+            'non-load-segment': 'does not embed expected guest pins',
+            'split-load-segments': 'does not embed expected guest pins',
+            'unmapped-load-overlay': 'load segment exceeds mapped memory',
+        }
+        cases = tuple(expected_errors)
         self.assertGreater(len(cases), 0)
         rejected = 0
         for case in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temporary:
-                directory, _, cargo, pins = linux_bundle_fixture(temporary)
+                directory, binary, cargo, pins = linux_bundle_fixture(temporary)
                 probe = Path(temporary) / 'probe.json'
                 probe.write_text(json.dumps(identity() | {'arch': 'aarch64'}))
                 arguments = ['daemon_bundle.py', str(directory), ARM64_TARGET, str(cargo),
@@ -292,8 +307,37 @@ class DaemonBundle(unittest.TestCase):
                     pins.write_bytes(b'')
                 if case == 'oversized':
                     pins.write_bytes(b'x' * (bundle.MAX_GUEST_PINS_BYTES + 1))
+                if case == 'trailing-overlay':
+                    binary.write_bytes(elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes())
+                if case == 'non-load-segment':
+                    data = elf(machine=ARM64_ELF_MACHINE, extra_type=PT_NOTE)
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     len(data) - ELF_PADDING_BYTES)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    data[-pins.stat().st_size:] = pins.read_bytes()
+                    binary.write_bytes(data)
+                if case == 'split-load-segments':
+                    data = elf(machine=ARM64_ELF_MACHINE, extra_type=bundle.PT_LOAD)
+                    boundary = len(data) - ELF_PADDING_BYTES
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     boundary)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_OFFSET,
+                                     boundary)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    struct.pack_into('<Q', data, SECOND_PROGRAM_HEADER + bundle.PROGRAM_MEMORY_SIZE_OFFSET,
+                                     ELF_PADDING_BYTES)
+                    start = boundary - pins.stat().st_size // 2
+                    data[start:start + pins.stat().st_size] = pins.read_bytes()
+                    binary.write_bytes(data)
+                if case == 'unmapped-load-overlay':
+                    data = elf(machine=ARM64_ELF_MACHINE) + pins.read_bytes()
+                    struct.pack_into('<Q', data, bundle.ELF_HEADER_SIZE + bundle.PROGRAM_FILE_SIZE_OFFSET,
+                                     len(data))
+                    binary.write_bytes(data)
                 with patch.object(bundle.sys, 'argv', arguments), patch.object(bundle, 'bounded_process') as run:
-                    with self.assertRaises(ValueError):
+                    with self.assertRaisesRegex(ValueError, expected_errors[case]):
                         bundle.main()
                 run.assert_not_called()
                 self.assertFalse((directory / 'manifest.json').exists())

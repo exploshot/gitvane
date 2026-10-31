@@ -251,6 +251,14 @@ impl WorktreeShare {
         expected_bytes: usize,
         write: impl FnOnce(&mut File) -> std::io::Result<()>,
     ) -> Result<()> {
+        let mut components = Path::new(name).components();
+        if !matches!(components.next(), Some(Component::Normal(_)))
+            || components.next().is_some()
+            || name.as_bytes().contains(&b'/')
+            || name.as_bytes().contains(&0)
+        {
+            return Err(unsafe_worktree(MicroVmStage::Mount));
+        }
         self.revalidate()?;
         match statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),

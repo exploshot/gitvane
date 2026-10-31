@@ -1669,6 +1669,36 @@ fn staged_bundle_is_published_after_verification() {
 }
 
 #[test]
+fn stage_file_refuses_names_outside_the_share() {
+    let fixture = Fixture::new();
+    let nested = fixture.identity.canonical_path.join("nested");
+    fs::create_dir(&nested).expect("nested directory");
+    let mut share = fixture.share();
+    let outside = fixture
+        .identity
+        .canonical_path
+        .parent()
+        .expect("share parent")
+        .join("outside-staged-bundle");
+    assert!(!outside.exists());
+    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
+    let stage = |share: &mut WorktreeShare, name: &str| {
+        share.stage_file(name, STAGED_BUNDLE_MODE, &digest, ATOMIC_BUNDLE_BYTES.len(), |file| {
+            file.write_all(ATOMIC_BUNDLE_BYTES)
+        })
+    };
+    assert_unsafe(stage(&mut share, "../outside-staged-bundle"), MicroVmStage::Mount);
+    assert_unsafe(stage(&mut share, outside.to_str().expect("outside path")), MicroVmStage::Mount);
+    assert_unsafe(stage(&mut share, "nested/bundle"), MicroVmStage::Mount);
+    assert_unsafe(stage(&mut share, "."), MicroVmStage::Mount);
+    assert_unsafe(stage(&mut share, ".."), MicroVmStage::Mount);
+    assert_unsafe(stage(&mut share, "bundle/"), MicroVmStage::Mount);
+    assert!(!outside.exists());
+    assert!(!nested.join("bundle").exists());
+    assert!(!share.has_staged_file("../outside-staged-bundle"));
+}
+
+#[test]
 fn failed_second_staging_preserves_the_first_published_bundle() {
     let fixture = Fixture::new();
     let mut share = fixture.share();

@@ -7,7 +7,8 @@ import { computed } from 'vue'
 import GcAgentsView from '@/components/views/GcAgentsView.vue'
 import { AgentBusApiError } from '@/api/agentBus'
 import { AGENT_BUS_COPY, AGENT_BUS_MAILBOX_POLL_MS } from '@/constants/agentBus'
-import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
+import { MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
+import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_FAILURE_STAGES, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
@@ -39,6 +40,10 @@ const mocks = vi.hoisted(() => ({
   startAgentRun: vi.fn(),
 }))
 
+const environmentMocks = vi.hoisted(() => ({
+  getAgentEnvironmentStatus: vi.fn(), rebuildAgentEnvironment: vi.fn(), pruneAgentEnvironments: vi.fn(),
+}))
+
 const busMocks = vi.hoisted(() => ({
   getAgentBusMailboxes: vi.fn(), setAgentBusMailboxMode: vi.fn(),
   listAgentBusHeldDeliveries: vi.fn(), releaseAgentBusHeldDelivery: vi.fn(),
@@ -55,9 +60,11 @@ const commands = vi.hoisted(() => ({
   getWorktreeState: vi.fn(),
   getRepositorySettings: vi.fn(),
   getAgentSettingsStatus: vi.fn(),
+  getModelProviderSnapshot: vi.fn(),
 }))
 
 vi.mock('@/api/agentRuns', () => ({ ...mocks, AgentRunApiError: class extends Error {} }))
+vi.mock('@/api/agentEnvironment', () => environmentMocks)
 vi.mock('@/api/flows', () => flowMocks)
 vi.mock('@/api/agentBus', () => ({
   ...busMocks,
@@ -87,6 +94,10 @@ beforeEach(() => {
   flowMocks.getFlowExecutionForRun.mockReset()
   flowMocks.getFlowExecutionForRun.mockResolvedValue(null)
   for (const mock of Object.values(mocks)) mock.mockReset()
+  for (const mock of Object.values(environmentMocks)) mock.mockReset()
+  environmentMocks.getAgentEnvironmentStatus.mockResolvedValue({
+    configured: false, snapshotKey: null, cached: false, entries: 0, bytes: 0, budgetBytes: 0,
+  })
   for (const mock of Object.values(busMocks)) mock.mockReset()
   busMocks.getAgentBusMailboxes.mockResolvedValue([])
   busMocks.setAgentBusMailboxMode.mockResolvedValue(undefined)
@@ -121,13 +132,26 @@ beforeEach(() => {
   } })
 })
 
-function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null) {
+function mountView(path: string | null = AGENT_TEST_REPOSITORY, targetRunId: string | null = null,
+  options: { repositoryTab?: boolean } = {}) {
   const pinia = createPinia()
   const repository = useRepositoryStore(pinia)
+  if (options.repositoryTab && path !== null) useWorkspaceStore(pinia).openRepositoryTab(path)
   repository.repoPath = path
   if (targetRunId !== null) useShellStore(pinia).openAgentRun(targetRunId)
   const wrapper = mount(GcAgentsView, { props: { busPrincipalId: null }, global: { plugins: [pinia], stubs: { teleport: true } } })
   return { wrapper, repository, pinia }
+}
+
+async function publishLiveFailure(failure: AgentRun['failure']) {
+  const view = mountView()
+  await flushPromises()
+  expect(useMessagesStore(view.pinia).items.filter(item => item.failure?.kind === 'agent-run')).toHaveLength(0)
+  mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure }))
+  const receive = mocks.subscribeAgentRuns.mock.calls[0][2] as (event: ReturnType<typeof agentEvent>) => void
+  receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+  await flushPromises()
+  return view
 }
 
 function firstEgressArtifactPage() {
@@ -321,6 +345,53 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('.agents-detail-title').text()).toContain(ORIGIN_DISPLAY_NAME)
     expect(wrapper.get('.agents-facts').text()).toContain(ORIGIN_PROVIDER)
     expect(wrapper.get('.agents-ticket').text()).toContain(ORIGIN_TICKET_REF)
+  })
+
+  it.each([
+    ['codex', MODEL_PROVIDER_TOOL_LABELS.codex],
+    ['claude_code', MODEL_PROVIDER_TOOL_LABELS.claude_code],
+  ] as const)('shows the %s CLI in the Provider tile for a run pinned to an account', async (tool, label) => {
+    const run = agentRun({ provider: ORIGIN_PROVIDER })
+    const accountId = 'account-pinned'
+    const binding = { runId: run.runId, accountId, generation: 1, lane: null, vendor: null, model: null,
+      version: null, takenAtMs: 1, releasedAtMs: null, limitSignal: null, limitOutcome: null }
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getModelPoolObservability.mockResolvedValue({ available: { bindings: [binding], accounts: [], capacity: [] } })
+    const accounts = [{ id: accountId, tool, label: 'Pinned', lane: 'subscription', enabled: true,
+      concurrencyCap: 1, modelFamilies: [], running: 0, cooling: null, availability: 'ready', loginCommand: null }]
+    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'r1', accounts,
+      availableCapacity: 1, coolingCapacity: 0, claudeAvailable: true, codexAvailable: true } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(accounts).toHaveLength(1)
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe(label)
+  })
+
+  it.each([
+    ['openai', MODEL_PROVIDER_TOOL_LABELS.codex],
+    ['anthropic', MODEL_PROVIDER_TOOL_LABELS.claude_code],
+  ] as const)('shows the historical %s CLI after its account is removed', async (vendor, label) => {
+    const run = agentRun({ provider: ORIGIN_PROVIDER })
+    const binding = { runId: run.runId, accountId: 'account-removed', generation: 1,
+      lane: 'subscriptionCli', vendor, model: null, version: null,
+      takenAtMs: 1, releasedAtMs: 2, limitSignal: null, limitOutcome: null }
+    mocks.listAgentRuns.mockResolvedValueOnce({ rows: [run], nextCursor: null })
+    mocks.getModelPoolObservability.mockResolvedValue({ available: { bindings: [binding], accounts: [], capacity: [] } })
+    commands.getModelProviderSnapshot.mockResolvedValue({ status: 'ok', data: { revision: 'r1', accounts: [],
+      availableCapacity: 0, coolingCapacity: 0, claudeAvailable: true, codexAvailable: true } })
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(commands.getModelProviderSnapshot).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe(label)
+  })
+
+  it('leaves the Provider tile blank when the run has no account binding', async () => {
+    const { wrapper } = mountView()
+    await flushPromises()
+    expect(mocks.getModelPoolObservability).toHaveBeenCalled()
+    expect(commands.getModelProviderSnapshot).not.toHaveBeenCalled()
+    expect(wrapper.findAll('.agents-facts strong')[0]?.text()).toBe('')
   })
 
   it('marks missing origin metadata unavailable in Map and inspector', async () => {
@@ -1045,17 +1116,37 @@ describe('GcAgentsView', () => {
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe(log)
   })
 
-  it('shows typed log unavailability instead of synthesized steps when no log artifact exists', async () => {
+  it('shows the Output empty state without a message when no log artifact exists', async () => {
     mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
       steps: [{ runId: agentRun().runId, sequence: 1, eventSequence: 1, attempt: 1, revision: 1,
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [], nextStepSequence: null, nextArtifactId: null })
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, null, { repositoryTab: true })
     await flushPromises()
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.findAll('[data-ui="agent-workspace.console.empty"]')).toHaveLength(1)
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
+    expect(wrapper.find('[data-ui="agent-workspace.console.lines"]').exists()).toBe(false)
     await wrapper.get('[data-ui="agent-workspace.console.raw"]').trigger('click')
-    expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
     expect(mocks.readAgentArtifactChunk).not.toHaveBeenCalled()
+    expect(JSON.stringify(useBackgroundTasksStore(pinia).$state)).not.toContain(AGENT_WORKBENCH_COPY.logUnavailable)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
+  })
+
+  it('shows an empty Output when only step history has more pages', async () => {
+    const steps = Array.from({ length: AGENT_RUN_PAGE_LIMIT }, (_, index) => ({
+      runId: agentRun().runId, sequence: index + 1, eventSequence: index + 1, attempt: 1, revision: 1,
+      runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null,
+    }))
+    mocks.getAgentRunDetail.mockResolvedValueOnce({ run: agentRun(), worktreeAvailability: 'none',
+      steps, artifacts: [], nextStepSequence: AGENT_RUN_PAGE_LIMIT, nextArtifactId: null })
+    const { wrapper, pinia } = mountView(AGENT_TEST_REPOSITORY, null, { repositoryTab: true })
+    await flushPromises()
+    expect(wrapper.get('[data-ui="agent-workspace.update-partial"]').text()).toBe(AGENT_WORKBENCH_COPY.partialSteps(AGENT_RUN_PAGE_LIMIT))
+    expect(wrapper.get('[data-ui="agent-workspace.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
+    expect(wrapper.find('[data-ui="agent-workspace.log-partial"]').exists()).toBe(false)
+    expect(useMessagesStore(pinia).items.some(item => item.text === AGENT_WORKBENCH_COPY.logPartial)).toBe(false)
+    expect(useMessagesStore(pinia).items).toHaveLength(0)
   })
 
   it('shows typed log unavailability when a recorded artifact cannot be read', async () => {
@@ -1065,9 +1156,11 @@ describe('GcAgentsView', () => {
         kind: 'log', sha256Hex: 'b'.repeat(64), sizeBytes: 3, createdAtMs: 1, expiresAtMs: null }],
       nextStepSequence: null, nextArtifactId: null })
     mocks.readAgentArtifactChunk.mockRejectedValueOnce(new Error('artifact unavailable'))
-    const { wrapper } = mountView()
+    const { wrapper, pinia } = mountView()
     await flushPromises()
     expect(wrapper.get('[data-ui="agent-workspace.console.lines"]').text()).toBe('')
+    expect(wrapper.find('[data-ui="agent-workspace.console.empty"]').exists()).toBe(false)
+    expect(JSON.stringify(useMessagesStore(pinia).items)).toContain(AGENT_WORKBENCH_COPY.logUnavailable)
   })
 
   it('opens and closes the new task modal without dispatching a run', async () => {
@@ -1675,31 +1768,31 @@ describe('GcAgentsView', () => {
   })
 
   it('shows the typed unavailable reason for a missing CLI session', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'sessionUnavailable' as AgentRun['failure'] })], nextCursor: null,
-    })
-    const { wrapper } = mountView()
-    await flushPromises()
+    const failure = 'sessionUnavailable' as AgentRun['failure']
+    const { wrapper, pinia } = await publishLiveFailure(failure)
     expect(wrapper.find('[data-ui="agent-runs.unavailable-reason"]').exists()).toBe(false)
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.sessionUnavailable)).toBe(true)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.session, AGENT_RUN_COPY.sessionUnavailable),
+    }])
   })
 
   it('reports inbox delivery failure in the message centre', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'inboxDeliveryFailed' as AgentRun['failure'] })], nextCursor: null,
-    })
-    mountView()
-    await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxDeliveryFailed)).toBe(true)
+    const failure = 'inboxDeliveryFailed' as AgentRun['failure']
+    const { pinia } = await publishLiveFailure(failure)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.inboxDeliveryFailed),
+    }])
   })
 
   it('reports malformed inbox frames separately in the message centre', async () => {
-    mocks.listAgentRuns.mockResolvedValueOnce({
-      rows: [agentRun({ state: 'failed', failure: 'inboxProtocolRejected' as AgentRun['failure'] })], nextCursor: null,
-    })
-    mountView()
-    await flushPromises()
-    expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.inboxProtocolRejected)).toBe(true)
+    const failure = 'inboxProtocolRejected' as AgentRun['failure']
+    const { pinia } = await publishLiveFailure(failure)
+    expect(useMessagesStore(pinia).items.filter(item => item.failure?.kind === 'agent-run')).toMatchObject([{
+      severity: 'error', failure: { kind: 'agent-run', code: failure },
+      text: AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES.running, AGENT_RUN_COPY.inboxProtocolRejected),
+    }])
   })
 
   it('shows the durable account wait and reset time with cancel available', async () => {

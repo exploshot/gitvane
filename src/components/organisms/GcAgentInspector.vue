@@ -49,6 +49,7 @@ const tone = computed<StatusTone>(() => {
       <h3>{{ run.displayName ?? AGENT_WORKBENCH_COPY.runTitle(AGENT_WORKBENCH_COPY.runKinds[run.kind], run.runId.slice(0, AGENT_MAP_LAYOUT.shortId)) }}</h3>
       <p v-if="run.provider !== null">{{ AGENT_WORKBENCH_COPY.provider }}: {{ run.provider }} · {{ run.runId }}</p>
       <p v-if="run.ticketRef !== null">{{ AGENT_WORKBENCH_COPY.ticket }}: {{ run.ticketRef }}</p>
+      <p v-if="run.state === 'queued' && visibleDetail?.repositoryConflictRunId != null" data-ui="agent-workspace.map.repository-conflict">{{ AGENT_MAP_COPY.repositoryConflict }}: {{ visibleDetail.repositoryConflictRunId }}</p>
       <p v-if="visibleDetail !== null" data-ui="agent-workspace.map.current-step">{{ currentStepLabel }}:
         {{ latestStep?.kind ?? '' }}</p>
       <GcSectionHeader v-if="visibleDetail !== null" variant="eyebrow" as="h5" :title="latestEventLabel" class="mt-gc-16" />

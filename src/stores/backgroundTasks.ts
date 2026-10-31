@@ -406,7 +406,6 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
             }
             schedule()
           }
-          scheduleRetry()
           return
         }
         failJobPoll(id, sequence, job, { message: result.data.phase.detail }, code ?? BACKGROUND_TASK_JOB_FAILED_CODE)

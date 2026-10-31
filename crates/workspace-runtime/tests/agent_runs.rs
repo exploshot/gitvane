@@ -125,7 +125,6 @@ const GUEST_SERIAL_STOP_TAIL: &[u8] = b"guest teardown trace\n";
 const GUEST_PARTIAL_OUTPUT: &str = "partial guest output\n";
 const GUEST_MALFORMED_DIAGNOSTIC_OUTPUT: &str = "{\"type\":\"turn.failed\", malformed\n";
 const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
-const GUEST_STDERR_STOP_OUTPUT: &str = "guest CLI stop diagnostic\n";
 const GUEST_TURN_FAILED_OUTPUT: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
@@ -815,14 +814,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
         );
         let output_during_stop =
             matches!(self.send_failure.as_ref(), Some(DoorbellFailure::OutputDuringStop(_)));
-        let stderr_during_stop = matches!(
-            self.send_failure.as_ref(),
-            Some(
-                DoorbellFailure::StderrDuringStop(_)
-                    | DoorbellFailure::RelayClosesWithVmError(_, _, _)
-            )
-        );
-        let stderr_before_stop = matches!(
+        let stderr_during_stop =
+            matches!(self.send_failure.as_ref(), Some(DoorbellFailure::StderrDuringStop(_)));
+        let guest_exit_closed_output = matches!(
             self.send_failure.as_ref(),
             Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
         );
@@ -839,6 +833,9 @@ impl MicroVmBackendHandle for DoorbellGuest {
             {
                 return Err(Error::AgentRun { reason: AgentRunError::Persistence });
             }
+            if guest_exit_closed_output {
+                assert!(event_sender.is_closed());
+            }
             if output_during_stop {
                 event_sender
                     .send(SessionEvent::Stdout {
@@ -854,12 +851,14 @@ impl MicroVmBackendHandle for DoorbellGuest {
                 tokio::time::sleep(QUEUED_RETRY_WAIT).await;
             }
             if stderr_during_stop {
-                let stderr =
-                    if stderr_before_stop { GUEST_STDERR_STOP_OUTPUT } else { GUEST_STDERR_OUTPUT };
                 event_sender
                     .send(SessionEvent::Stderr {
                         sequence: CORRUPT_OUTPUT_SEQUENCE,
-                        bytes: stderr.as_bytes().to_vec().try_into().expect("stderr during stop"),
+                        bytes: GUEST_STDERR_OUTPUT
+                            .as_bytes()
+                            .to_vec()
+                            .try_into()
+                            .expect("stderr during stop"),
                     })
                     .await
                     .expect("send stderr during stop");
@@ -6614,9 +6613,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     let output = result.expect("failed guest CLI output");
                     assert_eq!(
                         output.text().as_str(),
-                        format!(
-                            "{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}{GUEST_STDERR_STOP_OUTPUT}"
-                        )
+                        format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
                     );
                     assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
                 } else {
@@ -6818,14 +6815,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             let stderr_artifacts: Vec<_> = detail
                 .artifacts
                 .iter()
-                .filter(|artifact| artifact.kind == "cli-stderr-tail-1")
+                .filter(|artifact| artifact.kind.starts_with("cli-stderr-tail-"))
                 .collect();
             assert!(!stderr_artifacts.is_empty());
-            let late_stderr = matches!(
-                send_failure.as_ref(),
-                Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
-            );
-            assert_eq!(stderr_artifacts.len(), if late_stderr { 2 } else { 1 });
+            assert_eq!(stderr_artifacts.len(), 1);
             let initial_stderr = stderr_artifacts
                 .iter()
                 .find(|artifact| !artifact.kind.ends_with("-final"))
@@ -6835,25 +6828,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 .await
                 .expect("CLI stderr artifact");
             assert_eq!(stderr_chunk.bytes.as_slice(), GUEST_STDERR_OUTPUT.as_bytes());
-            if late_stderr {
-                let final_stderr = stderr_artifacts
-                    .iter()
-                    .find(|artifact| artifact.kind.ends_with("-final"))
-                    .expect("final CLI stderr artifact");
-                let final_chunk = history
-                    .artifact_chunk(
-                        final_stderr.id.clone(),
-                        0,
-                        (GUEST_STDERR_OUTPUT.len() + GUEST_STDERR_STOP_OUTPUT.len()) as u32,
-                    )
-                    .await
-                    .expect("final CLI stderr bytes");
-                assert_eq!(
-                    final_chunk.bytes.as_slice(),
-                    format!("{GUEST_STDERR_OUTPUT}{GUEST_STDERR_STOP_OUTPUT}").as_bytes(),
-                );
-                assert!(final_chunk.eof);
-            }
+            assert!(stderr_chunk.eof);
         }
         return;
     }

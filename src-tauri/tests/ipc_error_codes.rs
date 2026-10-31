@@ -107,6 +107,14 @@ fn credential_store_unavailable_preserves_its_reason_in_the_ipc_code() {
             shared_errors::CredentialStoreUnavailableReason::Denied,
             IpcErrorCode::CredentialStoreDenied,
         ),
+        (
+            shared_errors::CredentialStoreUnavailableReason::ServiceMissing,
+            IpcErrorCode::CredentialStoreServiceMissing,
+        ),
+        (
+            shared_errors::CredentialStoreUnavailableReason::Unrecognised,
+            IpcErrorCode::CredentialStoreUnrecognised,
+        ),
     ];
     for (reason, code) in cases {
         let error = Error::CredentialStoreUnavailable { reason };

@@ -196,6 +196,7 @@ class SourceFilters(unittest.TestCase):
             'docs/architecture-plan.md',
             'docs/install-testers.md',
             'docs/tests/**',
+            'src-tauri/**',
             'src-tauri/src/lib.rs',
             'crates/store/src/schema.rs',
             'crates/store/migrations/**',

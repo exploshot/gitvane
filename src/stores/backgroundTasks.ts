@@ -82,12 +82,14 @@ export interface BackgroundTaskFailure {
 export interface BackgroundTaskRetry {
   available: () => boolean
   run: () => void
+  label?: string
 }
 
 export type BackgroundTaskOutcome = { kind: 'settled' } | { kind: 'failed'; message: string; code?: string } | { kind: 'abandoned' }
 
 export interface BackgroundTaskTracking<T> {
   outcome?: (value: T) => BackgroundTaskOutcome
+  failure?: (reason: unknown) => BackgroundTaskOutcome
   retry?: BackgroundTaskRetry | null
   publishMessage?: boolean
   exhaustedTransient?: boolean
@@ -860,7 +862,7 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
           : BACKGROUND_TASK_COPY.label(start.kind, start.subject ?? null), text: message,
         detail: start.detail ?? undefined,
         action: ownedRetry === null ? undefined : {
-          label: BACKGROUND_TASK_COPY.retry,
+          label: ownedRetry.label ?? BACKGROUND_TASK_COPY.retry,
           identity: sourceKey,
           disabled: () => !ownedRetry.available(),
           run: async () => { ownedRetry.run() },
@@ -1086,8 +1088,10 @@ export const useBackgroundTasksStore = defineStore('backgroundTasks', () => {
       return value
     } catch (reason: unknown) {
       const code = ipcErrorCode(reason)
-      store.fail(id, errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure), tracking.retry ?? null,
-        tracking.publishMessage !== false, code, tracking.toast ?? false, undefined,
+      const outcome = tracking.failure?.(reason)
+      store.fail(id, outcome?.kind === 'failed' ? outcome.message : errorMessage(reason, BACKGROUND_TASK_COPY.unknownFailure),
+        tracking.retry ?? null, tracking.publishMessage !== false,
+        outcome?.kind === 'failed' ? outcome.code : code, tracking.toast ?? false, undefined,
         tracking.exhaustedTransient)
       throw reason
     } finally {

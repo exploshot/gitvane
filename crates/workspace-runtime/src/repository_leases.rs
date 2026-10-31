@@ -204,6 +204,18 @@ pub struct RepositoryLocalLeaseBackend {
     #[cfg(feature = "lease-test-support")]
     hook: Option<Arc<dyn RepositoryLeaseTestHook>>,
 }
+pub(crate) struct RepositoryLeaseAcquisitionBarrier {
+    lock: File,
+    common: PathBuf,
+    directory_id: Id,
+}
+
+impl RepositoryLeaseAcquisitionBarrier {
+    pub(crate) fn release(self) -> LeaseResult<()> {
+        flock(&self.lock, FlockOperation::Unlock).map_err(io)
+    }
+}
+
 impl RepositoryLocalLeaseBackend {
     pub fn new(
         scope: Arc<RepositoryScope>,
@@ -321,6 +333,27 @@ impl RepositoryLocalLeaseBackend {
     pub fn live_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         self.validate()?;
         let _arbiter = arbiter(self)?;
+        self.live_record_under_arbiter()
+    }
+    pub(crate) fn acquisition_barrier(&self) -> LeaseResult<RepositoryLeaseAcquisitionBarrier> {
+        self.validate()?;
+        Ok(RepositoryLeaseAcquisitionBarrier {
+            lock: arbiter(self)?,
+            common: self.common.clone(),
+            directory_id: self.directory_id,
+        })
+    }
+    pub(crate) fn live_record_with_barrier(
+        &self,
+        barrier: &RepositoryLeaseAcquisitionBarrier,
+    ) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
+        if barrier.common != self.common || barrier.directory_id != self.directory_id {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        self.validate()?;
+        self.live_record_under_arbiter()
+    }
+    fn live_record_under_arbiter(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
         ensure_healthy(self)?;
         let Some((lock, state)) = optional_lock(self)? else {
             return Ok(None);

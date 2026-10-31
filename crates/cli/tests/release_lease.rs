@@ -5,6 +5,7 @@ use gitvane_cli::release_lease::{
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -97,12 +98,22 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     fs::copy(env!("CARGO_BIN_EXE_gv"), &executable).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
     let held = hold_release(&executable).unwrap();
-    let output = Command::new(&executable)
-        .arg("--help")
-        .env("GITVANE_DATA_DIR", root.path().join("data"))
-        .output()
-        .unwrap();
+    let mut command = Command::new(&executable);
+    command.arg("--help").env("GITVANE_DATA_DIR", root.path().join("data"));
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let output = loop {
+        match command.output() {
+            Ok(output) => break Ok(output),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            Err(error) => break Err(error),
+        }
+    };
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = output.unwrap();
     assert!(held.is_none());
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }

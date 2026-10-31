@@ -367,6 +367,7 @@ define_error_codes! {
     Error::RemoteTransport { .. } => "remote_transport", Transport,
     Error::RemotePeerClosed => "remote_peer_closed", Transport,
     Error::RemoteSessionUnavailable => "remote_session_unavailable", Unavailable,
+    Error::AgentLeaseOwnerStale => "agent_lease_owner_stale", Unavailable,
     Error::OAuthSessionUnavailable => "oauth_session_unavailable", Transport,
     Error::RemoteConnection { .. } => "remote_connect", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,

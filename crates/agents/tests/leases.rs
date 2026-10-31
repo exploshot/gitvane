@@ -171,6 +171,32 @@ fn foreign_handles_clock_rollback_and_invalid_labels_refuse() {
 }
 
 #[test]
+fn independent_lease_services_cannot_acquire_the_same_worktree() {
+    let root = tempfile::tempdir().unwrap();
+    let first = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let second = LeaseService::new(1, Arc::new(Clock::default())).unwrap();
+    let first_owner = first.open_session("first").unwrap();
+    let second_owner = second.open_session("second").unwrap();
+    let first_worktree = first.register_worktree(authority(root.path())).unwrap();
+    let second_worktree = second.register_worktree(authority(root.path())).unwrap();
+    let held = first.acquire(&first_owner, &first_worktree, "held", ttl()).unwrap();
+
+    assert!(matches!(
+        second.acquire(&second_owner, &second_worktree, "racing", ttl()),
+        Err(LeaseError::Occupied)
+    ));
+    drop(held);
+
+    let replacement = second.acquire(&second_owner, &second_worktree, "racing", ttl()).unwrap();
+    assert!(matches!(
+        first.acquire(&first_owner, &first_worktree, "late", ttl()),
+        Err(LeaseError::Occupied)
+    ));
+    drop(replacement);
+    assert!(first.acquire(&first_owner, &first_worktree, "late", ttl()).is_ok());
+}
+
+#[test]
 fn panicking_authority_does_not_poison_state_or_prevent_drop_cleanup() {
     struct PanickingAuthority {
         path: PathBuf,

@@ -157,6 +157,17 @@ describe('GcAgentMap', () => {
     expect(inspector.get('[data-ui="agent-workspace.map.latest-event"]').text()).toBe('execution · succeeded')
   })
 
+  it('shows an empty map Output when only step history is paginated', () => {
+    const run = agentRun()
+    const detail: AgentRunDetail = { run, repositoryConflictRunId: null, userLayer: null,
+      worktreeAvailability: 'none', steps: [], artifacts: [], nextStepSequence: 1, nextArtifactId: null,
+      egressDenials: [], egressDenialOverflow: 0 }
+    const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,
+      selectedRun: run, detail, partialHistory: true, recordedLog: { phase: 'empty' as const, text: '' } } })
+    expect(wrapper.get('[data-ui="agent-workspace.map.console.empty"]').text()).toContain(AGENT_WORKBENCH_COPY.noRecordedLog)
+    expect(wrapper.find('[data-ui="agent-workspace.map.log-partial"]').exists()).toBe(false)
+  })
+
   it('switches console tabs and filters recorded lines beneath the map', async () => {
     const run = agentRun()
     const wrapper = mount(GcAgentMap, { props: { ...baseProps, runs: [run], selectedRunId: run.runId,

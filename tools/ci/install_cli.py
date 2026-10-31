@@ -197,7 +197,7 @@ def prune_releases(releases: Path, *retained: Path):
         routes = set().union(*(release_routes(path) for path in retained))
     except (OSError, RuntimeError) as error:
         raise ValueError(f'cannot inspect gv release links: {error}') from error
-    retirement = Path(tempfile.mkdtemp(prefix=RETIRED_PREFIX, dir=releases))
+    retirement = releases / Path(tempfile.mkdtemp(prefix=RETIRED_PREFIX, dir=releases)).name
     moved = []
     with contextlib.ExitStack() as leases:
 

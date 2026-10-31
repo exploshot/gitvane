@@ -142,6 +142,35 @@ class InstallCliTests(unittest.TestCase):
             self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'third:gv')
             self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'second:gv')
 
+    def test_relative_releases_path_prunes_idle_release(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original = Path.cwd()
+            os.chdir(temporary)
+            try:
+                releases = Path(install_cli.RELEASES)
+                current = releases / 'current-build'
+                previous = releases / 'previous-build'
+                idle = releases / 'idle-build'
+                self.pair(current, 'current')
+                self.pair(previous, 'previous')
+                self.pair(idle, 'idle')
+                (releases / install_cli.CURRENT).symlink_to(current.name, target_is_directory=True)
+                (releases / install_cli.PREVIOUS).symlink_to(previous.name, target_is_directory=True)
+
+                self.assertEqual(sum(entry.is_dir() and not entry.is_symlink()
+                                     for entry in releases.iterdir()), 3)
+                with install_cli.prune_releases(releases, releases / install_cli.CURRENT,
+                                                releases / install_cli.PREVIOUS):
+                    pass
+
+                self.assertFalse(idle.exists())
+                self.assertEqual((releases / install_cli.CURRENT / 'gv').read_text(), 'current:gv')
+                self.assertEqual((releases / install_cli.PREVIOUS / 'gv').read_text(), 'previous:gv')
+                self.assertEqual(sum(entry.is_dir() and not entry.is_symlink()
+                                     for entry in releases.iterdir()), 2)
+            finally:
+                os.chdir(original)
+
     def test_linux_unrelated_unreadable_process_does_not_block_pruning(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -563,6 +563,19 @@ async fn agent_settings_status_with(
         .expect("agent settings status")
 }
 
+fn configured_status_launch() -> RunLaunchConfig {
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(RUNNER_PROGRAM),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("status launch profile");
+    launch
+}
+
 #[tokio::test]
 async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     let cases = [
@@ -576,12 +589,12 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     assert!(population > 0);
     for reason in cases {
         let status = agent_settings_status_with(
-            RunLaunchConfig::default(),
+            configured_status_launch(),
             IsolationClass::OsSandbox,
             Some(reason),
         )
         .await;
-        assert_eq!(status.effective_backend, None);
+        assert_eq!(status.effective_backend, Some(IsolationClass::OsSandbox));
         assert_eq!(status.fallback_reason, Some(reason));
     }
     let status =
@@ -618,7 +631,7 @@ async fn agent_settings_refuses_guest_override_for_another_cli() {
 
 #[tokio::test]
 async fn agent_settings_keeps_backend_and_refusal_from_one_observation() {
-    let launch = RunLaunchConfig::default();
+    let launch = configured_status_launch();
     let status = agent_settings_status_with(
         launch,
         IsolationClass::MicroVm,

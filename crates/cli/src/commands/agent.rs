@@ -622,6 +622,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         Arc::new(agents::SystemLeaseClock::default()),
     )
     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             local.scope(),
@@ -629,7 +630,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
+            launch.clone(),
         )?
     } else {
         RunServices::new_isolated(
@@ -638,7 +639,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
+            launch,
         )?
     }
     .with_history_root(root.clone());

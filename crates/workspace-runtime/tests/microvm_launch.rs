@@ -49,6 +49,9 @@ const CONFIGURED_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_CONFIGURED_PROF
 const CONFIGURED_PROFILE_PASS_MARKER: &str = "configured guest launch passed";
 const CONFIGURED_PROFILE_TEST_NAME: &str =
     "microvm_launch::configured_guest_launch_survives_removed_host_cli";
+const DEFAULT_PROFILE_CHILD_ENVIRONMENT: &str = "GITVANE_TEST_DEFAULT_PROFILE_CHILD";
+const DEFAULT_PROFILE_TEST_NAME: &str = "microvm_launch::default_local_task_profile_without_export";
+const DEFAULT_PROFILE_PASS_MARKER: &str = "default local task launch passed";
 const GUEST_ARGUMENT: &str = "--review";
 const GUEST_PROGRAM: &str = "codex";
 const GUEST_ENVIRONMENT: &str = "GITVANE_GUEST_MODE";
@@ -224,6 +227,85 @@ fn trusted_profile() -> RunLaunchConfig {
         )
         .expect("trusted profile");
     config
+}
+
+#[test]
+fn default_local_task_profile_without_export() {
+    if let Some(directory) = std::env::var_os(DEFAULT_PROFILE_CHILD_ENVIRONMENT) {
+        let directory = PathBuf::from(directory);
+        let config = RunLaunchConfig::from_host_environment();
+        let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
+        let population = cases.len();
+        assert!(population > 0);
+        for (cli, program) in cases {
+            let launch = config.resolve_explicit_local_task_for(cli).expect("default profile");
+            assert_eq!(launch.profile.executable(), directory.join(program).as_path());
+            assert!(!launch.profile.arguments().is_empty());
+            assert_eq!(
+                config.resolve_guest_run(cli).expect("guest default").profile.program,
+                program
+            );
+        }
+        println!("{DEFAULT_PROFILE_PASS_MARKER}");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("CLI directory");
+    for program in ["codex", "claude"] {
+        let executable = directory.path().join(program);
+        fs::write(&executable, b"#!/bin/sh\n").expect("CLI fixture");
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755))
+            .expect("CLI permissions");
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .arg("--exact")
+        .arg(DEFAULT_PROFILE_TEST_NAME)
+        .arg("--nocapture")
+        .env_remove(RUNNER_PROFILES_ENVIRONMENT)
+        .env("PATH", directory.path())
+        .env(DEFAULT_PROFILE_CHILD_ENVIRONMENT, directory.path())
+        .output()
+        .expect("default profile test process");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains(DEFAULT_PROFILE_PASS_MARKER));
+}
+
+#[test]
+fn persisted_local_task_profile_and_invalid_override() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let mut profile = store::LocalTaskLaunchOverride {
+        program: PathBuf::from(HOST_PROGRAM),
+        arguments: Vec::new(),
+        environment_allowlist: Vec::new(),
+        guest_program: Some(GUEST_PROGRAM.to_owned()),
+        guest_arguments: Vec::new(),
+        guest_environment_names: Vec::new(),
+    };
+    store::put_local_task_launch_override(&store, &profile).expect("persisted profile");
+    drop(store);
+    let store = open_app_sql_store(directory.path()).expect("reopened store");
+    let launch = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    assert_eq!(
+        launch.resolve_explicit_local_task().expect("persisted host launch").profile.executable(),
+        std::path::Path::new(HOST_PROGRAM)
+    );
+    assert_eq!(
+        launch.resolve_guest_run(AgentCli::Codex).expect("persisted guest launch").profile.program,
+        GUEST_PROGRAM
+    );
+
+    profile.program = directory.path().join("missing-program");
+    store::put_local_task_launch_override(&store, &profile).expect("invalid override stored");
+    let invalid = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    assert!(matches!(
+        invalid.resolve_explicit_local_task(),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert!(matches!(
+        invalid.resolve_guest_run(AgentCli::Codex),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
 }
 
 #[test]

@@ -3,6 +3,7 @@ use agents::{
     MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROFILE_ENVIRONMENT, MAX_WORKER_PROFILE_VALUE_BYTES,
     WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile, WorkerTiming,
 };
+#[cfg(feature = "test-support")]
 use serde::Deserialize;
 use shared_errors::{
     AgentRunError, AgentRunRequestField, Error, MicroVmRefusal, MicroVmStage, Result,
@@ -16,6 +17,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+#[cfg(feature = "test-support")]
 const CONFIG_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const PATH_ENVIRONMENT: &str = "PATH";
 const LOGIN_SHELL_ENVIRONMENT: &str = "SHELL";
@@ -30,6 +32,8 @@ const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
+const CODEX_LOCAL_TASK_ARGUMENTS: [&str; 2] = ["exec", "-"];
+const CLAUDE_LOCAL_TASK_ARGUMENTS: [&str; 1] = ["-p"];
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const INVALID_HOST_CONFIGURATION: &str = "agent run launch configuration is invalid";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
@@ -49,8 +53,10 @@ pub struct RunLaunchConfig {
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
     invalid: bool,
+    default_local_task: bool,
 }
 
+#[cfg(feature = "test-support")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HostProfile {
@@ -66,6 +72,47 @@ struct HostProfile {
 }
 
 impl RunLaunchConfig {
+    pub fn from_store_and_host_environment(store: &store::SqlStore) -> Result<Self> {
+        let mut config = Self::from_host_environment();
+        match store::load_local_task_launch_override(store) {
+            Ok(Some(profile)) => {
+                if config.apply_persisted_override(profile).is_err() {
+                    config.invalid = true;
+                }
+            }
+            Ok(None) => {}
+            Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. }) => {
+                config.invalid = true;
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(config)
+    }
+
+    fn apply_persisted_override(&mut self, profile: store::LocalTaskLaunchOverride) -> Result<()> {
+        let environment = environment_from_allowlist(profile.environment_allowlist)?;
+        self.profiles.remove(LOCAL_TASK_PROFILE);
+        self.guest_profiles.remove(LOCAL_TASK_PROFILE);
+        self.insert(
+            LOCAL_TASK_PROFILE.to_owned(),
+            profile.program,
+            profile.arguments.into_iter().map(OsString::from).collect(),
+            environment,
+        )?;
+        if let Some(program) = profile.guest_program {
+            self.insert_guest(
+                LOCAL_TASK_PROFILE.to_owned(),
+                program,
+                profile.guest_arguments,
+                profile.guest_environment_names,
+            )?;
+        } else if !profile.guest_arguments.is_empty() || !profile.guest_environment_names.is_empty()
+        {
+            return Err(invalid_profile());
+        }
+        Ok(())
+    }
+
     pub fn from_host_environment() -> Self {
         match Self::parse_host_environment() {
             Ok(config) => config,
@@ -76,6 +123,7 @@ impl RunLaunchConfig {
                     guest_profiles: BTreeMap::new(),
                     local_task_refs: BTreeSet::new(),
                     invalid: true,
+                    default_local_task: false,
                 }
             }
         }
@@ -83,6 +131,7 @@ impl RunLaunchConfig {
 
     fn parse_host_environment() -> Result<Self> {
         let mut config = Self::default();
+        config.default_local_task = true;
         if let Some(raw) = std::env::var_os(LOCAL_TASK_REFS_ENVIRONMENT) {
             let raw = raw.into_string().map_err(|_| invalid_profile())?;
             let refs: BTreeSet<String> =
@@ -91,56 +140,44 @@ impl RunLaunchConfig {
                 config.register_local_task_ref(task_ref)?;
             }
         }
-        let Some(raw) = std::env::var_os(CONFIG_ENVIRONMENT) else {
-            return Ok(config);
-        };
-        let raw = raw.into_string().map_err(|_| invalid_profile())?;
-        let entries: BTreeMap<String, HostProfile> =
-            serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
-        for (name, profile) in entries {
-            if profile.environment_allowlist.len() > MAX_WORKER_PROFILE_ENVIRONMENT {
-                return Err(invalid_profile());
-            }
-            let environment = profile
-                .environment_allowlist
-                .into_iter()
-                .map(|key| {
-                    if key.is_empty()
-                        || key.len() > MAX_WORKER_PROFILE_VALUE_BYTES
-                        || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-                    {
-                        return Err(invalid_profile());
-                    }
-                    let value = std::env::var_os(&key).ok_or_else(invalid_profile)?;
-                    Ok((OsString::from(key), value))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let guest_arguments = profile.guest_arguments;
-            let guest_environment_names = profile.guest_environment_names;
-            let guest_program = profile.guest_program;
-            config.insert_profile(
-                name.clone(),
-                profile.program,
-                profile.arguments.into_iter().map(OsString::from).collect(),
-                environment,
-            )?;
-            if let Some(guest_program) = guest_program {
-                config.insert_guest(
-                    name,
-                    guest_program,
-                    guest_arguments,
-                    guest_environment_names,
+        #[cfg(feature = "test-support")]
+        if let Some(raw) = std::env::var_os(CONFIG_ENVIRONMENT) {
+            let raw = raw.into_string().map_err(|_| invalid_profile())?;
+            let entries: BTreeMap<String, HostProfile> =
+                serde_json::from_str(&raw).map_err(|_| invalid_profile())?;
+            for (name, profile) in entries {
+                let environment = environment_from_allowlist(profile.environment_allowlist)?;
+                let guest_arguments = profile.guest_arguments;
+                let guest_environment_names = profile.guest_environment_names;
+                let guest_program = profile.guest_program;
+                config.insert_profile(
+                    name.clone(),
+                    profile.program,
+                    profile.arguments.into_iter().map(OsString::from).collect(),
+                    environment,
                 )?;
-            } else if !guest_arguments.is_empty() || !guest_environment_names.is_empty() {
-                return Err(invalid_profile());
+                if let Some(guest_program) = guest_program {
+                    config.insert_guest(
+                        name,
+                        guest_program,
+                        guest_arguments,
+                        guest_environment_names,
+                    )?;
+                } else if !guest_arguments.is_empty() || !guest_environment_names.is_empty() {
+                    return Err(invalid_profile());
+                }
             }
         }
         Ok(config)
     }
 
     pub fn resolve_explicit_local_task(&self) -> Result<WorkerProcessLaunch> {
+        self.resolve_explicit_local_task_for(AgentCli::Codex)
+    }
+
+    pub fn resolve_configured_local_task(&self) -> Result<WorkerProcessLaunch> {
         if self.invalid {
-            return Err(invalid_profile());
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
         }
         if !self.profiles.contains_key(LOCAL_TASK_PROFILE) {
             return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
@@ -148,9 +185,49 @@ impl RunLaunchConfig {
         self.resolve(LOCAL_TASK_PROFILE)
     }
 
+    pub fn resolve_explicit_local_task_for(&self, cli: AgentCli) -> Result<WorkerProcessLaunch> {
+        if self.invalid {
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
+        }
+        if self.profiles.contains_key(LOCAL_TASK_PROFILE) {
+            return self.resolve_configured_local_task();
+        }
+        if !self.default_local_task {
+            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
+        }
+        let program = guest_program(cli);
+        let executable = cli_search_paths_without_shell()
+            .into_iter()
+            .map(|directory| directory.join(program))
+            .find(|candidate| executable_file(candidate));
+        let executable = match executable {
+            Some(executable) => executable,
+            None => cli_search_paths()?
+                .into_iter()
+                .map(|directory| directory.join(program))
+                .find(|candidate| executable_file(candidate))
+                .ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?,
+        };
+        let arguments = match cli {
+            AgentCli::Codex => CODEX_LOCAL_TASK_ARGUMENTS.as_slice(),
+            AgentCli::ClaudeCode => CLAUDE_LOCAL_TASK_ARGUMENTS.as_slice(),
+        };
+        let environment = [PATH_ENVIRONMENT, HOME_ENVIRONMENT]
+            .into_iter()
+            .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(name), value)))
+            .collect();
+        let profile = WorkerProcessProfile::new(
+            executable,
+            arguments.iter().map(OsString::from).collect(),
+            environment,
+        )
+        .map_err(|_| local_task_error(MicroVmRefusal::InvalidGuestProtocol))?;
+        Ok(WorkerProcessLaunch { profile: Arc::new(profile), input: None, limits: worker_limits() })
+    }
+
     pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {
         if self.invalid {
-            return Err(invalid_profile());
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
         }
         let program = guest_program(cli);
         let (profile, environment) = if self.guest_profiles.contains_key(LOCAL_TASK_PROFILE) {
@@ -230,7 +307,7 @@ impl RunLaunchConfig {
 
     pub fn resolve(&self, name: &str) -> Result<WorkerProcessLaunch> {
         if self.invalid {
-            return Err(invalid_profile());
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
         }
         let profile = self.profiles.get(name).ok_or_else(invalid_profile)?;
         validate_host_executable(profile.executable())?;
@@ -274,7 +351,10 @@ impl RunLaunchConfig {
     }
 
     pub fn resolve_guest(&self, name: &str) -> Result<GuestLaunchProfile> {
-        if self.invalid || !self.profiles.contains_key(name) {
+        if self.invalid {
+            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
+        }
+        if !self.profiles.contains_key(name) {
             return Err(invalid_profile());
         }
         self.guest_profiles.get(name).cloned().ok_or_else(invalid_profile)
@@ -420,6 +500,25 @@ fn guest_program(cli: AgentCli) -> &'static str {
         AgentCli::Codex => GUEST_PROGRAM_CODEX,
         AgentCli::ClaudeCode => GUEST_PROGRAM_CLAUDE,
     }
+}
+
+fn environment_from_allowlist(names: Vec<String>) -> Result<Vec<(OsString, OsString)>> {
+    if names.len() > MAX_WORKER_PROFILE_ENVIRONMENT {
+        return Err(invalid_profile());
+    }
+    names
+        .into_iter()
+        .map(|key| {
+            if key.is_empty()
+                || key.len() > MAX_WORKER_PROFILE_VALUE_BYTES
+                || !key.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                return Err(invalid_profile());
+            }
+            let value = std::env::var_os(&key).ok_or_else(invalid_profile)?;
+            Ok((OsString::from(key), value))
+        })
+        .collect()
 }
 
 fn worker_limits() -> WorkerProcessLimits {

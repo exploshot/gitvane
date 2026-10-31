@@ -13,20 +13,21 @@ use store::sql_schema::{
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
     flow_definitions, flow_execution_agent_runs, flow_executions, flow_simulations, flow_versions,
     local_agent_review_reports, local_agent_review_suggestions, local_check_definitions,
-    local_check_runs, local_pull_request_projection, mcp_approval_boundaries,
-    mcp_approval_policy_digests, mcp_approval_scope, mcp_server_activations, mcp_tool_approvals,
-    microvm_residue, microvm_sessions, model_account_pool_state, model_pool_bindings,
-    model_pool_capacity_samples, pool_history_retention_settings, pr_inbox_last_used_filter,
-    preview_mapping, preview_sessions, preview_settings, preview_vm_ownership, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
-    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    local_check_runs, local_pull_request_projection, local_task_launch_profile,
+    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
+    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
+    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
+    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    recent_repository, recent_repository_import, repository, repository_configuration_legacy_keys,
+    repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, review_mark, review_mark_head, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
     worktree,
@@ -456,6 +457,17 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, Vec<u8>)>(&mut connection)
         .expect("durable_app_settings projection");
     assert!(durable_app_settings_rows.is_empty());
+    covered += 1;
+    let local_task_launch_profile_rows = local_task_launch_profile::table
+        .select((
+            local_task_launch_profile::singleton,
+            local_task_launch_profile::version,
+            local_task_launch_profile::payload,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, i32, Vec<u8>)>(&mut connection)
+        .expect("local task launch profile projection");
+    assert!(local_task_launch_profile_rows.is_empty());
     covered += 1;
     let durable_authorized_repositories_rows = durable_authorized_repositories::table
         .select((

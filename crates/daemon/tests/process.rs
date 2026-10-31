@@ -29,7 +29,6 @@ use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
-use workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE;
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -45,7 +44,6 @@ const FENCED_RUN_SEED: u8 = 92;
 const FENCED_CODE: &str = "agent_run_lease_fenced";
 const TEST_DIRECT_RUNNER_ENVIRONMENT: &str = "GITVANE_TEST_DIRECT_AGENT_RUNNER";
 const TEST_DIRECT_RUNNER_ENABLED: &str = "1";
-const AGENT_RUNNER_PROFILES_ENVIRONMENT: &str = "GITVANE_AGENT_RUNNER_PROFILES";
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const TASK_REF: &str = "daemon-fixture";
 const SHELL_PROGRAM: &str = "/bin/sh";
@@ -561,22 +559,24 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
         Box::pin(async {
             let root = setup();
             let data = root.path().join("app-data");
-            let profiles = std::collections::BTreeMap::from([(
-                LOCAL_TASK_PROFILE,
-                serde_json::json!({
-                    "program": SHELL_PROGRAM,
-                    "arguments": ["-c", SHELL_SCRIPT],
-                    "environment_allowlist": []
-                }),
-            )]);
+            let store = store::open_app_sql_store(&data).unwrap();
+            store::put_local_task_launch_override(
+                &store,
+                &store::LocalTaskLaunchOverride {
+                    program: std::path::PathBuf::from(SHELL_PROGRAM),
+                    arguments: vec!["-c".to_owned(), SHELL_SCRIPT.to_owned()],
+                    environment_allowlist: Vec::new(),
+                    guest_program: None,
+                    guest_arguments: Vec::new(),
+                    guest_environment_names: Vec::new(),
+                },
+            )
+            .unwrap();
+            drop(store);
             let mut daemon = Running(
                 daemon_command(root.path(), None)
                     .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
                     .env(TEST_DIRECT_RUNNER_ENVIRONMENT, TEST_DIRECT_RUNNER_ENABLED)
-                    .env(
-                        AGENT_RUNNER_PROFILES_ENVIRONMENT,
-                        serde_json::to_string(&profiles).unwrap(),
-                    )
                     .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).unwrap())
                     .spawn()
                     .unwrap(),

@@ -45,6 +45,8 @@ const fallback = computed(() => {
   return reason === undefined ? null : sandboxFallbackReason(reason)
 })
 const effectiveDescription = computed(() => {
+  const reason = settings.agentStatus?.fallbackReason
+  if (reason === 'missingLaunchProfile' || reason === 'invalidGuestProtocol') return undefined
   if (fallback.value) return settings.agentStatus?.effectiveBackend === 'osSandbox'
     ? copy.fallbackSummary(fallback.value) : fallback.value
   return settings.agentStatus?.effectiveBackend === 'osSandbox' ? copy.osSandboxHint : undefined

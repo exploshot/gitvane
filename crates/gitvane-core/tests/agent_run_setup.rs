@@ -52,6 +52,7 @@ const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const VALID_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
 const EXPIRED_ACCESS_TOKEN: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
+const LOCAL_TASK_HOST_PROGRAM: &str = "/bin/sh";
 
 struct SelectionRefreshTransport {
     status: StatusCode,
@@ -646,6 +647,52 @@ fn desktop_setup_requires_restart_after_image_installation() {
         .expect("status after restart")
         .expect("invalid guest image refusal");
     assert_ne!(refusal, MicroVmRefusal::MissingGuestImage);
+}
+
+#[test]
+fn fresh_run_services_load_persisted_local_task_profile() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let store = Arc::new(open_app_sql_store(directory.path()).expect("sql store"));
+    let mut profile = store::LocalTaskLaunchOverride {
+        program: std::path::PathBuf::from(LOCAL_TASK_HOST_PROGRAM),
+        arguments: Vec::new(),
+        environment_allowlist: Vec::new(),
+        guest_program: None,
+        guest_arguments: Vec::new(),
+        guest_environment_names: Vec::new(),
+    };
+    store::put_local_task_launch_override(store.as_ref(), &profile).expect("persisted profile");
+    let start = || {
+        initialize_run_services(
+            Arc::clone(&store),
+            directory.path(),
+            Ok(None),
+            Arc::new(RepositoryScope::default()),
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                    .expect("leases"),
+            ),
+            RunServiceIntegrations {
+                mcp_host: Arc::new(TestMcpHost),
+                bus: None,
+                isolation_probe: Some(Arc::new(AvailableIsolationProbe)),
+            },
+        )
+        .expect("fresh run services")
+        .0
+    };
+    let ready = start();
+    let (_, reason) = ready.isolation_status_for(RunKind::LocalTask, None).expect("ready status");
+    assert_ne!(reason, Some(MicroVmRefusal::MissingLaunchProfile));
+
+    profile.program = directory.path().join("missing-program");
+    store::put_local_task_launch_override(store.as_ref(), &profile).expect("invalid profile");
+    let invalid = start();
+    assert_eq!(
+        invalid.isolation_status_for(RunKind::LocalTask, None).expect("invalid status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
 }
 
 impl RunMcpHost for TestMcpHost {

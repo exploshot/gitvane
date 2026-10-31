@@ -148,6 +148,23 @@ describe('settings store', () => {
     expect(settings.agentStatus?.effectiveBackend).toBe('microVm')
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
   })
+  it('publishes typed launch profile refusals in the message centre', async () => {
+    const settings = useSettingsStore()
+    const cases = [
+      ['missingLaunchProfile', 'The selected agent CLI launch profile is unavailable.'],
+      ['invalidGuestProtocol', 'The guest launch profile does not match the selected agent CLI.'],
+    ] as const
+    expect(cases.length).toBeGreaterThan(0)
+    for (const [reason, message] of cases) {
+      commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+        codexInstalled: null, claudeCodeInstalled: null, effectiveBackend: null,
+        fallbackReason: reason, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+      } })
+      await settings.loadAgentStatus()
+      expect(settings.agentStatus?.fallbackReason).toBe(reason)
+      expect(useMessagesStore().items.find(item => item.key === SETTINGS_TOAST_KEYS.agentStatus)?.text).toBe(message)
+    }
+  })
   it('uses the Rust default when a persisted font size is omitted', async () => {
     commands.getAppSettings.mockResolvedValueOnce({
       status: 'ok',

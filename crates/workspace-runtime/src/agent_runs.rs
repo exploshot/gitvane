@@ -2357,12 +2357,14 @@ impl RunServices {
         if fallback_reason.is_none() {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
+        let cli = self.cli_for_run(kind, input)?;
+        match self.launch.resolve_explicit_local_task_for(cli) {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { reason, .. }) => return Ok((None, Some(reason))),
+            Err(error) => return Err(error),
+        }
         let effective_backend = match self.select_runner(IsolationClass::OsSandbox) {
-            Ok(_) => match self.launch.resolve_explicit_local_task() {
-                Ok(_) => Some(IsolationClass::OsSandbox),
-                Err(Error::MicroVmRefused { .. }) => None,
-                Err(error) => return Err(error),
-            },
+            Ok(_) => Some(IsolationClass::OsSandbox),
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
             Err(error) => return Err(error),
         };
@@ -2385,7 +2387,7 @@ impl RunServices {
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_explicit_local_task()?;
+        self.launch.resolve_explicit_local_task_for(cli)?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -2446,14 +2448,14 @@ impl RunServices {
     ) -> Result<agents::RunLaunch> {
         match isolation {
             IsolationClass::OsSandbox => {
-                self.launch.resolve_explicit_local_task().map(agents::RunLaunch::HostProcess)
+                self.launch.resolve_explicit_local_task_for(cli).map(agents::RunLaunch::HostProcess)
             }
             IsolationClass::MicroVm => {
                 self.launch.resolve_guest_run(cli).map(agents::RunLaunch::Guest)
             }
             IsolationClass::DirectProcess => self
                 .launch
-                .resolve_explicit_local_task()
+                .resolve_configured_local_task()
                 .map(agents::RunLaunch::HostProcess)
                 .map_err(|error| match error {
                     Error::MicroVmRefused {

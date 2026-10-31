@@ -83,6 +83,7 @@ pub const STACK_RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
 pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
 pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
 pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
+pub const LOCAL_TASK_LAUNCH_PROFILE_TABLE: &str = "local_task_launch_profile";
 pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
 pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
 pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
@@ -109,7 +110,7 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 108] = [
+pub const SQL_TABLE_NAMES: [&str; 109] = [
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,
@@ -155,6 +156,7 @@ pub const SQL_TABLE_NAMES: [&str; 108] = [
     RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
+    LOCAL_TASK_LAUNCH_PROFILE_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
     DURABLE_PROVIDER_PROFILES_TABLE,

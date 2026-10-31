@@ -269,7 +269,7 @@ pub fn initialize_run_services(
     let RunServiceIntegrations { mcp_host, bus, isolation_probe } = integrations;
     let profile_root = model_provider_profile_root(app_data_dir);
     let (registry, pool, dispatcher) = initialize_model_pool(&store, &profile_root)?;
-    let launch = RunLaunchConfig::from_host_environment();
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let mut services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             scope,

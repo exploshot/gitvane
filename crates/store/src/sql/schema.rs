@@ -605,6 +605,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    local_task_launch_profile (singleton) {
+        singleton -> Integer,
+        version -> Integer,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
     durable_authorized_repositories (grantee, record_key) {
         grantee -> Text,
         record_key -> Text,
@@ -1337,6 +1345,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     dependency_analysis_provenance,
     durable_account_registry,
     durable_app_settings,
+    local_task_launch_profile,
     durable_authorized_repositories,
     durable_import_completion,
     durable_provider_profiles,

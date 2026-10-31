@@ -5,6 +5,7 @@ import GcSettingsAgents from '@/components/organisms/GcSettingsAgents.vue'
 import GcSettingsSandboxing from '@/components/organisms/GcSettingsSandboxing.vue'
 import { AGENT_SETTINGS_COPY } from '@/constants/settings'
 import { useSettingsStore } from '@/stores/settings'
+import { useMessagesStore } from '@/stores/messages'
 
 const commands = vi.hoisted(() => ({
   getAgentSettingsStatus: vi.fn(), saveAppSettings: vi.fn(),
@@ -216,7 +217,7 @@ describe('agent runtime settings', () => {
     expect(wrapper.text()).not.toContain('MicroVM isolation is unavailable on this host.')
   })
 
-  it('shows a guest profile CLI mismatch', async () => {
+  it('sends a guest profile CLI mismatch to the message centre', async () => {
     commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
       codexInstalled: true, claudeCodeInstalled: true, effectiveBackend: null,
       fallbackReason: 'invalidGuestProtocol',
@@ -224,7 +225,10 @@ describe('agent runtime settings', () => {
     } })
     const wrapper = mount(GcSettingsSandboxing, { global: { plugins: [createPinia()] } })
     await flushPromises()
-    expect(wrapper.text()).toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(wrapper.text()).toContain('Unavailable')
+    expect(wrapper.text()).not.toContain('The guest launch profile does not match the selected agent CLI.')
+    expect(useMessagesStore().items.some(item =>
+      item.text === 'The guest launch profile does not match the selected agent CLI.')).toBe(true)
     expect(wrapper.text()).not.toContain('OS sandbox active')
   })
 })

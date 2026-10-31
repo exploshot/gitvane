@@ -55,7 +55,7 @@ enum HostRequest {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", content = "value", rename_all = "camelCase")]
 enum HostResponse {
-    Run(AgentRun),
+    Run(Box<AgentRun>),
     ResourceDirectory(Option<PathBuf>),
     AgentLeases(Vec<AgentWorktreeLease>),
     AgentLeaseBroken,
@@ -259,7 +259,7 @@ async fn serve(
             }
             .await;
             match dispatched {
-                Ok(run) => HostResponse::Run(run),
+                Ok(run) => HostResponse::Run(Box::new(run)),
                 Err(error) => HostResponse::Failed(error.into()),
             }
         }
@@ -425,7 +425,7 @@ impl HostClient {
         let request =
             HostRequest::Dispatch { repository, operation_id, branch_name, account_id, model_id };
         match self.exchange(&request).await.map_err(HostDispatchError::Unavailable)? {
-            HostResponse::Run(run) => Ok(run),
+            HostResponse::Run(run) => Ok(*run),
             HostResponse::Failed(failure) => Err(HostDispatchError::Failure(failure)),
             _ => Err(HostDispatchError::Unavailable(unavailable())),
         }

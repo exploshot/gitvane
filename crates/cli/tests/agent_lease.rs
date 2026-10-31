@@ -145,12 +145,15 @@ async fn local_agent_lease_list_and_break_use_gui_registry_with_scoped_refusal()
 }
 
 #[test]
-fn local_agent_lease_commands_report_unavailable_gui_host() {
+fn local_agent_lease_list_is_empty_and_break_reports_unavailable_without_a_gui_host() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("missing-app-data");
-    for arguments in [&["list"][..], &["break", FOREIGN_LEASE_ID][..]] {
-        let output = command(&fixture.path, &data_dir, true, arguments);
-        assert_eq!(output.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
-        common::assert_failure(&reply(&output), "process_state_unavailable", "unavailable");
-    }
+    let listed = command(&fixture.path, &data_dir, true, &["list"]);
+    assert!(listed.status.success(), "{}", String::from_utf8_lossy(&listed.stdout));
+    let listed_reply = reply(&listed);
+    assert_eq!(listed_reply["status"], "success", "{listed_reply}");
+    assert_eq!(listed_reply["result"].as_array().unwrap().len(), 0);
+    let broken = command(&fixture.path, &data_dir, true, &["break", FOREIGN_LEASE_ID]);
+    assert_eq!(broken.status.code(), Some(i32::from(EXIT_UNAVAILABLE)));
+    common::assert_failure(&reply(&broken), "agent_lease_owner_stale", "unavailable");
 }

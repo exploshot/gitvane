@@ -1515,6 +1515,8 @@ pub trait GuestTransport: Send + Sync {
     ) -> Result<()>;
 }
 
+type WorktreeRevalidator = dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync;
+
 #[derive(Clone)]
 pub struct SessionServices {
     backend: Arc<dyn SessionBackend>,
@@ -1523,7 +1525,7 @@ pub struct SessionServices {
     transport: Arc<dyn GuestTransport>,
     transport_factory: Option<Arc<dyn Fn() -> Arc<dyn GuestTransport> + Send + Sync>>,
     clock: Arc<dyn SessionClock>,
-    worktree_revalidator: Arc<dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync>,
+    worktree_revalidator: Arc<WorktreeRevalidator>,
 }
 
 impl SessionServices {
@@ -1556,7 +1558,7 @@ impl SessionServices {
     #[cfg(feature = "test-support")]
     pub fn with_worktree_revalidator_for_test(
         mut self,
-        revalidator: Arc<dyn Fn(&WorktreeShare) -> Result<()> + Send + Sync>,
+        revalidator: Arc<WorktreeRevalidator>,
     ) -> Self {
         self.worktree_revalidator = revalidator;
         self

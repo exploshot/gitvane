@@ -56,8 +56,8 @@ function remapLines(lines: HunkLineSelection, previous: DiffHunk, next: DiffHunk
     const refreshedMatches = nextIndices.filter(candidate =>
       lineKey(next.lines[candidate]!) === key && oldAnchor(next, candidate) === anchor)
     if (refreshedMatches.length === 0) return { kind: 'missing' }
-    if (originalMatches.length !== refreshedMatches.length) return { kind: 'ambiguous' }
-    const nextIndex = refreshedMatches[originalMatches.indexOf(index)]
+    if (originalMatches.length !== 1 || refreshedMatches.length !== 1) return { kind: 'ambiguous' }
+    const nextIndex = refreshedMatches[0]
     if (nextIndex === undefined) return { kind: 'missing' }
     lineIndices.push(nextIndex)
   }

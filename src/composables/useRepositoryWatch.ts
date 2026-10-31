@@ -53,11 +53,11 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
     return repositoryPollingMessage(settings.settings.performance.refreshIntervalMs)
   }
 
-  function unavailable(reason: unknown, report = true): void {
+  function unavailable(reason: unknown): void {
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
       ? reason.message : errorMessage(reason, String(reason))
     setStatus({ kind: 'polling', message: `${pollingMessage()} ${detail}` })
-    if (report) reportFallbackOnce(detail)
+    reportFallbackOnce(detail)
   }
 
   function reportFallbackOnce(detail: string): void {
@@ -74,7 +74,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
       tab.state.refreshError = { code: 'repository_path_unavailable', message }
       tab.state.refreshState = 'error'
     }
-    unavailable(new Error(message), false)
+    unavailable(new Error(message))
   }
 
   async function remove(value: Subscription | null, requestEpoch: number): Promise<void> {

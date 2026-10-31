@@ -207,6 +207,27 @@ describe('native repository invalidations', () => {
 })
 
 describe('NGG-2057 polling fallback report', () => {
+  it('reports a repository-unavailable watcher event once in the message centre', async () => {
+    setup()
+    await flushPromises()
+    event({ unavailableReason: 'missing', error: 'repository no longer opens' })
+    event({ unavailableReason: 'missing', error: 'repository no longer opens', sequence: 2 })
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.severity).toBe('warning')
+    expect(reports[0]?.detail).toBe(REPOSITORY_UNAVAILABLE_REASON_COPY.missing)
+  })
+
+  it('reports a repository-unavailable registration failure in the message centre', async () => {
+    mocks.watch.mockResolvedValue({ status: 'error', error: { code: 'repository_not_found', message: 'Missing repository' } })
+    setup()
+    await flushPromises()
+    const reports = useMessagesStore().items.filter(item => item.text.includes(REPOSITORY_WATCH_COPY.polling))
+    expect(reports).toHaveLength(1)
+    expect(reports[0]?.severity).toBe('warning')
+    expect(reports[0]?.detail).toBe('Missing repository')
+  })
+
   it('reports the fallback to polling once in the message centre', async () => {
     mocks.watch.mockResolvedValue({ status: 'error', error: { code: 'watch', message: 'inotify limit reached' } })
     setup()

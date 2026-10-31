@@ -73,14 +73,26 @@ describe('resolveRefreshedHunk', () => {
     })
   })
 
-  it('keeps the occurrence order when duplicate additions remain unchanged', () => {
+  it('refuses to choose between unchanged duplicate additions', () => {
     const repeated = mixedHunk.lines[2]!
     const previous = hunkWith('old-id', { lines: [...mixedHunk.lines.slice(0, 3), repeated, mixedHunk.lines[3]!] })
     const next = hunkWith('new-id', { lines: [mixedHunk.lines[0]!, ...previous.lines] })
     const lineSource: StaleHunkSource = { ...source, hunk: previous,
       selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [3] } } }
     expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
-      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'lines', lineIndices: [4] } },
+      kind: 'unresolved', reason: STALE_HUNK_REASON.ambiguous,
+    })
+  })
+
+  it('refuses equal duplicate counts after an occurrence is edited and replaced', () => {
+    const repeated = mixedHunk.lines[2]!
+    const previous = hunkWith('old-id', { lines: [...mixedHunk.lines.slice(0, 3), repeated, mixedHunk.lines[3]!] })
+    const rewritten = { ...repeated, content: 'rewritten\n', rawContent: [119] }
+    const next = hunkWith('new-id', { lines: [...previous.lines.slice(0, 3), rewritten, repeated, previous.lines[4]!] })
+    const lineSource: StaleHunkSource = { ...source, hunk: previous,
+      selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [3] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.ambiguous,
     })
   })
 

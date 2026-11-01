@@ -4390,9 +4390,20 @@ async fn output_quota_emits_truncation_before_exit() {
 #[tokio::test]
 async fn teardown_residue_is_durable_and_never_clean() {
     let fixture = Fixture::new(None);
+    let base_view = Arc::new(());
+    let retained_base_view = Arc::downgrade(&base_view);
+    let spec = SessionSpec::new(
+        fixture.spec.description().clone(),
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        fixture.artifacts.clone().with_base_view_lease(base_view),
+        SessionCapacity::new(fixture.scratch_root.clone(), fixture.limits),
+        REVISION,
+    )
+    .expect("spec with base view lease");
     fixture.stop_fails.store(true, Ordering::Release);
-    let (session, _events) =
-        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let (session, _events) = MicroVmSession::start(spec, fixture.services).await.expect("start");
     let scratch_path = fixture.records.lock().expect("records")[0].scratch_path.clone();
     let result = session.stop(STOP_GRACE).await;
     assert!(
@@ -4407,6 +4418,8 @@ async fn teardown_residue_is_durable_and_never_clean() {
     assert!(Path::new(&scratch_path).is_file());
     assert!(matches!(session.stop(STOP_GRACE).await, Err(Error::MicroVmTeardown { .. })));
     assert!(Path::new(&scratch_path).is_file());
+    drop(session);
+    assert!(retained_base_view.upgrade().is_some());
 }
 
 #[tokio::test]
@@ -5294,12 +5307,25 @@ async fn revoke_without_reply_still_stops_backend_without_acknowledgement() {
 
 #[tokio::test]
 async fn startup_abort_without_revoke_reply_still_stops_backend() {
-    let mut fixture = Fixture::new(Some(Failure::BadInstallAckNoRevokeReply));
-    fixture.spec = fixture.spec.with_selected_cli_profile(
+    let fixture = Fixture::new(Some(Failure::BadInstallAckNoRevokeReply));
+    let base_view = Arc::new(());
+    let retained_base_view = Arc::downgrade(&base_view);
+    fixture.stop_fails.store(true, Ordering::Release);
+    let spec = SessionSpec::new(
+        fixture.spec.description().clone(),
+        RepositoryLeaseFence::new(FENCE).expect("fence"),
+        fixture.worktree.clone(),
+        fixture._root.path().join("checkout"),
+        fixture.artifacts.clone().with_base_view_lease(base_view),
+        SessionCapacity::new(fixture.scratch_root.clone(), fixture.limits),
+        REVISION,
+    )
+    .expect("spec with base view lease")
+    .with_selected_cli_profile(
         SelectedCliProfile::new("selected-cli".to_owned(), b"test-oauth".to_vec())
             .expect("profile"),
     );
-    let result = MicroVmSession::start(fixture.spec, fixture.services).await;
+    let result = MicroVmSession::start(spec, fixture.services).await;
     let error = result.err().expect("startup must fail");
     assert!(matches!(
         error.root_cause(),
@@ -5315,6 +5341,7 @@ async fn startup_abort_without_revoke_reply_still_stops_backend() {
     ));
     assert!(fixture.log.lock().expect("log").contains(&"backend_stop"));
     assert!(fixture.records.lock().expect("records")[0].oauth_revoked_at_ms.is_none());
+    assert!(retained_base_view.upgrade().is_some());
 }
 
 #[tokio::test]

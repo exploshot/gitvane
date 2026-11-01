@@ -50,6 +50,8 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 #[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(target_os = "linux")]
 use store::guest_layer_cache::{
     BaseViewInstall, GuestLayerCache, GuestLayerStaging, InstalledGuestLayer,
 };
@@ -91,6 +93,12 @@ const CLAUDE_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000002033";
 #[cfg(target_os = "linux")]
 const FIXTURE_ACCOUNT_TIMESTAMP: i64 = 1;
 #[cfg(target_os = "linux")]
+const INITIAL_DETECTION_COUNT: usize = 1;
+#[cfg(target_os = "linux")]
+const RACE_DETECTION_COUNT: usize = 3;
+#[cfg(target_os = "linux")]
+const REPLACEMENT_SIDECAR_VERSION: &str = "1.0.1";
+#[cfg(target_os = "linux")]
 const HOST_CLI_STATUS_CHILD: &str = "GITVANE_HOST_CLI_STATUS_CHILD";
 
 #[cfg(target_os = "linux")]
@@ -113,9 +121,9 @@ fn stage_fixture_file(staging: &GuestLayerStaging, name: &str, bytes: &[u8]) {
 }
 
 #[cfg(target_os = "linux")]
-fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: bool) -> String {
+fn fixture_manifest_bytes() -> Vec<u8> {
     let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
-    let manifest = serde_json::to_vec(&serde_json::json!({
+    serde_json::to_vec(&serde_json::json!({
         "arch": arch,
         "nixpkgsRevision": FIXTURE_REVISION,
         "kernelSha256": fixture_digest(FIXTURE_KERNEL),
@@ -130,7 +138,13 @@ fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: 
             {"name":"rust-toolchain","version":"1","sha256":fixture_digest(FIXTURE_ROOTFS),"uncompressedBytes":FIXTURE_ROOTFS.len(),"shippedBytes":FIXTURE_ROOTFS.len(),"mountPoint":"/run/gitvane/layers/rust-toolchain","device":"/dev/vde","format":"squashfs"}
         ]
     }))
-    .expect("manifest");
+    .expect("manifest")
+}
+
+#[cfg(target_os = "linux")]
+fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: bool) -> String {
+    let arch = if cfg!(target_arch = "aarch64") { "aarch64-linux" } else { "x86_64-linux" };
+    let manifest = fixture_manifest_bytes();
     let digest = fixture_digest(&manifest);
     let cache = GuestLayerCache::new(app_data).expect("cache");
     let staging = cache.staging(&digest).expect("staging");
@@ -149,6 +163,8 @@ fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: 
             disk_bytes: FIXTURE_ROOTFS.len() as u64,
         })
         .expect("installed base");
+    drop(staging);
+    cache.clear_staging(&digest).expect("clear staging");
     if install_cli_layer {
         let cli_layer = app_data.join("codex-layer.squashfs");
         fs::write(&cli_layer, FIXTURE_ROOTFS).expect("cli layer");
@@ -168,9 +184,13 @@ fn install_bundle_fixture(resources: &Path, app_data: &Path, install_cli_layer: 
     fs::create_dir_all(&sidecars).expect("sidecars");
     for name in ["cloud-hypervisor", "virtiofsd"] {
         let executable = sidecars.join(name);
-        fs::write(&executable, FIXTURE_SIDECAR).expect("sidecar executable");
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o555))
-            .expect("sidecar permissions");
+        if executable.exists() {
+            assert_eq!(fs::read(&executable).expect("sidecar executable"), FIXTURE_SIDECAR);
+        } else {
+            fs::write(&executable, FIXTURE_SIDECAR).expect("sidecar executable");
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o555))
+                .expect("sidecar permissions");
+        }
     }
     let sidecar_manifest = serde_json::json!({
         "schemaVersion": 1,
@@ -194,7 +214,9 @@ enum FixtureBundle {
     Installed,
     BaseOnly,
     Missing,
+    InstallLater,
     RunnerFailure,
+    CorruptDuringRedetection,
 }
 
 #[cfg(target_os = "linux")]
@@ -209,6 +231,7 @@ struct FixtureIsolationProbe {
     digest: String,
     virtualization: Option<MicroVmRefusal>,
     bundle: FixtureBundle,
+    detections: Arc<AtomicUsize>,
 }
 
 #[cfg(target_os = "linux")]
@@ -221,19 +244,42 @@ impl RunServiceIsolationProbe for FixtureIsolationProbe {
     }
 
     fn locate_bundle(&self, resources: &Path, app_data: &Path) -> Result<Option<MicroVmBundle>> {
+        let detection = self.detections.fetch_add(1, Ordering::Relaxed);
         match self.bundle {
-            FixtureBundle::Installed | FixtureBundle::BaseOnly => {
+            FixtureBundle::Installed
+            | FixtureBundle::BaseOnly
+            | FixtureBundle::InstallLater
+            | FixtureBundle::CorruptDuringRedetection => {
+                if matches!(self.bundle, FixtureBundle::InstallLater)
+                    && !app_data.join("guest-image/manifest.json").exists()
+                {
+                    return Ok(None);
+                }
                 let owner = fs::metadata(resources.join("sidecars/virtiofsd"))
                     .expect("sidecar metadata")
                     .uid();
-                MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
+                let located = MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
                     resources,
                     app_data,
                     configured_resource_limits()?,
                     &self.digest,
                     SidecarOwnerPolicy::trusted_fixture_owner(owner),
-                )
-                .map(Some)
+                );
+                if matches!(self.bundle, FixtureBundle::CorruptDuringRedetection)
+                    && detection == INITIAL_DETECTION_COUNT
+                    && located.is_ok()
+                {
+                    let rootfs = app_data.join("guest-image/rootfs.squashfs");
+                    let replacement = app_data.join("guest-image/corrupt-rootfs.squashfs");
+                    fs::write(&replacement, FIXTURE_KERNEL).expect("corrupt replacement");
+                    fs::set_permissions(
+                        &replacement,
+                        fs::metadata(&rootfs).expect("rootfs metadata").permissions(),
+                    )
+                    .expect("replacement permissions");
+                    fs::rename(replacement, rootfs).expect("replace rootfs");
+                }
+                located.map(Some)
             }
             FixtureBundle::Missing => locate_installed_bundle(resources, app_data),
             FixtureBundle::RunnerFailure => {
@@ -274,7 +320,10 @@ struct InitializedFixture {
     _scratch: tempfile::TempDir,
     store: Arc<store::SqlStore>,
     services: Arc<RunServices>,
+    resources: PathBuf,
     app_data: PathBuf,
+    scope: Arc<RepositoryScope>,
+    detections: Arc<AtomicUsize>,
 }
 
 #[cfg(target_os = "linux")]
@@ -307,6 +356,8 @@ fn initialized_fixture_with_resource_resolution(
     fs::create_dir_all(&app_data).expect("app data");
     let digest = if matches!(bundle, FixtureBundle::Missing) {
         String::new()
+    } else if matches!(bundle, FixtureBundle::InstallLater) {
+        fixture_digest(&fixture_manifest_bytes())
     } else {
         install_bundle_fixture(&resources, &app_data, !matches!(bundle, FixtureBundle::BaseOnly))
     };
@@ -348,15 +399,17 @@ fn initialized_fixture_with_resource_resolution(
         }
     }
     let resource_dir = match resource_resolution {
-        FixtureResources::Present => Ok(Some(resources)),
+        FixtureResources::Present => Ok(Some(resources.clone())),
         FixtureResources::Missing => Ok(None),
         FixtureResources::Failure(error) => Err(error),
     };
+    let scope = Arc::new(RepositoryScope::default());
+    let detections = Arc::new(AtomicUsize::new(0));
     let (services, _) = initialize_run_services(
         Arc::clone(&store),
         &app_data,
         resource_dir,
-        Arc::new(RepositoryScope::default()),
+        Arc::clone(&scope),
         GitScheduler::new(Default::default()).expect("scheduler"),
         Arc::new(
             LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
@@ -369,11 +422,20 @@ fn initialized_fixture_with_resource_resolution(
                 digest,
                 virtualization,
                 bundle,
+                detections: Arc::clone(&detections),
             })),
         },
     )
     .expect("run services");
-    InitializedFixture { _scratch: scratch, store, services, app_data }
+    InitializedFixture {
+        _scratch: scratch,
+        store,
+        services,
+        resources,
+        app_data,
+        scope,
+        detections,
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -387,6 +449,240 @@ async fn installed_resource_status(
     ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
         .await
         .expect("agent settings status")
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn installed_guest_image_after_startup_admits_a_run() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
+    fixture.services.reconcile().await.expect("reconcile");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("missing image"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("installed image"),
+        None
+    );
+    let repository_path = fixture._scratch.path().join("repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let repository_path = repository_path.canonicalize().expect("canonical repository");
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository_path).expect("repository identity"),
+            &repository_path,
+            GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let run_id = AgentRunId::generate().expect("run ID");
+    let request = AgentRunRequest::new(
+        run_id,
+        repository_path.to_str().expect("repository path").to_owned(),
+        RunKind::LocalTask,
+        "NGG-2075".to_owned(),
+        IsolationClass::MicroVm,
+        AgentRunInput::new(
+            BoundedText::new("Run fixture task".to_owned()).expect("instructions"),
+            Vec::new(),
+        )
+        .expect("input"),
+    )
+    .expect("request");
+    let submission = fixture.services.submit_external(request).await.expect("submitted run");
+    assert_eq!(submission.run_id, run_id);
+    assert_ne!(submission.state, shared_types::agent_runtime::RunState::Failed);
+    let admitted = fixture.store.get_agent_run(run_id).await.expect("admitted run");
+    assert_eq!(admitted.run.required_isolation, IsolationClass::MicroVm);
+    assert_eq!(admitted.run.run_id, submission.run_id);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn invalid_guest_image_after_startup_keeps_typed_refusal() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    let invalid = fixture.app_data.join("guest-image/invalid-manifest.json");
+    fs::write(&invalid, b"invalid manifest").expect("invalid manifest");
+    fs::rename(invalid, fixture.app_data.join("guest-image/manifest.json"))
+        .expect("replace manifest");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("invalid image"),
+        Some(MicroVmRefusal::InvalidGuestDigest)
+    );
+    assert!(matches!(
+        fixture.services.select_runner(IsolationClass::MicroVm),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn valid_guest_image_replacement_remains_available_and_restores_after_corruption() {
+    let fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    let first = fixture.services.select_runner(IsolationClass::MicroVm).expect("first runner");
+    let sidecar_owner =
+        fs::metadata(fixture.resources.join("sidecars/virtiofsd")).expect("sidecar metadata").uid();
+    let preview = MicroVmBundle::locate_with_trusted_sidecar_owner_for_test(
+        &fixture.resources,
+        &fixture.app_data,
+        configured_resource_limits().expect("resource limits"),
+        &fixture_digest(&fixture_manifest_bytes()),
+        SidecarOwnerPolicy::trusted_fixture_owner(sidecar_owner),
+    )
+    .expect("preview bundle")
+    .replaceable_preview_launcher();
+    let manifest = fixture.app_data.join("guest-image/manifest.json");
+    let manifest_bytes = fs::read(&manifest).expect("manifest");
+    let rootfs = fixture.app_data.join("guest-image/rootfs.squashfs");
+    let permissions = fs::metadata(&rootfs).expect("rootfs metadata").permissions();
+    let replacement = fixture.app_data.join("guest-image/replacement-rootfs.squashfs");
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("valid status"),
+        None
+    );
+    let retained = fixture.services.select_runner(IsolationClass::MicroVm).expect("valid runner");
+    assert!(Arc::ptr_eq(&first, &retained));
+    let sidecar_manifest = fixture.resources.join("sidecars/manifest.json");
+    let mut sidecar: serde_json::Value =
+        serde_json::from_slice(&fs::read(&sidecar_manifest).expect("sidecar manifest"))
+            .expect("sidecar document");
+    sidecar["binaries"][0]["version"] = serde_json::json!(REPLACEMENT_SIDECAR_VERSION);
+    let next_sidecar_manifest = fixture.resources.join("sidecars/replacement-manifest.json");
+    fs::write(&next_sidecar_manifest, serde_json::to_vec(&sidecar).expect("sidecar bytes"))
+        .expect("replacement sidecar manifest");
+    fs::set_permissions(
+        &next_sidecar_manifest,
+        fs::metadata(&sidecar_manifest).expect("sidecar metadata").permissions(),
+    )
+    .expect("sidecar permissions");
+    fs::rename(next_sidecar_manifest, sidecar_manifest).expect("replace sidecar manifest");
+    let sidecar_runner = fixture
+        .services
+        .select_runner(IsolationClass::MicroVm)
+        .expect("replacement sidecar runner");
+    assert!(!Arc::ptr_eq(&retained, &sidecar_runner));
+    fs::write(&replacement, FIXTURE_KERNEL).expect("corrupt replacement");
+    fs::set_permissions(&replacement, permissions.clone()).expect("replacement permissions");
+    fs::rename(&replacement, &rootfs).expect("replace rootfs");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("corrupt status"),
+        Some(MicroVmRefusal::InvalidGuestDigest)
+    );
+    assert!(matches!(
+        fixture.services.select_runner(IsolationClass::MicroVm),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    assert_eq!(fs::read(&manifest).expect("unchanged manifest"), manifest_bytes);
+    let second = fixture.services.select_runner(IsolationClass::MicroVm).expect("new runner");
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("restored status"),
+        None
+    );
+    drop(preview);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn image_replaced_during_redetection_keeps_typed_refusal() {
+    let fixture = initialized_fixture(FixtureBundle::CorruptDuringRedetection, None, true);
+    assert_eq!(fixture.detections.load(Ordering::Relaxed), INITIAL_DETECTION_COUNT);
+    let manifest = fixture.app_data.join("guest-image/manifest.json");
+    let replacement = fixture.app_data.join("guest-image/replacement-manifest.json");
+    fs::write(&replacement, fs::read(&manifest).expect("manifest")).expect("replacement manifest");
+    fs::rename(replacement, manifest).expect("replace manifest");
+    assert_eq!(
+        fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("image status"),
+        Some(MicroVmRefusal::InvalidGuestDigest)
+    );
+    assert_eq!(fixture.detections.load(Ordering::Relaxed), RACE_DETECTION_COUNT);
+    assert!(matches!(
+        fixture.services.select_runner(IsolationClass::MicroVm),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+    ));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unchanged_guest_image_status_does_not_relocate_bundle() {
+    let fixture = initialized_fixture(FixtureBundle::Installed, None, true);
+    let initial = fixture.detections.load(Ordering::Relaxed);
+    assert!(initial > 0);
+    for _ in 0..2 {
+        assert_eq!(
+            fixture.services.micro_vm_refusal_for(RunKind::LocalTask, None).expect("status"),
+            None
+        );
+    }
+    assert_eq!(fixture.detections.load(Ordering::Relaxed), initial);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn queued_sandbox_run_keeps_its_runner_after_micro_vm_attachment() {
+    let mut fixture = initialized_fixture(FixtureBundle::InstallLater, None, true);
+    let services = Arc::try_unwrap(fixture.services).ok().expect("owned services");
+    fixture.services = Arc::new(
+        services.with_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::OsSandbox))),
+    );
+    fixture.services.reconcile().await.expect("reconcile");
+    let sandbox = fixture.services.select_runner(IsolationClass::OsSandbox).expect("sandbox");
+    let repository_path = fixture._scratch.path().join("sandbox-repository");
+    let repository = git2::Repository::init(&repository_path).expect("repository");
+    let signature = git2::Signature::now("Fixture", "fixture@example.invalid").expect("signature");
+    let tree_id = repository.treebuilder(None).expect("tree builder").write().expect("tree ID");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).expect("commit");
+    let repository_path = repository_path.canonicalize().expect("canonical repository");
+    fixture
+        .scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&repository_path).expect("repository identity"),
+            &repository_path,
+            GrantSource::UserDialog,
+        )
+        .expect("grant");
+    let metadata =
+        git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
+            .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("sandbox opt in");
+    let request = AgentRunRequest::new(
+        AgentRunId::generate().expect("run ID"),
+        repository_path.to_str().expect("repository path").to_owned(),
+        RunKind::Author,
+        "NGG-2075".to_owned(),
+        IsolationClass::OsSandbox,
+        AgentRunInput::new(
+            BoundedText::new("Run sandbox task".to_owned()).expect("instructions"),
+            Vec::new(),
+        )
+        .expect("input"),
+    )
+    .expect("request");
+    let queued = fixture.services.admit_queued_for_test(request).await.expect("queued run");
+    assert_eq!(queued.state, shared_types::agent_runtime::RunState::Queued);
+    install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
+    fixture.services.select_runner(IsolationClass::MicroVm).expect("microVM");
+    let retained = fixture.services.select_runner(IsolationClass::OsSandbox).expect("sandbox");
+    assert!(Arc::ptr_eq(&sandbox, &retained));
+    assert_eq!(
+        fixture.store.get_agent_run(queued.run_id).await.expect("queued record").run.state,
+        shared_types::agent_runtime::RunState::Queued
+    );
 }
 
 struct IsolatedRunner(IsolationClass);

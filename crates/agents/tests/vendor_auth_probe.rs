@@ -490,7 +490,7 @@ fn concurrent_writes_preserved_publication_leaves_no_temporary_credential() {
 }
 
 #[test]
-fn in_place_temporary_change_is_removed_after_publication() {
+fn in_place_temporary_change_is_preserved_with_a_typed_error() {
     let (_temporary, root, profile, _path) = published_profile();
     let mut changed = Vec::new();
     let outcome = replace_selected_cli_credential_with_interleaving_for_test(
@@ -512,14 +512,22 @@ fn in_place_temporary_change_is_removed_after_publication() {
         || {},
     );
     assert_eq!(changed.len(), 1);
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
-    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    let restored = profile.join(&changed[0]);
+    assert!(matches!(
+        outcome,
+        Err(Error::CredentialPublicationPreserved {
+            ref path,
+            cause: CredentialSettlementCause::Replaced,
+        }) if *path == restored
+    ));
+    assert_eq!(std::fs::read(&restored).expect("changed temporary file"), HOST_LOGIN);
+    assert_eq!(temporary_credentials(&profile), changed);
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
 }
 
 #[test]
-fn unreadable_created_metadata_restores_the_temporary_file_with_a_typed_error() {
+fn unreadable_created_metadata_removes_the_temporary_file() {
     let (_temporary, root, profile, _path) = published_profile();
     let outcome = replace_selected_cli_credential_with_created_metadata_for_test(
         AccountToolKind::Codex,
@@ -529,17 +537,8 @@ fn unreadable_created_metadata_restores_the_temporary_file_with_a_typed_error() 
         LATER_REFRESH,
         unreadable_metadata,
     );
-    let temporary = temporary_credentials(&profile);
-    assert_eq!(temporary.len(), 1);
-    let restored = profile.join(&temporary[0]);
-    assert!(matches!(
-        outcome,
-        Err(Error::CredentialPublicationPreserved {
-            ref path,
-            cause: CredentialSettlementCause::Unverifiable,
-        }) if *path == restored
-    ));
-    assert_eq!(std::fs::read(&restored).expect("restored temporary file"), Vec::<u8>::new());
+    assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
 }
@@ -612,10 +611,8 @@ fn unverifiable_displacement_rolls_back_the_publication() {
 }
 
 #[test]
-fn changed_published_record_restores_displaced_file_with_a_typed_error() {
+fn changed_published_record_removes_displaced_file_with_a_typed_error() {
     let (_temporary, root, profile, _path) = published_profile();
-    let displaced =
-        std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("managed credential");
     let outcome = replace_selected_cli_credential_with_settlement_metadata_for_test(
         AccountToolKind::Codex,
         &root,
@@ -634,26 +631,22 @@ fn changed_published_record_restores_displaced_file_with_a_typed_error() {
             published.sync_all().expect("sync changed credential");
         },
     );
-    let temporary = temporary_credentials(&profile);
-    assert_eq!(temporary.len(), 1);
-    let restored = profile.join(&temporary[0]);
+    let managed = profile.join(MANAGED_CREDENTIAL_FILE);
     assert!(matches!(
         outcome,
         Err(Error::CredentialPublicationPreserved {
             ref path,
             cause: CredentialSettlementCause::Replaced,
-        }) if *path == restored
+        }) if *path == managed
     ));
-    assert_eq!(std::fs::read(&restored).expect("restored displaced record"), displaced);
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), LATER_REFRESH);
 }
 
 #[test]
-fn unreadable_published_record_restores_displaced_file_with_a_typed_error() {
+fn unreadable_published_record_removes_displaced_file_with_a_typed_error() {
     let (_temporary, root, profile, _path) = published_profile();
-    let displaced =
-        std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("managed credential");
     let managed = profile.join(MANAGED_CREDENTIAL_FILE);
     let outcome = replace_selected_cli_credential_with_settlement_metadata_for_test(
         AccountToolKind::Codex,
@@ -670,17 +663,14 @@ fn unreadable_published_record_restores_displaced_file_with_a_typed_error() {
             .expect("unreadable published credential");
         },
     );
-    let temporary = temporary_credentials(&profile);
-    assert_eq!(temporary.len(), 1);
-    let restored = profile.join(&temporary[0]);
     assert!(matches!(
         outcome,
         Err(Error::CredentialPublicationPreserved {
             ref path,
             cause: CredentialSettlementCause::Unverifiable,
-        }) if *path == restored
+        }) if *path == managed
     ));
-    assert_eq!(std::fs::read(&restored).expect("restored displaced record"), displaced);
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(
         std::fs::metadata(&managed).expect("published metadata").permissions().mode() & 0o777,

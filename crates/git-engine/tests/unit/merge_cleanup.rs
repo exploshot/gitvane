@@ -2413,6 +2413,11 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
 #[cfg(unix)]
 #[test]
 fn unknown_cleanup_scope_requires_intact_attached_checkout_links() {
+    const STATE_OPERATION: &str = "state";
+    const INVALID_METADATA_FILE: &str = "worktree metadata file is not a regular file";
+    const CLEANUP_REPLAY: &str = "pending cleanup replay";
+    const JSON_DECODE: &str = "cleanup record JSON decoding";
+    #[derive(Debug)]
     enum InvalidCheckout {
         MissingAdminLink,
         MismatchedAdminLink,
@@ -2457,11 +2462,26 @@ fn unknown_cleanup_scope_requires_intact_attached_checkout_links() {
         let error =
             git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
                 .expect_err("unknown scope requires intact attached checkout");
-        assert!(matches!(
-            error,
-            shared_errors::Error::MergeCleanupRecovery { .. }
-                | shared_errors::Error::WorktreeNotAWorkingTree { .. }
-        ));
+        match invalid {
+            InvalidCheckout::MissingAdminLink => assert!(
+                matches!(&error, shared_errors::Error::WorktreeNotAWorkingTree { worktree_path }
+                    if std::path::Path::new(worktree_path) == fixture.checkout),
+                "{invalid:?}: {error:?}"
+            ),
+            InvalidCheckout::MismatchedAdminLink => assert!(
+                matches!(&error, shared_errors::Error::Worktree { operation, detail }
+                    if *operation == STATE_OPERATION && detail == INVALID_METADATA_FILE),
+                "{invalid:?}: {error:?}"
+            ),
+            InvalidCheckout::SymlinkAdminLink | InvalidCheckout::DetachedHead => {
+                assert!(
+                    matches!(&error, shared_errors::Error::MergeCleanupRecovery { path, check, .. }
+                        if path == &fixture.pointer && *check == CLEANUP_REPLAY),
+                    "{invalid:?}: {error:?}"
+                );
+                assert_cleanup_recovery_cause(&error, &fixture.record, JSON_DECODE, true);
+            }
+        }
         assert_eq!(
             std::fs::read(fixture.checkout.join("tracked")).expect("retained file"),
             b"tracked"

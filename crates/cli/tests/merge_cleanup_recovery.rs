@@ -476,6 +476,7 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
 
 #[test]
 fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_candidates() {
+    const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
     let fixture = common::repository();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
@@ -485,6 +486,11 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
     assert!(registrations >= 1);
     let branches = [LANDED_BRANCH, SECOND_LANDED_BRANCH];
     let report = json(&fixture, &fixture.path, &["branch", "hygiene"]);
+    let base_ref = report["result"]["baseRefName"].as_str().unwrap();
+    let base_branch = base_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX).unwrap();
+    let base_tip = fixture.repo.find_reference(base_ref).unwrap().target().unwrap();
+    assert_eq!(fixture.repo.head().unwrap().name().unwrap(), base_ref);
+    assert_eq!(report["result"]["baseTipOid"], base_tip.to_string());
     let candidates = report["result"]["entries"].as_array().unwrap();
     assert!(candidates.len() >= 2);
     for branch in branches {
@@ -507,7 +513,28 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
         );
         assert!(fixture.repo.find_branch(branch, BranchType::Local).is_err());
     }
-    assert!(result["skipped"].as_array().unwrap().is_empty());
+    assert_eq!(
+        result["skipped"],
+        serde_json::json!([{
+            "branchName": base_branch,
+            "code": "base",
+            "reason": "base",
+            "skipReason": "base"
+        }]),
+        "{reply}"
+    );
+    let skipped = result["skipped"].as_array().unwrap();
+    for candidate in candidates {
+        assert!(
+            !skipped.iter().any(|skip| skip["branchName"] == candidate["branchName"]),
+            "{reply}"
+        );
+    }
+    assert_eq!(result["report"]["baseRefName"], base_ref);
+    assert_eq!(result["report"]["baseTipOid"], base_tip.to_string());
+    assert_eq!(fixture.repo.find_reference(base_ref).unwrap().target(), Some(base_tip));
+    assert_eq!(fixture.repo.head().unwrap().name().unwrap(), base_ref);
+    assert!(fixture.path.join(common::TRACKED).is_file());
     assert!(!worktree.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
 }

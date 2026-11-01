@@ -19,19 +19,15 @@ use workspace_runtime::local_checks::LocalCheckGuest;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
-use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
+use crate::local_check_commands::local_check_backend;
 
 fn flow_service<R: Runtime>(
     store: &State<'_, Arc<store::SqlStore>>,
     services: &State<'_, Arc<RunServices>>,
-    vm: &State<'_, LocalCheckVmCapability>,
     app: &AppHandle<R>,
 ) -> FlowService {
-    let guest = if vm.0.is_some() {
-        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>)
-    } else {
-        None
-    };
+    let guest =
+        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>);
     let runner = Arc::new(
         LiveFlowRunner::new(Arc::clone(services.inner()), Arc::clone(store.inner()), guest)
             .with_repository_scope(crate::ipc::dispatch::repository_scope_handle()),
@@ -47,11 +43,9 @@ pub async fn start_flow_execution(
     flow_package: FlowPackage,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    start_flow_execution_with_runtime(flow_id, version, flow_package, store, services, vm, app)
-        .await
+    start_flow_execution_with_runtime(flow_id, version, flow_package, store, services, app).await
 }
 
 pub async fn start_flow_execution_with_runtime<R: Runtime>(
@@ -60,11 +54,10 @@ pub async fn start_flow_execution_with_runtime<R: Runtime>(
     package: FlowPackage,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle<R>,
 ) -> Result<FlowExecution, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&package.repository_path))?;
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &app)
         .start(flow_id, version, package)
         .await
         .map_err(IpcError::from)
@@ -77,10 +70,9 @@ pub async fn approve_flow_execution(
     expected_revision: u64,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &app)
         .approve(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -93,10 +85,9 @@ pub async fn reject_flow_execution(
     expected_revision: u64,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &app)
         .reject(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -109,13 +100,9 @@ pub async fn stop_flow_execution(
     expected_revision: u64,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<FlowExecution, IpcError> {
-    flow_service(&store, &services, &vm, &app)
-        .stop(id, expected_revision)
-        .await
-        .map_err(IpcError::from)
+    flow_service(&store, &services, &app).stop(id, expected_revision).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

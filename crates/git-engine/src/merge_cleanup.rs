@@ -87,6 +87,10 @@ const IMMUTABLE_CHECKOUT: &str = "linked worktree contains an immutable path";
 const UNSUPPORTED_CHECKOUT_ENTRY: &str = "linked worktree contains an unsupported file type";
 #[cfg(unix)]
 const CHECKOUT_GITLINK: &str = ".git";
+#[cfg(unix)]
+const GITLINK_PREFIX: &str = "gitdir: ";
+#[cfg(unix)]
+const MAX_GITLINK_BYTES: u64 = 64 * 1024;
 const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
 const ADMIN_SNAPSHOT: &str = "admin";
 const PARTIAL_ADMIN: &str = "partial-admin";
@@ -119,6 +123,8 @@ mod cleanup_check {
     pub const REPLAY: &str = "pending cleanup replay";
     pub const REGISTRATION: &str = "cleanup checkout matches its worktree registration";
     pub const GITLINK: &str = "cleanup checkout gitlink matches its registered admin directory";
+    pub const REGISTRATION_ABSENT: &str = "backup worktree registration was pruned";
+    pub const BACKUP_EMPTY: &str = "backup without a gitlink has no remaining entries";
     pub const BRANCH_IDENTITY: &str = "cleanup branch matches its registered checkout HEAD";
     pub const SCOPE_DISCOVERY: &str = "pending cleanup ownership discovery";
     pub const SNAPSHOT_RECORDING: &str = "recorded checkout snapshot validation";
@@ -222,6 +228,14 @@ fn validate_cleanup(
 fn read_merge_cleanup_json<T: serde::de::DeserializeOwned>(
     path: &std::path::Path,
 ) -> std::io::Result<T> {
+    let bytes = read_merge_cleanup_bytes(path, MAX_QUARANTINE_RECORD_BYTES)?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        cleanup_step(path, cleanup_check::JSON_DECODE, std::io::Error::other(error))
+    })
+}
+
+#[cfg(unix)]
+fn read_merge_cleanup_bytes(path: &std::path::Path, bound: u64) -> std::io::Result<Vec<u8>> {
     let descriptor = rustix::fs::open(
         path,
         rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
@@ -237,17 +251,11 @@ fn read_merge_cleanup_json<T: serde::de::DeserializeOwned>(
         cleanup_check::REGULAR_FILE,
     )?;
     let mut bytes = Vec::new();
-    file.take(MAX_QUARANTINE_RECORD_BYTES + 1)
+    file.take(bound + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| cleanup_step(path, cleanup_check::RECORD_READ, error))?;
-    validate_cleanup(
-        bytes.len() as u64 <= MAX_QUARANTINE_RECORD_BYTES,
-        path,
-        cleanup_check::RECORD_BOUND,
-    )?;
-    serde_json::from_slice(&bytes).map_err(|error| {
-        cleanup_step(path, cleanup_check::JSON_DECODE, std::io::Error::other(error))
-    })
+    validate_cleanup(bytes.len() as u64 <= bound, path, cleanup_check::RECORD_BOUND)?;
+    Ok(bytes)
 }
 
 #[cfg(unix)]
@@ -1552,7 +1560,7 @@ fn replay_merge_cleanup_record(
 
     let mut record = read_merge_cleanup_journal(journal)?;
     validate_cleanup(record.version == QUARANTINE_RECORD_VERSION, journal, cleanup_check::VERSION)?;
-    let validated_scope = validate_merge_cleanup_scope(repo, root, journal, pointer, &record)?;
+    let mut validated_scope = validate_merge_cleanup_scope(repo, root, journal, pointer, &record)?;
     let staging = record.staging.clone();
     if let Some(backup) = &record.backup {
         let backup_staging = backup
@@ -1641,6 +1649,36 @@ fn replay_merge_cleanup_record(
     }
     let staged = staging.join(STAGED_CHECKOUT);
     let recovery = staging.join(RECOVERY_CHECKOUT);
+    let branch_exists = match repo.find_reference(&record.branch_ref) {
+        Ok(_) => true,
+        Err(error) if error.code() == ErrorCode::NotFound => false,
+        Err(error) => {
+            return Err(cleanup_step(
+                journal,
+                cleanup_check::BRANCH_LOOKUP,
+                std::io::Error::other(error),
+            ));
+        }
+    };
+    let restores_checkout = branch_exists
+        || record.quarantine.as_ref().is_none_or(|quarantine| {
+            quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
+        });
+    if restores_checkout {
+        bind_merge_cleanup_scope(repo, &record, &mut validated_scope)?;
+        validate_cleanup(
+            validated_scope.branch_ref.as_deref() == Some(record.branch_ref.as_str()),
+            journal,
+            cleanup_check::BRANCH_IDENTITY,
+        )?;
+    } else if let Some(backup) = &record.backup {
+        validate_cleanup(
+            merge_cleanup_metadata(&record.checkout)?.is_none(),
+            &record.checkout,
+            cleanup_check::CHECKOUT_ABSENT,
+        )?;
+        validate_pruned_merge_cleanup_backup(repo, backup)?;
+    }
     if let Some(quarantine) = &record.quarantine
         && quarantine.quarantine == crate::staged_directory_removal::PENDING_QUARANTINE_IDENTITY
     {
@@ -1661,17 +1699,6 @@ fn replay_merge_cleanup_record(
         write_merge_cleanup_journal(&staging, &record, true)?;
     }
     *scope = validated_scope;
-    let branch_exists = match repo.find_reference(&record.branch_ref) {
-        Ok(_) => true,
-        Err(error) if error.code() == ErrorCode::NotFound => false,
-        Err(error) => {
-            return Err(cleanup_step(
-                journal,
-                cleanup_check::BRANCH_LOOKUP,
-                std::io::Error::other(error),
-            ));
-        }
-    };
     if branch_exists && let (Some(backup), Some(_)) = (&record.backup, &record.quarantine) {
         let identity = backup
             .identity
@@ -1810,14 +1837,18 @@ fn replay_merge_cleanup_record(
             && let Some(directory_identity) = backup.directory_identity
         {
             if merge_cleanup_metadata(&backup.path)?.is_some() {
+                let mut snapshot = backup
+                    .snapshot
+                    .clone()
+                    .ok_or_else(|| invalid_cleanup(&backup.path, cleanup_check::BACKUP_SNAPSHOT))?;
+                snapshot
+                    .sort_by_key(|entry| entry.relative == std::path::Path::new(CHECKOUT_GITLINK));
                 remove_recorded_snapshot_directory(
                     &backup.path,
                     backup.identity.ok_or_else(|| {
                         invalid_cleanup(&backup.path, cleanup_check::BACKUP_IDENTITY)
                     })?,
-                    backup.snapshot.as_deref().ok_or_else(|| {
-                        invalid_cleanup(&backup.path, cleanup_check::BACKUP_SNAPSHOT)
-                    })?,
+                    &snapshot,
                 )
                 .map_err(|error| {
                     cleanup_step(&backup.path, cleanup_check::SNAPSHOT_REMOVAL, error)
@@ -2151,14 +2182,18 @@ fn bind_merge_cleanup_scope(
         record.staging.join(STAGED_CHECKOUT),
         record.staging.join(RECOVERY_CHECKOUT),
     ];
-    for candidate in candidates {
+    for candidate in
+        candidates.into_iter().chain(record.backup.iter().map(|backup| backup.path.clone()))
+    {
         let Some(metadata) = merge_cleanup_metadata(&candidate)? else {
             continue;
         };
         let identity = (metadata.dev(), metadata.ino());
         let owned = identity == record.checkout_identity
-            || (candidate == record.checkout
-                && record.backup.as_ref().is_some_and(|backup| backup.identity == Some(identity)));
+            || record.backup.as_ref().is_some_and(|backup| {
+                (candidate == record.checkout || candidate == backup.path)
+                    && backup.identity == Some(identity)
+            });
         if !metadata.is_dir() || !owned {
             continue;
         }
@@ -2197,6 +2232,62 @@ fn bind_merge_cleanup_scope(
         return Ok(());
     }
     Err(invalid_cleanup(&record.checkout, cleanup_check::CHECKOUT_IDENTITY))
+}
+
+#[cfg(unix)]
+fn validate_pruned_merge_cleanup_backup(
+    repo: &Repository,
+    backup: &MergeCleanupBackupRecord,
+) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let Some(metadata) = merge_cleanup_metadata(&backup.path)? else {
+        return Ok(());
+    };
+    validate_cleanup(metadata.is_dir(), &backup.path, cleanup_check::DIRECTORY)?;
+    validate_cleanup(
+        backup.identity == Some((metadata.dev(), metadata.ino())),
+        &backup.path,
+        cleanup_check::CHECKOUT_IDENTITY,
+    )?;
+    let gitlink = backup.path.join(CHECKOUT_GITLINK);
+    if merge_cleanup_metadata(&gitlink)?.is_none() {
+        let mut entries = std::fs::read_dir(&backup.path)
+            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
+        let first = entries
+            .next()
+            .transpose()
+            .map_err(|error| cleanup_step(&backup.path, cleanup_check::DIRECTORY_READ, error))?;
+        return validate_cleanup(first.is_none(), &backup.path, cleanup_check::BACKUP_EMPTY);
+    }
+    let bytes = read_merge_cleanup_bytes(&gitlink, MAX_GITLINK_BYTES)?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| {
+        cleanup_step(&gitlink, cleanup_check::GITLINK, std::io::Error::other(error))
+    })?;
+    let target = text
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix(GITLINK_PREFIX)
+        .ok_or_else(|| invalid_cleanup(&gitlink, cleanup_check::GITLINK))?;
+    let admin = std::path::Path::new(target);
+    validate_cleanup(
+        admin.is_absolute()
+            && admin.components().all(|component| {
+                matches!(component, std::path::Component::RootDir | std::path::Component::Normal(_))
+            }),
+        &gitlink,
+        cleanup_check::GITLINK,
+    )?;
+    let parent = admin.parent().ok_or_else(|| invalid_cleanup(&gitlink, cleanup_check::GITLINK))?;
+    let expected_parent = merge_cleanup_identity(repo)?.join(WORKTREE_ADMIN_DIRECTORY);
+    let parent = parent
+        .canonicalize()
+        .map_err(|error| cleanup_step(parent, cleanup_check::CANONICALIZE, error))?;
+    validate_cleanup(parent == expected_parent, &gitlink, cleanup_check::GITLINK)?;
+    validate_cleanup(
+        merge_cleanup_metadata(admin)?.is_none(),
+        admin,
+        cleanup_check::REGISTRATION_ABSENT,
+    )
 }
 
 #[cfg(unix)]
@@ -2821,6 +2912,7 @@ fn cleanup_branch_inner(
         if let Err(error) = move_result {
             #[cfg(unix)]
             {
+                linked.set_head(&branch_ref).map_err(|error| git_err(OPERATION, error))?;
                 let restored = replay_merge_cleanup_quarantines(&repo)?;
                 restored.check_target(
                     &repo,

@@ -1,5 +1,5 @@
 use rustix::fs::{
-    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, linkat, mkdirat, open, openat,
+    AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open, openat,
     renameat_with, unlinkat,
 };
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,7 @@ use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountToolKind;
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -27,8 +27,6 @@ const CREATE_FLAGS: OFlags = OFlags::WRONLY
     .union(OFlags::CLOEXEC);
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const SETTLED_CREDENTIAL_PREFIX: &str = ".settled-";
-const BACKUP_CREDENTIAL_PREFIX: &str = ".backup-";
-const RESCUE_CREDENTIAL_PREFIX: &str = ".rescue-";
 const PRESERVED_LOGIN_PREFIX: &str = ".host-login-";
 const SETTLEMENT_DIRECTORY_PREFIX: &str = ".credential-settlement-";
 const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
@@ -202,49 +200,6 @@ fn read_managed_bytes_snapshot_with_mode(
     name: &str,
     require_private_mode: bool,
 ) -> Result<Option<(FileIdentity, Vec<u8>)>> {
-    open_managed(directory, name, require_private_mode)
-        .map(|held| held.map(|held| (held.identity, held.bytes)))
-}
-
-struct HeldManagedFile {
-    file: File,
-    identity: FileIdentity,
-    links: u64,
-    bytes: Vec<u8>,
-}
-
-impl HeldManagedFile {
-    fn is_sole_link_of(&self, own: FileIdentity, bytes: &[u8]) -> bool {
-        self.links == PRIVATE_FILE_LINKS
-            && own.same_file(self.identity)
-            && self.bytes.as_slice() == bytes
-    }
-
-    fn is_single_link_unchanged(&mut self, bytes: &[u8]) -> Result<bool> {
-        self.file.seek(SeekFrom::Start(0)).map_err(|_| unavailable())?;
-        self.bytes = read_managed_bytes(&mut self.file)?;
-        self.links = self.file.metadata().map_err(|_| unavailable())?.nlink();
-        Ok(self.links == PRIVATE_FILE_LINKS && self.bytes.as_slice() == bytes)
-    }
-}
-
-fn read_managed_bytes(file: &mut File) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    Read::by_ref(file)
-        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| unavailable())?;
-    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
-        return Err(unavailable());
-    }
-    Ok(bytes)
-}
-
-fn open_managed(
-    directory: &File,
-    name: &str,
-    require_private_mode: bool,
-) -> Result<Option<HeldManagedFile>> {
     let mut file = match openat(directory, name, CREDENTIAL_FLAGS, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -257,13 +212,15 @@ fn open_managed(
     {
         return Err(unavailable());
     }
-    let bytes = read_managed_bytes(&mut file)?;
-    Ok(Some(HeldManagedFile {
-        file,
-        identity: FileIdentity::of(&metadata),
-        links: metadata.nlink(),
-        bytes,
-    }))
+    let mut bytes = Vec::new();
+    Read::by_ref(&mut file)
+        .take(MANAGED_CREDENTIAL_BYTE_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable())?;
+    if bytes.len() as u64 > MANAGED_CREDENTIAL_BYTE_CAP {
+        return Err(unavailable());
+    }
+    Ok(Some((FileIdentity::of(&metadata), bytes)))
 }
 
 fn read_managed_snapshot(directory: &File) -> Result<Option<ManagedSnapshot>> {
@@ -303,8 +260,6 @@ struct PendingPublication<'a> {
     settlement_name: String,
     name: String,
     settled_name: String,
-    backup_name: String,
-    rescue_name: String,
     preserved_name: String,
     profile: &'a Path,
 }
@@ -322,14 +277,6 @@ impl PendingPublication<'_> {
         self.profile.join(&self.settlement_name).join(&self.settled_name)
     }
 
-    fn backup_path(&self) -> PathBuf {
-        self.profile.join(&self.settlement_name).join(&self.backup_name)
-    }
-
-    fn rescue_path(&self) -> PathBuf {
-        self.profile.join(&self.settlement_name).join(&self.rescue_name)
-    }
-
     fn settlement_path(&self) -> PathBuf {
         self.profile.join(&self.settlement_name)
     }
@@ -343,53 +290,31 @@ impl PendingPublication<'_> {
     fn finish_empty(&self) -> Result<()> {
         match unlinkat(self.directory, self.settlement_name.as_str(), AtFlags::REMOVEDIR) {
             Ok(()) => self.directory.sync_all().map_err(|_| unavailable()),
-            Err(rustix::io::Errno::NOTEMPTY) | Err(rustix::io::Errno::EXIST) => {
-                match renameat_with(
-                    &self.settlement,
-                    self.name.as_str(),
-                    &self.settlement,
-                    self.settled_name.as_str(),
-                    RenameFlags::NOREPLACE,
-                ) {
-                    Ok(()) => self.preserve_named(self.settled_name.as_str(), self.settled_path()),
-                    Err(rustix::io::Errno::NOENT) => {
-                        Err(Error::CredentialPublicationPreserved { path: self.settlement_path() })
-                    }
-                    Err(_) => {
-                        Err(Error::CredentialPublicationPreserved { path: self.temporary_path() })
-                    }
-                }
-            }
+            Err(rustix::io::Errno::NOTEMPTY) | Err(rustix::io::Errno::EXIST) => self.preserve(),
             Err(_) => Err(Error::CredentialPublicationPreserved { path: self.settlement_path() }),
         }
     }
 
     fn preserve(&self) -> Result<()> {
-        match self.move_to_settled(|_| {}) {
-            Ok(true) => self.preserve_named(self.settled_name.as_str(), self.settled_path()),
-            Ok(false) => Err(unavailable()),
-            Err(_) => {
-                renameat_with(
-                    &self.settlement,
-                    self.name.as_str(),
-                    &self.settlement,
-                    self.backup_name.as_str(),
-                    RenameFlags::NOREPLACE,
-                )
-                .map_err(|_| Error::CredentialPublicationPreserved {
-                    path: self.temporary_path(),
-                })?;
-                self.preserve_named(self.backup_name.as_str(), self.backup_path())
+        self.settlement
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
+            .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path() })?;
+        match renameat_with(
+            &self.settlement,
+            self.name.as_str(),
+            &self.settlement,
+            self.settled_name.as_str(),
+            RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => self.preserve_named(self.settled_name.as_str(), self.settled_path()),
+            Err(rustix::io::Errno::NOENT) => {
+                Err(Error::CredentialPublicationPreserved { path: self.settlement_path() })
             }
+            Err(_) => self.preserve_named(self.name.as_str(), self.temporary_path()),
         }
     }
 
     fn preserve_named(&self, name: &str, path: PathBuf) -> Result<()> {
-        let preserved = self.move_preserved(name, path)?;
-        Err(Error::CredentialPublicationPreserved { path: preserved })
-    }
-
-    fn move_preserved(&self, name: &str, path: PathBuf) -> Result<PathBuf> {
         renameat_with(
             &self.settlement,
             name,
@@ -400,13 +325,19 @@ impl PendingPublication<'_> {
         .map_err(|_| Error::CredentialPublicationPreserved { path })?;
         self.finish()
             .map_err(|_| Error::CredentialPublicationPreserved { path: self.preserved_path() })?;
-        Ok(self.preserved_path())
+        Err(Error::CredentialPublicationPreserved { path: self.preserved_path() })
     }
 
-    fn move_to_settled(&self, before_rename: impl FnOnce(&Path)) -> Result<bool> {
-        self.settlement
-            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
-            .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path() })?;
+    fn discard(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
+        self.settle(own, bytes, |_: &Path| {})
+    }
+
+    fn settle(
+        &self,
+        own: FileIdentity,
+        bytes: &[u8],
+        before_rename: impl FnOnce(&Path),
+    ) -> Result<()> {
         before_rename(&self.settled_path());
         match renameat_with(
             &self.settlement,
@@ -415,104 +346,23 @@ impl PendingPublication<'_> {
             self.settled_name.as_str(),
             RenameFlags::NOREPLACE,
         ) {
-            Ok(()) => Ok(true),
-            Err(rustix::io::Errno::NOENT) => {
-                self.finish_empty()?;
-                Ok(false)
-            }
-            Err(_) => Err(Error::CredentialPublicationPreserved { path: self.temporary_path() }),
+            Ok(()) => self.reconcile(self.settled_name.as_str(), self.settled_path(), own, bytes),
+            Err(_) => self.reconcile(self.name.as_str(), self.temporary_path(), own, bytes),
         }
     }
 
-    fn discard(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
-        match self.move_to_settled(|_| {}) {
-            Ok(true) => self.reconcile_settled(own, bytes, || {}, || {}),
-            Ok(false) => Ok(()),
-            Err(_) => {
-                self.reconcile_temporary(own, bytes)?;
-                Err(Error::CredentialPublicationPreserved { path: self.settled_path() })
-            }
-        }
-    }
-
-    fn reconcile_temporary(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
-        renameat_with(
-            &self.settlement,
-            self.name.as_str(),
-            &self.settlement,
-            self.backup_name.as_str(),
-            RenameFlags::NOREPLACE,
-        )
-        .map_err(|_| Error::CredentialPublicationPreserved { path: self.temporary_path() })?;
-        self.reconcile_named(self.backup_name.as_str(), self.backup_path(), own, bytes, || {})
-    }
-
-    fn reconcile_settled(
-        &self,
-        own: FileIdentity,
-        bytes: &[u8],
-        before_unlink: impl FnOnce(),
-        after_unlink: impl FnOnce(),
-    ) -> Result<()> {
-        let settled = open_managed(&self.settlement, self.settled_name.as_str(), false);
-        if !matches!(settled, Ok(Some(ref held)) if held.is_sole_link_of(own, bytes)) {
-            return self.preserve_named(self.settled_name.as_str(), self.settled_path());
-        }
-        before_unlink();
-        renameat_with(
-            &self.settlement,
-            self.settled_name.as_str(),
-            &self.settlement,
-            self.backup_name.as_str(),
-            RenameFlags::NOREPLACE,
-        )
-        .map_err(|_| Error::CredentialPublicationPreserved { path: self.settled_path() })?;
-        self.reconcile_named(
-            self.backup_name.as_str(),
-            self.backup_path(),
-            own,
-            bytes,
-            after_unlink,
-        )
-    }
-
-    fn reconcile_named(
-        &self,
-        name: &str,
-        path: PathBuf,
-        own: FileIdentity,
-        bytes: &[u8],
-        after_unlink: impl FnOnce(),
-    ) -> Result<()> {
-        let mut held = match open_managed(&self.settlement, name, false) {
-            Ok(Some(held)) => held,
-            Ok(None) => return self.finish_empty(),
-            Err(_) => return self.preserve_named(name, path),
-        };
-        if !held.is_sole_link_of(own, bytes) {
-            return self.preserve_named(name, path);
-        }
-        linkat(
-            &self.settlement,
-            name,
-            &self.settlement,
-            self.rescue_name.as_str(),
-            AtFlags::empty(),
-        )
-        .map_err(|_| Error::CredentialPublicationPreserved { path: path.clone() })?;
-        unlinkat(&self.settlement, name, AtFlags::empty())
+    fn reconcile(&self, name: &str, path: PathBuf, own: FileIdentity, bytes: &[u8]) -> Result<()> {
+        self.settlement
+            .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
             .map_err(|_| Error::CredentialPublicationPreserved { path: path.clone() })?;
-        after_unlink();
-        match held.is_single_link_unchanged(bytes) {
-            Ok(true) => {
-                unlinkat(&self.settlement, self.rescue_name.as_str(), AtFlags::empty()).map_err(
-                    |_| Error::CredentialPublicationPreserved { path: self.rescue_path() },
-                )?;
+        match read_managed_bytes_snapshot_with_mode(&self.settlement, name, false) {
+            Ok(Some((identity, current))) if own.same_file(identity) && current == bytes => {
+                unlinkat(&self.settlement, name, AtFlags::empty())
+                    .map_err(|_| Error::CredentialPublicationPreserved { path })?;
                 self.finish_empty()
             }
-            Ok(false) | Err(_) => {
-                self.preserve_named(self.rescue_name.as_str(), self.rescue_path())
-            }
+            Ok(None) => self.finish_empty(),
+            Ok(Some(_)) | Err(_) => self.preserve_named(name, path),
         }
     }
 }
@@ -567,8 +417,6 @@ pub fn replace_selected_cli_credential_if_unchanged(
             after_publish: || {},
             before_cleanup: || {},
             before_settlement: |_: &Path| {},
-            before_unlink: || {},
-            after_unlink: || {},
         },
     )
 }
@@ -579,16 +427,12 @@ pub struct CredentialPublicationHooks<
     AfterPublish,
     BeforeCleanup,
     BeforeSettlement,
-    BeforeUnlink,
-    AfterUnlink,
 > {
     pub before_write: BeforeWrite,
     pub before_publish: BeforePublish,
     pub after_publish: AfterPublish,
     pub before_cleanup: BeforeCleanup,
     pub before_settlement: BeforeSettlement,
-    pub before_unlink: BeforeUnlink,
-    pub after_unlink: AfterUnlink,
 }
 
 #[cfg(feature = "test-support")]
@@ -613,8 +457,6 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
             after_publish,
             before_cleanup: || {},
             before_settlement: |_: &Path| {},
-            before_unlink: || {},
-            after_unlink: || {},
         },
     )
 }
@@ -632,8 +474,6 @@ pub fn replace_selected_cli_credential_with_cleanup_for_test(
         impl FnOnce(),
         impl FnOnce(),
         impl FnOnce(&Path),
-        impl FnOnce(),
-        impl FnOnce(),
     >,
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
@@ -658,8 +498,6 @@ fn replace_selected_cli_credential_with_interleaving(
         impl FnOnce(),
         impl FnOnce(),
         impl FnOnce(&Path),
-        impl FnOnce(),
-        impl FnOnce(),
     >,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
@@ -700,12 +538,6 @@ fn replace_selected_cli_credential_with_interleaving(
     getrandom::fill(&mut random).map_err(|_| unavailable())?;
     let settled_suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let settled_name = format!("{SETTLED_CREDENTIAL_PREFIX}{settled_suffix}");
-    getrandom::fill(&mut random).map_err(|_| unavailable())?;
-    let backup_suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let backup_name = format!("{BACKUP_CREDENTIAL_PREFIX}{backup_suffix}");
-    getrandom::fill(&mut random).map_err(|_| unavailable())?;
-    let rescue_suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    let rescue_name = format!("{RESCUE_CREDENTIAL_PREFIX}{rescue_suffix}");
     mkdirat(&directory, settlement_name.as_str(), Mode::RWXU).map_err(|_| unavailable())?;
     let settlement =
         match openat(&directory, settlement_name.as_str(), DIRECTORY_FLAGS, Mode::empty()) {
@@ -728,8 +560,6 @@ fn replace_selected_cli_credential_with_interleaving(
         settlement_name,
         name,
         settled_name,
-        backup_name,
-        rescue_name,
         preserved_name,
         profile,
     };
@@ -821,22 +651,7 @@ fn replace_selected_cli_credential_with_interleaving(
                 return Err(unavailable());
             }
             (hooks.before_cleanup)();
-            match publication.move_to_settled(hooks.before_settlement) {
-                Ok(true) => {}
-                Ok(false) => return Err(unavailable()),
-                Err(_) => {
-                    publication.reconcile_temporary(previous.identity, &previous.bytes)?;
-                    return Err(Error::CredentialPublicationPreserved {
-                        path: publication.settled_path(),
-                    });
-                }
-            }
-            publication.reconcile_settled(
-                previous.identity,
-                &previous.bytes,
-                hooks.before_unlink,
-                hooks.after_unlink,
-            )?;
+            publication.settle(previous.identity, &previous.bytes, hooks.before_settlement)?;
         }
         None => {
             match renameat_with(

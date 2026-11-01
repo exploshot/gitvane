@@ -17,6 +17,8 @@ pub enum RemoteConnectError {
     InputTooLarge,
     #[error("remote host capabilities are unsupported or invalid")]
     UnsupportedHost,
+    #[error("remote AppArmor profile {profile} is unavailable")]
+    AppArmorProfileUnavailable { profile: &'static str },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
     #[error("recorded deployment consent does not cover the offered artifacts and resources")]
@@ -87,6 +89,9 @@ impl RemoteConnectError {
             Self::InvalidIntent { .. } => ("remote_connect_invalid_intent", Class::InvalidInput),
             Self::InputTooLarge => ("remote_connect_input_too_large", Class::InvalidInput),
             Self::UnsupportedHost => ("remote_connect_unsupported_host", Class::Refused),
+            Self::AppArmorProfileUnavailable { .. } => {
+                ("remote_connect_apparmor_profile_unavailable", Class::Refused)
+            }
             Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),
             Self::ConsentArtifactUnapproved => {
                 ("remote_connect_consent_artifact_unapproved", Class::Refused)

@@ -102,10 +102,36 @@ if [ -f "$root/shim-cleanup-gate" ]; then
 	esac
 fi
 
+if [ -f "$root/shim-apparmor-fixture" ]; then
+	GITVANE_FIXTURE_ROOT=$root
+	export GITVANE_FIXTURE_ROOT
+	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
+		-e "s@/sys/kernel/security/apparmor/profiles@$root/apparmor-profiles@g" \
+		-e "s@/usr/bin/aa-exec@$root/bin/aa-exec@g" \
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g")
+	PATH="$root/bin:$PATH"
+	export PATH
+fi
+
+if [ -f "$root/shim-sidecar-fixture" ]; then
+	remote=$(printf '%s' "$remote" | sed \
+		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g" \
+		-e "s@root_uid=0@root_uid=$(id -u)@g")
+fi
+
 if [ -f "$root/shim-short-upload" ]; then
 	cat >/dev/null
 	printf '%s' "$short_upload_payload" | HOME="$root/home" /bin/sh -c "$remote"
 	exit "$?"
+fi
+
+if [ -f "$root/shim-apparmor-refusal-padding" ]; then
+	HOME="$root/home" /bin/sh -c "$remote"
+	status=$?
+	cat "$root/shim-apparmor-refusal-padding" >&2
+	exit "$status"
 fi
 
 HOME="$root/home" exec /bin/sh -c "$remote"

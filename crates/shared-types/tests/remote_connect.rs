@@ -452,6 +452,10 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
         (RemoteConnectError::InvalidIntent { field: SENTINEL }, Code::InvalidIntent),
         (RemoteConnectError::InputTooLarge, Code::InputTooLarge),
         (RemoteConnectError::UnsupportedHost, Code::UnsupportedHost),
+        (
+            RemoteConnectError::AppArmorProfileUnavailable { profile: "gitvane" },
+            Code::AppArmorProfileUnavailable,
+        ),
         (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
         (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),
         (RemoteConnectError::ConsentUnreadable, Code::ConsentUnreadable),

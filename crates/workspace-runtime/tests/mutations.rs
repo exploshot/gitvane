@@ -234,13 +234,30 @@ async fn source_grant_revocation_during_subtree_fetch_stops_add_and_pull() {
 
 #[test]
 fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
-    let source = include_str!("../../git-engine/src/merge_cleanup.rs");
-    let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
-    let rename = body.find("std::fs::rename(&staging, &recovery)").unwrap();
-    let verify = body.find("verify_snapshot_checkout(&recovery, &backup").unwrap();
-    let delete = body.find("remove_snapshot_directory(&recovery, &entries)").unwrap();
-    assert!(source.contains("files_equal(&path, &snapshot_path)?"));
-    assert!(rename < verify && verify < delete);
+    const EXPECTED_VERIFICATIONS: usize = 2;
+
+    let source: String = include_str!("../../git-engine/src/merge_cleanup.rs")
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect();
+    let body = source.split_once("fncleanup_branch_inner(").unwrap().1;
+    let unix_move =
+        body.find("move_merge_cleanup_recovery_with(&staging,&backup,after_move_phase)").unwrap();
+    let rename = body.find("std::fs::rename(&staging,&recovery)").unwrap();
+    let verifications: Vec<_> =
+        body.match_indices("verify_snapshot_checkout(").map(|(offset, _)| offset).collect();
+    let unix_delete = body.find("remove_merge_cleanup_snapshot_with(&recovery,").unwrap();
+    let other_platform_delete = body.find("remove_snapshot_directory(&recovery,&entries)").unwrap();
+    assert!(source.contains("files_equal(&path,&snapshot_path)?"));
+    assert_eq!(verifications.len(), EXPECTED_VERIFICATIONS);
+    for verify in verifications {
+        assert!(body[verify..].starts_with(concat!(
+            "verify_snapshot_checkout(&linked,&recovery,&backup,&entries,",
+            "&candidate.branch_name,allow_ignored,)?;"
+        )));
+        assert!(unix_move < verify && rename < verify);
+        assert!(verify < unix_delete && verify < other_platform_delete);
+    }
 }
 
 #[test]

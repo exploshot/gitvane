@@ -35,7 +35,6 @@ const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing br
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
 const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with a subcommand";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
-const CLEANUP_BASE_REQUIRED: &str = "branch hygiene cleanup requires --base";
 const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
@@ -389,9 +388,10 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             fresh_grace,
         } => {
             if cleanup {
-                let base = base.ok_or_else(|| shared_errors::Error::Validation {
-                    reason: CLEANUP_BASE_REQUIRED.to_owned(),
-                })?;
+                let base = match base {
+                    Some(base) => base,
+                    None => DEFAULT_HYGIENE_BASE.to_owned(),
+                };
                 let stale_after_days = match stale_after_days {
                     Some(days) => days,
                     None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,

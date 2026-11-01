@@ -25,7 +25,7 @@ const HYGIENE_DATA_DIRECTORY: &str = "hygiene-data";
 #[cfg(unix)]
 const CLEANUP_HOOK_CAUSE: &str = "full branch deletion cause from hook";
 #[cfg(unix)]
-const CLEANUP_HOOK_SCRIPT: &str = "#!/bin/sh\nmarker=\"${0%/*}/failed-once\"\nif [ ! -f \"$marker\" ]; then\n  : > \"$marker\"\n  echo \"full branch deletion cause from hook\" >&2\n  exit 1\nfi\nexit 0\n";
+const CLEANUP_HOOK_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  while read -r old new ref; do\n    if [ \"$ref\" = refs/heads/landed-first ]; then\n      echo \"full branch deletion cause from hook\" >&2\n      exit 1\n    fi\n  done\nfi\nexit 0\n";
 #[cfg(unix)]
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 
@@ -478,12 +478,16 @@ fn branch_hygiene_parses_cleanup_opt_in_and_removal_subcommand() {
 }
 
 #[test]
-fn branch_hygiene_cleanup_requires_an_explicit_base() {
+fn branch_hygiene_cleanup_defaults_to_head() {
     let fixture = common::repository();
     create_contained_branch(&fixture, "landed-without-base");
-    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
-    assert_ne!(output.status.code(), Some(0));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("requires --base"));
+    let (exit, report) =
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(exit, 0, "{report}");
+    assert_eq!(report["result"]["report"]["baseRef"], "HEAD");
+    let planned = report["result"]["planned"].as_array().unwrap();
+    assert!(!planned.is_empty());
+    assert!(planned.iter().any(|change| change["branchName"] == "landed-without-base"));
     assert!(fixture.repo.find_branch("landed-without-base", BranchType::Local).is_ok());
 }
 
@@ -491,7 +495,7 @@ fn branch_hygiene_cleanup_requires_an_explicit_base() {
 fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
     let fixture = common::repository();
     create_contained_branch(&fixture, "integration");
-    let child = fixture.repo.find_commit(fixture.repo.head().unwrap().target().unwrap()).unwrap();
+    let child = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.branch("dependent", &child, false).unwrap();
     fixture
         .repo
@@ -499,20 +503,37 @@ fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
         .unwrap()
         .set_str("branch.dependent.merge", "refs/heads/integration")
         .unwrap();
-    let worktree = fixture.temp.path().join("dependent-worktree");
-    let worktree_text = worktree.to_str().unwrap();
-    let (add_exit, add_reply) =
-        json_in(&fixture.path, ["worktree", "add", worktree_text, "--branch", "dependent"]);
-    assert_eq!(add_exit, 0, "{add_reply}");
-    let output = hygiene_gv_in(
-        &fixture.path,
-        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--fresh-grace", "0s"],
-    );
-    assert_eq!(output.status.code(), Some(0));
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("Skipped branch integration: skipped: base of another worktree"));
-    assert!(fixture.repo.find_branch("integration", BranchType::Local).is_ok());
-    assert!(worktree.is_dir());
+    let integration_worktree = fixture.temp.path().join("integration-worktree");
+    let dependent_worktree = fixture.temp.path().join("dependent-worktree");
+    for (path, branch) in
+        [(&integration_worktree, "integration"), (&dependent_worktree, "dependent")]
+    {
+        let (add_exit, add_reply) =
+            json_in(&fixture.path, ["worktree", "add", path.to_str().unwrap(), "--branch", branch]);
+        assert_eq!(add_exit, 0, "{add_reply}");
+    }
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 3);
+    let (exit, report) = hygiene_json_in(&dependent_worktree, ["branch", "hygiene"]);
+    assert_eq!(exit, 0, "{report}");
+    let entries = report["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), branch_population - 1);
+    let integration = entries.iter().find(|entry| entry["branchName"] == "integration").unwrap();
+    assert_eq!(integration["verdict"]["kind"], "landed");
+    let worktree_population = fixture.repo.worktrees().unwrap().len();
+    assert_eq!(worktree_population, 2);
+    for arguments in [
+        vec!["branch", "hygiene", "--cleanup", "--dry-run", "--fresh-grace", "0s"],
+        vec!["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"],
+    ] {
+        let output = hygiene_gv_in(&dependent_worktree, arguments);
+        assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Skipped branch integration: skipped: base of another worktree"));
+        assert!(fixture.repo.find_branch("integration", BranchType::Local).is_ok());
+        assert!(integration_worktree.is_dir());
+        assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population);
+    }
 }
 
 #[cfg(unix)]
@@ -596,10 +617,8 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
     let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
     assert!(branch_population >= 2);
 
-    let (dry_exit, dry_reply) = hygiene_json_in(
-        &fixture.path,
-        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run"],
-    );
+    let (dry_exit, dry_reply) =
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
     assert_eq!(dry_exit, 0, "{dry_reply}");
     assert!(
         git2::Repository::open(&fixture.path)
@@ -608,7 +627,7 @@ fn branch_hygiene_cleanup_removes_landed_branch_and_dry_run_preserves_it() {
             .is_ok()
     );
 
-    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
+    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(String::from_utf8(output.stdout).unwrap().contains("Removed branch landed-clean"));
     assert!(

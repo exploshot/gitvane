@@ -2511,17 +2511,71 @@ fn ssh_progress_resets_the_idle_timeout() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = Environment::new(temp.path());
     let repo = repository(temp.path());
+    const PROGRESS_IDLE_TIMEOUT_MILLIS: u64 = 600;
+    const PROGRESS_IDLE_INTERVALS: u32 = 3;
+    const PROGRESS_SUPERVISOR_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const PROGRESS_COMPLETE: &[u8] = b"complete";
+    let progress_duration =
+        std::time::Duration::from_millis(PROGRESS_IDLE_TIMEOUT_MILLIS) * PROGRESS_IDLE_INTERVALS;
+    let ready = temp.path().join("progress-ready");
+    let release = temp.path().join("progress-release");
+    let completed = temp.path().join("progress-complete");
     let ssh = script(
         &temp.path().join("progress-ssh"),
-        "#!/bin/sh\nfor tick in 1 2 3 4 5 6; do printf '.' >&2; sleep 0.06; done\nexit 1\n",
+        &format!(
+            "#!/bin/sh\nprintf '.' >&2\nprintf ready > '{}'\nwhile [ ! -f '{}' ]; do printf '.' >&2; done\nprintf complete > '{}'\nexit 1\n",
+            ready.display(),
+            release.display(),
+            completed.display()
+        ),
     );
     unsafe { std::env::set_var("GIT_SSH_COMMAND", ssh) };
     unsafe { std::env::set_var("GIT_SSH_VARIANT", "ssh") };
-    unsafe { std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", "100") };
+    unsafe {
+        std::env::set_var("GITVANE_GIT_SERVER_TIMEOUT_MS", PROGRESS_IDLE_TIMEOUT_MILLIS.to_string())
+    };
+    let (finished, completion) = mpsc::channel();
+    let watchdog_release = release.clone();
+    let watchdog =
+        std::thread::spawn(move || match completion.recv_timeout(PROGRESS_SUPERVISOR_TIMEOUT) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => false,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                std::fs::write(watchdog_release, b"watchdog").unwrap();
+                true
+            }
+        });
+    let progress_started = std::cell::Cell::new(None::<std::time::Instant>);
+    let released = std::cell::Cell::new(false);
     let started = std::time::Instant::now();
-    let error = fetch(&repo).unwrap_err();
-    assert!(started.elapsed().as_millis() >= 300);
-    assert!(matches!(error, Error::Transport { cause: TransportCause::Protocol, .. }));
+    let result = fetch_remote_with_checkpoint(
+        repo.workdir().unwrap().to_str().unwrap(),
+        &request(),
+        &NoCredential,
+        &|_| {
+            if released.get() || !ready.exists() {
+                return Ok(());
+            }
+            match progress_started.get() {
+                Some(started) if started.elapsed() >= progress_duration => {
+                    std::fs::write(&release, PROGRESS_COMPLETE).unwrap();
+                    released.set(true);
+                }
+                Some(_) => {}
+                None => progress_started.set(Some(std::time::Instant::now())),
+            }
+            Ok(())
+        },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    let notification = finished.send(());
+    assert!(!watchdog.join().unwrap(), "progress fixture exceeded its supervisor deadline");
+    notification.unwrap();
+    let error = result.unwrap_err();
+    assert!(released.get(), "progress fixture was not released: {error}");
+    assert!(started.elapsed() >= progress_duration);
+    assert!(progress_started.get().unwrap().elapsed() >= progress_duration);
+    assert_eq!(std::fs::read(completed).unwrap(), PROGRESS_COMPLETE);
+    assert!(matches!(error, Error::Transport { cause: TransportCause::Protocol, .. }), "{error}");
 }
 
 #[test]

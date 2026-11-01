@@ -723,6 +723,7 @@ fn virtualization_unavailable_refusal_carries_its_reason() {
         assert_micro_vm_refusal_surfaces(&services, reason);
         surfaced += 1;
     }
+    assert!(surfaced > 0);
     assert_eq!(surfaced, reasons.len());
 }
 

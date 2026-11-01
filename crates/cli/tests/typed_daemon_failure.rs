@@ -226,6 +226,7 @@ fn daemon_micro_vm_isolation_refusal_shows_its_reason_in_text_and_json() {
         assert_eq!(reply["message"], original.to_string());
         shown += 1;
     }
+    assert!(shown > 0);
     assert_eq!(shown, reasons.len());
 }
 

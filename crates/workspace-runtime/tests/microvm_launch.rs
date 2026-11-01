@@ -466,7 +466,6 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         MicroVmRefusal::MissingKvm,
         MicroVmRefusal::MissingEntitlement,
     ];
-    assert!(!reasons.is_empty());
     let mut surfaced = 0;
     for reason in reasons {
         services.set_micro_vm_refusal(Some(reason));
@@ -481,6 +480,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         ));
         surfaced += 1;
     }
+    assert!(surfaced > 0);
     assert_eq!(surfaced, reasons.len());
     let missing = scratch.path().join("missing-bundle");
     assert!(

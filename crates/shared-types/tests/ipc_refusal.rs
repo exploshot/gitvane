@@ -74,6 +74,7 @@ fn micro_vm_isolation_refusal_reason_crosses_ipc_and_daemon_protocol() {
         assert_eq!(decoded.refusal(), Some(&expected));
         carried += 1;
     }
+    assert!(carried > 0);
     assert_eq!(carried, reasons.len());
 }
 

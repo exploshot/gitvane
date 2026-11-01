@@ -1,4 +1,3 @@
-use agents::microvm::session::MicroVmRunner;
 use shared_errors::Error;
 use shared_types::{
     GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalRepositoryIdentity,
@@ -97,6 +96,10 @@ impl Drop for CancelOnDrop {
 }
 
 pub(crate) fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<BackendGuest> {
+    if let Err(error) = agents::microvm::session::native_virtualization_available() {
+        eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
+        return None;
+    }
     let located = gitvane_core::agent_run_setup::resolve_gui_resource_directory(
         app.path().resource_dir(),
         gitvane_core::agent_run_setup::discover_daemon_resource_directory,
@@ -112,14 +115,6 @@ pub(crate) fn local_check_backend<R: Runtime>(app: &AppHandle<R>) -> Option<Back
             eprintln!("{LOCAL_CHECK_VM_UNAVAILABLE}: {error}");
             None
         }
-    }
-}
-
-pub struct LocalCheckVmCapability(pub Option<Arc<MicroVmRunner>>);
-
-impl LocalCheckVmCapability {
-    pub fn from_runner(runner: Option<Arc<MicroVmRunner>>) -> Self {
-        Self(runner)
     }
 }
 
@@ -158,16 +153,14 @@ pub fn run_local_checks_impl(
 pub async fn run_local_checks(
     request: RunLocalChecksRequest,
     store: State<'_, std::sync::Arc<store::SqlStore>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
-    run_local_checks_with_runtime(request, store, vm, app).await
+    run_local_checks_with_runtime(request, store, app).await
 }
 
 pub async fn run_local_checks_with_runtime<R: Runtime>(
     request: RunLocalChecksRequest,
     store: State<'_, std::sync::Arc<store::SqlStore>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle<R>,
 ) -> Result<RunLocalChecksOutcome, IpcError> {
     let repo_path = request.repository_path.clone();
@@ -176,7 +169,7 @@ pub async fn run_local_checks_with_runtime<R: Runtime>(
         Ok(path)
     })
     .await;
-    let guest = if vm.0.is_some() && outcome.is_ok() {
+    let guest = if outcome.is_ok() {
         local_check_backend(&app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>)
     } else {
         None

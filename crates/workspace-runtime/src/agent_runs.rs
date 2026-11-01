@@ -2339,7 +2339,10 @@ impl RunServices {
         if isolation == IsolationClass::MicroVm {
             self.refresh_micro_vm()?;
             if let Some(reason) = self.micro_vm_refusal() {
-                return Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason });
+                return Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{isolation:?}"),
+                    micro_vm_refusal: Some(reason),
+                }));
             }
         }
         let backend = self.backend.borrow();
@@ -2420,9 +2423,13 @@ impl RunServices {
     ) -> Result<Option<MicroVmRefusal>> {
         match self.select_runner(IsolationClass::MicroVm) {
             Ok(_) => {}
-            Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+            Err(Error::AgentRun {
+                reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
+            }) => {
+                return Ok(Some(match micro_vm_refusal {
+                    Some(reason) => reason,
+                    None => MicroVmRefusal::RunnerUnavailable,
+                }));
             }
             Err(error) => return Err(error),
         }

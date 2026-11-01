@@ -446,6 +446,7 @@ async fn wait_for_repository_release(fixture: &Fixture) {
 
 struct ProvenDeadRunner {
     direct: DirectProcessRunner,
+    isolation: IsolationClass,
     proofs: Vec<(AgentRunId, shared_types::agent_runtime::RunAttempt)>,
 }
 
@@ -459,6 +460,54 @@ struct CompletionRetryRunner {
     direct: DirectProcessRunner,
     attempts: Arc<AtomicUsize>,
     completed: Arc<AtomicBool>,
+}
+
+struct RecoveryOwnerRunner {
+    isolation: IsolationClass,
+    proof_available: bool,
+    proof_checks: Arc<AtomicUsize>,
+    completions: Arc<AtomicUsize>,
+}
+
+impl AgentRunner for RecoveryOwnerRunner {
+    fn isolation(&self) -> IsolationClass {
+        self.isolation
+    }
+
+    fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
+        Box::pin(async move {
+            Err(Error::AgentRun {
+                reason: AgentRunError::RunnerLost { run_id: context.run_id.to_hex() },
+            })
+        })
+    }
+
+    fn inspect(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerLiveness> {
+        Box::pin(async { Ok(RunnerLiveness::Unknown) })
+    }
+
+    fn stop(&self, _handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
+        Box::pin(async { Err(Error::AgentRun { reason: AgentRunError::Persistence }) })
+    }
+
+    fn recover_lost(
+        &self,
+        run_id: AgentRunId,
+        attempt: RunAttempt,
+        fence: RepositoryLeaseFence,
+    ) -> AgentRunFuture<Option<agents::RunnerStopProof>> {
+        self.proof_checks.fetch_add(1, Ordering::AcqRel);
+        let available = self.proof_available;
+        Box::pin(async move {
+            Ok(available
+                .then(|| agents::RunnerStopProof::observed_exit_for_test(run_id, attempt, fence)))
+        })
+    }
+
+    fn complete_recovery(&self, _proof: agents::RunnerStopProof) -> AgentRunFuture<()> {
+        self.completions.fetch_add(1, Ordering::AcqRel);
+        Box::pin(async { Ok(()) })
+    }
 }
 
 struct PauseRetirementRunner {
@@ -2187,7 +2236,7 @@ impl AgentRunner for RecordingLaneRunner {
 
 impl AgentRunner for ProvenDeadRunner {
     fn isolation(&self) -> IsolationClass {
-        self.direct.isolation()
+        self.isolation
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
@@ -3364,6 +3413,8 @@ fn restart_with_proofs(
     runs: &[store::AgentRunRecord],
 ) -> (tempfile::TempDir, PathBuf, RunServices, Arc<store::SqlStore>) {
     assert!(!runs.is_empty());
+    let isolation = runs[0].run.required_isolation;
+    assert!(runs.iter().all(|run| run.run.required_isolation == isolation));
     let Fixture { _scratch: scratch, path, scope, services, scheduler, store } = fixture;
     drop(services);
     drop(store);
@@ -3374,6 +3425,7 @@ fn restart_with_proofs(
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
         direct: DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&reopened)),
+        isolation,
         proofs: runs.iter().map(|run| (run.run.run_id, run.run.attempt)).collect(),
     });
     let restarted = RunServices::new(
@@ -3387,6 +3439,44 @@ fn restart_with_proofs(
     .expect("restarted services")
     .with_runner_for_test(runner);
     (scratch, path, restarted, reopened)
+}
+
+#[tokio::test]
+async fn sandbox_recovery_uses_its_runner_after_micro_vm_attachment() {
+    let mut fixture = fixture().await;
+    let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
+        .expect("repository metadata");
+    workspace_runtime::repository_settings::set_os_sandbox_agents(
+        fixture.store.as_ref(),
+        metadata.common(),
+        true,
+    )
+    .expect("sandbox opt in");
+    let sandbox_checks = Arc::new(AtomicUsize::new(0));
+    let sandbox_completions = Arc::new(AtomicUsize::new(0));
+    fixture.services = fixture.services.with_runner_for_test(Arc::new(RecoveryOwnerRunner {
+        isolation: IsolationClass::OsSandbox,
+        proof_available: true,
+        proof_checks: Arc::clone(&sandbox_checks),
+        completions: Arc::clone(&sandbox_completions),
+    }));
+    let prepared = prepare_for_restart_with_isolation(&fixture, IsolationClass::OsSandbox).await;
+    let micro_vm_checks = Arc::new(AtomicUsize::new(0));
+    fixture.services.attach_micro_vm_runner_for_test(Arc::new(RecoveryOwnerRunner {
+        isolation: IsolationClass::MicroVm,
+        proof_available: false,
+        proof_checks: Arc::clone(&micro_vm_checks),
+        completions: Arc::new(AtomicUsize::new(0)),
+    }));
+    let report = fixture.services.reconcile().await.expect("reconcile sandbox run");
+    assert_eq!(report.examined, 1);
+    assert_eq!(report.settled, 1);
+    assert_eq!(sandbox_checks.load(Ordering::Acquire), 1);
+    assert_eq!(sandbox_completions.load(Ordering::Acquire), 1);
+    assert_eq!(micro_vm_checks.load(Ordering::Acquire), 0);
+    let settled = fixture.store.get_agent_run(prepared.run.run_id).await.expect("settled run");
+    assert_eq!(settled.run.state, RunState::Failed);
+    assert_eq!(settled.run.failure, Some(RunFailure::RunnerLost));
 }
 
 #[tokio::test]

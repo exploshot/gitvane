@@ -40,6 +40,29 @@ const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
 const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
 const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
+const CLEANUP_REMOVED: &str = "Removed";
+const CLEANUP_PLANNED: &str = "Would remove";
+const CLEANUP_SKIPPED_BRANCH: &str = "Skipped branch";
+const CLEANUP_SKIPPED: &str = "skipped";
+const CLEANUP_FAILED_BRANCH: &str = "Failed branch";
+const CLEANUP_BRANCH: &str = "branch";
+const CLEANUP_WORKTREE: &str = "worktree";
+const CLEANUP_CAUSE: &str = "cause";
+const CLEANUP_PRESENT: &str = "present";
+const CLEANUP_ABSENT: &str = "absent";
+const CLEANUP_UNAVAILABLE: &str = "unavailable";
+const CLEANUP_REGISTERED_PRESENT: &str = "registered and present";
+const CLEANUP_REGISTERED_ABSENT: &str = "registered and absent";
+const CLEANUP_UNREGISTERED_PRESENT: &str = "unregistered and present";
+const CLEANUP_UNREGISTERED_ABSENT: &str = "unregistered and absent";
+const CLEANUP_REGISTERED_UNKNOWN: &str = "registered; presence unavailable";
+const CLEANUP_UNREGISTERED_UNKNOWN: &str = "unregistered; presence unavailable";
+const CLEANUP_NO_WORKTREE: &str = "no linked worktree";
+const CLEANUP_STATE_READ_FAILED: &str = "State read failed";
+const CLEANUP_EMPTY: &str = "No branches to clean up\n";
+const CLEANUP_LOGICAL_BYTES: &str = "logical bytes estimated";
+const CLEANUP_MEASUREMENT_FAILED: &str = "Worktree measurement failed";
+const CLEANUP_REPORT_UNAVAILABLE: &str = "Post-cleanup report unavailable";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -95,6 +118,8 @@ struct HygieneCleanupResult {
     skipped: Vec<CleanupSkip>,
     planned: Vec<CleanupChange>,
     failures: Vec<CleanupFailure>,
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    measurement_errors: std::collections::HashMap<String, String>,
     report: Option<shared_types::BranchHygieneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report_error: Option<String>,
@@ -113,6 +138,7 @@ impl HygieneCleanupResult {
             skipped: Vec::new(),
             planned: Vec::new(),
             failures,
+            measurement_errors: std::collections::HashMap::new(),
             report,
             report_error,
         };
@@ -156,46 +182,57 @@ impl HygieneCleanupResult {
     fn text(&self) -> String {
         let mut lines = Vec::new();
         for change in &self.removed {
-            lines.push(change.line("Removed"));
+            lines.push(change.line(CLEANUP_REMOVED));
         }
         for change in &self.planned {
-            lines.push(change.line("Would remove"));
+            lines.push(change.line(CLEANUP_PLANNED));
         }
         for skip in &self.skipped {
             lines.push(format!(
-                "Skipped branch {}: skipped: {}",
+                "{CLEANUP_SKIPPED_BRANCH} {}: {CLEANUP_SKIPPED}: {}",
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
         }
         for failure in &self.failures {
             let branch_state = match failure.branch_present {
-                Some(true) => "present",
-                Some(false) => "absent",
-                None => "unavailable",
+                Some(true) => CLEANUP_PRESENT,
+                Some(false) => CLEANUP_ABSENT,
+                None => CLEANUP_UNAVAILABLE,
             };
             let worktree_state = match (failure.worktree_registered, failure.worktree_exists) {
-                (Some(true), Some(true)) => "registered and present",
-                (Some(true), Some(false)) => "registered and absent",
-                (Some(false), Some(true)) => "unregistered and present",
-                (Some(false), Some(false)) => "unregistered and absent",
-                _ => "unavailable",
+                (Some(true), Some(true)) => CLEANUP_REGISTERED_PRESENT,
+                (Some(true), Some(false)) => CLEANUP_REGISTERED_ABSENT,
+                (Some(false), Some(true)) => CLEANUP_UNREGISTERED_PRESENT,
+                (Some(false), Some(false)) => CLEANUP_UNREGISTERED_ABSENT,
+                (Some(true), None) => CLEANUP_REGISTERED_UNKNOWN,
+                (Some(false), None) => CLEANUP_UNREGISTERED_UNKNOWN,
+                (None, _) => CLEANUP_UNAVAILABLE,
             };
             let worktree = match &failure.worktree_path {
-                Some(path) => format!("worktree {} {worktree_state}", views::sanitize(path)),
-                None => "no linked worktree".to_owned(),
+                Some(path) => {
+                    format!("{CLEANUP_WORKTREE} {} {worktree_state}", views::sanitize(path))
+                }
+                None => CLEANUP_NO_WORKTREE.to_owned(),
             };
             lines.push(format!(
-                "Failed branch {}: branch {branch_state}; {worktree}; cause: {}",
+                "{CLEANUP_FAILED_BRANCH} {}: {CLEANUP_BRANCH} {branch_state}; {worktree}; {CLEANUP_CAUSE}: {}",
                 views::sanitize(&failure.branch_name),
                 views::sanitize(&failure.cause)
             ));
             if let Some(error) = &failure.state_error {
-                lines.push(format!("State read failed: {}", views::sanitize(error)));
+                lines.push(format!("{CLEANUP_STATE_READ_FAILED}: {}", views::sanitize(error)));
             }
         }
+        for (path, error) in &self.measurement_errors {
+            lines.push(format!(
+                "{CLEANUP_MEASUREMENT_FAILED}: {}: {}",
+                views::sanitize(path),
+                views::sanitize(error)
+            ));
+        }
         if lines.is_empty() {
-            return "No branches to clean up\n".to_owned();
+            return CLEANUP_EMPTY.to_owned();
         }
         format!("{}\n", lines.join("\n"))
     }
@@ -206,18 +243,18 @@ impl CleanupChange {
         match self {
             Self::Worktree { worktree_path, logical_bytes_estimate: Some(bytes) } => {
                 format!(
-                    "{verb} worktree {} ({bytes} logical bytes estimated)",
+                    "{verb} {CLEANUP_WORKTREE} {} ({bytes} {CLEANUP_LOGICAL_BYTES})",
                     views::sanitize(worktree_path)
                 )
             }
             Self::Worktree { worktree_path, logical_bytes_estimate: None } => {
                 format!(
-                    "{verb} worktree {} ({LOGICAL_BYTES_UNAVAILABLE})",
+                    "{verb} {CLEANUP_WORKTREE} {} ({LOGICAL_BYTES_UNAVAILABLE})",
                     views::sanitize(worktree_path)
                 )
             }
             Self::Branch { branch_name } => {
-                format!("{verb} branch {}", views::sanitize(branch_name))
+                format!("{verb} {CLEANUP_BRANCH} {}", views::sanitize(branch_name))
             }
         }
     }
@@ -397,12 +434,12 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
                     None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
                 };
                 workspace_runtime::branch_hygiene::validate_stale_after_days(stale_after_days)?;
-                let report = hygiene_report(target, base, stale_after_days).await?;
                 let grace = match fresh_grace {
                     Some(grace) => grace,
                     None => workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE,
                 };
-                cleanup_branches(target, report, dry_run, include_ignored, grace).await
+                cleanup_branches(target, base, stale_after_days, dry_run, include_ignored, grace)
+                    .await
             } else {
                 classify_hygiene(target, base, stale_after_days, HYGIENE_COMMAND).await
             }
@@ -519,7 +556,8 @@ async fn hygiene_mutation(command: HygieneCommand, target: &Target) -> Result<Ou
 
 async fn cleanup_branches(
     target: &Target,
-    report: shared_types::BranchHygieneReport,
+    base_ref: String,
+    stale_after_days: u32,
     dry_run: bool,
     include_ignored: bool,
     fresh_grace: Duration,
@@ -531,18 +569,23 @@ async fn cleanup_branches(
         return Err(shared_errors::Error::AgentLeaseOwnerStale.into());
     }
     let leased_paths = leases.into_iter().map(|lease| lease.worktree_path).collect::<HashSet<_>>();
-    let protected_branches =
-        workspace_runtime::branch_hygiene::protected_worktree_bases(target.repository_path()?)?;
-    let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
-        &report,
+    let prepared = target
+        .read(ReadOperation::PrepareBranchCleanup {
+            base_ref,
+            stale_after_days,
+            include_ignored,
+            fresh_grace,
+            leased_paths,
+            dry_run,
+        })
+        .await?;
+    let ReadResult::PrepareBranchCleanup(preparation) = prepared else {
+        return Err(result_mismatch(HYGIENE_COMMAND));
+    };
+    let run = workspace_runtime::branch_hygiene::execute_prepared_cleanup(
+        &preparation,
         dry_run,
         include_ignored,
-        workspace_runtime::branch_hygiene::CleanupGuard {
-            fresh_grace,
-            leased_paths: Some(&leased_paths),
-            protected_branches: &protected_branches,
-        },
-        workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
             let result = target.mutate(operation.clone()).await?;
             match result {
@@ -581,31 +624,30 @@ async fn cleanup_branches(
             }
             None => None,
         };
-        let worktree_registered = match (&worktrees, &failed.worktree_path) {
+        let (worktree_registered, worktree_exists) = match (&worktrees, &failed.worktree_path) {
             (Some(Ok(ReadResult::Worktrees(worktrees))), Some(path)) => {
-                Some(worktrees.iter().any(|worktree| worktree.path == *path))
+                match worktrees.iter().find(|worktree| worktree.path == *path) {
+                    Some(worktree) => {
+                        let exists = match worktree.unavailable_reason {
+                            None => Some(true),
+                            Some(shared_types::WorktreeUnavailableReason::Missing) => Some(false),
+                            Some(_) => None,
+                        };
+                        (Some(true), exists)
+                    }
+                    None => (Some(false), None),
+                }
             }
             (Some(Ok(_)), Some(_)) => {
                 state_errors.push(result_mismatch(HYGIENE_COMMAND).message());
-                None
+                (None, None)
             }
             (Some(Err(error)), Some(_)) => {
                 state_errors.push(error.message());
-                None
+                (None, None)
             }
-            (_, None) => None,
-            (None, Some(_)) => None,
-        };
-        let worktree_exists = match &failed.worktree_path {
-            Some(path) => match std::fs::symlink_metadata(path) {
-                Ok(_) => Some(true),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
-                Err(error) => {
-                    state_errors.push(error.to_string());
-                    None
-                }
-            },
-            None => None,
+            (_, None) => (None, None),
+            (None, Some(_)) => (None, None),
         };
         failures.push(CleanupFailure {
             branch_name: failed.branch_name,
@@ -620,6 +662,7 @@ async fn cleanup_branches(
             first_error = Some(failed.error);
         }
     }
+    let report = preparation.report;
     let post_report = if dry_run {
         Ok(report)
     } else {
@@ -634,13 +677,14 @@ async fn cleanup_branches(
         Ok(report) => (Some(report), None),
         Err(error) => (None, Some(error)),
     };
-    let result = HygieneCleanupResult::from_actions(
+    let mut result = HygieneCleanupResult::from_actions(
         post_report,
         report_error.as_ref().map(Failure::message),
         run.actions,
         failures,
         &run.worktree_logical_bytes,
     );
+    result.measurement_errors = preparation.measurement_errors;
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
     let output = if first_error.is_some() {
@@ -661,10 +705,7 @@ async fn cleanup_branches(
         (Some(error), Some(report_error)) => {
             Ok(output.with_partial_failure(Failure::PartialActions {
                 source: Box::new(error),
-                actions: format!(
-                    "{text}Post-cleanup report unavailable: {}",
-                    report_error.message()
-                ),
+                actions: format!("{text}{CLEANUP_REPORT_UNAVAILABLE}: {}", report_error.message()),
             }))
         }
     }

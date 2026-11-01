@@ -765,6 +765,12 @@ fn failed_branch_deletion_restores_registered_worktree_and_keeps_full_cause() {
 
 #[test]
 fn cleanup_protects_a_branch_configured_as_another_worktrees_base() {
+    for worktree_config in [false, true] {
+        assert_cleanup_protects_configured_worktree_base(worktree_config);
+    }
+}
+
+fn assert_cleanup_protects_configured_worktree_base(worktree_config: bool) {
     let scratch = init_repo("hygiene-cleanup-dependent-base");
     let root = root_commit(&scratch.repo);
     let branch_tip =
@@ -783,15 +789,22 @@ fn cleanup_protects_a_branch_configured_as_another_worktrees_base() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .unwrap();
-    scratch
-        .repo
-        .config()
-        .unwrap()
-        .set_str(DEPENDENT_MERGE_KEY, &format!("refs/heads/{LINKED_BRANCH}"))
+    let merge_ref = format!("refs/heads/{LINKED_BRANCH}");
+    let mut config = scratch.repo.config().unwrap();
+    config
+        .set_str(DEPENDENT_MERGE_KEY, if worktree_config { BASE_REF_NAME } else { &merge_ref })
         .unwrap();
+    if worktree_config {
+        config.set_bool("extensions.worktreeConfig", true).unwrap();
+        let dependent_repo = Repository::open(&dependent.worktree.path).unwrap();
+        let config_path = dependent_repo.path().join("config.worktree");
+        std::fs::write(&config_path, "").unwrap();
+        git2::Config::open(&config_path).unwrap().set_str(DEPENDENT_MERGE_KEY, &merge_ref).unwrap();
+    }
     let protected = git_engine::protected_worktree_base_branches(scratch.path()).unwrap();
     assert!(!protected.is_empty());
     assert!(protected.contains(LINKED_BRANCH));
+    assert!(!protected.contains(BASE_BRANCH));
     let report = classify(&scratch);
     assert!(!report.entries.is_empty());
     let candidate = git_engine::MergeCleanupCandidate {
@@ -813,6 +826,28 @@ fn cleanup_protects_a_branch_configured_as_another_worktrees_base() {
     assert!(matches!(refused, Err(Error::BranchMutationRefused { .. })));
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
     assert!(std::path::Path::new(&dependent.worktree.path).is_dir());
+    #[cfg(unix)]
+    {
+        std::fs::remove_dir_all(&dependent.worktree.path).unwrap();
+        let registered = git_engine::list_worktrees(scratch.path()).unwrap();
+        assert!(registered.len() >= 2);
+        assert!(registered.iter().any(|worktree| {
+            worktree.branch_name.as_deref() == Some(DEPENDENT_BRANCH)
+                && worktree.unavailable_reason
+                    == Some(shared_types::WorktreeUnavailableReason::Missing)
+        }));
+        let protected = git_engine::protected_worktree_base_branches(scratch.path()).unwrap();
+        assert!(!protected.is_empty());
+        assert!(protected.contains(LINKED_BRANCH));
+        let refused = git_engine::cleanup_branch(
+            scratch.path(),
+            &candidate,
+            &condition,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        );
+        assert!(matches!(refused, Err(Error::BranchMutationRefused { .. })));
+        assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
+    }
 }
 
 #[test]

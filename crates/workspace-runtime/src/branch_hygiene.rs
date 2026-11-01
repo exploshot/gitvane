@@ -67,7 +67,7 @@ pub fn worktree_logical_bytes(path: &Path) -> SharedResult<u64> {
     Ok(bytes)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchCleanupSkipReason {
     Fresh,
@@ -129,7 +129,7 @@ impl BranchCleanupSkipReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BranchCleanupDecision {
     Remove {
         branch_name: String,
@@ -162,6 +162,15 @@ pub struct BranchCleanupRun<E> {
     pub actions: Vec<BranchCleanupAction>,
     pub worktree_logical_bytes: HashMap<String, u64>,
     pub failures: Vec<BranchCleanupFailure<E>>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchCleanupPreparation {
+    pub report: BranchHygieneReport,
+    pub decisions: Vec<BranchCleanupDecision>,
+    pub worktree_logical_bytes: HashMap<String, u64>,
+    pub measurement_errors: HashMap<String, String>,
 }
 
 pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneReport> {
@@ -403,6 +412,64 @@ pub fn protected_worktree_bases(repo_path: &str) -> SharedResult<HashSet<String>
     Ok(git_engine::protected_worktree_base_branches(repo_path)?.into_iter().collect())
 }
 
+pub fn prepare_cleanup(
+    repo_path: &str,
+    base_ref: &str,
+    stale_after_days: u32,
+    include_ignored: bool,
+    fresh_grace: Duration,
+    leased_paths: &HashSet<String>,
+    dry_run: bool,
+) -> SharedResult<BranchCleanupPreparation> {
+    let report = classify_with_threshold(repo_path, base_ref, stale_after_days)?;
+    let protected_branches = protected_worktree_bases(repo_path)?;
+    let decisions = cleanup_plan_with_protected(
+        &report,
+        include_ignored,
+        fresh_grace,
+        Some(leased_paths),
+        &protected_branches,
+    );
+    let mut worktree_logical_bytes = HashMap::new();
+    let mut measurement_errors = HashMap::new();
+    for decision in &decisions {
+        if !dry_run
+            && let BranchCleanupDecision::Remove { worktree_path: Some(path), .. } = decision
+        {
+            match self::worktree_logical_bytes(Path::new(path)) {
+                Ok(bytes) => {
+                    worktree_logical_bytes.insert(path.clone(), bytes);
+                }
+                Err(error) => {
+                    measurement_errors.insert(path.clone(), error.to_string());
+                }
+            }
+        }
+    }
+    Ok(BranchCleanupPreparation { report, decisions, worktree_logical_bytes, measurement_errors })
+}
+
+pub async fn execute_prepared_cleanup<F, Fut, E>(
+    preparation: &BranchCleanupPreparation,
+    dry_run: bool,
+    include_ignored: bool,
+    mutate: F,
+) -> BranchCleanupRun<E>
+where
+    F: FnMut(MutationOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
+{
+    execute_cleanup_decisions(
+        &preparation.report,
+        preparation.decisions.clone(),
+        dry_run,
+        include_ignored,
+        |path| preparation.worktree_logical_bytes.get(path.to_str()?).copied(),
+        mutate,
+    )
+    .await
+}
+
 pub fn cleanup_plan(
     report: &BranchHygieneReport,
     include_ignored: bool,
@@ -495,23 +562,48 @@ pub async fn execute_cleanup_guarded<F, Fut, E, M>(
     include_ignored: bool,
     guard: CleanupGuard<'_>,
     mut measure: M,
-    mut mutate: F,
+    mutate: F,
 ) -> BranchCleanupRun<E>
 where
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
     M: FnMut(&Path) -> SharedResult<u64>,
 {
-    let mut actions = Vec::new();
-    let mut worktree_logical_bytes = HashMap::new();
-    let mut failures = Vec::new();
-    for decision in cleanup_plan_with_protected(
+    let decisions = cleanup_plan_with_protected(
         report,
         include_ignored,
         guard.fresh_grace,
         guard.leased_paths,
         guard.protected_branches,
-    ) {
+    );
+    execute_cleanup_decisions(
+        report,
+        decisions,
+        dry_run,
+        include_ignored,
+        |path| measure(path).ok(),
+        mutate,
+    )
+    .await
+}
+
+async fn execute_cleanup_decisions<F, Fut, E, M>(
+    report: &BranchHygieneReport,
+    decisions: Vec<BranchCleanupDecision>,
+    dry_run: bool,
+    include_ignored: bool,
+    mut measure: M,
+    mut mutate: F,
+) -> BranchCleanupRun<E>
+where
+    F: FnMut(MutationOperation) -> Fut,
+    Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
+    M: FnMut(&Path) -> Option<u64>,
+{
+    let mut actions = Vec::new();
+    let mut worktree_logical_bytes = HashMap::new();
+    let mut failures = Vec::new();
+    for decision in decisions {
         match decision {
             BranchCleanupDecision::Skip { branch_name, reason } => {
                 actions.push(BranchCleanupAction::Skip { branch_name, reason });
@@ -526,7 +618,7 @@ where
                     continue;
                 }
                 let measured_bytes =
-                    worktree_path.as_deref().and_then(|path| measure(Path::new(path)).ok());
+                    worktree_path.as_deref().and_then(|path| measure(Path::new(path)));
                 let operation = MutationOperation::CleanupBranch {
                     candidate: MergeCleanupCandidate { branch_name: branch_name.clone(), tip_oid },
                     condition: BranchCleanupCondition::Hygiene {

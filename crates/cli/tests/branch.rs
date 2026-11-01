@@ -497,16 +497,24 @@ fn branch_hygiene_cleanup_defaults_to_head() {
 
 #[test]
 fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
+    for worktree_config in [false, true] {
+        assert_branch_hygiene_cleanup_protects_configured_base(worktree_config);
+    }
+}
+
+fn assert_branch_hygiene_cleanup_protects_configured_base(worktree_config: bool) {
     let fixture = common::repository();
     create_contained_branch(&fixture, "integration");
     let child = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.branch("dependent", &child, false).unwrap();
-    fixture
-        .repo
-        .config()
-        .unwrap()
-        .set_str("branch.dependent.merge", "refs/heads/integration")
-        .unwrap();
+    if !worktree_config {
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("branch.dependent.merge", "refs/heads/integration")
+            .unwrap();
+    }
     let integration_worktree = fixture.temp.path().join("integration-worktree");
     let dependent_worktree = fixture.temp.path().join("dependent-worktree");
     for (path, branch) in
@@ -516,9 +524,20 @@ fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
             json_in(&fixture.path, ["worktree", "add", path.to_str().unwrap(), "--branch", branch]);
         assert_eq!(add_exit, 0, "{add_reply}");
     }
+    if worktree_config {
+        fixture.repo.config().unwrap().set_bool("extensions.worktreeConfig", true).unwrap();
+        let dependent_repo = git2::Repository::open(&dependent_worktree).unwrap();
+        let config_path = dependent_repo.path().join("config.worktree");
+        std::fs::write(&config_path, "").unwrap();
+        git2::Config::open(&config_path)
+            .unwrap()
+            .set_str("branch.dependent.merge", "refs/heads/integration")
+            .unwrap();
+    }
     let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
     assert!(branch_population >= 3);
-    let (exit, report) = hygiene_json_in(&dependent_worktree, ["branch", "hygiene"]);
+    let invoking_worktree = if worktree_config { &fixture.path } else { &dependent_worktree };
+    let (exit, report) = hygiene_json_in(invoking_worktree, ["branch", "hygiene"]);
     assert_eq!(exit, 0, "{report}");
     let entries = report["result"]["entries"].as_array().unwrap();
     assert_eq!(entries.len(), branch_population - 1);
@@ -530,7 +549,7 @@ fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
         vec!["branch", "hygiene", "--cleanup", "--dry-run", "--fresh-grace", "0s"],
         vec!["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"],
     ] {
-        let output = hygiene_gv_in(&dependent_worktree, arguments);
+        let output = hygiene_gv_in(invoking_worktree, arguments);
         assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.contains("Skipped branch integration: skipped: base of another worktree"));

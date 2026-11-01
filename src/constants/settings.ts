@@ -264,6 +264,12 @@ export function sandboxFallbackReason(reason: AgentSettingsStatus['fallbackReaso
   return SANDBOX_UNKNOWN_FALLBACK_REASON
 }
 
+export function isLaunchProfileRefusal(reason: AgentSettingsStatus['fallbackReason']): boolean {
+  if (reason === 'missingLaunchProfile' || reason === 'invalidGuestProtocol') return true
+  return reason !== null && typeof reason === 'object'
+    && ('launchPathDiscoveryFailed' in reason || 'launchExecutableUnreadable' in reason)
+}
+
 export const GUEST_LAYER_ROWS = [
   { name: 'base', label: 'Base image' },
   { name: 'codex', label: 'Codex' },

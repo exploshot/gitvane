@@ -8,7 +8,7 @@ use agents::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
-    AgentRunError, Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId,
+    AgentRunError, Error, GuestImageProbeFailure, MicroVmRefusal, MicroVmSessionId, MicroVmStage,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::{
@@ -309,6 +309,43 @@ fn persisted_local_task_profile_and_invalid_override() {
 }
 
 #[test]
+fn configured_local_task_profile_removed_after_startup_is_typed_refusal() {
+    let directory = tempfile::tempdir().expect("store directory");
+    let program = directory.path().join("removed-host-cli");
+    fs::write(&program, b"#!/bin/sh\n").expect("host CLI");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("host CLI permissions");
+    let store = open_app_sql_store(directory.path()).expect("store");
+    store::put_local_task_launch_override(
+        &store,
+        &store::LocalTaskLaunchOverride {
+            program: program.clone(),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("persisted profile");
+    let config = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
+    fs::remove_file(&program).expect("remove host CLI");
+    assert!(matches!(
+        config.resolve_configured_local_task(),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::MissingLaunchProfile
+        })
+    ));
+    assert!(matches!(
+        config.resolve_explicit_local_task(),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::MissingLaunchProfile
+        })
+    ));
+}
+
+#[test]
 fn guest_launch_uses_typed_cli_without_host_profile() {
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
     let population = cases.len();
@@ -359,7 +396,10 @@ fn configured_guest_launch_survives_removed_host_cli() {
         assert_eq!(guest.profile.environment_names, expected_names);
         assert!(matches!(
             config.resolve_explicit_local_task(),
-            Err(Error::AgentRun { reason: AgentRunError::InvalidRequest })
+            Err(Error::MicroVmRefused {
+                stage: MicroVmStage::Preflight,
+                reason: MicroVmRefusal::MissingLaunchProfile
+            })
         ));
         println!("{CONFIGURED_PROFILE_PASS_MARKER}");
         return;

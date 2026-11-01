@@ -153,8 +153,10 @@ describe('settings store', () => {
     const cases = [
       ['missingLaunchProfile', 'The selected agent CLI launch profile is unavailable.'],
       ['invalidGuestProtocol', 'The guest launch profile does not match the selected agent CLI.'],
+      [{ launchPathDiscoveryFailed: 'timedOut' }, 'The selected agent CLI path could not be discovered.'],
+      [{ launchExecutableUnreadable: 'notADirectory' }, 'The selected agent CLI cannot be read.'],
     ] as const
-    expect(cases).toHaveLength(2)
+    expect(cases).toHaveLength(4)
     for (const [reason, message] of cases) {
       commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
         codexInstalled: null, claudeCodeInstalled: null, effectiveBackend: null,

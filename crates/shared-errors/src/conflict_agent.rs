@@ -1,4 +1,4 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConflictAgentRefusal {
     #[error("conflict agent bundle or proposal is invalid")]
     InvalidBundle,
@@ -12,4 +12,14 @@ pub enum ConflictAgentRefusal {
     NodeMismatch,
     #[error("conflict agent paused node is unavailable")]
     Unavailable,
+    #[error(
+        "staged conflict bundle {path} has sha256 {actual_sha256} ({actual_bytes} bytes); descriptor expects sha256 {expected_sha256} ({expected_bytes} bytes)"
+    )]
+    StagedBundleMismatch {
+        path: String,
+        expected_sha256: String,
+        actual_sha256: String,
+        expected_bytes: usize,
+        actual_bytes: usize,
+    },
 }

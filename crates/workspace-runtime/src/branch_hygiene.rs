@@ -6,9 +6,9 @@ use shared_errors::Result as SharedResult;
 use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup,
+    BranchRemovalUndo, BranchWorktreeCleanliness, MergeCleanup, MergeCleanupRecoveryOutcome,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::path::Path;
@@ -152,6 +152,7 @@ pub enum BranchCleanupAction {
 pub struct BranchCleanupRun<E> {
     pub actions: Vec<BranchCleanupAction>,
     pub worktree_logical_bytes: HashMap<String, u64>,
+    pub cleanup_recovery: Vec<MergeCleanupRecoveryOutcome>,
     pub error: Option<E>,
 }
 
@@ -482,6 +483,7 @@ where
 {
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
+    let mut cleanup_recovery = BTreeMap::new();
     for decision in
         cleanup_plan_guarded(report, include_ignored, guard.fresh_grace, guard.leased_paths)
     {
@@ -511,6 +513,15 @@ where
                 };
                 match mutate(operation).await {
                     Ok(outcome) => {
+                        for recovery in outcome.cleanup_recovery {
+                            cleanup_recovery.insert(recovery.path.clone(), recovery);
+                        }
+                        if let Some(reason) = outcome.skipped_reason {
+                            actions.push(BranchCleanupAction::Skip {
+                                branch_name: branch_name.clone(),
+                                reason: BranchCleanupSkipReason::Refused(reason),
+                            });
+                        }
                         if let Some(path) = outcome.worktree_removed {
                             if worktree_path.as_deref() == Some(path.as_str())
                                 && let Some(bytes) = measured_bytes
@@ -539,6 +550,7 @@ where
                             return BranchCleanupRun {
                                 actions,
                                 worktree_logical_bytes,
+                                cleanup_recovery: cleanup_recovery.into_values().collect(),
                                 error: Some(error),
                             };
                         }
@@ -547,7 +559,12 @@ where
             }
         }
     }
-    BranchCleanupRun { actions, worktree_logical_bytes, error: None }
+    BranchCleanupRun {
+        actions,
+        worktree_logical_bytes,
+        cleanup_recovery: cleanup_recovery.into_values().collect(),
+        error: None,
+    }
 }
 
 fn cleanup_decision(

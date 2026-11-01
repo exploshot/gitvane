@@ -11,6 +11,14 @@ use shared_types::{
 };
 
 const FEATURE_BRANCH: &str = "feature";
+const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
+const PHASE4_BRANCH: &str = "phase4";
+const CONFIGURED_BASE_BRANCH: &str = "integrated";
+const MISSING_BASE_BRANCH: &str = "missing-integration-base";
+const BASE_ALIAS_REF: &str = "refs/heads/integration-alias";
+const LAGGING_BRANCH: &str = "lagging";
+const LAGGING_WORKTREE_NAME: &str = "lagging-worktree";
+const LAGGING_WORKTREE_PATH: &str = "lagging-worktree";
 const FEATURE_WORKTREE_NAME: &str = "feature-worktree";
 const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const DIRTY_FILE: &str = "dirty.txt";
@@ -487,7 +495,8 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
     assert!(matches!(
         &consequence.blockers[0],
         ConsequenceBlocker::BranchUnmerged { branch_name, checked_ref }
-            if branch_name == FEATURE_BRANCH && checked_ref == "HEAD"
+            if branch_name == FEATURE_BRANCH
+                && checked_ref == fixture.repo.head().unwrap().name().unwrap()
     ));
 
     let err = git_engine::remove_worktree_with_branch(
@@ -508,7 +517,7 @@ fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
 }
 
 #[test]
-fn worktree_removal_preflight_uses_upstream_when_head_does_not_contain_branch() {
+fn worktree_removal_uses_configured_base_before_phase4_head_and_upstream() {
     let fixture = build_fixture("remove-upstream-merged");
     let worktree_path = add_feature_worktree(&fixture);
     commit_ahead_of_main(&worktree_path);
@@ -522,12 +531,20 @@ fn worktree_removal_preflight_uses_upstream_when_head_does_not_contain_branch() 
     let main_tip = fixture.repo.head().unwrap().target().unwrap();
     assert_ne!(main_tip, tip);
     let commit = fixture.repo.find_commit(tip).unwrap();
-    fixture.repo.branch("integrated", &commit, false).unwrap();
+    fixture.repo.branch(CONFIGURED_BASE_BRANCH, &commit, false).unwrap();
+    let stale = fixture.repo.find_commit(main_tip).unwrap();
+    fixture.repo.branch(PHASE4_BRANCH, &stale, false).unwrap();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str(INTEGRATION_BASE_CONFIG, CONFIGURED_BASE_BRANCH)
+        .unwrap();
     fixture
         .repo
         .find_branch(FEATURE_BRANCH, BranchType::Local)
         .unwrap()
-        .set_upstream(Some("integrated"))
+        .set_upstream(Some(PHASE4_BRANCH))
         .unwrap();
 
     let consequence = git_engine::preview_worktree_removal_with_branch(
@@ -774,4 +791,215 @@ fn remove_worktree_with_branch_force_overrides_locked_and_dirty_blockers() {
         fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err(),
         "the branch must be gone"
     );
+}
+
+fn add_lagging_worktree(fixture: &Fixture) -> String {
+    git_engine::add_worktree(
+        repo_path(fixture),
+        LAGGING_WORKTREE_NAME,
+        LAGGING_WORKTREE_PATH,
+        LAGGING_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap()
+    .worktree
+    .path
+}
+
+fn feature_tip(fixture: &Fixture) -> git2::Oid {
+    fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).unwrap().get().target().unwrap()
+}
+
+fn assert_feature_survives(fixture: &Fixture, worktree_path: &str, tip: git2::Oid) {
+    let worktrees = git_engine::list_worktrees(repo_path(fixture)).unwrap();
+    assert!(worktrees.len() >= EXPECTED_WORKTREE_COUNT_AFTER_ADD);
+    assert!(worktrees.iter().any(|worktree| worktree.path == worktree_path));
+    assert!(Path::new(worktree_path).exists());
+    assert_eq!(feature_tip(fixture), tip);
+}
+
+#[test]
+fn worktree_removal_uses_phase4_from_a_lagging_linked_checkout() {
+    let fixture = build_fixture("remove-phase4-linked");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(PHASE4_BRANCH, &commit, false).unwrap();
+    let lagging = Repository::open(&lagging_path).unwrap();
+    assert_ne!(lagging.head().unwrap().target(), Some(tip));
+
+    let preview = git_engine::preview_worktree_removal_with_branch(
+        &lagging_path,
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert!(preview.removed_worktree_paths.len() >= MINIMUM_POPULATION);
+    assert!(preview.blockers.is_empty());
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .unwrap();
+
+    assert!(!Path::new(&worktree_path).exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
+    assert_eq!(
+        fixture.repo.find_branch(PHASE4_BRANCH, BranchType::Local).unwrap().get().target(),
+        Some(tip)
+    );
+    assert!(Path::new(&lagging_path).exists());
+}
+
+#[test]
+fn worktree_removal_uses_primary_named_head_when_phase4_is_absent() {
+    let fixture = build_fixture("remove-primary-base-linked");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+    fixture.repo.head().unwrap().set_target(tip, "NGG-2136").unwrap();
+    fixture.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+    let lagging = Repository::open(&lagging_path).unwrap();
+    assert_ne!(lagging.head().unwrap().target(), Some(tip));
+
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .unwrap();
+
+    assert!(!Path::new(&worktree_path).exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, BranchType::Local).is_err());
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(tip));
+}
+
+#[test]
+fn worktree_removal_does_not_treat_tracking_upstream_as_integration_base() {
+    let fixture = build_fixture("remove-upstream-is-not-base");
+    let worktree_path = add_feature_worktree(&fixture);
+    commit_ahead_of_main(&worktree_path);
+    let tip = feature_tip(&fixture);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(CONFIGURED_BASE_BRANCH, &commit, false).unwrap();
+    fixture
+        .repo
+        .find_branch(FEATURE_BRANCH, BranchType::Local)
+        .unwrap()
+        .set_upstream(Some(CONFIGURED_BASE_BRANCH))
+        .unwrap();
+
+    let preview = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .unwrap();
+    assert!(preview.blockers.len() >= MINIMUM_POPULATION);
+    assert!(matches!(
+        &preview.blockers[0],
+        ConsequenceBlocker::BranchUnmerged { checked_ref, .. }
+            if checked_ref == fixture.repo.head().unwrap().name().unwrap()
+    ));
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .expect_err("a branch existing upstream is not necessarily integrated");
+    assert_feature_survives(&fixture, &worktree_path, tip);
+}
+
+#[test]
+fn worktree_removal_refuses_missing_configured_base_without_fallback() {
+    let fixture = build_fixture("remove-missing-configured-base");
+    let worktree_path = add_feature_worktree(&fixture);
+    let tip = feature_tip(&fixture);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(PHASE4_BRANCH, &commit, false).unwrap();
+    fixture.repo.config().unwrap().set_str(INTEGRATION_BASE_CONFIG, MISSING_BASE_BRANCH).unwrap();
+
+    git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .expect_err("an explicit missing base must not fall back to phase4");
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .expect_err("an explicit missing base must preserve the worktree");
+    assert_feature_survives(&fixture, &worktree_path, tip);
+}
+
+#[test]
+fn worktree_removal_refuses_a_symbolic_alias_to_the_removed_branch() {
+    let fixture = build_fixture("remove-base-is-candidate-alias");
+    let worktree_path = add_feature_worktree(&fixture);
+    let tip = feature_tip(&fixture);
+    fixture
+        .repo
+        .reference_symbolic(
+            BASE_ALIAS_REF,
+            &format!("refs/heads/{FEATURE_BRANCH}"),
+            false,
+            "NGG-2136",
+        )
+        .unwrap();
+    fixture.repo.config().unwrap().set_str(INTEGRATION_BASE_CONFIG, BASE_ALIAS_REF).unwrap();
+
+    let preview_error = git_engine::preview_worktree_removal_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+    )
+    .expect_err("the resolved integration base cannot be removed");
+    assert!(matches!(preview_error, Error::BranchMutationRefused { .. }));
+    let remove_error = git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .expect_err("a self-referential base must not cause partial removal");
+    assert!(matches!(remove_error, Error::BranchMutationRefused { .. }));
+    assert_feature_survives(&fixture, &worktree_path, tip);
+}
+
+#[test]
+fn worktree_removal_refuses_detached_primary_head_without_configured_base() {
+    let fixture = build_fixture("remove-detached-primary-base");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    let tip = feature_tip(&fixture);
+    fixture.repo.set_head_detached(tip).unwrap();
+
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .expect_err("a caller branch cannot replace a detached primary integration base");
+    assert_feature_survives(&fixture, &worktree_path, tip);
+}
+
+#[test]
+fn worktree_removal_refuses_a_locked_integration_base_before_removing_checkout() {
+    let fixture = build_fixture("remove-locked-base");
+    let worktree_path = add_feature_worktree(&fixture);
+    let tip = feature_tip(&fixture);
+    let commit = fixture.repo.find_commit(tip).unwrap();
+    fixture.repo.branch(PHASE4_BRANCH, &commit, false).unwrap();
+    let mut base_lock = fixture.repo.transaction().unwrap();
+    base_lock.lock_ref(&format!("refs/heads/{PHASE4_BRANCH}")).unwrap();
+
+    git_engine::remove_worktree_with_branch(
+        repo_path(&fixture),
+        &removal_request(&worktree_path),
+        0,
+    )
+    .expect_err("a moving integration base must block before removing the checkout");
+    assert_feature_survives(&fixture, &worktree_path, tip);
+}
+
+#[test]
+fn worktree_removal_refuses_configured_head_from_a_linked_checkout() {
+    let fixture = build_fixture("remove-configured-caller-head");
+    let worktree_path = add_feature_worktree(&fixture);
+    let lagging_path = add_lagging_worktree(&fixture);
+    let tip = feature_tip(&fixture);
+    fixture.repo.config().unwrap().set_str(INTEGRATION_BASE_CONFIG, "HEAD").unwrap();
+
+    git_engine::remove_worktree_with_branch(&lagging_path, &removal_request(&worktree_path), 0)
+        .expect_err("configuration must identify a named base rather than the caller HEAD");
+    assert_feature_survives(&fixture, &worktree_path, tip);
 }

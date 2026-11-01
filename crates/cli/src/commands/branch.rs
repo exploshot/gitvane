@@ -88,6 +88,8 @@ struct HygieneCleanupResult {
     report: Option<shared_types::BranchHygieneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report_error: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cleanup_recovery: Vec<shared_types::MergeCleanupRecoveryOutcome>,
 }
 
 impl HygieneCleanupResult {
@@ -95,6 +97,7 @@ impl HygieneCleanupResult {
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
+        cleanup_recovery: Vec<shared_types::MergeCleanupRecoveryOutcome>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
@@ -103,6 +106,7 @@ impl HygieneCleanupResult {
             planned: Vec::new(),
             report,
             report_error,
+            cleanup_recovery,
         };
         for action in actions {
             match action {
@@ -154,10 +158,13 @@ impl HygieneCleanupResult {
                 views::sanitize(&skip.reason)
             ));
         }
-        if lines.is_empty() {
-            return "No branches to clean up\n".to_owned();
-        }
-        format!("{}\n", lines.join("\n"))
+        let mut text = if lines.is_empty() {
+            "No branches to clean up\n".to_owned()
+        } else {
+            format!("{}\n", lines.join("\n"))
+        };
+        text.push_str(&views::merge_cleanup_recovery(&self.cleanup_recovery));
+        text
     }
 }
 
@@ -539,6 +546,7 @@ async fn cleanup_branches(
         post_report,
         report_error.as_ref().map(Failure::message),
         run.actions,
+        run.cleanup_recovery,
         &run.worktree_logical_bytes,
     );
     let text = result.text();

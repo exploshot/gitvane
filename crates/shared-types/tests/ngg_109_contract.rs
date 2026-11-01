@@ -464,6 +464,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             branch_deleted: true,
             worktree_removed: Some("/tmp/worktree".into()),
             skipped_reason: None,
+            cleanup_recovery: Vec::new(),
         },
         ["branchDeleted", "skippedReason", "worktreeRemoved"]
     );
@@ -1010,6 +1011,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check!(
         WorktreePruneResult,
         WorktreePruneResult {
+            cleanup_recovery: Vec::new(),
             pruned_registrations: vec![],
             recovered_staged_paths: vec!["/tmp/recovered".into()],
             unrecovered_staged_paths: vec!["/tmp/attention".into()],

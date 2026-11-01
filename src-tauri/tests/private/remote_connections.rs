@@ -42,6 +42,8 @@ const CLEAN_LAUNCHER_EXIT_CODE: u8 = 0;
 const WIDE_GENERATION: u64 = 9_007_199_254_740_993;
 const FIRST_INVALIDATION_SEQUENCE: &str = "1";
 const TUNNEL_PENDING_SOCKET_BASENAME: &str = "p";
+const PACKAGED_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+const MIN_CONNECT_ERROR_VARIANTS: usize = 32;
 pub(super) type Collected = Arc<Mutex<Vec<serde_json::Value>>>;
 
 #[tokio::test]
@@ -1916,6 +1918,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::InputTooLarge => "InputTooLarge",
         ConnectError::UnsupportedHost => "UnsupportedHost",
         ConnectError::AppArmorProfileUnavailable { .. } => "AppArmorProfileUnavailable",
+        ConnectError::ResourceDirectoryUnavailable { .. } => "ResourceDirectoryUnavailable",
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
@@ -1963,6 +1966,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::RemoteConnect,
             FailureCode::AppArmorProfileUnavailable,
         ),
+        (
+            ConnectError::ResourceDirectoryUnavailable { path: PACKAGED_RESOURCE_DIRECTORY },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ResourceDirectoryUnavailable,
+        ),
         (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
         (
             ConnectError::ConsentArtifactUnapproved,
@@ -1978,6 +1986,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             ConnectError::ResourceBundleUnavailable,
             IpcErrorCode::RemoteConnect,
             FailureCode::ResourceBundleUnavailable,
+        ),
+        (
+            ConnectError::ResourceBundleFailedVerification,
+            IpcErrorCode::RemoteConnect,
+            FailureCode::ResourceBundleFailedVerification,
         ),
         (
             ConnectError::InvalidSshPort { source: "not-a-port".parse::<u16>().unwrap_err() },
@@ -2049,6 +2062,7 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             IpcErrorCode::RemoteConnect,
             FailureCode::ProcessExited,
         ),
+        (ConnectError::LauncherExited, IpcErrorCode::RemoteConnect, FailureCode::ProcessExited),
         (
             ConnectError::HostKeyChanged { phase: RemoteConnectPhase::Upload },
             IpcErrorCode::RemoteConnect,
@@ -2097,14 +2111,36 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
             FailureCode::TimedOut,
         ),
     ];
-    let covered: std::collections::BTreeSet<&str> =
-        cases.iter().map(|(error, _, _)| connect_error_variant(error)).collect();
-    assert_eq!(covered.len(), 28, "{covered:?}");
+    let source =
+        syn::parse_file(include_str!("../../../crates/shared-errors/src/remote_connect.rs"))
+            .expect("valid remote connection error source");
+    let declared: std::collections::BTreeSet<String> = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "RemoteConnectError" => {
+                Some(item.variants.iter().map(|variant| variant.ident.to_string()).collect())
+            }
+            _ => None,
+        })
+        .expect("RemoteConnectError is declared");
+    assert!(declared.len() >= MIN_CONNECT_ERROR_VARIANTS);
+    let covered: std::collections::BTreeSet<String> =
+        cases.iter().map(|(error, _, _)| connect_error_variant(error).to_owned()).collect();
+    assert_eq!(covered, declared);
     assert!(cases.len() > covered.len());
     for (error, expected_code, expected_failure) in cases {
         let variant = connect_error_variant(&error);
         let mapped = ipc_error(error);
         assert_eq!(mapped.code, expected_code, "{variant}");
+        if expected_failure == FailureCode::ResourceDirectoryUnavailable {
+            let failure = mapped.remote_connect.as_ref().expect("structured resource refusal");
+            assert_eq!(
+                failure.phase(),
+                Some(shared_types::remote_connect::RemoteConnectFailurePhase::Launch)
+            );
+            assert!(mapped.message.contains(PACKAGED_RESOURCE_DIRECTORY));
+        }
         if expected_failure == FailureCode::ProtocolVersionMismatch {
             let failure = mapped.remote_connect.as_ref().expect("structured version refusal");
             assert_eq!(failure.server_version(), Some(REMOTE_PROTOCOL_VERSION));

@@ -2592,7 +2592,7 @@ async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
 async fn os_sandbox_refuses_run_without_host_cli() {
     let launch = launch_without_explicit_profile();
     assert!(matches!(
-        launch.resolve_explicit_local_task(),
+        launch.resolve_configured_local_task(),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
     let fixture = fixture_with_launch(launch).await;

@@ -61,8 +61,9 @@ const MIGRATION_APP_DATA_DIRECTORY_MODE: u32 = 0o700;
 const MIGRATION_LOCK_FILE_MODE: u32 = 0o600;
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
-const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\nexit 0\n";
+const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\n: > \"$HOME/uncontrolled-cli-started\"\nexit 0\n";
 const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
+const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -732,7 +733,7 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 }
 
 #[tokio::test]
-async fn daemon_starts_local_task_with_default_profile_without_override() {
+async fn daemon_refuses_uncontrolled_host_cli_without_override() {
     if !agents::os_sandbox::available() {
         return;
     }
@@ -809,14 +810,18 @@ async fn daemon_starts_local_task_with_default_profile_without_override() {
         .expect("run input"),
     )
     .expect("run request");
-    let started = gv_run(
-        root.path(),
-        &["start", "--request", &serde_json::to_string(&request).expect("request")],
-    )
-    .await;
-    assert_eq!(started.run_id, run_id);
-    assert_eq!(started.required_isolation, IsolationClass::OsSandbox);
-    assert_eq!(started.state, RunState::Queued);
+    let failure =
+        remote_run_failure(root.path(), AgentRunOperation::Start(Box::new(request))).await;
+    let expected = shared_errors::Error::MicroVmRefused {
+        stage: shared_errors::MicroVmStage::Preflight,
+        reason: shared_errors::MicroVmRefusal::MissingLaunchProfile,
+    };
+    assert_eq!(failure.code(), expected.code());
+    assert_eq!(failure.message(), expected.to_string());
+    let absent = remote_run_failure(root.path(), AgentRunOperation::Show { run_id }).await;
+    assert_eq!(absent.code(), "agent_run_not_found");
+    assert!(cli.is_file());
+    assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
 }
 
 #[tokio::test]

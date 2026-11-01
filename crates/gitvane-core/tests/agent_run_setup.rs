@@ -678,15 +678,14 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
         let ready = start();
         let profile = RunLaunchConfig::from_store_and_host_environment(store.as_ref())
             .expect("default launch configuration")
-            .resolve_explicit_local_task_for(AgentCli::Codex)
+            .resolve_guest_run(AgentCli::Codex)
             .expect("default local task profile");
-        assert_eq!(profile.profile.executable(), directory.join("bin/codex").as_path());
+        assert_eq!(profile.profile.program, "codex");
+        assert!(profile.profile.arguments.is_empty());
+        assert!(profile.profile.environment_names.is_empty());
         assert_eq!(
             ready.isolation_status_for(RunKind::LocalTask, None).expect("default status"),
-            (
-                agents::os_sandbox::available().then_some(IsolationClass::OsSandbox),
-                Some(MicroVmRefusal::MissingGuestImage)
-            )
+            (None, Some(MicroVmRefusal::MissingLaunchProfile))
         );
 
         let invalid_profile = store::LocalTaskLaunchOverride {

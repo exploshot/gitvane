@@ -32,8 +32,6 @@ const HOME_CLI_DIRECTORIES: [&str; 5] =
     [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
 const GUEST_PROGRAM_CODEX: &str = "codex";
 const GUEST_PROGRAM_CLAUDE: &str = "claude";
-const CODEX_LOCAL_TASK_ARGUMENTS: [&str; 2] = ["exec", "-"];
-const CLAUDE_LOCAL_TASK_ARGUMENTS: [&str; 1] = ["-p"];
 const LOCAL_TASK_REFS_ENVIRONMENT: &str = "GITVANE_AGENT_LOCAL_TASK_REFS";
 const INVALID_HOST_CONFIGURATION: &str = "agent run launch configuration is invalid";
 pub const LOCAL_TASK_PROFILE: &str = "local-task";
@@ -53,7 +51,6 @@ pub struct RunLaunchConfig {
     guest_profiles: BTreeMap<String, GuestLaunchProfile>,
     local_task_refs: BTreeSet<String>,
     invalid: bool,
-    default_local_task: bool,
 }
 
 #[cfg(feature = "test-support")]
@@ -123,14 +120,13 @@ impl RunLaunchConfig {
                     guest_profiles: BTreeMap::new(),
                     local_task_refs: BTreeSet::new(),
                     invalid: true,
-                    default_local_task: false,
                 }
             }
         }
     }
 
     fn parse_host_environment() -> Result<Self> {
-        let mut config = Self { default_local_task: true, ..Self::default() };
+        let mut config = Self::default();
         if let Some(raw) = std::env::var_os(LOCAL_TASK_REFS_ENVIRONMENT) {
             let raw = raw.into_string().map_err(|_| invalid_profile())?;
             let refs: BTreeSet<String> =
@@ -170,10 +166,6 @@ impl RunLaunchConfig {
         Ok(config)
     }
 
-    pub fn resolve_explicit_local_task(&self) -> Result<WorkerProcessLaunch> {
-        self.resolve_explicit_local_task_for(AgentCli::Codex)
-    }
-
     pub fn resolve_configured_local_task(&self) -> Result<WorkerProcessLaunch> {
         if self.invalid {
             return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
@@ -187,46 +179,6 @@ impl RunLaunchConfig {
             }
             error => error,
         })
-    }
-
-    pub fn resolve_explicit_local_task_for(&self, cli: AgentCli) -> Result<WorkerProcessLaunch> {
-        if self.invalid {
-            return Err(local_task_error(MicroVmRefusal::InvalidGuestProtocol));
-        }
-        if self.profiles.contains_key(LOCAL_TASK_PROFILE) {
-            return self.resolve_configured_local_task();
-        }
-        if !self.default_local_task {
-            return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
-        }
-        let program = guest_program(cli);
-        let executable = cli_search_paths_without_shell()
-            .into_iter()
-            .map(|directory| directory.join(program))
-            .find(|candidate| executable_file(candidate));
-        let executable = match executable {
-            Some(executable) => executable,
-            None => cli_search_paths()?
-                .into_iter()
-                .map(|directory| directory.join(program))
-                .find(|candidate| executable_file(candidate))
-                .ok_or_else(|| local_task_error(MicroVmRefusal::MissingLaunchProfile))?,
-        };
-        let arguments = match cli {
-            AgentCli::Codex => CODEX_LOCAL_TASK_ARGUMENTS.as_slice(),
-            AgentCli::ClaudeCode => CLAUDE_LOCAL_TASK_ARGUMENTS.as_slice(),
-        };
-        let environment = [PATH_ENVIRONMENT, HOME_ENVIRONMENT]
-            .into_iter()
-            .filter_map(|name| std::env::var_os(name).map(|value| (OsString::from(name), value)))
-            .collect();
-        let profile = WorkerProcessProfile::new(
-            executable,
-            arguments.iter().map(OsString::from).collect(),
-            environment,
-        )
-        .map_err(|_| local_task_error(MicroVmRefusal::InvalidGuestProtocol))?;
-        Ok(WorkerProcessLaunch { profile: Arc::new(profile), input: None, limits: worker_limits() })
     }
 
     pub fn resolve_guest_run(&self, cli: AgentCli) -> Result<GuestRunLaunch> {

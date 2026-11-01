@@ -2429,8 +2429,7 @@ impl RunServices {
         if fallback_reason.is_none() {
             return Ok((Some(IsolationClass::MicroVm), None));
         }
-        let cli = self.cli_for_run(kind, input)?;
-        match self.launch.resolve_explicit_local_task_for(cli) {
+        match self.launch.resolve_configured_local_task() {
             Ok(_) => {}
             Err(Error::MicroVmRefused { reason, .. }) => return Ok((None, Some(reason))),
             Err(error) => return Err(error),
@@ -2459,7 +2458,7 @@ impl RunServices {
             return Ok(IsolationClass::MicroVm);
         }
         self.select_runner(IsolationClass::OsSandbox)?;
-        self.launch.resolve_explicit_local_task_for(cli)?;
+        self.launch.resolve_configured_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
 
@@ -2521,7 +2520,7 @@ impl RunServices {
     ) -> Result<agents::RunLaunch> {
         match isolation {
             IsolationClass::OsSandbox => {
-                self.launch.resolve_explicit_local_task_for(cli).map(agents::RunLaunch::HostProcess)
+                self.launch.resolve_configured_local_task().map(agents::RunLaunch::HostProcess)
             }
             IsolationClass::MicroVm => {
                 self.launch.resolve_guest_run(cli).map(agents::RunLaunch::Guest)

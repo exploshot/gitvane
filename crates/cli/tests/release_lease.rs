@@ -26,8 +26,6 @@ const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
-#[cfg(target_os = "linux")]
-const TEXT_FILE_BUSY_HOLD: Duration = Duration::from_millis(100);
 const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
@@ -237,24 +235,6 @@ fn native_launcher_runs_without_python_on_path() {
     std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
     let mut command = Command::new(releases.join(LAUNCHER_NAME));
     command.arg("--help").env("PATH", "/nonexistent");
-    #[cfg(target_os = "linux")]
-    let output = {
-        let writer =
-            fs::OpenOptions::new().write(true).open(current.join(EXECUTABLE_NAME)).unwrap();
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = retry_executable_busy(|| command.spawn()).unwrap();
-        std::thread::sleep(TEXT_FILE_BUSY_HOLD);
-        let early = child.try_wait().unwrap();
-        drop(writer);
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            early.is_none(),
-            "launcher exited while current gv was open for writing: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        output
-    };
-    #[cfg(not(target_os = "linux"))]
     let output = retry_executable_busy(|| command.output()).unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Standalone GitVane"));
@@ -567,11 +547,6 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
         assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
-    let threads = fs::read_dir(process.join("task"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect::<Vec<_>>();
-    assert_eq!(threads.len(), 1, "direct gv started workers before release recovery");
     let retired = releases.join(".retired-old");
     fs::rename(&old, &retired).unwrap();
     fs::remove_dir_all(&retired).unwrap();

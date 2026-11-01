@@ -538,7 +538,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         bus_service.clone(),
     )?);
     sql_store.load_pool_history_retention()?;
-    let (run_services, local_check_vm) = ngg::agent_run_commands::initialize(
+    let (run_services, _) = ngg::agent_run_commands::initialize(
         Arc::clone(&sql_store),
         &app_data_dir,
         agent_resource_dir,
@@ -562,7 +562,6 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         },
     )?;
     app.manage(host);
-    app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(local_check_vm));
     let reconciliation = Arc::clone(&run_services);
     let bus_reconciliation = bus_service.clone();
     let (bus_stop, bus_stopped) = tokio::sync::watch::channel(false);

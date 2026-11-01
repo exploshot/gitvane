@@ -20,7 +20,7 @@ use workspace_runtime::local_checks::LocalCheckGuest;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::repository_scope;
-use crate::local_check_commands::{LocalCheckVmCapability, local_check_backend};
+use crate::local_check_commands::local_check_backend;
 use crate::remote_connections::RemoteWindowRegistry;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 use crate::remote_connections::service::RemoteConnectionService;
@@ -53,14 +53,10 @@ fn remote_execution(result: FlowResult) -> Result<FlowExecution, IpcError> {
 fn flow_service<R: Runtime>(
     store: &State<'_, Arc<store::SqlStore>>,
     services: &State<'_, Arc<RunServices>>,
-    vm: &State<'_, LocalCheckVmCapability>,
     app: &AppHandle<R>,
 ) -> FlowService {
-    let guest = if vm.0.is_some() {
-        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>)
-    } else {
-        None
-    };
+    let guest =
+        local_check_backend(app).map(|backend| Arc::new(backend) as Arc<dyn LocalCheckGuest>);
     let runner = Arc::new(
         LiveFlowRunner::new(Arc::clone(services.inner()), Arc::clone(store.inner()), guest)
             .with_repository_scope(crate::ipc::dispatch::repository_scope_handle()),
@@ -76,7 +72,6 @@ pub async fn start_flow_execution(
     flow_package: FlowPackage,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
     let definition = if remote_routing::is_remote(&flow_package.repository_path)? {
@@ -114,7 +109,6 @@ pub async fn start_flow_execution(
         flow_package,
         store,
         services,
-        vm,
         window.app_handle().clone(),
     )
     .await
@@ -126,11 +120,10 @@ pub async fn start_flow_execution_with_runtime<R: Runtime>(
     package: FlowPackage,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     app: AppHandle<R>,
 ) -> Result<FlowExecution, IpcError> {
     repository_scope().require_granted_repository_path(Path::new(&package.repository_path))?;
-    flow_service(&store, &services, &vm, &app)
+    flow_service(&store, &services, &app)
         .start(flow_id, version, package)
         .await
         .map_err(IpcError::from)
@@ -144,7 +137,6 @@ pub async fn approve_flow_execution(
     repo_path: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
@@ -156,7 +148,7 @@ pub async fn approve_flow_execution(
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, window.app_handle())
+    flow_service(&store, &services, window.app_handle())
         .approve(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -170,7 +162,6 @@ pub async fn reject_flow_execution(
     repo_path: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
@@ -182,7 +173,7 @@ pub async fn reject_flow_execution(
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, window.app_handle())
+    flow_service(&store, &services, window.app_handle())
         .reject(id, expected_revision)
         .await
         .map_err(IpcError::from)
@@ -196,7 +187,6 @@ pub async fn stop_flow_execution(
     repo_path: Option<String>,
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
-    vm: State<'_, LocalCheckVmCapability>,
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
     if let Some(result) = remote_flow(
@@ -208,7 +198,7 @@ pub async fn stop_flow_execution(
     {
         return remote_execution(result);
     }
-    flow_service(&store, &services, &vm, window.app_handle())
+    flow_service(&store, &services, window.app_handle())
         .stop(id, expected_revision)
         .await
         .map_err(IpcError::from)

@@ -292,14 +292,17 @@ describe('GcFlowsView', () => {
     expect(failures).toHaveLength(1)
   })
 
-  it('names a stale guest image refusal in the message centre', async () => {
+  it.each([
+    ['invalidGuestDigest', 'The packaged guest image does not match this build.'],
+    ['wrongArchitecture', 'The packaged guest image architecture does not match this host.'],
+  ] as const)('names a %s refusal in the message centre', async (microVmRefusal, reasonText) => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]
     mocks.getFlow.mockResolvedValue(saved)
     mocks.startFlowExecution.mockRejectedValue(new FlowApiError({
       code: 'agent_run_isolation_unavailable',
-      message: 'required agent run isolation MicroVm is unavailable: invalid guest digest',
-      refusal: { kind: 'agentRun', reason: 'isolationUnavailable', microVmRefusal: 'invalidGuestDigest' },
+      message: 'Host admission refused with different display wording',
+      refusal: { kind: 'agentRun', reason: 'isolationUnavailable', microVmRefusal },
     }))
     const wrapper = mount(GcFlowsView, { global: { stubs: { teleport: true } }, props: {
       repositoryPath: '/tmp/example', targetBranch: 'main',
@@ -311,7 +314,7 @@ describe('GcFlowsView', () => {
     await wrapper.get('input[aria-label="Package title"]').setValue('Implement issue')
     await wrapper.get('[data-ui="flow.start-execution"]').trigger('click')
     await flushPromises()
-    const expected = `${FLOW_COPY.isolationUnavailable} ${SANDBOX_FALLBACK_REASONS.invalidGuestDigest}`
+    const expected = `${FLOW_COPY.isolationUnavailable} ${reasonText}`
     const failures = useMessagesStore().items.filter(item => item.text === expected)
     expect(failures).toHaveLength(1)
   })
@@ -804,7 +807,8 @@ describe('GcFlowsView', () => {
     const failed = executionFixture()
     failed.state = 'unavailable'
     failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed',
-      outcome: 'agent run refused: required agent run isolation MicroVm is unavailable', attempt: 2, atMs: 4_000 })
+      outcome: 'Host admission refused with different display wording',
+      refusal: { kind: 'agentRun', reason: 'isolationUnavailable' }, attempt: 2, atMs: 4_000 })
     mocks.listFlowExecutions.mockResolvedValue([failed])
     const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', targetBranch: 'main' } })
     await flushPromises()
@@ -816,24 +820,39 @@ describe('GcFlowsView', () => {
   })
 
   it.each([
-    'guest image unavailable',
-    'invalid guest digest',
-    'KVM unavailable',
-  ])('keeps a recorded %s reason in the message centre', async (recordedReason) => {
+    ['missingGuestImage', 'Image missing during admission', 'The packaged guest image is unavailable.'],
+    ['invalidGuestDigest', 'Guest image hash mismatch', 'The packaged guest image does not match this build.'],
+    ['missingKvm', null, 'KVM is unavailable on this host.'],
+    ['wrongArchitecture', 'Guest and host architectures differ', 'The packaged guest image architecture does not match this host.'],
+  ] as const)('keeps a recorded %s reason in the message centre', async (microVmRefusal, outcome, reasonText) => {
     const failed = executionFixture()
     failed.state = 'unavailable'
     failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed',
-      outcome: `${FLOW_COPY.isolationRefusalPrefix}: ${recordedReason}`, attempt: 2, atMs: 4_000 })
+      outcome, refusal: { kind: 'agentRun', reason: 'isolationUnavailable', microVmRefusal },
+      attempt: 2, atMs: 4_000 })
     mocks.listFlowExecutions.mockResolvedValue([failed])
     const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', targetBranch: 'main' } })
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
     await flushPromises()
-    const expected = `${FLOW_COPY.isolationUnavailable} ${FLOW_COPY.isolationRefusalReasonLabel} ${recordedReason}`
+    const expected = `${FLOW_COPY.isolationUnavailable} ${reasonText}`
     const failures = useMessagesStore().items.filter(item => item.text === expected)
     expect(failures).toHaveLength(1)
     expect(failures[0]?.count).toBe(1)
     expect(useMessagesStore().items.every(item => !item.text.includes('MicroVm'))).toBe(true)
+  })
+
+  it('preserves an older recorded outcome without inferring a typed refusal', async () => {
+    const failed = executionFixture()
+    failed.state = 'unavailable'
+    const outcome = 'agent run refused: required agent run isolation MicroVm is unavailable: wrong architecture'
+    failed.events.push({ sequence: 4, nodeId: 'worker', state: 'failed', outcome, attempt: 2, atMs: 4_000 })
+    mocks.listFlowExecutions.mockResolvedValue([failed])
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath: '/tmp/example', targetBranch: 'main' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    expect(useMessagesStore().items.filter(item => item.text === outcome)).toHaveLength(1)
   })
 
   it('keeps a user-rejected flow out of the message centre', async () => {

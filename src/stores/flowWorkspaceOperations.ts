@@ -11,11 +11,12 @@ import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_ID_PREFIX, FLOW
   FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY,
   FLOW_WORKSPACE_FAILURE_KEY, flowIpcErrorText } from '@/constants/flows'
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
+import { sandboxFallbackReason } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition,
-  FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
+  FlowExecution, FlowExecutionEvent, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
 import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 function flowFailureText(reason: unknown): string {
@@ -23,14 +24,12 @@ function flowFailureText(reason: unknown): string {
   return FLOW_COPY.operationFailed
 }
 
-function flowExecutionFailureText(outcome: string | null, state: 'unavailable' | 'needs_attention'): string {
-  if (outcome === null) return FLOW_COPY.executionStates[state]
-  if (!outcome.startsWith(FLOW_COPY.isolationRefusalPrefix)) return outcome
-  const suffix = outcome.slice(FLOW_COPY.isolationRefusalPrefix.length)
-  if (!suffix.startsWith(FLOW_COPY.isolationRefusalReasonSeparator)) return FLOW_COPY.isolationUnavailable
-  const refusal = suffix.slice(FLOW_COPY.isolationRefusalReasonSeparator.length).trim()
-  if (refusal.length === 0) return FLOW_COPY.isolationUnavailable
-  return `${FLOW_COPY.isolationUnavailable} ${FLOW_COPY.isolationRefusalReasonLabel} ${refusal}`
+function flowExecutionFailureText(event: FlowExecutionEvent | undefined, state: 'unavailable' | 'needs_attention'): string {
+  if (event?.refusal?.kind === 'agentRun' && event.refusal.reason === 'isolationUnavailable') {
+    const reason = sandboxFallbackReason(event.refusal.microVmRefusal ?? null)
+    return reason === null ? FLOW_COPY.isolationUnavailable : `${FLOW_COPY.isolationUnavailable} ${reason}`
+  }
+  return event?.outcome ?? FLOW_COPY.executionStates[state]
 }
 
 export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperations', () => {
@@ -57,8 +56,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
         continue
       }
       const failed = [...execution.events].reverse().find(event => event.state === 'failed')
-      const outcome = failed?.outcome
-      const reason = flowExecutionFailureText(outcome ?? null, execution.state)
+      const reason = flowExecutionFailureText(failed, execution.state)
       const version = JSON.stringify([execution.state, failed?.sequence ?? null, reason])
       if (executionFailureVersions.get(identity) === version) continue
       executionFailureVersions.set(identity, version)

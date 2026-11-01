@@ -230,6 +230,7 @@ export const SANDBOX_FALLBACK_REASONS: Readonly<Record<string, string>> = {
   guestLayerUnavailable: 'A required guest layer is unavailable.',
   missingGuestImage: 'The packaged guest image is unavailable.',
   invalidGuestDigest: 'The packaged guest image does not match this build.',
+  wrongArchitecture: 'The packaged guest image architecture does not match this host.',
   runnerUnavailable: 'The microVM runner or packaged resources are unavailable.',
   missingSidecar: 'The packaged Linux microVM sidecar is unavailable.',
   missingLaunchProfile: 'The selected agent CLI launch profile is unavailable.',

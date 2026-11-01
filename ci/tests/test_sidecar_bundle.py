@@ -14,6 +14,7 @@ LINUX_CONFIG = ROOT / 'src-tauri/tauri.linux.conf.json'
 LINUX_BUNDLE_CONFIG = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
 PROFILE = ROOT / 'src-tauri/linux/apparmor/gitvane'
 POSTINST = ROOT / 'src-tauri/linux/apparmor/postinst'
+UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
 
 
 class SidecarBundleTests(unittest.TestCase):
@@ -151,13 +152,13 @@ class SidecarBundleTests(unittest.TestCase):
             'ptrace (readby) peer=gitvane,',
             'ptrace (readby) peer=gitvane,',
         ])
-        self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
+        self.assertNotRegex('\n'.join(ptrace_rules), r'\bpeer\s*=\s*unconfined\b')
         self.assertEqual(profile.count('  dbus,'), 1)
         signal_rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*signal\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(signal_rules), 9)
-        self.assertEqual([rule.strip() for rule in signal_rules], [
+        self.assertEqual(len(signal_rules), 10)
+        self.assertEqual([rule.strip() for rule in signal_rules], [UNCONFINED_SHUTDOWN_RULE] + [
             'signal peer=gitvane,',
             'signal peer=gitvane-cloud-hypervisor,',
             'signal peer=gitvane-virtiofsd,',

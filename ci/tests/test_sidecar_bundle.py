@@ -152,7 +152,10 @@ class SidecarBundleTests(unittest.TestCase):
             'ptrace (readby) peer=gitvane,',
             'ptrace (readby) peer=gitvane,',
         ])
-        self.assertNotRegex('\n'.join(ptrace_rules), r'\bpeer\s*=\s*unconfined\b')
+        self.assertEqual(profile.count(UNCONFINED_SHUTDOWN_RULE), 1)
+        self.assertNotRegex(
+            profile.replace(UNCONFINED_SHUTDOWN_RULE, '', 1),
+            r'\bpeer\s*=\s*unconfined\b')
         self.assertEqual(profile.count('  dbus,'), 1)
         signal_rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*signal\b[^\n]*$',

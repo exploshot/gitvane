@@ -101,7 +101,10 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  ptrace (read) peer=gitvane-cloud-hypervisor,',
             '  ptrace (read) peer=gitvane-virtiofsd,',
         ])
-        self.assertNotRegex('\n'.join(parent_ptrace), r'\bpeer\s*=\s*unconfined\b')
+        self.assertEqual(profile.count(UNCONFINED_SHUTDOWN_RULE), 1)
+        self.assertNotRegex(
+            profile.replace(UNCONFINED_SHUTDOWN_RULE, '', 1),
+            r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
             for name, block in rules.items()

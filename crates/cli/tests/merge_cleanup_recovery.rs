@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use crate::common::{self, assert_failure, assert_success, create_contained_branch};
+use crate::common::{self, assert_success, create_contained_branch};
 use git2::BranchType;
 use serde_json::Value;
 use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus};

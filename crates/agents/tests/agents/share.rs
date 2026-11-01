@@ -1,7 +1,8 @@
 use agents::RepositoryLeaseFence;
 use agents::conflict_delivery::{
-    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
-    guest_stdin_bytes, stage_conflict_bundle, stage_for_launch,
+    ConflictBundleFile, MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES,
+    STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle, guest_stdin_bytes,
+    stage_conflict_bundle, stage_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
@@ -1577,6 +1578,32 @@ fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
     let tampered = if reference.sha256.starts_with(TAMPERED_DIGEST_CHARACTER) { "1" } else { "0" };
     reference.sha256.replace_range(..1, tampered);
     assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
+    assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
+}
+
+#[test]
+fn direct_staging_refuses_oversized_metadata_before_creating_a_file() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let bundle = input.conflict_bundle().expect("bundle");
+    let mut reference = describe_conflict_bundle(bundle).expect("reference");
+    let mut node = bundle.node().clone();
+    node.stack_id = StackId::new(
+        "s".repeat(MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + node.stack_id.as_str().len()),
+    );
+    let bundle = ConflictAgentBundle::seal(node, bundle.paths().to_vec()).expect("sealed bundle");
+    let size = reference.bytes + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES;
+    let limit = STANDARD.encode(staged_blob()).len() + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES;
+    assert!(size > limit);
+    reference.bytes = size;
+    assert!(matches!(
+        stage_conflict_bundle(&mut share, &bundle, &reference),
+        Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        }) if input_bytes == size && limit_bytes == limit
+    ));
     assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
 }
 

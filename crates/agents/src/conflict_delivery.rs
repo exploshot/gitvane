@@ -21,10 +21,12 @@ pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH"
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
+pub const MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_PATHS
     * CONFLICT_AGENT_STAGES_PER_PATH
     * MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3)
-    * 4;
+    * 4
+    + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -173,20 +175,7 @@ fn guest_path() -> Result<String> {
     ))
 }
 
-fn checked_staged_bundle_size(bytes: usize, limit: usize) -> Result<()> {
-    if bytes > limit {
-        return Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge {
-                input_bytes: bytes,
-                limit_bytes: limit,
-            },
-        });
-    }
-    Ok(())
-}
-
-pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
+fn checked_staged_bundle_size(bundle: &ConflictAgentBundle) -> Result<usize> {
     let mut counter = CountingWriter::default();
     serialize_guest_bundle(bundle, &mut counter).map_err(|_| protocol_rejected())?;
     let content_bytes = bundle
@@ -197,14 +186,28 @@ pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<Conflict
         .try_fold(0_usize, |total, blob| {
             total.checked_add(blob.content.len().div_ceil(3) * 4).ok_or_else(protocol_rejected)
         })?;
-    let overhead = counter.bytes.checked_sub(content_bytes).ok_or_else(protocol_rejected)?;
-    let limit =
-        MAX_STAGED_CONFLICT_BUNDLE_BYTES.checked_add(overhead).ok_or_else(protocol_rejected)?;
-    checked_staged_bundle_size(counter.bytes, limit)?;
+    let limit = content_bytes
+        .checked_add(MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES)
+        .ok_or_else(protocol_rejected)?
+        .min(MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+    if counter.bytes > limit {
+        return Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge {
+                input_bytes: counter.bytes,
+                limit_bytes: limit,
+            },
+        });
+    }
+    Ok(counter.bytes)
+}
+
+pub fn describe_conflict_bundle(bundle: &ConflictAgentBundle) -> Result<ConflictBundleFile> {
+    let counted_bytes = checked_staged_bundle_size(bundle)?;
     let mut digest = DigestWriter::new(io::sink());
     serialize_guest_bundle(bundle, &mut digest).map_err(|_| protocol_rejected())?;
     let (sha256, bytes) = digest.finish().map_err(|_| protocol_rejected())?;
-    if bytes != counter.bytes {
+    if bytes != counted_bytes {
         return Err(protocol_rejected());
     }
     Ok(ConflictBundleFile { path: guest_path()?, sha256, bytes })
@@ -226,6 +229,9 @@ pub fn stage_conflict_bundle(
     bundle: &ConflictAgentBundle,
     expected: &ConflictBundleFile,
 ) -> Result<()> {
+    if checked_staged_bundle_size(bundle)? != expected.bytes {
+        return Err(digest_mismatch());
+    }
     let name = expected
         .path
         .strip_prefix(SHARE_MOUNT_POINT)

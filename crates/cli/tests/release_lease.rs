@@ -351,19 +351,16 @@ fn launcher_waits_for_rollback_to_restore_current() {
 
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
-    let root = tempfile::tempdir().unwrap();
-    let releases = root.path().join(RELEASES_NAME);
-    let release = releases.join("nested").join("build");
-    fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
-    let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
-    fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
-    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
     for target in ["./nested/build", "nested/build"] {
+        let root = tempfile::tempdir().unwrap();
+        let releases = root.path().join(RELEASES_NAME);
+        let release = releases.join("nested").join("build");
+        fs::create_dir_all(&release).unwrap();
+        fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+        let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
+        fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
+        fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
         let current = releases.join(CURRENT_NAME);
-        if current.exists() {
-            fs::remove_file(&current).unwrap();
-        }
         std::os::unix::fs::symlink(target, &current).unwrap();
         let writer =
             fs::OpenOptions::new().write(true).open(release.join(EXECUTABLE_NAME)).unwrap();

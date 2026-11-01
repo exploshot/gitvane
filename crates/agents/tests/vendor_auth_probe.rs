@@ -233,6 +233,7 @@ fn publish_with_cleanup(
         expected,
         bytes,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {},
             before_cleanup,
@@ -257,6 +258,7 @@ fn publish_with_unlink(
         expected,
         bytes,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
@@ -826,6 +828,52 @@ fn oversized_host_write_before_cleanup_removal_is_preserved() {
 }
 
 #[test]
+fn failed_write_with_settlement_collision_reconciles_temporary_name() {
+    let (_temporary, root, profile) = profile();
+    let vendor = profile.join(CODEX_CREDENTIAL_FILE);
+    std::fs::write(&vendor, ORIGINAL_SESSION).expect("original credential");
+    let staged_count = std::cell::Cell::new(0);
+    let collision = std::cell::RefCell::new(None::<PathBuf>);
+    let outcome = replace_selected_cli_credential_with_cleanup_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        ORIGINAL_SESSION,
+        REFRESHED_SESSION,
+        CredentialPublicationHooks {
+            before_write: |path: &Path| {
+                let staged = temporary_entries(&profile);
+                staged_count.set(staged.len());
+                assert_eq!(staged_count.get(), 1);
+                std::fs::write(profile.join(&staged[0]), HOST_LOGIN).expect("host login");
+                std::fs::write(path, LATER_HOST_LOGIN).expect("settlement collision");
+                *collision.borrow_mut() = Some(path.to_path_buf());
+                Err(std::io::Error::from(std::io::ErrorKind::Other))
+            },
+            before_publish: || {},
+            after_publish: || {},
+            before_cleanup: || {},
+            before_settlement: |_: &Path| {},
+            before_unlink: || {},
+            after_unlink: || {},
+        },
+    );
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(staged_count.get() >= 1);
+    assert_eq!(std::fs::read(&retained).expect("preserved login"), HOST_LOGIN);
+    assert_eq!(
+        std::fs::read(collision.into_inner().expect("collision path")).expect("collision login"),
+        LATER_HOST_LOGIN
+    );
+    assert!(temporary_entries(&profile).is_empty());
+    assert_eq!(settlement_entries(&profile).len(), 1);
+    assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+}
+
+#[test]
 fn failed_settlement_rename_reconciles_own_temporary_file() {
     let (_temporary, root, profile) = profile();
     let vendor = profile.join(CODEX_CREDENTIAL_FILE);
@@ -843,6 +891,7 @@ fn failed_settlement_rename_reconciles_own_temporary_file() {
         REFRESHED_SESSION,
         COMPETING_REFRESH,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {
@@ -892,6 +941,7 @@ fn oversized_host_write_after_first_unlink_keeps_full_inode() {
         REFRESHED_SESSION,
         COMPETING_REFRESH,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
@@ -1034,6 +1084,7 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
         REFRESHED_SESSION,
         COMPETING_REFRESH,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {
                 let mut managed = std::fs::OpenOptions::new()
@@ -1126,6 +1177,7 @@ fn replaced_first_publication_temporary_file_is_preserved() {
         ORIGINAL_SESSION,
         REFRESHED_SESSION,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {
                 let entries = temporary_entries(&profile);
                 assert_eq!(entries.len(), 1);

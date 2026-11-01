@@ -365,10 +365,23 @@ impl PendingPublication<'_> {
     }
 
     fn preserve(&self) -> Result<()> {
-        if !self.move_to_settled(|_| {})? {
-            return Err(unavailable());
+        match self.move_to_settled(|_| {}) {
+            Ok(true) => self.preserve_named(self.settled_name.as_str(), self.settled_path()),
+            Ok(false) => Err(unavailable()),
+            Err(_) => {
+                renameat_with(
+                    &self.settlement,
+                    self.name.as_str(),
+                    &self.settlement,
+                    self.backup_name.as_str(),
+                    RenameFlags::NOREPLACE,
+                )
+                .map_err(|_| Error::CredentialPublicationPreserved {
+                    path: self.temporary_path(),
+                })?;
+                self.preserve_named(self.backup_name.as_str(), self.backup_path())
+            }
         }
-        self.preserve_named(self.settled_name.as_str(), self.settled_path())
     }
 
     fn preserve_named(&self, name: &str, path: PathBuf) -> Result<()> {
@@ -549,6 +562,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
         expected,
         bytes,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
@@ -560,6 +574,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
 }
 
 pub struct CredentialPublicationHooks<
+    BeforeWrite,
     BeforePublish,
     AfterPublish,
     BeforeCleanup,
@@ -567,6 +582,7 @@ pub struct CredentialPublicationHooks<
     BeforeUnlink,
     AfterUnlink,
 > {
+    pub before_write: BeforeWrite,
     pub before_publish: BeforePublish,
     pub after_publish: AfterPublish,
     pub before_cleanup: BeforeCleanup,
@@ -592,6 +608,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         expected,
         bytes,
         CredentialPublicationHooks {
+            before_write: |_: &Path| Ok(()),
             before_publish,
             after_publish,
             before_cleanup: || {},
@@ -610,6 +627,7 @@ pub fn replace_selected_cli_credential_with_cleanup_for_test(
     expected: &[u8],
     bytes: &[u8],
     hooks: CredentialPublicationHooks<
+        impl FnOnce(&Path) -> std::io::Result<()>,
         impl FnOnce(),
         impl FnOnce(),
         impl FnOnce(),
@@ -635,6 +653,7 @@ fn replace_selected_cli_credential_with_interleaving(
     expected: &[u8],
     bytes: &[u8],
     hooks: CredentialPublicationHooks<
+        impl FnOnce(&Path) -> std::io::Result<()>,
         impl FnOnce(),
         impl FnOnce(),
         impl FnOnce(),
@@ -730,8 +749,10 @@ fn replace_selected_cli_credential_with_interleaving(
             return Err(unavailable());
         }
     };
-    let written = pending
-        .set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+    let written = (hooks.before_write)(&publication.settled_path())
+        .and_then(|()| {
+            pending.set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+        })
         .and_then(|()| pending.write_all(&record_bytes))
         .and_then(|()| pending.sync_all())
         .and_then(|()| pending.metadata());

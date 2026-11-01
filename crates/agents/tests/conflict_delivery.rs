@@ -7,10 +7,6 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
-use shared_types::conflict_agent::{
-    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
-    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS,
-};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob, StackId, StackOperationId,
@@ -135,13 +131,24 @@ fn bundle_above_the_limit_is_refused_with_limit_and_size() {
 }
 
 #[test]
-fn staged_bundle_limit_is_derived_from_the_shared_types_bundle_limits() {
-    assert_eq!(
-        MAX_CONFLICT_AGENT_CONTENT_BYTES,
-        MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH * MAX_CONFLICT_AGENT_BLOB_BYTES
-    );
+fn staged_bundle_limit_fits_below_the_guest_memory_floor() {
     const {
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_CONFLICT_AGENT_CONTENT_BYTES);
+        assert!(
+            MAX_STAGED_CONFLICT_BUNDLE_BYTES < agents::microvm::backend::MIN_MEMORY_BYTES as usize
+        );
         assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
     }
+}
+
+#[test]
+fn bundle_above_the_guest_snapshot_limit_is_refused() {
+    let bundle = bundle(vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3 / 4]);
+    let error = describe_conflict_bundle(&bundle).expect_err("guest snapshot limit");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes > limit_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    ));
 }

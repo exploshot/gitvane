@@ -285,6 +285,15 @@ impl WorktreeShare {
         Ok((format!("{:x}", digest.finalize()), bytes))
     }
 
+    pub fn staged_file_present(&self, name: &str) -> Result<bool> {
+        self.revalidate()?;
+        match statat(&self.directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => Ok(true),
+            Err(rustix::io::Errno::NOENT) => Ok(false),
+            Err(_) => Err(unsafe_worktree(MicroVmStage::Mount)),
+        }
+    }
+
     pub fn remove_staged_files(&mut self) -> Result<()> {
         let names = std::mem::take(&mut self.staged_files);
         let mut failure: Option<Error> = None;

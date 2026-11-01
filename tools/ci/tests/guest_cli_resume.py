@@ -16,6 +16,7 @@ OUTPUT_UPDATES = 8
 PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 SHA256_BYTES = 32
+MAX_STAGED_CONFLICT_BUNDLE_BYTES = 32 * 1024 * 1024
 
 
 def section(source, start, end):
@@ -58,6 +59,7 @@ def check_guest_cli_resume(test_case):
         '#define MOUNT_SHA256_BYTES 32',
         '#define BUNDLE_LENGTH_BYTES 8',
         '#define BUNDLE_HEADER_BYTES (CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)',
+        section(source, '#define BUNDLE_COPY_BYTES', '#define MAX_PROCESS_CAP'),
         '#define MAX_PROCESS_CAP 4096',
         '#define PROCESS_CAP_OFFSET 17',
         '#define PREVIEW_FLAG_OFFSET 19',
@@ -118,3 +120,9 @@ def check_guest_cli_resume(test_case):
             '/bin/codex', 'exec', 'resume', SESSION.decode(), '-',
             f'bundle={len(INPUT)}', digest.hex(),
         ])
+        oversized = cli_request(
+            paths.index('/bin/codex') + 1, ['exec', '-'],
+            (MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest),
+        )
+        rejected = subprocess.run([str(program)], input=oversized, capture_output=True, check=False)
+        test_case.assertEqual(rejected.returncode, 2, rejected.stderr)

@@ -13,7 +13,9 @@ use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
-use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{
+    AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage,
+};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::{
     AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
@@ -1736,4 +1738,21 @@ fn launch_without_a_conflict_bundle_stages_nothing() {
     let stdin = guest_stdin_bytes(&input).expect("guest stdin");
     stage_for_launch(&mut share, &input, &stdin).expect("no-op staging");
     assert!(!fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE).exists());
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("no reserved file");
+}
+
+#[test]
+fn launch_without_a_conflict_bundle_refuses_a_reserved_file() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input =
+        AgentRunInput::new(BoundedText::new(STAGED_INSTRUCTIONS.to_owned()).expect("text"), vec![])
+            .expect("input");
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    fs::write(&staged, STAGED_INSTRUCTIONS).expect("reserved file");
+    assert!(matches!(
+        verify_staged_for_launch(&mut share, &input, &stdin),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::ProtocolRejected })
+    ));
 }

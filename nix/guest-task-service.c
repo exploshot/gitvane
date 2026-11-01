@@ -46,6 +46,10 @@
 #define BUNDLE_REFUSAL_FRAME "BND1"
 #define BUNDLE_REFUSAL_BYTES (sizeof(BUNDLE_REFUSAL_FRAME) - 1 + BUNDLE_LENGTH_BYTES + MOUNT_SHA256_BYTES)
 #define BUNDLE_COPY_BYTES 65536
+#define MAX_STAGED_CONFLICT_BUNDLE_BYTES (32ULL * 1024ULL * 1024ULL)
+#define REQUEST_MAGIC "GVT1"
+#define CLI_REQUEST_MAGIC "GVT2"
+#define BUNDLE_REQUEST_MAGIC "GVT3"
 #define MAX_PROCESS_CAP 4096
 #define PROCESS_CAP_OFFSET 17
 #define PREVIEW_FLAG_OFFSET 19
@@ -780,9 +784,11 @@ static int valid_session_id(const uint8_t *bytes, size_t length)
 static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
 {
     int bundle = length >= BUNDLE_HEADER_BYTES
-        && memcmp(bytes, "GVT3", sizeof("GVT3") - 1) == 0;
-    int cli = bundle || (length >= CLI_HEADER_BYTES && memcmp(bytes, "GVT2", 4) == 0);
-    if (length < HEADER_BYTES || (!cli && memcmp(bytes, "GVT1", 4) != 0)
+        && memcmp(bytes, BUNDLE_REQUEST_MAGIC, sizeof(BUNDLE_REQUEST_MAGIC) - 1) == 0;
+    int cli = bundle || (length >= CLI_HEADER_BYTES
+        && memcmp(bytes, CLI_REQUEST_MAGIC, sizeof(CLI_REQUEST_MAGIC) - 1) == 0);
+    if (length < HEADER_BYTES || (!cli
+            && memcmp(bytes, REQUEST_MAGIC, sizeof(REQUEST_MAGIC) - 1) != 0)
         || bytes[4] == 0 || bytes[4] >= sizeof(commands) / sizeof(commands[0])
         || bytes[5] > MAX_ARGUMENTS || bytes[6] > MAX_ENVIRONMENT) {
         return -1;
@@ -818,6 +824,7 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         task->bundle_expected_bytes =
             ((uint64_t)number32(bytes + CLI_HEADER_BYTES) << 32)
             | number32(bytes + CLI_HEADER_BYTES + sizeof(uint32_t));
+        if (task->bundle_expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { return -1; }
         memcpy(task->bundle_expected_sha256,
             bytes + CLI_HEADER_BYTES + BUNDLE_LENGTH_BYTES,
             MOUNT_SHA256_BYTES);
@@ -1204,6 +1211,7 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         return task->bundle_present ? STAGED_BUNDLE_MISMATCH
             : file == STAGED_BUNDLE_MISSING ? 0 : -1;
     }
+    if (!task->bundle_present) { close(file); return -1; }
     struct stat metadata;
     int inspected = fstat(file, &metadata) == 0;
     int valid = inspected && S_ISREG(metadata.st_mode)
@@ -1213,13 +1221,18 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         close(file);
         return -1;
     }
+    if (metadata.st_size < 0
+        || (uint64_t)metadata.st_size > MAX_STAGED_CONFLICT_BUNDLE_BYTES) {
+        close(file); return -1;
+    }
     int snapshot = memfd_create("gitvane-conflict-bundle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (snapshot < 0) { close(file); return -1; }
     uint8_t buffer[BUNDLE_COPY_BYTES];
     for (;;) {
         ssize_t read_bytes = read(file, buffer, sizeof(buffer));
         if (read_bytes < 0 && errno == EINTR) { continue; }
-        if (read_bytes < 0 || (uint64_t)read_bytes > UINT64_MAX - *actual_bytes) {
+        if (read_bytes < 0 || (uint64_t)read_bytes
+            > MAX_STAGED_CONFLICT_BUNDLE_BYTES - *actual_bytes) {
             close(file); close(snapshot); return -1;
         }
         if (read_bytes == 0) { break; }

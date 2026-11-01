@@ -10390,41 +10390,12 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
 async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environment_overlay: bool) {
     const BUNDLE_CONTENT: &str = "verified bundle";
     const BUNDLE_MODE: u32 = 0o444;
-    const ALTERED_BUNDLE_MODE: u32 = 0o644;
-    const PROC_ROOT: &str = "/proc/1/root";
     const SETUP_STAGE: &str = ".gitvane-setup-conflict-bundle";
     const SETUP_STAGE_ENVIRONMENT: &str = "GITVANE_SETUP_STAGE";
     const SHADOW_CONTENT: &str = "shadow bundle";
     const AGENT_EDIT: &str = "agent-edit.txt";
-    const AGENT_CONTENT: &str = "agent edit";
-    let bundle_path = format!("{SHARE_MOUNT_POINT}/{STAGED_CONFLICT_BUNDLE_FILE}");
-    let proc_path = format!("{PROC_ROOT}{bundle_path}");
-    let agent_script = format!(
-        r#"
-import os
-from pathlib import Path
-if Path('{bundle_path}').read_text() != '{BUNDLE_CONTENT}':
-    raise SystemExit('staged bundle unavailable')
-for name in (
-    '{bundle_path}',
-    '{proc_path}',
-):
-    try:
-        Path(name).write_text('changed')
-    except OSError:
-        pass
-    else:
-        raise SystemExit('staged bundle writable: ' + name)
-    try:
-        os.chmod(name, {ALTERED_BUNDLE_MODE:#o})
-    except OSError:
-        pass
-    else:
-        raise SystemExit('staged bundle mode writable: ' + name)
-Path('{AGENT_EDIT}').write_text('{AGENT_CONTENT}')
-"#
-    );
-    let (_root, session, _events, _armed, _delayed, console, worktree, _sql) =
+    let agent_script = format!("from pathlib import Path; Path('{AGENT_EDIT}').write_text('run')");
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
         start_live_acceptance_session(None).await;
     fs::create_dir(worktree.join(SETUP_STAGE)).expect("setup stage");
     let setup_script = format!(
@@ -10458,21 +10429,17 @@ Path('{AGENT_EDIT}').write_text('{AGENT_CONTENT}')
         live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, &agent_script]);
     let task =
         if environment_overlay { task.for_environment_agent() } else { task.for_agent_git() };
-    let agent = session.run_guest_task(&task).await.expect("agent overlay task");
-    let agent_console = if agent.exit_code == 0 {
-        Vec::new()
-    } else {
-        let _stop = session.stop(STOP_GRACE).await;
-        console.lock().expect("agent console capture").clone().expect("agent console tail")
-    };
-    assert_eq!(agent.exit_code, 0, "{}", String::from_utf8_lossy(&agent_console));
+    assert!(matches!(
+        session.run_guest_task(&task).await,
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable })
+    ));
     assert_eq!(fs::read_to_string(&staged).expect("staged bundle"), BUNDLE_CONTENT);
     assert_eq!(
         fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777,
         BUNDLE_MODE
     );
     session.stop(STOP_GRACE).await.expect("live teardown");
-    assert_eq!(fs::read_to_string(worktree.join(AGENT_EDIT)).expect("agent edit"), AGENT_CONTENT);
+    assert!(!worktree.join(AGENT_EDIT).exists());
 }
 
 #[tokio::test]

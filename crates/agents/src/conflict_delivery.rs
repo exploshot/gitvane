@@ -9,7 +9,6 @@ use shared_errors::{
     AgentToolingRejection, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
 };
 use shared_types::agent_runtime::AgentRunInput;
-use shared_types::conflict_agent::{MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_PATHS};
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
     ConflictBlob,
@@ -19,16 +18,8 @@ use std::io::{self, BufWriter, Write};
 pub const STAGED_CONFLICT_BUNDLE_FILE: &str = ".gitvane-conflict-bundle.json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
-const BASE64_PLAIN_BLOCK_BYTES: usize = 3;
-const BASE64_ENCODED_BLOCK_BYTES: usize = 4;
-const FRAMING_BYTES_PER_PATH: usize = 64 * 1024;
-const NODE_FRAMING_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_CONTENT_BYTES
-    .div_ceil(BASE64_PLAIN_BLOCK_BYTES)
-    * BASE64_ENCODED_BLOCK_BYTES
-    + MAX_CONFLICT_AGENT_PATHS * FRAMING_BYTES_PER_PATH
-    + NODE_FRAMING_BYTES;
+pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -259,27 +250,25 @@ pub fn read_staged_conflict_bundle(
     matches_descriptor(descriptor, sha256, bytes)
 }
 
-fn stdin_descriptor(stdin: &[u8]) -> Result<ConflictBundleFile> {
-    serde_json::from_slice::<StdinReference>(stdin)
-        .map_err(|_| protocol_rejected())?
-        .conflict_bundle_file
-        .ok_or_else(protocol_rejected)
-}
-
 pub fn launch_descriptor(
     input: &AgentRunInput,
     stdin: &[u8],
 ) -> Result<Option<ConflictBundleFile>> {
-    if input.conflict_bundle().is_none() {
-        return Ok(None);
-    }
-    let descriptor = stdin_descriptor(stdin)?;
+    let descriptor = serde_json::from_slice::<StdinReference>(stdin)
+        .map_err(|_| protocol_rejected())?
+        .conflict_bundle_file;
+    let descriptor = match (input.conflict_bundle(), descriptor) {
+        (None, None) => return Ok(None),
+        (Some(_), Some(descriptor)) => descriptor,
+        _ => return Err(protocol_rejected()),
+    };
     if descriptor.path != guest_path()
         || descriptor.sha256.len() != SHA256_HEX_BYTES
         || !descriptor.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
         return Err(protocol_rejected());
     }
+    checked_size(descriptor.bytes, MAX_STAGED_CONFLICT_BUNDLE_BYTES)?;
     Ok(Some(descriptor))
 }
 
@@ -301,6 +290,9 @@ pub fn verify_staged_for_launch(
     stdin: &[u8],
 ) -> Result<()> {
     let Some(descriptor) = launch_descriptor(input, stdin)? else {
+        if share.staged_file_present(STAGED_CONFLICT_BUNDLE_FILE)? {
+            return Err(protocol_rejected());
+        }
         return Ok(());
     };
     let verified = read_staged_conflict_bundle(share, &descriptor);

@@ -626,7 +626,8 @@ const DIGEST_BYTES: usize = 32;
 const SESSION_ID_HEX_BYTES: usize = 32;
 const UNCONSUMED_EVENT_COUNT: usize = 40;
 const SESSION_EVENT_QUEUE_CAPACITY: usize = 32;
-const EMERGENCY_EVENT_RESERVATION: usize = 5;
+const EGRESS_DECISION_EVENT_RESERVATION: usize = 8;
+const EMERGENCY_EVENT_RESERVATION: usize = 5 + EGRESS_DECISION_EVENT_RESERVATION;
 const TERMINAL_EVENT_RESERVATION: usize = 1;
 const TRUNCATION_EVENT_RESERVATION: usize = 1;
 const QUEUE_FILL_WAIT: Duration = Duration::from_millis(100);
@@ -7740,21 +7741,142 @@ async fn refresh_failure_keeps_typed_exit_when_decision_event_times_out() {
     let reply = wait_for_egress_frames(&replies, REFRESH_REQUEST_ID, REPLY_FRAMES).await;
     assert_eq!(reply.len(), REPLY_FRAMES);
     assert_eq!(&reply[0][..STATUS_BYTES], &REAL_GATEWAY_UNAVAILABLE_STATUS.to_be_bytes());
-    let expected_events = direct_denials + FILLER_REQUEST_IDS.len() + 1;
+    let expected_events = direct_denials + FILLER_REQUEST_IDS.len() + 2;
     let mut typed_exits = 0;
+    let mut refresh_denials = 0;
+    let mut last_sequence = 0;
     for _ in 0..expected_events {
         let event = tokio::time::timeout(EVENT_WAIT, events.recv())
             .await
             .expect("event deadline")
             .expect("event");
-        if matches!(
-            event,
-            SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. }
-        ) {
-            typed_exits += 1;
+        assert!(event.sequence() > last_sequence);
+        last_sequence = event.sequence();
+        match event {
+            SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. } => {
+                assert_eq!(typed_exits, 0);
+                refresh_denials += 1;
+            }
+            SessionEvent::Exited { outcome: GuestExit::SubscriptionRefreshFailed, .. } => {
+                assert_eq!(refresh_denials, 1);
+                typed_exits += 1;
+            }
+            SessionEvent::EgressAllowed { .. }
+            | SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
+            other => panic!("unexpected saturation event: {other:?}"),
         }
     }
+    assert_eq!(refresh_denials, 1);
     assert_eq!(typed_exits, 1);
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
+async fn saturated_egress_decisions_reply_with_typed_denials_and_recover_after_drain() {
+    const FILLER_REQUEST_IDS: [u64; 2] = [1, 2];
+    const FIRST_SATURATED_REQUEST_ID: u64 = 3;
+    const REPLY_FRAMES: usize = 1;
+    const STATUS_BYTES: usize = std::mem::size_of::<u16>();
+    let fixture = Fixture::new(None);
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let log = Arc::clone(&fixture.log);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    let direct_denials = SESSION_EVENT_QUEUE_CAPACITY
+        - EMERGENCY_EVENT_RESERVATION
+        - TERMINAL_EVENT_RESERVATION
+        - TRUNCATION_EVENT_RESERVATION;
+    assert!(direct_denials > 0);
+    let host = EgressHost::try_from(TEST_EGRESS_HOST.to_owned()).expect("host");
+    for _ in 0..direct_denials {
+        session
+            .record_egress_denial(host.clone(), EgressDenyReason::HostNotAllowed)
+            .expect("fill event queue");
+    }
+    let queue_request = |request_id| {
+        queue_egress_frame(
+            &session,
+            &nonce,
+            &frames,
+            &available,
+            request_id,
+            egress_request_with_credit(
+                "https://allowed.example.test/",
+                b"fake capability",
+                TEST_EGRESS_MAILBOX_CREDITS,
+            ),
+        );
+    };
+    for request_id in FILLER_REQUEST_IDS {
+        queue_request(request_id);
+        let reply = wait_for_egress_frames(&replies, request_id, REPLY_FRAMES).await;
+        assert_eq!(reply.len(), REPLY_FRAMES);
+        assert_eq!(&reply[0][..STATUS_BYTES], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    }
+    let refusal_id = FIRST_SATURATED_REQUEST_ID + EGRESS_DECISION_EVENT_RESERVATION as u64;
+    let saturated_requests = FIRST_SATURATED_REQUEST_ID..refusal_id;
+    for request_id in saturated_requests.clone() {
+        queue_request(request_id);
+    }
+    for request_id in saturated_requests {
+        let reply = wait_for_egress_frames(&replies, request_id, REPLY_FRAMES).await;
+        assert_eq!(reply.len(), REPLY_FRAMES);
+        assert_eq!(&reply[0][..STATUS_BYTES], &REAL_GATEWAY_UNAVAILABLE_STATUS.to_be_bytes());
+    }
+    queue_request(refusal_id);
+    let refusal = wait_for_egress_frames(&replies, refusal_id, REPLY_FRAMES).await;
+    assert_eq!(refusal.len(), REPLY_FRAMES);
+    assert_eq!(&refusal[0][..STATUS_BYTES], &REAL_GATEWAY_UNAVAILABLE_STATUS.to_be_bytes());
+    {
+        let entries = log.lock().expect("log");
+        assert!(!entries.is_empty());
+        assert!(!entries.contains(&"backend_stop"));
+    }
+    let expected_events =
+        direct_denials + FILLER_REQUEST_IDS.len() + EGRESS_DECISION_EVENT_RESERVATION + 1;
+    assert_eq!(events.len(), expected_events);
+    let mut timed_out = 0;
+    let mut refused = 0;
+    let mut last_sequence = 0;
+    for _ in 0..expected_events {
+        let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+            .await
+            .expect("event deadline")
+            .expect("event");
+        assert!(event.sequence() > last_sequence);
+        last_sequence = event.sequence();
+        match event {
+            SessionEvent::EgressDenied { reason: EgressDenyReason::TransportFailed, .. } => {
+                timed_out += 1;
+            }
+            SessionEvent::EgressDenied { reason: EgressDenyReason::FlowLimit, .. } => {
+                refused += 1;
+            }
+            SessionEvent::EgressAllowed { .. }
+            | SessionEvent::EgressDenied { reason: EgressDenyReason::HostNotAllowed, .. } => {}
+            other => panic!("unexpected saturation event: {other:?}"),
+        }
+    }
+    assert_eq!(timed_out, EGRESS_DECISION_EVENT_RESERVATION);
+    assert_eq!(refused, 1);
+    let resumed_id = refusal_id + 1;
+    queue_request(resumed_id);
+    let resumed = wait_for_egress_frames(&replies, resumed_id, REPLY_FRAMES).await;
+    assert_eq!(resumed.len(), REPLY_FRAMES);
+    assert_eq!(&resumed[0][..STATUS_BYTES], &TEST_EGRESS_OK_STATUS.to_be_bytes());
+    let event = tokio::time::timeout(EVENT_WAIT, events.recv())
+        .await
+        .expect("resumed decision deadline")
+        .expect("resumed decision");
+    assert!(matches!(event, SessionEvent::EgressAllowed { .. }));
+    {
+        let entries = log.lock().expect("log");
+        assert!(!entries.is_empty());
+        assert!(!entries.contains(&"backend_stop"));
+    }
     session.stop(STOP_GRACE).await.expect("stop");
 }
 
@@ -7939,7 +8061,7 @@ async fn full_run_stream_does_not_block_excess_flow_monitoring() {
     let mut socket_stalled = 0;
     let mut exited = 0;
     let mut last_sequence = 0;
-    for _ in 0..SESSION_EVENT_QUEUE_CAPACITY {
+    for _ in 0..SESSION_EVENT_QUEUE_CAPACITY - EGRESS_DECISION_EVENT_RESERVATION {
         let event = tokio::time::timeout(EXIT_DEADLINE, events.recv())
             .await
             .expect("event deadline")

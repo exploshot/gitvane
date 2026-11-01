@@ -490,33 +490,24 @@ impl ProviderSessionGateway {
                         })
                     }
                     EgressBody::Streaming(receiver) | EgressBody::Chunked(receiver) => {
-                        let profile_root = root.to_path_buf();
-                        let (sender, receiver_out) = tokio::sync::mpsc::channel(1);
-                        let status = response.status;
-                        tokio::spawn(async move {
-                            let result =
-                                providers::subscription_auth::settle_guest_codex_refresh_stream(
-                                    &profile_root,
-                                    &directory,
-                                    pending,
-                                    status,
-                                    receiver,
-                                )
-                                .await;
-                            match result {
-                                Ok(body) => {
-                                    if sender.send(Ok(Some(body))).await.is_ok() {
-                                        let _ = sender.send(Ok(None)).await;
-                                    }
-                                }
-                                Err(error) => {
-                                    let _ = sender.send(Err(error)).await;
-                                }
-                            }
-                        });
-                        Ok(providers::egress::EgressResponse {
-                            status,
-                            body: EgressBody::Chunked(receiver_out),
+                        tokio::time::timeout_at(
+                            deadline,
+                            providers::subscription_auth::settle_guest_codex_refresh_stream(
+                                root,
+                                &directory,
+                                pending,
+                                response.status,
+                                receiver,
+                            ),
+                        )
+                        .await
+                        .map_err(|_| Error::AgentRun {
+                            reason: AgentRunError::SubscriptionRefreshFailed,
+                        })
+                        .and_then(|result| result)
+                        .map(|body| providers::egress::EgressResponse {
+                            status: response.status,
+                            body: EgressBody::Complete(body),
                         })
                     }
                 }

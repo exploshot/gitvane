@@ -67,6 +67,7 @@ MAX_RESPONSE_BODY = 64 * 1024 * 1024
 MIN_JSON_INTEGER = -(1 << 63)
 MAX_JSON_INTEGER = (1 << 64) - 1
 CLIENT_TIMEOUT_SECONDS = 2
+HOST_WRITE_TIMEOUT_SECONDS = 2
 EGRESS_TIMEOUTS = json.loads(Path(__file__).with_name("egress-timeouts.json").read_text())
 FIRST_REPLY_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["first_reply_seconds"]
 INTER_CHUNK_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["inter_chunk_seconds"]
@@ -111,12 +112,18 @@ HTTP_CRLF = b"\r\n"
 def exact(stream, length, deadline=None):
     result = bytearray()
     while len(result) < length:
+        remaining = None
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("egress client deadline elapsed")
             stream.settimeout(remaining)
-        chunk = stream.recv(length - len(result))
+        try:
+            chunk = stream.recv(length - len(result))
+        except BlockingIOError:
+            if not select.select((stream,), (), (), remaining)[0]:
+                raise TimeoutError("egress client deadline elapsed")
+            continue
         if not chunk:
             raise ValueError("egress channel closed")
         result.extend(chunk)
@@ -159,8 +166,23 @@ def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SEC
     return receive(length)
 
 
-def write_message(stream, payload):
-    stream.sendall(struct.pack(">I", len(payload)) + payload)
+def write_message(stream, payload, deadline=None):
+    encoded = struct.pack(">I", len(payload)) + payload
+    if deadline is None:
+        stream.sendall(encoded)
+        return
+    pending = memoryview(encoded)
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select((), (stream,), (), remaining)[1]:
+            raise TimeoutError("egress host write deadline elapsed")
+        try:
+            written = stream.send(pending, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            continue
+        if written == 0:
+            raise ConnectionError("egress channel closed")
+        pending = pending[written:]
 
 
 def is_stream_request(body):
@@ -326,6 +348,7 @@ class ReplyMailbox:
 class EgressBridge:
     def __init__(self, host, identity, capability):
         self.host = host
+        self.host.setblocking(False)
         self.identity = identity
         self.capability = capability
         self.lock = threading.Lock()
@@ -333,6 +356,14 @@ class EgressBridge:
         self.last_reply_sequence = 0
         self.mailboxes = {}
         self.failed = False
+
+    def write_host_message(self, frame):
+        try:
+            write_message(self.host, frame, time.monotonic() + HOST_WRITE_TIMEOUT_SECONDS)
+        except OSError:
+            self.failed = True
+            self.host.shutdown(socket.SHUT_RDWR)
+            raise
 
     def submit(self, encoded):
         if len(encoded) > MAX_REQUEST_PAYLOAD:
@@ -348,7 +379,7 @@ class EgressBridge:
                 frame += bytes((EGRESS_REQUEST,))
                 frame += struct.pack(">I", MAX_QUEUED_REPLY_FRAMES) + encoded
                 self.mailboxes[sequence] = mailbox
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence = sequence
         except (OSError, ValueError, struct.error):
             self.fail()
@@ -365,7 +396,7 @@ class EgressBridge:
                 frame += struct.pack(">Q", sequence)
                 frame += bytes((EGRESS_REQUEST,))
                 frame += struct.pack(">I", CREDIT_PER_FRAME) + INVALID_EGRESS_REQUEST
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence = sequence
         except (OSError, ValueError, struct.error):
             self.fail()
@@ -380,7 +411,7 @@ class EgressBridge:
                 frame += struct.pack(">Q", self.sequence + 1)
                 frame += bytes((EGRESS_CANCEL,)) + struct.pack(">Q", sequence)
                 try:
-                    write_message(self.host, frame)
+                    self.write_host_message(frame)
                     self.sequence += 1
                 except OSError:
                     host_failed = True
@@ -395,7 +426,7 @@ class EgressBridge:
                 frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
                 frame += struct.pack(">Q", self.sequence + 1)
                 frame += bytes((EGRESS_CREDIT,)) + struct.pack(">QI", sequence, CREDIT_PER_FRAME)
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence += 1
         except OSError:
             self.fail()

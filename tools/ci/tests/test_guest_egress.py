@@ -32,6 +32,7 @@ HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
 REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
 LARGE_POST_BYTES = 32 * 1024
+HOST_SEND_BUFFER_BYTES = 4096
 SLOW_READ_DELAY_SECONDS = 0.02
 UPSTREAM_CHUNK_HEADROOM_SECONDS = 1
 ZSTD_BODY = bytes.fromhex('28b52ffd20021100007b7d')
@@ -270,6 +271,157 @@ class GuestEgressTests(unittest.TestCase):
                                  request[66:module.HEADER_BYTES])
                 self.assertTrue(slots.acquire(blocking=False))
                 slots.release()
+
+    def test_disconnected_client_releases_slot_when_host_stops_reading(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS), \
+                mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            worker = threading.Thread(target=module.serve_local_client,
+                                      args=(client, bridge, slots), daemon=True)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker.start()
+            try:
+                request = module.read_message(remote)
+                self.assertEqual(request[module.HEADER_BYTES], module.EGRESS_REQUEST)
+                self.assertEqual(len(bridge.mailboxes), 1)
+                buffered = 0
+                while True:
+                    try:
+                        buffered += host.send(b'x' * HOST_SEND_BUFFER_BYTES, socket.MSG_DONTWAIT)
+                    except BlockingIOError:
+                        break
+                self.assertGreater(buffered, 0)
+                self.assertEqual(host.gettimeout(), 0)
+                peer.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(worker.is_alive())
+                self.assertTrue(bridge.failed)
+                self.assertEqual(len(bridge.mailboxes), 0)
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+            finally:
+                remote.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+
+    def test_partial_host_write_timeout_prevents_following_frames(self):
+        host, remote = socket.socketpair()
+        with host, remote, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            body = b'x' * LARGE_REPLY_BYTES
+            with self.assertRaisesRegex(TimeoutError, 'host write deadline elapsed'):
+                bridge.submit(body)
+            self.assertTrue(bridge.failed)
+            self.assertEqual(bridge.sequence, 0)
+            self.assertEqual(len(bridge.mailboxes), 1)
+            with self.assertRaisesRegex(ValueError, 'host unavailable'):
+                bridge.submit(b'{}')
+            with self.assertRaisesRegex(ValueError, 'host unavailable'):
+                next(iter(bridge.mailboxes.values())).receive()
+            received = bytearray()
+            while True:
+                chunk = remote.recv(LARGE_REPLY_BYTES)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertGreater(len(received), module.LENGTH_BYTES)
+            declared = struct.unpack('>I', received[:module.LENGTH_BYTES])[0]
+            self.assertEqual(declared,
+                             module.HEADER_BYTES + module.EGRESS_REQUEST_HEADER_BYTES + len(body))
+            self.assertLess(len(received), module.LENGTH_BYTES + declared)
+            self.assertEqual(host.gettimeout(), 0)
+
+    def test_disconnected_client_releases_slot_behind_stalled_host_write(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        write_started = threading.Event()
+        finish_started = threading.Event()
+        release_write = threading.Event()
+        failures = []
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS), \
+                mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            write = bridge.write_host_message
+            finish = bridge.finish
+
+            def waiting_write(frame):
+                write_started.set()
+                if not release_write.wait(ROUTING_DEADLINE_SECONDS):
+                    raise TimeoutError('test host write was not released')
+                write(frame)
+
+            def waiting_finish(sequence, cancelled):
+                finish_started.set()
+                finish(sequence, cancelled)
+
+            def credit(sequence):
+                try:
+                    bridge.credit(sequence)
+                except OSError as error:
+                    failures.append(error)
+
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_local_client,
+                                      args=(client, bridge, slots), daemon=True)
+            worker.start()
+            request = module.read_message(remote)
+            sequence = struct.unpack(
+                '>Q', request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES])[0]
+            buffered = 0
+            while True:
+                try:
+                    buffered += host.send(b'x' * HOST_SEND_BUFFER_BYTES, socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    break
+            self.assertGreater(buffered, 0)
+            writer = threading.Thread(target=credit, args=(sequence,), daemon=True)
+            try:
+                with mock.patch.object(bridge, 'write_host_message', side_effect=waiting_write), \
+                        mock.patch.object(bridge, 'finish', side_effect=waiting_finish):
+                    writer.start()
+                    self.assertTrue(write_started.wait(ROUTING_DEADLINE_SECONDS))
+                    peer.close()
+                    self.assertTrue(finish_started.wait(ROUTING_DEADLINE_SECONDS))
+                    release_write.set()
+                    worker.join(ROUTING_DEADLINE_SECONDS)
+                    writer.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(writer.is_alive())
+                self.assertEqual(len(failures), 1)
+                self.assertIsInstance(failures[0], TimeoutError)
+                self.assertTrue(bridge.failed)
+                self.assertEqual(len(bridge.mailboxes), 0)
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+            finally:
+                release_write.set()
+                remote.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+                writer.join(ROUTING_DEADLINE_SECONDS)
 
     def test_origin_tcp_disconnect_after_first_reply_releases_pending_slot(self):
         with tempfile.TemporaryDirectory() as directory:

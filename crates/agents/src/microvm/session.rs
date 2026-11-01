@@ -2464,6 +2464,15 @@ impl MicroVmSession {
                     .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
             );
         }
+        let mut egress_decision_slots = Vec::with_capacity(MAX_PENDING_EGRESS_REQUESTS);
+        for _ in 0..MAX_PENDING_EGRESS_REQUESTS {
+            egress_decision_slots.push(
+                event_tx
+                    .clone()
+                    .try_reserve_owned()
+                    .map_err(|_| failed(MicroVmStage::Stream, &spec.description.session_id))?,
+            );
+        }
         let exit_slot = event_tx
             .clone()
             .try_reserve_owned()
@@ -2515,7 +2524,7 @@ impl MicroVmSession {
             profile_cli: Mutex::new(profile_cli),
             guest_mcp_servers: Mutex::new(BTreeSet::new()),
         });
-        tokio::spawn(monitor(Arc::clone(&inner)));
+        tokio::spawn(monitor(Arc::clone(&inner), egress_decision_slots));
         Ok((Self { inner, restored_environment }, events))
     }
 
@@ -3146,11 +3155,33 @@ impl SessionInner {
             .map_err(|_| failed(MicroVmStage::Stream, &self.description.session_id))
     }
 
-    async fn emit_egress(&self, decision: GatewayEgressDecision) -> Result<()> {
-        let permit = tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve())
-            .await
-            .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?
-            .map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?;
+    async fn emit_egress(
+        &self,
+        decision: GatewayEgressDecision,
+        flow: &EgressFlow,
+    ) -> Result<bool> {
+        let permit = match tokio::time::timeout(EGRESS_EVENT_TIMEOUT, self.event_tx.reserve()).await
+        {
+            Ok(result) => {
+                result.map_err(|_| failed(MicroVmStage::Egress, &self.description.session_id))?
+            }
+            Err(_) => {
+                let _guard = lock(&self.event_lock, &self.description.session_id)?;
+                if self.stopping.load(Ordering::Acquire) {
+                    return Err(failed(MicroVmStage::Egress, &self.description.session_id));
+                }
+                let slot = lock(&flow.decision_slot, &self.description.session_id)?
+                    .take()
+                    .ok_or_else(|| failed(MicroVmStage::Egress, &self.description.session_id))?;
+                let sequence = self.next_sequence()?;
+                let reason = match decision.verdict {
+                    GatewayEgressVerdict::Denied(reason) => reason,
+                    GatewayEgressVerdict::Allowed { .. } => EgressDenyReason::TransportFailed,
+                };
+                slot.send(SessionEvent::EgressDenied { sequence, host: decision.host, reason });
+                return Ok(false);
+            }
+        };
         let _guard = lock(&self.event_lock, &self.description.session_id)?;
         if self.stopping.load(Ordering::Acquire) {
             return Err(failed(MicroVmStage::Egress, &self.description.session_id));
@@ -3165,7 +3196,7 @@ impl SessionInner {
             }
         };
         permit.send(event);
-        Ok(())
+        Ok(true)
     }
 
     fn emit_socket_stalled(&self) -> Result<()> {
@@ -3222,7 +3253,27 @@ impl SessionInner {
     }
 }
 
-async fn monitor(inner: Arc<SessionInner>) {
+fn replenish_egress_decision_slots(
+    inner: &SessionInner,
+    active_requests: usize,
+    slots: &mut Vec<mpsc::OwnedPermit<SessionEvent>>,
+) -> Result<()> {
+    while slots.len() + active_requests < MAX_PENDING_EGRESS_REQUESTS {
+        match inner.event_tx.clone().try_reserve_owned() {
+            Ok(slot) => slots.push(slot),
+            Err(mpsc::error::TrySendError::Full(_)) => break,
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                return Err(failed(MicroVmStage::Egress, &inner.description.session_id));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn monitor(
+    inner: Arc<SessionInner>,
+    mut egress_decision_slots: Vec<mpsc::OwnedPermit<SessionEvent>>,
+) {
     let deadline = inner.services.clock.now() + inner.limits.runtime;
     let mut stopped = inner.stopped_tx.subscribe();
     let mut requests = tokio::task::JoinSet::new();
@@ -3234,7 +3285,13 @@ async fn monitor(inner: Arc<SessionInner>) {
         if *stopped.borrow() {
             return;
         }
+        if let Err(error) =
+            replenish_egress_decision_slots(&inner, requests.len(), &mut egress_decision_slots)
+        {
+            break Err(error);
+        }
         tokio::select! {
+            biased;
             exit = inner.backend.wait() => break exit,
             changed = stopped.changed() => {
                 if changed.is_ok() && *stopped.borrow() { return; }
@@ -3261,6 +3318,33 @@ async fn monitor(inner: Arc<SessionInner>) {
                     break Err(error);
                 }
             }
+            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
+                match result {
+                    Some(Ok(Ok(()))) => {
+                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
+                    }
+                    Some(Ok(Err(error))) => break Err(error),
+                    Some(Err(_)) | None => {
+                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
+                    }
+                }
+            }
+            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
+                let scan_inner = Arc::clone(&inner);
+                worktree_scans.spawn_blocking(move || {
+                    let _scan_guard = scan_inner.worktree_scan_lock.blocking_read();
+                    if scan_inner.stopping.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    let share = lock(&scan_inner.share, &scan_inner.description.session_id)?
+                        .as_ref()
+                        .cloned()
+                        .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+                    let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
+                    revalidator(&share)
+                });
+            }
+            _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
             frame = inner.services.transport.next() => {
                 let result = match frame {
                     Ok(frame) if frame.channel() == GuestChannel::Egress => {
@@ -3268,14 +3352,22 @@ async fn monitor(inner: Arc<SessionInner>) {
                             .and_then(|_guard| {
                                 lock(&inner.validator, &inner.description.session_id)?
                                     .accept(&frame)
-                            });
+                            })
+                            .and_then(|()| replenish_egress_decision_slots(
+                                &inner,
+                                requests.len(),
+                                &mut egress_decision_slots,
+                            ));
                         if validation.is_ok() && matches!(frame.payload().first(), Some(&EGRESS_CREDIT) | Some(&EGRESS_CANCEL)) {
                             accept_egress_control(&mut egress_flows, frame.payload())
-                        } else if validation.is_ok() && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS {
+                        } else if validation.is_ok()
+                            && egress_flows.len() < MAX_PENDING_EGRESS_REQUESTS
+                            && let Some(decision_slot) = egress_decision_slots.pop()
+                        {
                             let request_id = frame.sequence();
                             match egress_initial_credit(frame.payload()) {
                                 Ok(credits) => {
-                                    let flow = Arc::new(EgressFlow::new(credits));
+                                    let flow = Arc::new(EgressFlow::new(credits, Some(decision_slot)));
                                     egress_flows.insert(request_id, Arc::clone(&flow));
                                     let request_inner = Arc::clone(&inner);
                                     requests.spawn(async move {
@@ -3284,7 +3376,7 @@ async fn monitor(inner: Arc<SessionInner>) {
                                     validation
                                 }
                                 Err(_) => {
-                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS));
+                                    let flow = Arc::new(EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, Some(decision_slot)));
                                     egress_flows.insert(request_id, Arc::clone(&flow));
                                     let request_inner = Arc::clone(&inner);
                                     requests.spawn(async move {
@@ -3325,7 +3417,7 @@ async fn monitor(inner: Arc<SessionInner>) {
                                     request_id,
                                     &refusal_host,
                                     Err(failed(MicroVmStage::Egress, &refusal_inner.description.session_id)),
-                                    &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
+                                    &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS, None),
                                 ).await
                             });
                             Ok(())
@@ -3341,33 +3433,6 @@ async fn monitor(inner: Arc<SessionInner>) {
                     Err(error) => break Err(error),
                 }
             }
-            result = worktree_scans.join_next(), if !worktree_scans.is_empty() => {
-                match result {
-                    Some(Ok(Ok(()))) => {
-                        next_worktree_check = tokio::time::Instant::now() + WORKTREE_CHECK_INTERVAL;
-                    }
-                    Some(Ok(Err(error))) => break Err(error),
-                    Some(Err(_)) | None => {
-                        break Err(failed(MicroVmStage::Mount, &inner.description.session_id));
-                    }
-                }
-            }
-            _ = tokio::time::sleep_until(next_worktree_check), if worktree_scans.is_empty() && !inner.stopping.load(Ordering::Acquire) => {
-                let scan_inner = Arc::clone(&inner);
-                worktree_scans.spawn_blocking(move || {
-                    let _scan_guard = scan_inner.worktree_scan_lock.blocking_read();
-                    if scan_inner.stopping.load(Ordering::Acquire) {
-                        return Ok(());
-                    }
-                    let share = lock(&scan_inner.share, &scan_inner.description.session_id)?
-                        .as_ref()
-                        .cloned()
-                        .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
-                    let revalidator = Arc::clone(&scan_inner.services.worktree_revalidator);
-                    revalidator(&share)
-                });
-            }
-            _ = inner.event_tx.closed() => break Ok(GuestExit::Lost),
         }
     };
     let terminal = match _outcome.as_ref().err().map(Error::root_cause) {
@@ -3415,12 +3480,17 @@ fn complete_egress_refusal(
 struct EgressFlow {
     credits: Semaphore,
     cancelled: watch::Sender<bool>,
+    decision_slot: Mutex<Option<mpsc::OwnedPermit<SessionEvent>>>,
 }
 
 impl EgressFlow {
-    fn new(credits: usize) -> Self {
+    fn new(credits: usize, decision_slot: Option<mpsc::OwnedPermit<SessionEvent>>) -> Self {
         let (cancelled, _) = watch::channel(false);
-        Self { credits: Semaphore::new(credits), cancelled }
+        Self {
+            credits: Semaphore::new(credits),
+            cancelled,
+            decision_slot: Mutex::new(decision_slot),
+        }
     }
 
     async fn cancelled(&self) {
@@ -3572,7 +3642,12 @@ async fn accept_egress(
         Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
     );
     for decision in outcome.decisions {
-        if let Err(error) = inner.emit_egress(decision).await {
+        let delivery = inner.emit_egress(decision, flow).await;
+        if !matches!(delivery, Ok(true)) {
+            let error = match delivery {
+                Ok(_) => failed(MicroVmStage::Egress, &inner.description.session_id),
+                Err(error) => error,
+            };
             send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
             if refresh_failed {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
@@ -3683,7 +3758,7 @@ async fn send_egress_response(
                                 send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
                                     .await?;
                                 permit.forget();
-                                record_egress_stream_failure(inner, response_host).await?;
+                                record_egress_stream_failure(inner, response_host, flow).await?;
                                 break;
                             }
                         };
@@ -3714,7 +3789,7 @@ async fn send_egress_response(
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
                         permit.forget();
                         return Err(
-                            match record_egress_stream_failure(inner, response_host).await {
+                            match record_egress_stream_failure(inner, response_host, flow).await {
                                 Ok(()) => error,
                                 Err(event_error) => error.with_cleanup(event_error),
                             },
@@ -3723,7 +3798,7 @@ async fn send_egress_response(
                     Some(Ok(Some(_))) | Some(Err(_)) | None => {
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
                         permit.forget();
-                        record_egress_stream_failure(inner, response_host).await?;
+                        record_egress_stream_failure(inner, response_host, flow).await?;
                         break;
                     }
                 }
@@ -3733,13 +3808,21 @@ async fn send_egress_response(
     }
 }
 
-async fn record_egress_stream_failure(inner: &Arc<SessionInner>, host: &EgressHost) -> Result<()> {
+async fn record_egress_stream_failure(
+    inner: &Arc<SessionInner>,
+    host: &EgressHost,
+    flow: &EgressFlow,
+) -> Result<()> {
     inner
-        .emit_egress(GatewayEgressDecision {
-            host: host.clone(),
-            verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
-        })
+        .emit_egress(
+            GatewayEgressDecision {
+                host: host.clone(),
+                verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+            },
+            flow,
+        )
         .await
+        .map(|_| ())
 }
 
 async fn send_egress_stream_frame(

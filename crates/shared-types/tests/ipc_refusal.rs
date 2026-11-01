@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
 use serde_json::json;
-use shared_errors::{AgentRunError, AgentToolingRejection, ERROR_CODES, Error, MicroVmRefusal};
+use shared_errors::{
+    AgentRunError, AgentToolingRejection, ERROR_CODES, Error, InvalidRequestSite, MicroVmRefusal,
+};
 use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcRefusal, refusal};
 use shared_types::remote_protocol::RpcTypedFailure;
 
@@ -114,7 +116,9 @@ fn isolation_refusal_without_a_recorded_reason_stays_untagged() {
 
 #[test]
 fn unrelated_agent_run_refusal_rejects_a_micro_vm_reason() {
-    let error = Error::AgentRun { reason: AgentRunError::InvalidRequest };
+    let error = Error::AgentRun {
+        reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::RunRequestMismatch },
+    };
     let invalid = IpcRefusal::AgentRun {
         reason: IpcAgentRunRefusal::InvalidRequest,
         micro_vm_refusal: Some(MicroVmRefusal::MissingKvm),

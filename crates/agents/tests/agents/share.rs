@@ -1644,7 +1644,19 @@ fn staged_bundle_is_published_after_verification() {
             ATOMIC_BUNDLE_BYTES.len(),
             |file| {
                 assert!(!staged.exists());
-                file.write_all(ATOMIC_BUNDLE_BYTES)?;
+                let split = ATOMIC_BUNDLE_BYTES.len() / 2;
+                file.write_all(&ATOMIC_BUNDLE_BYTES[..split])?;
+                assert!(!staged.exists());
+                let entries: Vec<_> = fs::read_dir(&fixture.identity.canonical_path)?
+                    .map(|entry| entry.map(|entry| entry.file_name()))
+                    .collect::<io::Result<Vec<_>>>()?;
+                assert!(!entries.is_empty());
+                assert!(
+                    entries.iter().all(|name| !name
+                        .to_string_lossy()
+                        .starts_with(TEMPORARY_STAGED_FILE_PREFIX))
+                );
+                file.write_all(&ATOMIC_BUNDLE_BYTES[split..])?;
                 assert!(!staged.exists());
                 Ok(())
             },
@@ -1748,7 +1760,19 @@ fn replacing_the_temporary_name_cannot_publish_unverified_bytes() {
             ATOMIC_BUNDLE_BYTES.len(),
             |file| {
                 file.write_all(ATOMIC_BUNDLE_BYTES)?;
-                let temporaries: Vec<_> = fs::read_dir(root)?
+                let directories: Vec<_> = fs::read_dir(root.parent().expect("share parent"))?
+                    .map(|entry| entry.map(|entry| entry.path()))
+                    .collect::<io::Result<Vec<_>>>()?
+                    .into_iter()
+                    .filter(|path| {
+                        path.file_name()
+                            .expect("directory name")
+                            .to_string_lossy()
+                            .starts_with(".gitvane-staging-")
+                    })
+                    .collect();
+                assert_eq!(directories.len(), 1);
+                let temporaries: Vec<_> = fs::read_dir(&directories[0])?
                     .map(|entry| entry.map(|entry| entry.path()))
                     .collect::<io::Result<Vec<_>>>()?
                     .into_iter()
@@ -1819,4 +1843,142 @@ fn launch_without_a_conflict_bundle_stages_nothing() {
             .iter()
             .any(|name| name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX))
     );
+}
+
+#[test]
+fn staged_bundle_publication_collision_preserves_the_new_destination() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let staged = fixture.identity.canonical_path.join(TEST_STAGED_BUNDLE_FILE);
+    let digest = format!("{:x}", Sha256::digest(ATOMIC_BUNDLE_BYTES));
+    assert_unsafe(
+        share.stage_file(
+            TEST_STAGED_BUNDLE_FILE,
+            STAGED_BUNDLE_MODE,
+            &digest,
+            ATOMIC_BUNDLE_BYTES.len(),
+            |file| {
+                file.write_all(ATOMIC_BUNDLE_BYTES)?;
+                fs::write(&staged, UNVERIFIED_BUNDLE_BYTES)
+            },
+        ),
+        MicroVmStage::Mount,
+    );
+    let private = share.staged_directory_for_test().expect("private staging");
+    share.release().expect("release private staging");
+    assert!(!private.exists());
+    assert_eq!(fs::read(&staged).expect("collision preserved"), UNVERIFIED_BUNDLE_BYTES);
+}
+
+#[test]
+fn cleanup_captures_and_restores_a_replaced_bundle_without_deleting_it() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
+    let name = staged.file_name().expect("name").to_str().expect("utf8");
+    let displaced = fixture.identity.canonical_path.join(DISPLACED_STAGED_FILE);
+    assert_unsafe(
+        share.remove_staged_file_with_interleaving_for_test(
+            name,
+            || {
+                fs::rename(&staged, &displaced).expect("displace before capture");
+                fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("replacement before capture");
+            },
+            || {},
+        ),
+        MicroVmStage::Mount,
+    );
+    assert_eq!(fs::read(&staged).expect("restored replacement"), UNVERIFIED_BUNDLE_BYTES);
+    assert_unsafe(share.release(), MicroVmStage::Mount);
+    drop(share);
+    assert_eq!(fs::read(&staged).expect("replacement after drop"), UNVERIFIED_BUNDLE_BYTES);
+    assert!(displaced.is_file());
+}
+
+#[test]
+fn cleanup_of_a_captured_bundle_preserves_a_new_shared_name() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
+    let name = staged.file_name().expect("name").to_str().expect("utf8");
+    let private = share.staged_directory_for_test().expect("private staging");
+    share
+        .remove_staged_file_with_interleaving_for_test(
+            name,
+            || {},
+            || {
+                assert!(!staged.exists());
+                fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("replacement after capture");
+            },
+        )
+        .expect("captured file cleanup");
+    share.release().expect("remaining cleanup");
+    drop(share);
+    assert!(!private.exists());
+    assert_eq!(fs::read(&staged).expect("replacement survives"), UNVERIFIED_BUNDLE_BYTES);
+}
+
+#[test]
+fn cleanup_restoration_collision_preserves_quarantine_across_retry_and_drop() {
+    for clear_collision in [false, true] {
+        let fixture = Fixture::new();
+        let mut share = fixture.share();
+        let input = staged_input();
+        let stdin = guest_stdin_bytes(&input).expect("stdin");
+        stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+        let staged = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
+        let name = staged.file_name().expect("name").to_str().expect("utf8");
+        let displaced = fixture.identity.canonical_path.join(DISPLACED_STAGED_FILE);
+        let private = share.staged_directory_for_test().expect("private staging");
+        assert!(!private.starts_with(&fixture.identity.canonical_path));
+        assert_eq!(fs::metadata(&private).expect("private metadata").mode() & 0o777, 0o700);
+        assert_unsafe(
+            share.remove_staged_file_with_interleaving_for_test(
+                name,
+                || {
+                    fs::rename(&staged, &displaced).expect("displace original");
+                    fs::write(&staged, UNVERIFIED_BUNDLE_BYTES).expect("foreign replacement");
+                },
+                || {
+                    fs::write(&staged, EXISTING_BUNDLE_BYTES).expect("restoration collision");
+                },
+            ),
+            MicroVmStage::Mount,
+        );
+        let quarantined: Vec<_> = fs::read_dir(&private)
+            .expect("private entries")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(fs::read(&quarantined[0]).expect("quarantine"), UNVERIFIED_BUNDLE_BYTES);
+        assert_unsafe(share.release(), MicroVmStage::Mount);
+        if clear_collision {
+            fs::remove_file(&staged).expect("clear restoration collision");
+            assert_unsafe(share.release(), MicroVmStage::Mount);
+            assert_eq!(
+                fs::read(&staged).expect("retry restored replacement"),
+                UNVERIFIED_BUNDLE_BYTES
+            );
+            assert!(!quarantined[0].exists());
+            fs::remove_file(&staged).expect("remove restored replacement");
+            fs::rename(&displaced, &staged).expect("restore owned file");
+            share.release().expect("owned cleanup succeeds after recovery");
+            assert!(!private.exists());
+            assert!(!staged.exists());
+            continue;
+        }
+        drop(share);
+        assert_eq!(
+            fs::read(&quarantined[0]).expect("retained quarantine"),
+            UNVERIFIED_BUNDLE_BYTES
+        );
+        assert_eq!(fs::read(&staged).expect("retained collision"), EXISTING_BUNDLE_BYTES);
+        assert!(displaced.is_file());
+    }
 }

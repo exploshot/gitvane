@@ -1,12 +1,11 @@
 import type { StatusTone } from '@/constants/shell'
 import type { RemoteConnectFailure, RemoteConnectFailureCode, RemoteLossLimit, RemoteLossSide, SshConfigHost } from '@/types/generated/bindings'
 
-// see NGG-244: mirrors crates/shared-types/src/remote_connect.rs, keep in sync.
+// see NGG-244
 export const REMOTE_CONNECT_SCHEMA_VERSION = 1
 export const REMOTE_REPOSITORY_LISTENER_TASK_KEY = 'remote-repository-listener'
 export const REMOTE_CONNECT_FAILURE_SCHEMA_VERSION = 2
-// see NGG-244: mirrors REMOTE_HOST_SPECS_SCHEMA_VERSION in
-// crates/shared-types/src/remote_host_specs.rs, keep in sync.
+// see NGG-244
 export const REMOTE_HOST_SPECS_SCHEMA_VERSION = 1
 export const REMOTE_CONNECT_LIMITS = {
   hostBytes: 253,
@@ -127,18 +126,15 @@ export function remoteRecentRepositoryKey(path: string): string | null {
   return connection === null ? null
     : JSON.stringify([connection.host, connection.user, connection.port, connection.path])
 }
-// see NGG-272: below this host count the list stays scannable without a filter.
+// see NGG-272
 export const SSH_HOST_FILTER_MIN_COUNT = 6
 export const REMOTE_DIRECTORY_HOME = '~'
-// see NGG-273: batches keystrokes into one ssh round trip per pause instead
-// of one per key; short enough to still feel live while typing a path.
+// see NGG-273
 export const REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS = 250
 
 const SSH_LABEL_PATTERN = /^[A-Za-z0-9._-]+$/
 const SAFE_PATH_PATTERN = /^[A-Za-z0-9/._-]+$/
-// see NGG-244/remote_protocol.rs:113-128: C0/C1 control range and the
-// bidi override/isolate range, mirroring char::is_control() plus the
-// explicit bidi match arm. Numeric, not a literal-control-char regex.
+// see NGG-244
 const C0_CONTROL_MAX = 0x1f
 const DELETE_CHARACTER = 0x7f
 const C1_CONTROL_MIN = 0x80
@@ -187,9 +183,7 @@ export function isRemotePort(value: number): boolean {
   return Number.isInteger(value) && value >= REMOTE_CONNECT_PORT.min && value <= REMOTE_CONNECT_PORT.max
 }
 
-// see NGG-273: the only two forms list_remote_directory accepts as a request
-// path - "~" or an absolute path, resolved remotely, never "~user" or a
-// relative path (crates/providers/remote/src/directory_list.sh:22-26).
+// see NGG-273
 export function isBrowsableRemotePath(value: string): boolean {
   return value === REMOTE_DIRECTORY_HOME || value.startsWith('/') || value.startsWith(`${REMOTE_DIRECTORY_HOME}/`)
 }
@@ -199,9 +193,6 @@ export interface RemoteDirectorySplit {
   prefix: string
 }
 
-// A trailing "/" (or bare "~"/"/") means "inside this directory, nothing
-// typed yet" -> prefix "". Otherwise the last segment is a partial or
-// complete name being typed, filtered against its parent's listing.
 export function splitRemoteDirectoryPath(value: string): RemoteDirectorySplit | null {
   if (!isBrowsableRemotePath(value)) return null
   if (value === REMOTE_DIRECTORY_HOME) return { parent: REMOTE_DIRECTORY_HOME, prefix: '' }
@@ -226,9 +217,7 @@ export function parentOfRemoteDirectoryPath(resolvedPath: string): string {
 
 const BARE_REPOSITORY_SUFFIX = '.git'
 
-// see NGG-273/NGG-244: a default suggestion only - isRemoteProtocolText
-// still validates it at submit time. Never invent a name: "~", "/" and a
-// segment that trims to nothing all yield "".
+// see NGG-273, NGG-244
 export function deriveRemoteRepositoryLabel(path: string): string {
   const withoutTrailingSlashes = path.replace(/\/+$/, '')
   if (withoutTrailingSlashes.length === 0 || withoutTrailingSlashes === REMOTE_DIRECTORY_HOME) return ''
@@ -236,8 +225,6 @@ export function deriveRemoteRepositoryLabel(path: string): string {
   const rawSegment = lastSlash < 0 ? withoutTrailingSlashes : withoutTrailingSlashes.slice(lastSlash + 1)
   const segment = rawSegment.trim()
   if (segment.length === 0) return ''
-  // A bare clone's directory conventionally drops ".git" (mirrors what
-  // `git clone url.git` names the checkout), so the suggestion does too.
   const withoutBareSuffix = segment.endsWith(BARE_REPOSITORY_SUFFIX)
     ? segment.slice(0, -BARE_REPOSITORY_SUFFIX.length)
     : segment
@@ -248,9 +235,7 @@ export function deriveRemoteRepositoryLabel(path: string): string {
     : withoutBareSuffix
 }
 
-// see NGG-272: SshConfigHost fields are untrusted local-config DATA (an
-// Include glob can pull in content the user did not write) - bound what
-// is displayed rather than rendering the raw string unbounded.
+// see NGG-272
 const SSH_HOST_DISPLAY_MAX_CHARACTERS = 120
 
 function boundedDisplayText(value: string): string {
@@ -295,7 +280,7 @@ export const REMOTE_CONNECT_COPY = {
   connectFailed: 'Could not connect to the remote host.',
   catalogEmpty: 'No repositories were found. Enter a repository path below and connect again.',
   notificationsUnavailable: 'Remote connection notifications unavailable.',
-  // see NGG-273: browsing landed; a pre-connect latency check still has not.
+  // see NGG-273
   unavailableHint: 'A pre-connect latency check is not available yet; Connect is the only connectivity test.',
   hostsHeading: 'Configured hosts',
   hostsTask: 'Reading SSH config hosts',
@@ -322,8 +307,7 @@ export const REMOTE_CONNECT_COPY = {
   pickerFailurePrefix: 'Could not list this directory:',
   pickerFailureFallback: 'The request failed.',
   pickerHiddenEntriesHint: 'Files and symlinks are not shown here — type the exact path if you need one.',
-  // see NGG-277: shown only when connectFailure.code is consentMissing or
-  // consentArtifactUnapproved - opens the approval modal instead of dead-ending.
+  // see NGG-277
   reviewApproval: 'Review & approve…',
 } as const
 
@@ -336,17 +320,14 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   inputTooLarge: 'The connection request was too large.',
   unsupportedHost: "GitVane could not verify this host's platform details or find a matching remote daemon in this build. Supported hosts are 64-bit Linux (x86_64 or arm64) and arm64 macOS.",
   appArmorProfileUnavailable: 'The remote host cannot launch GitVane under the required gitvane AppArmor profile. Load the profile and install aa-exec.',
-  // see NGG-277: consent is scoped per host+artifact sha256 - keep these
-  // three distinct. consentMissing/consentArtifactUnapproved surface an
-  // approval action in GcRemoteConnectDialog; consentUnreadable does not.
+  resourceDirectoryUnavailable: 'The remote host cannot use /usr/lib/GitVane or /usr/lib/GitVane/sidecars. Install the packaged GitVane resources in root-owned directories without symbolic links or group or other write access.',
+  // see NGG-277
   consentMissing: 'This host needs your approval before GitVane can deploy its remote daemon to it.',
   consentArtifactUnapproved: 'Your earlier approval for this host was for a different GitVane daemon build, so it no longer covers this one.',
   consentUnreadable: 'The recorded approval for this host could not be read.',
   invalidSshPort: 'SSH reported an invalid destination port for this host.',
   artifactRejected: 'The remote daemon artifact was rejected.',
-  // see NGG-269: dist/daemon-bundles/<target>/ is what a packaged build
-  // ships and what src-tauri/src/main.rs:189-193 looks for; a dev server
-  // only has it after `make build-daemon` writes it locally.
+  // see NGG-269
   artifactUnavailable: import.meta.env.DEV
     ? "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host. Run `make build-daemon` to build one for local development."
     : "This build of GitVane has no remote daemon binary, so it can't deploy to a remote host.",
@@ -373,9 +354,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   cleanupFailed: 'Disconnecting did not clean up completely.',
 }
 
-// see NGG-62: an UNMAPPED failure code (a backend variant this bundle's
-// generated bindings predate) must never render blank - fall back to a
-// message that still names the code, never silence.
+// see NGG-62
 export const REMOTE_CONNECT_FAILURE_FALLBACK_COPY = (code: string): string => `Connecting failed (${code}).`
 
 export function remoteConnectFailureMessage(code: string): string {
@@ -401,7 +380,7 @@ export function remoteConnectFailureDetails(failure: RemoteConnectFailure): stri
 export const REMOTE_CONNECT_VERSION_MISMATCH_COPY = (serverVersion: number, clientVersion: number): string =>
   `The remote host uses protocol version ${serverVersion}; this client uses version ${clientVersion}. Update GitVane or the remote daemon.`
 
-// see NGG-244/NGG-264: RemoteRepositoryEventKind only carries Invalidated and
+// see NGG-244, NGG-264
 export type RemoteConnectionPresentationKey = 'connected' | 'syncing' | 'reconnecting' | 'disconnected'
 
 export const REMOTE_CONNECTION_PRESENTATION_COPY: Record<RemoteConnectionPresentationKey, string> = {

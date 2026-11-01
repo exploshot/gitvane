@@ -812,6 +812,7 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         || task->output_updates > MAX_OUTPUT_UPDATES
         || task->max_processes == 0 || task->max_processes > MAX_PROCESS_CAP
         || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_GIT
+        || (bundle && !task->agent_overlay)
         || (cli && bytes[PREVIEW_FLAG_OFFSET] != 0 && !task->agent_overlay)) {
         return -1;
     }

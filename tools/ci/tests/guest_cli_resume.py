@@ -17,6 +17,12 @@ PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 SHA256_BYTES = 32
 MAX_STAGED_CONFLICT_BUNDLE_BYTES = 32 * 1024 * 1024
+WORKSPACE_NONE = 0
+WORKSPACE_PREVIEW = 1
+WORKSPACE_SETUP = 2
+WORKSPACE_AGENT_OVERLAY = 3
+WORKSPACE_AGENT_GIT = 4
+WORKSPACE_INVALID = 5
 
 
 def section(source, start, end):
@@ -27,9 +33,9 @@ def field(value):
     return struct.pack('>H', len(value)) + value
 
 
-def cli_request(command_index, arguments, bundle=None):
+def cli_request(command_index, arguments, bundle=None, workspace=WORKSPACE_NONE):
     header = (b'GVT3' if bundle is not None else b'GVT2') + bytes([command_index, len(arguments), 0])
-    header += struct.pack('>IIHHBH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, PROCESS_CAP, 0, len(SESSION))
+    header += struct.pack('>IIHHBH', len(INPUT), RUNTIME_MS, OUTPUT_UPDATES, PROCESS_CAP, workspace, len(SESSION))
     if bundle is not None:
         header += struct.pack('>Q', bundle[0]) + bundle[1]
     return header + b''.join(field(argument.encode()) for argument in arguments) + SESSION + INPUT
@@ -113,16 +119,34 @@ def check_guest_cli_resume(test_case):
                 test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
                 test_case.assertEqual(parsed.stdout.decode().splitlines(), [path, *rewritten])
         digest = bytes(range(SHA256_BYTES))
-        request = cli_request(paths.index('/bin/codex') + 1, ['exec', '-'], (len(INPUT), digest))
-        parsed = subprocess.run([str(program)], input=request, capture_output=True, check=False)
-        test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
-        test_case.assertEqual(parsed.stdout.decode().splitlines(), [
-            '/bin/codex', 'exec', 'resume', SESSION.decode(), '-',
-            f'bundle={len(INPUT)}', digest.hex(),
-        ])
+        workspaces = (
+            WORKSPACE_NONE, WORKSPACE_PREVIEW, WORKSPACE_SETUP,
+            WORKSPACE_AGENT_OVERLAY, WORKSPACE_AGENT_GIT, WORKSPACE_INVALID,
+        )
+        protected_workspaces = (WORKSPACE_AGENT_OVERLAY, WORKSPACE_AGENT_GIT)
+        checked = 0
+        for path, original, rewritten in cases:
+            for workspace in workspaces:
+                with test_case.subTest(path=path, workspace=workspace):
+                    request = cli_request(
+                        paths.index(path) + 1, original, (len(INPUT), digest), workspace,
+                    )
+                    parsed = subprocess.run(
+                        [str(program)], input=request, capture_output=True, check=False,
+                    )
+                    checked += 1
+                    if workspace in protected_workspaces:
+                        test_case.assertEqual(parsed.returncode, 0, parsed.stderr)
+                        test_case.assertEqual(parsed.stdout.decode().splitlines(), [
+                            path, *rewritten, f'bundle={len(INPUT)}', digest.hex(),
+                        ])
+                    else:
+                        test_case.assertEqual(parsed.returncode, 2, parsed.stderr)
+        test_case.assertGreater(checked, 0)
+        test_case.assertEqual(checked, len(cases) * len(workspaces))
         oversized = cli_request(
             paths.index('/bin/codex') + 1, ['exec', '-'],
-            (MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest),
+            (MAX_STAGED_CONFLICT_BUNDLE_BYTES + 1, digest), WORKSPACE_AGENT_GIT,
         )
         rejected = subprocess.run([str(program)], input=oversized, capture_output=True, check=False)
         test_case.assertEqual(rejected.returncode, 2, rejected.stderr)

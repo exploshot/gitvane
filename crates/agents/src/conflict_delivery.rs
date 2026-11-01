@@ -155,7 +155,11 @@ fn matches_descriptor(descriptor: &ConflictBundleFile, sha256: String, bytes: us
     if sha256 == descriptor.sha256 && bytes == descriptor.bytes {
         return Ok(());
     }
-    Err(Error::ConflictAgentRefused {
+    Err(staged_bundle_mismatch(descriptor, sha256, bytes))
+}
+
+fn staged_bundle_mismatch(descriptor: &ConflictBundleFile, sha256: String, bytes: usize) -> Error {
+    Error::ConflictAgentRefused {
         reason: ConflictAgentRefusal::StagedBundleMismatch {
             path: descriptor.path.clone(),
             expected_sha256: descriptor.sha256.clone(),
@@ -163,7 +167,7 @@ fn matches_descriptor(descriptor: &ConflictBundleFile, sha256: String, bytes: us
             expected_bytes: descriptor.bytes,
             actual_bytes: bytes,
         },
-    })
+    }
 }
 
 fn discard_staged_on_error(share: &mut WorktreeShare, outcome: Result<()>) -> Result<()> {
@@ -246,7 +250,9 @@ pub fn read_staged_conflict_bundle(
     if descriptor.path != guest_path() {
         return Err(protocol_rejected());
     }
-    let (sha256, bytes) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)?;
+    let Some((sha256, bytes)) = share.staged_file_digest(STAGED_CONFLICT_BUNDLE_FILE)? else {
+        return Err(staged_bundle_mismatch(descriptor, format!("{:x}", Sha256::digest(b"")), 0));
+    };
     matches_descriptor(descriptor, sha256, bytes)
 }
 

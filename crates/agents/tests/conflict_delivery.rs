@@ -143,12 +143,14 @@ fn staged_bundle_limit_fits_below_the_guest_memory_floor() {
 #[test]
 fn bundle_above_the_guest_snapshot_limit_is_refused() {
     let bundle = bundle(vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3 / 4]);
+    let expected_bytes = reference_serialization(&bundle).len();
+    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
     let error = describe_conflict_bundle(&bundle).expect_err("guest snapshot limit");
     assert!(matches!(
         error,
         Error::MicroVmRefused {
             stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes > limit_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
     ));
 }

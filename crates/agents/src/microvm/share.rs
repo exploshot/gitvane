@@ -262,12 +262,13 @@ impl WorktreeShare {
         Ok(())
     }
 
-    pub fn staged_file_digest(&self, name: &str) -> Result<(String, usize)> {
+    pub fn staged_file_digest(&self, name: &str) -> Result<Option<(String, usize)>> {
         self.revalidate()?;
-        let mut file = File::from(
-            openat(&self.directory, name, FILE_FLAGS, Mode::empty())
-                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
-        );
+        let mut file = match openat(&self.directory, name, FILE_FLAGS, Mode::empty()) {
+            Ok(file) => File::from(file),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        };
         if !file.metadata().map_err(|_| unsafe_worktree(MicroVmStage::Mount))?.is_file() {
             return Err(unsafe_worktree(MicroVmStage::Mount));
         }
@@ -282,7 +283,7 @@ impl WorktreeShare {
             digest.update(&buffer[..read]);
             bytes = bytes.saturating_add(read);
         }
-        Ok((format!("{:x}", digest.finalize()), bytes))
+        Ok(Some((format!("{:x}", digest.finalize()), bytes)))
     }
 
     pub fn staged_file_present(&self, name: &str) -> Result<bool> {

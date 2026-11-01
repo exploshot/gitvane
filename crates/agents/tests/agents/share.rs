@@ -1635,6 +1635,29 @@ fn staged_conflict_bundle_altered_after_staging_is_refused_naming_path_and_both_
 }
 
 #[test]
+fn staged_conflict_bundle_removed_after_staging_is_refused_naming_path_and_both_digests() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("unaltered bundle verifies");
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))
+        .expect("described bundle");
+    let staged = fixture.identity.canonical_path.join(STAGED_CONFLICT_BUNDLE_FILE);
+    fs::remove_file(&staged).expect("removed staged bundle");
+    assert_staged_mismatch(
+        verify_staged_for_launch(&mut share, &input, &stdin),
+        &reference,
+        &format!("{:x}", Sha256::digest(b"")),
+        0,
+    );
+    assert!(!staged.exists());
+    stage_for_launch(&mut share, &input, &stdin).expect("restaged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("restaged bundle verifies");
+}
+
+#[test]
 fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
     const PREFIX_BYTES: usize = 4;
     const CLI_HEADER_BYTES: usize = 22;

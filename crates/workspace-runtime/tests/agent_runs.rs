@@ -16,6 +16,8 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
     apply_run_transition,
 };
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
@@ -7662,6 +7664,28 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         }],
     )
     .expect("oversized conflict bundle");
+    let oversized_path = &oversized_bundle.paths()[0];
+    let oversized_blob = oversized_path.stages.ancestor.as_ref().expect("ancestor blob");
+    let expected_serialized_bytes = serde_json::to_vec(&serde_json::json!({
+        "node": oversized_bundle.node(),
+        "paths": [{
+            "path": oversized_path.path,
+            "stages": {
+                "ancestor": {
+                    "oid": oversized_blob.oid,
+                    "mode": oversized_blob.mode,
+                    "content": STANDARD.encode(&oversized_blob.content),
+                },
+                "ours": null,
+                "theirs": null,
+            },
+        }],
+    }))
+    .expect("reference guest bundle serialization")
+    .len();
+    assert!(
+        expected_serialized_bytes > agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    );
     let mut oversized = request(&fixture.path);
     oversized.kind = RunKind::Conflict;
     oversized.required_isolation = IsolationClass::MicroVm;
@@ -7676,9 +7700,9 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     assert!(matches!(
         fixture.services.submit(oversized).await,
         Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-            ..
-        }) if input_bytes > limit_bytes
+        }) if input_bytes == expected_serialized_bytes
             && limit_bytes == agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
     ));
     let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");

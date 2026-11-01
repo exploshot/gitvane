@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'prepare_guest_image_apparmor.py'
+UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
 SPEC = importlib.util.spec_from_file_location('prepare_guest_image_apparmor', SCRIPT)
 profile = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(profile)
@@ -30,6 +31,7 @@ class GuestImageAppArmorTests(unittest.TestCase):
             self.assertIn('profile gitvane ' + str(binary.resolve()), rendered)
             self.assertIn('change_profile -> gitvane-cloud-hypervisor,', rendered)
             self.assertIn('change_profile -> gitvane-virtiofsd,', rendered)
+            self.assertEqual(rendered.count(UNCONFINED_SHUTDOWN_RULE), 1)
 
     def test_missing_attachment_or_binary_fails(self):
         with tempfile.TemporaryDirectory() as directory:

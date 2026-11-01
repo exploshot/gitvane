@@ -10,10 +10,10 @@ use git2::{Repository, Signature};
 use shared_errors::{AgentBusRejection, Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
     GuestLiveness, MAX_PREVIEW_ADAPTER_INSTANCES, PREVIEW_OID_BYTES, PREVIEW_SCHEMA_VERSION,
-    PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity, PreviewIdentityOutcome,
-    PreviewPhase, PreviewProposal, PreviewProposalLayer, PreviewReadiness, PreviewSession,
-    PreviewSessionOutcome, PreviewStartAuthorization, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, StartPreviewRequest,
+    PreviewCapabilities, PreviewCommand, PreviewConfigurationOutcome, PreviewFailure,
+    PreviewIdentity, PreviewIdentityOutcome, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewSession, PreviewSessionOutcome, PreviewStartAuthorization,
+    PreviewStartOutcome, PreviewStopReason, PreviewUnavailable, StartPreviewRequest,
 };
 use shared_types::preview::{PreviewAdapterCapability, PreviewAdapterStatus};
 use shared_types::repository_configuration::ConfigurationScope;
@@ -31,6 +31,7 @@ use workspace_runtime::repository_scope::{
 
 const ADAPTER_SESSION_ID: &str = "preview-session";
 const ADAPTER_REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const MANAGED_PREVIEW_TOOLCHAIN: &str = "node";
 
 fn adapter_wire(message: serde_json::Value) -> String {
     adapter_wire_epoch(message, 0)
@@ -1232,6 +1233,7 @@ const MONITOR_TEST_DEADLINE: Duration = Duration::from_secs(3);
 const MONITOR_TEST_POLL: Duration = Duration::from_millis(20);
 const LOG_OVERFLOW_BYTES: usize = 17;
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
+const CONFIRMED_VM_STOP_AT: u64 = 1_700_000_000_000;
 const SCRATCH_DIRECTORY_MODE: u32 = 0o700;
 const STOP_QUEUED_OUTPUT: &[u8] = b"queued preview output";
 const STOP_FINAL_OUTPUT: &[u8] = b"final preview output";
@@ -1682,6 +1684,89 @@ async fn missing_preview_bundle_returns_typed_guest_unavailable() {
         service.start(fixture.request).await.expect("start outcome"),
         PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
     );
+}
+
+#[tokio::test]
+async fn preview_image_installed_after_startup_enables_configuration_and_launch() {
+    let launcher = Arc::new(FakeLauncher::new());
+    launcher.managed_image.store(true, Ordering::SeqCst);
+    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
+    let installed = Arc::new(AtomicBool::new(false));
+    let invalid = Arc::new(AtomicBool::new(false));
+    let available = Arc::clone(&installed);
+    let invalid_image = Arc::clone(&invalid);
+    let available_launcher = Arc::clone(&launcher);
+    let resolve = Arc::new(move || {
+        if !available.load(Ordering::SeqCst) {
+            return Err(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: if invalid_image.load(Ordering::SeqCst) {
+                    shared_errors::MicroVmRefusal::InvalidGuestDigest
+                } else {
+                    shared_errors::MicroVmRefusal::GuestLayerUnavailable
+                },
+            });
+        }
+        let selected: Arc<dyn PreviewGuestLauncher> = available_launcher.clone();
+        Ok(selected)
+    });
+    let service =
+        PreviewService::with_launcher_resolver_for_test(Arc::clone(&fixture.store), resolve);
+    let repository = Repository::open(fixture._repository.path()).expect("repository");
+    std::fs::write(
+        fixture._repository.path().join("web/package.json"),
+        r#"{"scripts":{"dev":"vite"}}"#,
+    )
+    .expect("package manifest");
+    let mut index = repository.index().expect("index");
+    index.add_path(Path::new("web/package.json")).expect("stage package manifest");
+    let tree_id = index.write_tree().expect("tree id");
+    index.write().expect("index write");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let parent = repository.head().expect("head").peel_to_commit().expect("parent");
+    let signature = Signature::now("Preview Test", "preview@gitvane.invalid").expect("signature");
+    let revision = repository
+        .commit(Some("HEAD"), &signature, &signature, "preview marker", &tree, &[&parent])
+        .expect("preview revision");
+    let mut identity = fixture.identity.clone();
+    identity.revision = revision.to_string();
+    let context = shared_types::repository_configuration::ResolutionContext {
+        branch_name: None,
+        worktree_identity: None,
+    };
+    assert_eq!(
+        service
+            .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+            .expect("missing image outcome"),
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    assert_eq!(
+        service.start(fixture.request.clone()).await.expect("missing image"),
+        PreviewStartOutcome::Unavailable(PreviewUnavailable::Guest)
+    );
+    invalid.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        service.configuration_source(&fixture.request.repository_path, &identity, &context, true),
+        Err(Error::MicroVmRefused {
+            stage: shared_errors::MicroVmStage::Artifact,
+            reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
+        })
+    ));
+    installed.store(true, Ordering::SeqCst);
+    let configured = service
+        .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+        .expect("installed image configuration");
+    let PreviewConfigurationOutcome::Draft(draft) = configured else {
+        panic!("installed image did not enable configuration");
+    };
+    assert_eq!(draft.proposal.image, IMAGE);
+    let started = service.start(fixture.request).await.expect("installed image");
+    let PreviewStartOutcome::Session(session) = started else {
+        panic!("installed image did not enable launch");
+    };
+    assert_eq!(session.phase, PreviewPhase::Running);
+    assert_eq!(launcher.launches.lock().expect("launches").len(), 1);
+    service.stop(fixture.identity, session.generation).expect("stop preview");
 }
 
 #[tokio::test]
@@ -2681,6 +2766,7 @@ struct PreviewLaunchRecord {
 struct FakeLauncher {
     guest: Arc<FakeGuest>,
     launches: Mutex<Vec<PreviewLaunchRecord>>,
+    managed_image: AtomicBool,
     refused: AtomicBool,
     teardown_after_record: AtomicBool,
     refuse_recovery: AtomicBool,
@@ -2697,6 +2783,7 @@ impl FakeLauncher {
         Self {
             guest: Arc::new(FakeGuest::new()),
             launches: Mutex::new(Vec::new()),
+            managed_image: AtomicBool::new(false),
             refused: AtomicBool::new(false),
             teardown_after_record: AtomicBool::new(false),
             refuse_recovery: AtomicBool::new(false),
@@ -2711,6 +2798,11 @@ impl FakeLauncher {
 }
 
 impl PreviewGuestLauncher for FakeLauncher {
+    fn managed_image(&self, toolchain: &str) -> shared_errors::Result<Option<String>> {
+        Ok((self.managed_image.load(Ordering::SeqCst) && toolchain == MANAGED_PREVIEW_TOOLCHAIN)
+            .then(|| IMAGE.to_owned()))
+    }
+
     fn launch(
         &self,
         request: PreviewLaunchRequest<'_>,
@@ -3681,8 +3773,16 @@ async fn startup_reconciles_registered_vm_share_before_preview_session() {
                 .to_owned(),
         )
         .expect("record VM");
+    store
+        .confirm_preview_vm_stopped(
+            fixture.identity.clone(),
+            session.generation,
+            CONFIRMED_VM_STOP_AT,
+        )
+        .expect("confirm VM stop");
     let pending = store.list_preview_recovery_vms().expect("pending ownership");
     assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_VM_STOP_AT));
     assert_eq!(Arc::strong_count(&fixture.store), 3);
     drop(store);
     drop(fixture.service);
@@ -3804,6 +3904,24 @@ fn failed_vm_recovery_keeps_ownership_without_blocking_healthy_session() {
                 .to_owned(),
         )
         .expect("record healthy VM");
+    store
+        .confirm_preview_vm_stopped(
+            healthy_identity.clone(),
+            healthy_session.generation,
+            CONFIRMED_VM_STOP_AT,
+        )
+        .expect("confirm healthy VM stop");
+    let recorded = store.list_preview_recovery_vms().expect("recorded VMs");
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded.iter().any(|vm| {
+        vm.identity == healthy_identity
+            && vm.liveness == GuestLiveness::ConfirmedStopped(CONFIRMED_VM_STOP_AT)
+    }));
+    assert!(
+        recorded
+            .iter()
+            .any(|vm| { vm.identity == missing_identity && vm.liveness == GuestLiveness::Unknown })
+    );
 
     let service = PreviewService::new(Arc::clone(&store));
     assert_eq!(

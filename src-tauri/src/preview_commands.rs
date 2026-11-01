@@ -1387,7 +1387,7 @@ pub async fn read_preview_configuration_source(
     let path = repository_path.clone();
     let service = Arc::clone(&service);
     match run_repository_operation(repository_path, GitOperationKind::Read, move || {
-        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+        service.configuration_source(&path, &identity, &context, detection_only)
     })
     .await
     {

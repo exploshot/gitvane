@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::Write;
@@ -30,7 +30,8 @@ use super::backend::{
 use super::overlay::{ScratchLayer, ScratchQuota, ScratchRoot};
 pub use super::preview_forward::PreviewForwarder;
 use super::session::{
-    DevicePlanRequest, SessionArtifacts, connect_worker_stream, validate_preview_snapshot_mount,
+    BaseViewLeaseLoader, DevicePlanRequest, SessionArtifacts, connect_worker_stream,
+    release_base_view_lease, retain_base_view_lease, validate_preview_snapshot_mount,
 };
 use super::task_protocol::{
     FRAME_DRAIN, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, supported_preview_command,
@@ -64,8 +65,18 @@ pub enum PreviewGuestStop {
 }
 
 pub trait PreviewGuestLauncher: Send + Sync {
-    fn managed_image(&self, _toolchain: &str) -> Option<String> {
-        None
+    fn managed_image(&self, _toolchain: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn managed_images(&self) -> Result<BTreeMap<&'static str, String>> {
+        let mut images = BTreeMap::new();
+        for toolchain in MANAGED_PREVIEW_TOOLCHAINS {
+            if let Some(image) = self.managed_image(toolchain)? {
+                images.insert(toolchain, image);
+            }
+        }
+        Ok(images)
     }
 
     fn launch(
@@ -156,6 +167,18 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
         }
     };
     #[cfg(target_os = "linux")]
+    if matches!(ownership.liveness, GuestLiveness::Unknown)
+        && (ownership.launched || super::session::base_view_lease_held(&ownership.session_id))
+    {
+        return Err(Error::MicroVmTeardown {
+            session_id: ownership.session_id.clone(),
+            residue: vec![TeardownResidue {
+                kind: ResidueKind::VmProcess,
+                identifier: ownership.session_id.to_string(),
+            }],
+        });
+    }
+    #[cfg(target_os = "linux")]
     if let GuestLiveness::ProcessIdentity(identity) = &ownership.liveness {
         let residue = super::linux::recover_session(&ownership.session_id, identity)?;
         if !residue.is_empty() {
@@ -178,6 +201,7 @@ pub fn recover_preview_vm(ownership: &PreviewVmOwnership) -> Result<()> {
         fs::remove_dir_all(&ownership.share_path)
             .map_err(|_| refused(MicroVmStage::Reconcile, MicroVmRefusal::UnsafeWorktree))?;
     }
+    release_base_view_lease(&ownership.session_id);
     Ok(())
 }
 
@@ -217,12 +241,14 @@ pub fn preview_resources(limits: PreviewGuestLimits) -> Result<(GuestResources, 
 
 struct PreviewConfig {
     architecture: GuestArchitecture,
+    manifest_digest: String,
     artifacts: SessionArtifacts,
     scratch_root: ScratchRoot,
 }
 
 pub struct MicroVmPreviewLauncher {
     config: std::result::Result<PreviewConfig, (MicroVmStage, MicroVmRefusal)>,
+    base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
 }
 
 impl MicroVmPreviewLauncher {
@@ -232,32 +258,40 @@ impl MicroVmPreviewLauncher {
         artifacts: SessionArtifacts,
         scratch_root: ScratchRoot,
     ) -> Self {
-        let config = artifacts
-            .verify(architecture, manifest_digest)
-            .map_err(classify)
-            .map(|()| PreviewConfig { architecture, artifacts, scratch_root });
-        Self { config }
+        let config = artifacts.verify(architecture, manifest_digest).map_err(classify).map(|()| {
+            PreviewConfig {
+                architecture,
+                manifest_digest: manifest_digest.to_owned(),
+                artifacts,
+                scratch_root,
+            }
+        });
+        Self { config, base_view_lease_loader: None }
     }
 
     pub fn unavailable(error: Error) -> Self {
-        Self { config: Err(classify(error)) }
+        Self { config: Err(classify(error)), base_view_lease_loader: None }
+    }
+
+    pub fn with_base_view_lease_loader(mut self, loader: Arc<BaseViewLeaseLoader>) -> Self {
+        self.base_view_lease_loader = Some(loader);
+        self
     }
 }
 
 impl PreviewGuestLauncher for MicroVmPreviewLauncher {
-    fn managed_image(&self, toolchain: &str) -> Option<String> {
+    fn managed_image(&self, toolchain: &str) -> Result<Option<String>> {
         if !MANAGED_PREVIEW_TOOLCHAINS.contains(&toolchain) {
-            return None;
+            return Ok(None);
         }
-        self.config.as_ref().ok().map(|config| {
-            let digest = config
-                .artifacts
-                .image_digest()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
-            format!("sha256:{digest}")
-        })
+        let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
+        let digest = config
+            .artifacts
+            .image_digest()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Ok(Some(format!("sha256:{digest}")))
     }
 
     fn launch(
@@ -276,6 +310,9 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             ..
         } = request;
         let config = self.config.as_ref().map_err(|(stage, reason)| refused(*stage, *reason))?;
+        let mut base_view_lease =
+            self.base_view_lease_loader.as_ref().map(|loader| loader()).transpose()?;
+        config.artifacts.verify(config.architecture, &config.manifest_digest)?;
         let (resources, max_processes) = preview_resources(limits)?;
         supported_preview_command(install)?;
         supported_preview_command(start)?;
@@ -350,15 +387,20 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let backend = match prepared {
             Ok(backend) => backend,
             Err(error) => {
-                discard_failed_preview_launch(scratch)?;
+                if let Err(cleanup) = discard_failed_preview_launch(scratch) {
+                    retain_base_view_lease(&id, base_view_lease.take());
+                    return Err(error.with_cleanup(cleanup));
+                }
                 return Err(error);
             }
         };
+        retain_base_view_lease(&id, base_view_lease.clone());
         let backend = Arc::new(backend);
         let process_identity = match backend.recovery_identity() {
             Ok(identity) => identity,
             Err(error) => {
                 if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                    retain_base_view_lease(&id, base_view_lease.take());
                     return Err(Error::MicroVmTeardown {
                         session_id: id,
                         residue: vec![TeardownResidue {
@@ -367,6 +409,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                         }],
                     });
                 }
+                release_base_view_lease(&id);
                 return Err(error);
             }
         };
@@ -381,6 +424,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             launched: true,
         }) {
             if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                retain_base_view_lease(&id, base_view_lease.take());
                 return Err(Error::MicroVmTeardown {
                     session_id: id,
                     residue: vec![TeardownResidue {
@@ -389,6 +433,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                     }],
                 });
             }
+            release_base_view_lease(&id);
             return Err(error);
         }
         let state = Arc::new(Mutex::new(PreviewTaskState::new()));
@@ -399,6 +444,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
             Ok(reader) => reader,
             Err(error) => {
                 if backend.stop(DEFAULT_STOP_GRACE).is_err() {
+                    retain_base_view_lease(&id, base_view_lease.take());
                     let residue = vec![
                         TeardownResidue {
                             kind: ResidueKind::VmProcess,
@@ -415,6 +461,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
                     ];
                     return Err(Error::MicroVmTeardown { session_id: id, residue });
                 }
+                release_base_view_lease(&id);
                 let residue = scratch.discard()?;
                 if !residue.is_empty() {
                     return Err(Error::MicroVmTeardown { session_id: id, residue });
@@ -425,6 +472,7 @@ impl PreviewGuestLauncher for MicroVmPreviewLauncher {
         let guest = Arc::new(MicroVmPreviewGuest {
             id,
             backend,
+            base_view_lease: Mutex::new(base_view_lease),
             scratch: Mutex::new(Some(scratch)),
             share: Mutex::new(Some(share)),
             state,
@@ -478,6 +526,7 @@ impl PreviewTaskState {
 struct MicroVmPreviewGuest {
     id: MicroVmSessionId,
     backend: Arc<BackendHandle>,
+    base_view_lease: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     scratch: Mutex<Option<ScratchLayer>>,
     share: Mutex<Option<PathBuf>>,
     state: Arc<Mutex<PreviewTaskState>>,
@@ -496,8 +545,19 @@ impl PreviewGuest for MicroVmPreviewGuest {
         };
         drop(forwarder);
         if self.backend.stop(DEFAULT_STOP_GRACE).is_err() {
+            let lease = match self.base_view_lease.lock() {
+                Ok(mut lease) => lease.take(),
+                Err(poisoned) => poisoned.into_inner().take(),
+            };
+            retain_base_view_lease(&self.id, lease);
             return PreviewGuestStop::Residue { guest_running: true };
         }
+        release_base_view_lease(&self.id);
+        let Ok(mut base_view_lease) = self.base_view_lease.lock() else {
+            return PreviewGuestStop::Residue { guest_running: false };
+        };
+        base_view_lease.take();
+        drop(base_view_lease);
         if forwarder_failed {
             return PreviewGuestStop::Residue { guest_running: false };
         }

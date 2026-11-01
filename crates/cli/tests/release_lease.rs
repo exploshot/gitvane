@@ -1,6 +1,7 @@
+use git_engine::structural_helper::resolve_helper_path_for_executable;
 use gitvane_cli::release_lease::{
     LAUNCHER_LEASE_FD_ENV, LAUNCHER_LEASE_MIN_FD, REPLACED_EXECUTABLE_SUFFIX, close_launcher_lease,
-    hold_release, resolve_running_executable,
+    hold_release, launch_current, resolve_running_executable,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant};
 const EXECUTABLE_NAME: &str = "gv";
 const HELPER_NAME: &str = "gitvane-structural-helper";
 const RELEASES_NAME: &str = ".gv-releases";
+const OTHER_RELEASES_NAME: &str = "releases-on-another-volume";
 const CURRENT_NAME: &str = "current";
 const PREVIOUS_NAME: &str = "previous";
 const LAUNCHER_NAME: &str = "launcher";
@@ -24,9 +26,18 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(10);
 #[cfg(target_os = "linux")]
 const TEXT_FILE_BUSY_HOLD: Duration = Duration::from_millis(100);
+const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
+
+const LAUNCH_MARKER: &str = "current-release";
+fn create_managed_layout(releases: &Path, target: &str) {
+    fs::create_dir_all(releases).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    fs::write(releases.join(LAUNCHER_NAME), b"").unwrap();
+    std::os::unix::fs::symlink(target, releases.join(CURRENT_NAME)).unwrap();
+}
 
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
@@ -40,7 +51,7 @@ fn held_release_refuses_exclusive_lock_until_dropped() {
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("build");
     fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    create_managed_layout(&releases, "build");
     let executable = release.join(EXECUTABLE_NAME);
     std::fs::write(&executable, b"").unwrap();
     assert!(try_exclusive(&release));
@@ -56,7 +67,7 @@ fn nested_release_refuses_exclusive_lock_until_dropped() {
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("nested").join("build");
     fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    create_managed_layout(&releases, "nested/build");
     let executable = release.join(EXECUTABLE_NAME);
     fs::write(&executable, b"").unwrap();
     let held = hold_release(&executable).unwrap().unwrap();
@@ -69,8 +80,7 @@ fn nested_release_refuses_exclusive_lock_until_dropped() {
 fn missing_release_directory_is_a_typed_error() {
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(RELEASES_NAME);
-    fs::create_dir(&releases).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    create_managed_layout(&releases, "absent");
     let executable = releases.join("absent").join(EXECUTABLE_NAME);
     assert!(hold_release(&executable).is_err());
 }
@@ -121,7 +131,7 @@ fn direct_fd_63_stays_held() {
     let releases = root.path().join(RELEASES_NAME);
     let release = releases.join("build");
     fs::create_dir_all(&release).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    create_managed_layout(&releases, "build");
     let executable = release.join(EXECUTABLE_NAME);
     fs::write(&executable, b"").unwrap();
     let held = hold_release(&executable).unwrap().unwrap();
@@ -255,6 +265,104 @@ fn native_launcher_runs_without_python_on_path() {
 }
 
 #[test]
+fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &launcher).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let helper = release.join(HELPER_NAME);
+    fs::write(&helper, b"").unwrap();
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
+    let alias = root.path().join(RELEASES_NAME);
+    std::os::unix::fs::symlink(&releases, &alias).unwrap();
+
+    let resolved =
+        resolve_running_executable(&alias.join(CURRENT_NAME).join(EXECUTABLE_NAME)).unwrap();
+    assert_eq!(resolved, fs::canonicalize(&executable).unwrap());
+    assert_eq!(resolve_helper_path_for_executable(&resolved).unwrap(), helper);
+    let vanished = releases.join("removed").join(EXECUTABLE_NAME);
+    assert_eq!(resolve_running_executable(&vanished).unwrap(), vanished);
+    let retired = releases
+        .join(".retired-install")
+        .join("removed")
+        .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
+    assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
+    assert!(!releases.join(HELPER_NAME).exists());
+    let output = Command::new(alias.join(LAUNCHER_NAME)).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
+}
+#[test]
+fn directory_without_install_lock_is_not_a_managed_release() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::write(&launcher, b"").unwrap();
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, b"").unwrap();
+
+    assert!(launch_current(&launcher).is_ok());
+    assert!(hold_release(&executable).unwrap().is_none());
+    assert!(resolve_running_executable(&releases.join("removed").join(EXECUTABLE_NAME)).is_err());
+    let retired = releases
+        .join(".retired-install")
+        .join("removed")
+        .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
+    assert!(resolve_running_executable(&retired).is_err());
+}
+#[test]
+fn managed_launcher_without_current_fails_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::write(&launcher, b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, b"").unwrap();
+
+    assert!(launch_current(&launcher).is_err());
+    assert!(hold_release(&executable).is_err());
+}
+#[test]
+fn launcher_waits_for_rollback_to_restore_current() {
+    let root = tempfile::tempdir().unwrap();
+    let releases = root.path().join(OTHER_RELEASES_NAME);
+    let release = releases.join("build");
+    fs::create_dir_all(&release).unwrap();
+    let launcher = releases.join(LAUNCHER_NAME);
+    fs::copy(env!("CARGO_BIN_EXE_gv"), &launcher).unwrap();
+    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    let executable = release.join(EXECUTABLE_NAME);
+    fs::write(&executable, format!("#!/bin/sh\nprintf {LAUNCH_MARKER}")).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let install_lock: OwnedFd =
+        open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
+            .unwrap();
+    flock(&install_lock, FlockOperation::LockExclusive).unwrap();
+
+    let mut running = Command::new(&launcher).arg("--help").stdout(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(ROLLBACK_LOCK_WINDOW);
+    assert!(running.try_wait().unwrap().is_none());
+    std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
+    drop(install_lock);
+
+    let output = running.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
+}
+#[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(RELEASES_NAME);
@@ -359,7 +467,7 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
 fn replaced_launcher_resolves_to_its_replacement() {
     let root = tempfile::tempdir().unwrap();
     let releases = root.path().join(RELEASES_NAME);
-    fs::create_dir(&releases).unwrap();
+    create_managed_layout(&releases, "build");
     let launcher = releases.join(LAUNCHER_NAME);
     fs::write(&launcher, b"replacement").unwrap();
     let reported = releases.join(format!("{LAUNCHER_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
@@ -386,12 +494,12 @@ fn vanished_executable_is_a_typed_error() {
 #[test]
 fn vanished_managed_executable_retains_its_release_path() {
     let root = tempfile::tempdir().unwrap();
-    let executable = root.path().join(RELEASES_NAME).join("removed").join(EXECUTABLE_NAME);
+    let releases = root.path().join(RELEASES_NAME);
+    create_managed_layout(&releases, "removed");
+    let executable = releases.join("removed").join(EXECUTABLE_NAME);
     assert!(!executable.exists());
     assert_eq!(resolve_running_executable(&executable).unwrap(), executable);
-    let retired = root
-        .path()
-        .join(RELEASES_NAME)
+    let retired = releases
         .join(".retired-install")
         .join("removed")
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
@@ -410,8 +518,7 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     fs::copy(executable, old.join(EXECUTABLE_NAME)).unwrap();
     fs::copy(executable, new.join(EXECUTABLE_NAME)).unwrap();
-    std::os::unix::fs::symlink("new", releases.join(CURRENT_NAME)).unwrap();
-    fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
+    create_managed_layout(&releases, "new");
     let install_lock: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .unwrap();

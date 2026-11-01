@@ -16,7 +16,6 @@ const LAUNCHER_LEASE_UNAVAILABLE: &str = "launcher release lease cannot be close
 const LAUNCH_UNAVAILABLE: &str = "current gv release cannot be launched";
 const EXECUTABLE_UNAVAILABLE: &str = "running executable is unavailable";
 pub const REPLACED_EXECUTABLE_SUFFIX: &str = " (deleted)";
-const RELEASES_NAME: &str = ".gv-releases";
 const RETIRED_PREFIX: &str = ".retired-";
 const LAUNCHER_NAME: &str = "launcher";
 const INSTALL_LOCK_NAME: &str = ".gv-install.lock";
@@ -26,6 +25,16 @@ const LAUNCH_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 pub const LAUNCHER_LEASE_MIN_FD: i32 = 63;
 pub const LAUNCHER_LEASE_FD_ENV: &str = "GITVANE_LAUNCHER_LEASE_FD";
+
+fn has_install_lock(path: &Path) -> bool {
+    path.join(INSTALL_LOCK_NAME).is_file()
+}
+
+fn is_releases_directory(path: &Path) -> bool {
+    has_install_lock(path)
+        && path.join(CURRENT_NAME).is_symlink()
+        && path.join(LAUNCHER_NAME).is_file()
+}
 
 pub fn running_executable() -> Result<PathBuf> {
     let reported = std::env::current_exe().map_err(|_| Error::StructuralHelperUnavailable {
@@ -59,7 +68,7 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
         .file_name()
         .and_then(OsStr::to_str)
         .is_some_and(|name| name.starts_with(RETIRED_PREFIX))
-        && container.parent().and_then(Path::file_name) == Some(OsStr::new(RELEASES_NAME))
+        && container.parent().is_some_and(is_releases_directory)
         && located.file_name() == Some(OsStr::new(CLI_NAME))
     {
         container
@@ -76,10 +85,7 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
             if error.kind() == ErrorKind::NotFound
                 && located.is_absolute()
                 && located.file_name() == Some(OsStr::new(CLI_NAME))
-                && located
-                    .ancestors()
-                    .skip(2)
-                    .any(|ancestor| ancestor.file_name() == Some(OsStr::new(RELEASES_NAME))) =>
+                && located.ancestors().skip(2).any(is_releases_directory) =>
         {
             Ok(located)
         }
@@ -89,7 +95,7 @@ pub fn resolve_running_executable(reported: &Path) -> Result<PathBuf> {
 
 pub fn launch_current(executable: &Path) -> Result<()> {
     if executable.file_name() != Some(OsStr::new(LAUNCHER_NAME))
-        || executable.parent().and_then(Path::file_name) != Some(OsStr::new(RELEASES_NAME))
+        || !executable.parent().is_some_and(has_install_lock)
     {
         return Ok(());
     }
@@ -102,6 +108,9 @@ pub fn launch_current(executable: &Path) -> Result<()> {
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !is_releases_directory(releases) {
+        return Err(unavailable());
+    }
     launch_locked_current(executable, releases)
 }
 
@@ -163,17 +172,16 @@ pub fn hold_release(executable: &Path) -> Result<Option<File>> {
         reason: RELEASE_UNAVAILABLE,
     };
     let release = executable.parent().ok_or_else(unavailable)?;
-    let Some(releases) = release
-        .ancestors()
-        .skip(1)
-        .find(|path| path.file_name() == Some(OsStr::new(RELEASES_NAME)))
-    else {
+    let Some(releases) = release.ancestors().skip(1).find(|path| has_install_lock(path)) else {
         return Ok(None);
     };
     let install_guard: OwnedFd =
         open(releases.join(INSTALL_LOCK_NAME), OFlags::RDONLY | OFlags::CLOEXEC, Mode::empty())
             .map_err(|_| unavailable())?;
     flock(&install_guard, FlockOperation::LockExclusive).map_err(|_| unavailable())?;
+    if !is_releases_directory(releases) {
+        return Err(unavailable());
+    }
     if !release.is_dir() {
         launch_locked_current(executable, releases)?;
         return Err(unavailable());

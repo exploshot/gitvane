@@ -141,7 +141,6 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&store)));
     assert!(app.manage(services));
-    assert!(app.manage(ngg::local_check_commands::LocalCheckVmCapability::from_runner(None)));
     let vanished_path = repository.to_str().expect("repository path").to_owned();
     std::fs::remove_dir_all(&repository).expect("remove repository");
     let unavailable = ngg::flow_commands::start_flow_execution_with_runtime(
@@ -150,7 +149,6 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
         execution_package(vanished_path),
         app.state::<Arc<store::SqlStore>>(),
         app.state::<Arc<RunServices>>(),
-        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
         app.handle().clone(),
     )
     .await
@@ -171,7 +169,6 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
         execution_package(ungranted.to_str().expect("ungranted path").to_owned()),
         app.state::<Arc<store::SqlStore>>(),
         app.state::<Arc<RunServices>>(),
-        app.state::<ngg::local_check_commands::LocalCheckVmCapability>(),
         app.handle().clone(),
     )
     .await

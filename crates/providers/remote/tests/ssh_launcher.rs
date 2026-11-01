@@ -262,12 +262,48 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
     };
     assert_eq!(nonce.len(), DAEMON_READY_NONCE_HEX_BYTES);
     assert!(nonce.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
-    assert!(command.contains(&format!("GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'")));
-    assert!(command.contains(&format!(
-        "exec '{}' --serve-owned '{}'",
+    let mut resources = PathBuf::from(prepared.executable_path());
+    assert!(resources.pop());
+    let expected_command = format!(
+        "GITVANE_RESOURCE_DIR='{}'; \
+         PATH='/run/current-system/sw/bin:/usr/bin:/bin'; export PATH; \
+         export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR; unset GITVANE_REQUIRED_APPARMOR_PROFILE; \
+         gitvane_resource_refusal() {{ printf '%s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
+         platform=$(uname -s) || gitvane_resource_refusal; \
+         case \"$platform\" in \
+           Linux) GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'; \
+             root_uid=0; non_root_write_mode=18; \
+             for directory in '{PACKAGED_RESOURCES}' '{PACKAGED_RESOURCES}/sidecars'; do \
+               [ -d \"$directory\" ] && [ ! -L \"$directory\" ] || gitvane_resource_refusal; \
+               owner=$(stat -c '%u' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+               mode=$(stat -c '%a' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+               case \"$mode\" in ''|*[!0-7]*|?????*) gitvane_resource_refusal ;; esac; \
+               [ \"$owner\" = \"$root_uid\" ] && [ \"$((0$mode & non_root_write_mode))\" -eq 0 ] || gitvane_resource_refusal; \
+             done ;; \
+           Darwin) ;; \
+           *) gitvane_resource_refusal ;; \
+         esac; \
+         gitvane_profile_refusal() {{ printf '%s\\n' 'GITVANE_APPARMOR_PROFILE_UNAVAILABLE {nonce}' >&2; exit 93; }}; \
+         if [ -e /sys/module/apparmor/parameters/enabled ]; then \
+           case \"$(cat /sys/module/apparmor/parameters/enabled)\" in \
+             Y) [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles && [ -x /usr/bin/aa-exec ] || gitvane_profile_refusal; \
+                GITVANE_REQUIRED_APPARMOR_PROFILE='gitvane (enforce)'; export GITVANE_REQUIRED_APPARMOR_PROFILE; \
+                /usr/bin/aa-exec -p gitvane -- '{}' --serve-owned '{}'; status=$?; \
+                if [ \"$status\" -eq 0 ]; then exit 0; fi; \
+                if [ -r /sys/kernel/security/apparmor/profiles ] && grep -Fxq 'gitvane (enforce)' /sys/kernel/security/apparmor/profiles; then exit \"$status\"; fi; \
+                gitvane_profile_refusal ;; \
+             N) ;; \
+             *) gitvane_profile_refusal ;; \
+           esac; \
+         fi; \
+         exec '{}' --serve-owned '{}'",
+        resources.display(),
+        prepared.executable_path(),
+        prepared.runtime_directory(),
         prepared.executable_path(),
         prepared.runtime_directory()
-    )));
+    );
+    assert_eq!(command, expected_command);
     assert!(!args.iter().any(|argument| argument.contains("token")));
     let result = tokio::time::timeout(DEADLINE, launcher.shutdown()).await.unwrap().unwrap();
     assert_eq!(result.code, Some(0));

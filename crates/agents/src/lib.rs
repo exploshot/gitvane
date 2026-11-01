@@ -51,8 +51,8 @@ pub use vendor_auth_probe::{
 };
 #[cfg(feature = "test-support")]
 pub use vendor_auth_probe::{
-    CredentialPublicationHooks, replace_selected_cli_credential_with_cleanup_for_test,
     replace_selected_cli_credential_with_interleaving_for_test,
+    replace_selected_cli_credential_with_settlement_metadata_for_test,
 };
 
 mod advisory;

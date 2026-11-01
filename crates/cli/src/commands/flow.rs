@@ -544,11 +544,7 @@ async fn remote_saved_definition(
         return Ok(None);
     }
     let store = connection()?;
-    let record = match store.get_flow(id.to_owned()).await {
-        Ok(record) => record,
-        Err(Error::Flow { reason: FlowRejection::NotFound }) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    let record = store.get_flow(id.to_owned()).await?;
     if record.summary.archived {
         return Err(flow_error(FlowRejection::Checkpoint));
     }

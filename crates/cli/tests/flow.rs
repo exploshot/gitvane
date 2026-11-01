@@ -18,6 +18,8 @@ use shared_types::remote_protocol::{
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command as ProcessCommand;
 #[cfg(unix)]
+use std::sync::{Arc, Mutex};
+#[cfg(unix)]
 use std::time::Duration;
 #[cfg(unix)]
 use tokio::net::UnixListener;
@@ -39,7 +41,9 @@ const PRIVATE_RUNTIME_MODE: u32 = 0o700;
 const REMOTE_FLOW_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(unix)]
-struct MismatchedFlowHost;
+struct MismatchedFlowHost {
+    operations: Arc<Mutex<Vec<RepositoryOperation>>>,
+}
 
 #[cfg(unix)]
 impl ReadHandler for MismatchedFlowHost {
@@ -84,26 +88,29 @@ impl ReadHandler for MismatchedFlowHost {
 
     async fn execute(
         &self,
-        _: RpcRequest<RepositoryOperation>,
+        request: RpcRequest<RepositoryOperation>,
         _: Cancellation,
     ) -> shared_errors::Result<RepositoryResult> {
+        self.operations.lock().expect("record remote operation").push(request.params);
         Ok(RepositoryResult::Flow(FlowResult::ForRun(None)))
     }
 }
 
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_flow_rejects_mismatched_result_after_transport() {
-    const REQUESTED_EXECUTION_ID: &str = "requested-execution";
+async fn remote_flow_command(
+    directory: &std::path::Path,
+    arguments: &[&str],
+) -> (std::process::Output, Vec<RepositoryOperation>) {
     const REMOTE_INSTANCE: &str = "flow-mismatch-fixture";
 
+    let operations = Arc::new(Mutex::new(Vec::new()));
     let runtime = tempfile::tempdir().expect("remote runtime");
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
         .expect("private runtime");
     std::fs::write(runtime.path().join("token"), REMOTE_FLOW_TOKEN).expect("remote token");
     let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).expect("remote socket");
     let server = RemoteServer::new(
-        MismatchedFlowHost,
+        MismatchedFlowHost { operations: Arc::clone(&operations) },
         AuthSecret::from_bytes(REMOTE_FLOW_TOKEN),
         RemoteIncarnationId::try_from(REMOTE_INSTANCE.to_owned()).expect("remote instance"),
         ProtocolText::try_from(REMOTE_INSTANCE.to_owned()).expect("remote version"),
@@ -115,19 +122,15 @@ async fn remote_flow_rejects_mismatched_result_after_transport() {
         server.serve_private_stream(stream).await.expect("serve remote flow");
     });
     let runtime_path = runtime.path().to_owned();
+    let directory = directory.to_owned();
+    let arguments: Vec<String> = arguments.iter().map(|argument| (*argument).to_owned()).collect();
     let process = tokio::task::spawn_blocking(move || {
         ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
             .arg("--remote")
             .arg(runtime_path)
-            .args([
-                "--grant",
-                REMOTE_FLOW_GRANT,
-                "--json",
-                "flow",
-                "run",
-                "status",
-                REQUESTED_EXECUTION_ID,
-            ])
+            .args(["--grant", REMOTE_FLOW_GRANT, "--json"])
+            .args(arguments)
+            .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, directory)
             .output()
             .expect("remote flow command")
     });
@@ -139,11 +142,83 @@ async fn remote_flow_rejects_mismatched_result_after_transport() {
         .await
         .expect("remote server timed out")
         .expect("remote server task");
+    let operations = operations.lock().expect("recorded remote operations").clone();
+    (output, operations)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_flow_rejects_mismatched_result_after_transport() {
+    const REQUESTED_EXECUTION_ID: &str = "requested-execution";
+
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let (output, operations) =
+        remote_flow_command(directory.path(), &["flow", "run", "status", REQUESTED_EXECUTION_ID])
+            .await;
+    assert_eq!(operations.len(), 1);
     assert!(!output.status.success());
     let reply: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("remote flow failure");
     assert_eq!(reply["code"], "repo");
     assert_eq!(reply["class"], "internal");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_flow_start_requires_local_custom_definition() {
+    const MISSING_FLOW_ID: &str = "missing-custom-flow";
+    const FLOW_VERSION: &str = "1";
+
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let package = serde_json::to_string(&FlowPackage {
+        repository_path: "/fixture/repository".to_owned(),
+        title: "Remote flow".to_owned(),
+        brief: "Require the selected local definition".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+    })
+    .expect("flow package");
+    let (missing, missing_operations) = remote_flow_command(
+        directory.path(),
+        &[
+            "flow",
+            "run",
+            "start",
+            MISSING_FLOW_ID,
+            "--version",
+            FLOW_VERSION,
+            "--package",
+            &package,
+        ],
+    )
+    .await;
+    assert_eq!(missing.status.code(), Some(i32::from(gitvane_cli::reply::EXIT_NOT_FOUND)));
+    let reply: serde_json::Value =
+        serde_json::from_slice(&missing.stdout).expect("missing flow failure");
+    assert_eq!(reply["code"], "flow_not_found");
+    assert_eq!(reply["class"], "not_found");
+
+    let (_, builtin_operations) = remote_flow_command(
+        directory.path(),
+        &[
+            "flow",
+            "run",
+            "start",
+            workspace_runtime::flows::BUILTIN_FLOW_ID,
+            "--version",
+            FLOW_VERSION,
+            "--package",
+            &package,
+        ],
+    )
+    .await;
+    assert_eq!(builtin_operations.len(), 1);
+    assert!(matches!(
+        &builtin_operations[0],
+        RepositoryOperation::Flow(FlowOperation::Start { flow_id, definition: None, .. })
+            if flow_id == workspace_runtime::flows::BUILTIN_FLOW_ID
+    ));
+    assert!(missing_operations.is_empty());
 }
 
 #[test]

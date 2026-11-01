@@ -25,7 +25,7 @@ pub use shared_types::{StagedPathOutcome, StagedPathStatus, WorktreePruneResult}
 
 use crate::{
     agent_worktrees::agent_checkout_path,
-    checkout::{create_branch_at_revision, delete_branch},
+    checkout::{create_branch_at_revision, delete_branch_after_worktree_removal},
     consequences::MAX_CONSEQUENCE_ENTRIES,
     git_environment::{GitEnvironmentPolicy, select_repository_location_without_selection},
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
@@ -1357,6 +1357,7 @@ pub fn remove_worktree(
     force: u8,
 ) -> Result<WorktreeState, Error> {
     remove_worktree_internal(repo_path, worktree_path, force, false, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub(crate) fn remove_named_worktree(
@@ -1366,6 +1367,7 @@ pub(crate) fn remove_named_worktree(
     force: u8,
 ) -> Result<WorktreeState, Error> {
     remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub fn remove_worktree_with(
@@ -1383,6 +1385,7 @@ pub fn remove_worktree_with(
         None,
         before_staged_deletion,
     )
+    .map(|removed| removed.state)
 }
 
 pub fn remove_worktree_registration(
@@ -1390,6 +1393,7 @@ pub fn remove_worktree_registration(
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
     remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 pub(crate) fn remove_ignored_only_worktree(
@@ -1397,6 +1401,7 @@ pub(crate) fn remove_ignored_only_worktree(
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
     remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, |_| {})
+        .map(|removed| removed.state)
 }
 
 fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
@@ -1529,6 +1534,13 @@ fn worktree_removal_status(
     Ok((nested, modified, untracked))
 }
 
+struct RemovedWorktree {
+    state: WorktreeState,
+    lease: std::fs::File,
+    #[cfg(unix)]
+    recovery: crate::merge_cleanup::MergeCleanupRecovery,
+}
+
 fn remove_worktree_internal(
     repo_path: &str,
     worktree_path: &str,
@@ -1537,11 +1549,11 @@ fn remove_worktree_internal(
     known_name: Option<&str>,
     _branch_to_delete: Option<&str>,
     before_staged_deletion: impl FnOnce(&Path),
-) -> Result<WorktreeState, Error> {
+) -> Result<RemovedWorktree, Error> {
     let repo = open_repository(repo_path)?;
-    let _lease = crate::checkout_reservations::lock(repo_path)?;
+    let lease = crate::checkout_reservations::lock(repo_path)?;
     #[cfg(unix)]
-    let recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
+    let mut recovery = crate::merge_cleanup::replay_merge_cleanup_quarantines(&repo)?;
     let worktree = match known_name {
         Some(name) => {
             let worktree =
@@ -1617,7 +1629,7 @@ fn remove_worktree_internal(
     }
     let state = worktree_state(&repo, &worktree)?;
     #[cfg(unix)]
-    let state = WorktreeState { cleanup_recovery: recovery.outcomes, ..state };
+    let state = WorktreeState { cleanup_recovery: std::mem::take(&mut recovery.outcomes), ..state };
     if registration_only
         && state.worktree.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
     {
@@ -1698,7 +1710,12 @@ fn remove_worktree_internal(
             }
         })?;
         remove_removal_record(&record_path, REMOVE_OPERATION)?;
-        return Ok(state);
+        return Ok(RemovedWorktree {
+            state,
+            lease,
+            #[cfg(unix)]
+            recovery,
+        });
     }
     let checkout_parent = checkout
         .parent()
@@ -1832,7 +1849,12 @@ fn remove_worktree_internal(
         });
     }
     remove_removal_record(&record_path, REMOVE_OPERATION)?;
-    Ok(state)
+    Ok(RemovedWorktree {
+        state,
+        lease,
+        #[cfg(unix)]
+        recovery,
+    })
 }
 
 fn remove_staged_directory(path: &Path) -> std::io::Result<()> {
@@ -2563,15 +2585,20 @@ pub fn remove_worktree_with_branch(
         force: true,
         expected_tip_oid: Some(tip.to_string()),
     };
-    delete_branch(repo_path, &delete_request).map_err(|err| {
-        Error::WorktreeRemovalPartiallySucceeded {
-            worktree_path: removed.worktree.path.clone(),
-            branch_name: request.branch_name.clone(),
-            detail: err.to_string(),
-        }
+    delete_branch_after_worktree_removal(
+        repo_path,
+        &delete_request,
+        &removed.lease,
+        #[cfg(unix)]
+        &removed.recovery,
+    )
+    .map_err(|err| Error::WorktreeRemovalPartiallySucceeded {
+        worktree_path: removed.state.worktree.path.clone(),
+        branch_name: request.branch_name.clone(),
+        detail: err.to_string(),
     })?;
 
-    Ok(removed)
+    Ok(removed.state)
 }
 
 pub fn preview_worktree_removal_with_branch(

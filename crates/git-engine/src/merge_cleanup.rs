@@ -1885,6 +1885,49 @@ impl MergeCleanupRecovery {
         Ok(())
     }
 
+    pub(crate) fn verifies_missing_checkout(
+        &self,
+        repo: &Repository,
+        checkout: &std::path::Path,
+        branch_name: &str,
+    ) -> Result<bool, Error> {
+        for (scope, error) in &self.pending {
+            if !scope.validated
+                || scope.checkout.as_deref() != Some(checkout)
+                || scope.branch_ref.is_none()
+            {
+                continue;
+            }
+            let Error::MergeCleanupRecovery { path, .. } = error else {
+                return Err(error.clone());
+            };
+            let Some(suffix) = path
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .and_then(|name| name.strip_prefix(JOURNAL_POINTER_PREFIX))
+            else {
+                return Err(error.clone());
+            };
+            let common = merge_cleanup_identity(repo)
+                .map_err(|source| cleanup_recovery_error(path, source))?;
+            if path.parent() != Some(common.as_path()) || !suffix.ends_with(JOURNAL_SUFFIX) {
+                return Err(error.clone());
+            }
+            let intent = common.join(format!("{STAGING_INTENT_PREFIX}{suffix}"));
+            let discovered = discover_merge_cleanup_scope(repo, &common, &intent)
+                .map_err(|source| cleanup_recovery_error(&intent, source))?;
+            return Ok(discovered.validated
+                && discovered.checkout.as_deref() == Some(checkout)
+                && discovered.branch_ref == scope.branch_ref
+                && discovered
+                    .branch_ref
+                    .as_deref()
+                    .and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+                    == Some(branch_name));
+        }
+        Ok(false)
+    }
+
     fn record(
         &mut self,
         repo: &Repository,

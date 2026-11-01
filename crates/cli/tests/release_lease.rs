@@ -11,7 +11,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 const EXECUTABLE_NAME: &str = "gv";
@@ -41,6 +41,21 @@ fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).unwrap();
     flock(&directory, FlockOperation::NonBlockingLockExclusive).is_ok()
+}
+
+fn output_when_executable_ready(command: &mut Command) -> std::io::Result<Output> {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    loop {
+        match command.output() {
+            Ok(output) => return Ok(output),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[test]
@@ -95,18 +110,7 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     let held = hold_release(&executable).unwrap();
     let mut command = Command::new(&executable);
     command.arg("--help").env("GITVANE_DATA_DIR", root.path().join("data"));
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    let output = loop {
-        match command.output() {
-            Ok(output) => break Ok(output),
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(STARTUP_POLL_INTERVAL);
-            }
-            Err(error) => break Err(error),
-        }
-    };
+    let output = output_when_executable_ready(&mut command);
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     let output = output.unwrap();
     assert!(held.is_none());
@@ -266,7 +270,8 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
-    let output = Command::new(alias.join(LAUNCHER_NAME)).output().unwrap();
+    let output =
+        output_when_executable_ready(&mut Command::new(alias.join(LAUNCHER_NAME))).unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }

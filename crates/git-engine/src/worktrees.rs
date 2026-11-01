@@ -1356,7 +1356,7 @@ pub fn remove_worktree(
     worktree_path: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, None, None, |_| {})
 }
 
 pub(crate) fn remove_named_worktree(
@@ -1365,7 +1365,7 @@ pub(crate) fn remove_named_worktree(
     name: &str,
     force: u8,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), |_| {})
+    remove_worktree_internal(repo_path, worktree_path, force, false, Some(name), None, |_| {})
 }
 
 pub fn remove_worktree_with(
@@ -1374,21 +1374,29 @@ pub fn remove_worktree_with(
     force: u8,
     before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, force, false, None, before_staged_deletion)
+    remove_worktree_internal(
+        repo_path,
+        worktree_path,
+        force,
+        false,
+        None,
+        None,
+        before_staged_deletion,
+    )
 }
 
 pub fn remove_worktree_registration(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, true, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, true, None, None, |_| {})
 }
 
 pub(crate) fn remove_ignored_only_worktree(
     repo_path: &str,
     worktree_path: &str,
 ) -> Result<WorktreeState, Error> {
-    remove_worktree_internal(repo_path, worktree_path, 0, false, None, |_| {})
+    remove_worktree_internal(repo_path, worktree_path, 0, false, None, None, |_| {})
 }
 
 fn removal_file_type(path: &Path) -> Result<Option<std::fs::FileType>, Error> {
@@ -1527,6 +1535,7 @@ fn remove_worktree_internal(
     force: u8,
     registration_only: bool,
     known_name: Option<&str>,
+    _branch_to_delete: Option<&str>,
     before_staged_deletion: impl FnOnce(&Path),
 ) -> Result<WorktreeState, Error> {
     let repo = open_repository(repo_path)?;
@@ -1557,7 +1566,12 @@ fn remove_worktree_internal(
     };
     let record = worktree_record(&repo, &worktree)?;
     #[cfg(unix)]
-    recovery.check_target(Some(worktree.path()), record.branch_name.as_deref())?;
+    {
+        if let Some(branch) = _branch_to_delete {
+            recovery.check_target(None, Some(branch))?;
+        }
+        recovery.check_target(Some(worktree.path()), record.branch_name.as_deref())?;
+    }
     if registration_only
         && record.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)
     {
@@ -2535,7 +2549,15 @@ pub fn remove_worktree_with_branch(
         ));
     }
 
-    let removed = remove_worktree(repo_path, &state.worktree.path, force)?;
+    let removed = remove_worktree_internal(
+        repo_path,
+        &state.worktree.path,
+        force,
+        false,
+        None,
+        Some(&request.branch_name),
+        |_| {},
+    )?;
     let delete_request = BranchDeleteRequest {
         branch_name: request.branch_name.clone(),
         force: true,
@@ -5134,21 +5156,11 @@ fn worktree_removal_base<'repo>(
         Err(err) if err.code() == ErrorCode::NotFound => {
             match repo.find_branch(DEFAULT_INTEGRATION_BASE, BranchType::Local) {
                 Ok(branch) => return branch.get().resolve().map_err(|err| git_err(operation, err)),
-                Err(err) if err.code() == ErrorCode::NotFound => {}
+                Err(err) if err.code() == ErrorCode::NotFound => {
+                    return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
+                }
                 Err(err) => return Err(git_err(operation, err)),
             }
-            let main;
-            let primary = if repo.is_worktree() {
-                main = main_repository(repo)?;
-                &main
-            } else {
-                repo
-            };
-            let head = primary.head().map_err(|err| git_err(operation, err))?;
-            if !head.is_branch() {
-                return Err(invalid_worktree(operation, INTEGRATION_BASE_REQUIRED));
-            }
-            head.name().map_err(|err| git_err(operation, err))?.to_string()
         }
         Err(err) => return Err(git_err(operation, err)),
     };

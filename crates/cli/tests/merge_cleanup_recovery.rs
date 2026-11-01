@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use crate::common::{self, assert_success, create_contained_branch};
+use crate::common::{self, assert_failure, assert_success, create_contained_branch};
 use git2::BranchType;
 use serde_json::Value;
 use shared_types::{MergeCleanupRecoveryOutcome, StagedPathStatus};
@@ -23,6 +23,10 @@ const BASE_CONFIG_KEY: &str = "gitvane.integrationBase";
 const AFFECTED_BRANCH: &str = "a-affected-topic";
 const UNRELATED_BRANCH: &str = "z-unrelated-topic";
 const JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
+const STAGING_INTENT_PREFIX: &str = "gitvane-merge-cleanup-intent-";
+const STALE_CHECKOUT: &str = "stale-checkout";
+const STAGED_CHECKOUT: &str = "checkout";
+const JSON_DECODE_CHECK: &str = "cleanup record JSON decoding";
 const UNSUPPORTED_JOURNAL_VERSION: u8 = u8::MAX;
 const JOURNAL_VERSION_CHECK: &str = "record version matches the cleanup schema";
 
@@ -59,8 +63,60 @@ fn add_worktree(fixture: &common::Fixture, branch: &str) -> PathBuf {
     path
 }
 
+fn configure_integration_base(fixture: &common::Fixture) {
+    let head = fixture.repo.head().unwrap();
+    fixture.repo.config().unwrap().set_str(BASE_CONFIG_KEY, head.name().unwrap()).unwrap();
+}
+
 fn stale_pointer(fixture: &common::Fixture) -> PathBuf {
+    create_contained_branch(fixture, STALE_CHECKOUT);
+    let checkout = add_worktree(fixture, STALE_CHECKOUT);
+    let staged = git_engine::stage_merge_cleanup_worktree_with(
+        &fixture.repo,
+        checkout.to_str().unwrap(),
+        STALE_CHECKOUT,
+        &format!("refs/heads/{STALE_CHECKOUT}"),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    let journal = git_engine::merge_cleanup_journal_path(staged.parent().unwrap()).unwrap();
+    let pointer = fixture.repo.path().join(format!(
+        "{JOURNAL_POINTER_PREFIX}{}",
+        journal.file_name().unwrap().to_str().unwrap()
+    ));
+    let record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
+    assert_eq!(record["checkout"], checkout.to_str().unwrap());
+    assert_eq!(record["branch_ref"], format!("refs/heads/{STALE_CHECKOUT}"));
+    assert!(staged.join(common::TRACKED).is_file());
+    std::fs::write(&pointer, INVALID_POINTER).unwrap();
+    pointer
+}
+
+fn assert_stale_checkout_reserved(fixture: &common::Fixture, pointer: &Path) {
+    let registration = fixture.repo.find_worktree(STALE_CHECKOUT).unwrap();
+    assert!(!registration.path().exists());
+    let branch = fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).unwrap();
+    let suffix = pointer
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix(JOURNAL_POINTER_PREFIX)
+        .unwrap();
+    let intent = fixture.repo.path().join(format!("{STAGING_INTENT_PREFIX}{suffix}"));
+    let record: Value = serde_json::from_slice(&std::fs::read(intent).unwrap()).unwrap();
+    let staged = Path::new(record["staging"].as_str().unwrap()).join(STAGED_CHECKOUT);
+    assert!(staged.join(common::TRACKED).is_file());
+    let linked = git2::Repository::open(staged).unwrap();
+    assert_eq!(linked.head().unwrap().target(), branch.get().target());
+    assert_eq!(linked.head().unwrap().name().unwrap(), branch.get().name().unwrap());
+}
+
+fn unknown_scope_pointer(fixture: &common::Fixture) -> PathBuf {
     let path = fixture.repo.path().join(STALE_POINTER);
+    let suffix = STALE_POINTER.strip_prefix(JOURNAL_POINTER_PREFIX).unwrap();
+    let intent = fixture.repo.path().join(format!("{STAGING_INTENT_PREFIX}{suffix}"));
+    assert!(!intent.exists());
     std::fs::write(&path, INVALID_POINTER).unwrap();
     let population = std::fs::read_dir(fixture.repo.path())
         .unwrap()
@@ -100,7 +156,8 @@ fn assert_recovery_error(result: &Value, pointer: &Path, repository: &Path, caus
 }
 
 fn assert_recovery(result: &Value, pointer: &Path, repository: &Path) {
-    assert_recovery_error(result, pointer, repository, "EOF while parsing");
+    assert_recovery_error(result, pointer, repository, JSON_DECODE_CHECK);
+    assert!(result["cleanupRecovery"][0]["detail"].as_str().unwrap().contains("EOF while parsing"));
     assert_eq!(std::fs::read_to_string(pointer).unwrap(), INVALID_POINTER);
 }
 
@@ -111,6 +168,7 @@ fn assert_human_recovery(output: Output, pointer: &Path) {
     assert!(text.contains(pointer.to_str().unwrap()), "{text}");
     assert!(text.contains(RECOVERY_CODE), "{text}");
     assert!(text.contains("EOF while parsing"), "{text}");
+    assert!(text.contains(JSON_DECODE_CHECK), "{text}");
     assert!(text.contains("Recovery command: 'gv' '--repo'"), "{text}");
     assert!(text.contains("'worktree' 'prune'"), "{text}");
 }
@@ -120,6 +178,7 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
     let mut removed = 0;
     for with_branch in [false, true] {
         let fixture = common::repository();
+        configure_integration_base(&fixture);
         create_contained_branch(&fixture, LANDED_BRANCH);
         let worktree = add_worktree(&fixture, LANDED_BRANCH);
         let pointer = stale_pointer(&fixture);
@@ -139,6 +198,7 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
             fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_ok(),
             !with_branch
         );
+        assert_stale_checkout_reserved(&fixture, &pointer);
         removed += 1;
     }
     assert_eq!(removed, 2);
@@ -147,6 +207,7 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
 #[test]
 fn worktree_remove_human_output_preserves_stale_cleanup_retry_command() {
     let fixture = common::repository();
+    configure_integration_base(&fixture);
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
     let pointer = stale_pointer(&fixture);
@@ -160,6 +221,7 @@ fn worktree_remove_human_output_preserves_stale_cleanup_retry_command() {
     assert_human_recovery(output, &pointer);
     assert!(!worktree.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
+    assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
 #[test]
@@ -172,7 +234,9 @@ fn branch_hygiene_cleanup_deduplicates_stale_outcomes_and_removes_unrelated_work
     }
     let pointer = stale_pointer(&fixture);
     let worktree_population = fixture.repo.worktrees().unwrap().len();
-    assert!(worktree_population >= 2);
+    assert!(worktree_population >= 3);
+    let unrelated_population = worktree_population - 1;
+    assert!(unrelated_population >= 2);
     let reply =
         json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
     assert_eq!(reply["status"], "success");
@@ -180,8 +244,8 @@ fn branch_hygiene_cleanup_deduplicates_stale_outcomes_and_removes_unrelated_work
     let result = &reply["result"];
     assert_recovery(result, &pointer, &fixture.path);
     let removed = result["removed"].as_array().unwrap();
-    assert!(removed.len() >= worktree_population);
-    assert_eq!(removed.len(), worktree_population * 2);
+    assert!(removed.len() >= unrelated_population);
+    assert_eq!(removed.len(), unrelated_population * 2);
     for branch in branches {
         assert!(
             removed
@@ -190,7 +254,12 @@ fn branch_hygiene_cleanup_deduplicates_stale_outcomes_and_removes_unrelated_work
         );
         assert!(fixture.repo.find_branch(branch, BranchType::Local).is_err());
     }
-    assert_eq!(fixture.repo.worktrees().unwrap().len(), 0);
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population - unrelated_population);
+    let skipped = result["skipped"].as_array().unwrap();
+    assert!(!skipped.is_empty());
+    let reserved = skipped.iter().find(|skip| skip["branchName"] == STALE_CHECKOUT).unwrap();
+    assert_eq!(reserved["code"], "refused");
+    assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
 #[test]
@@ -206,6 +275,7 @@ fn branch_hygiene_cleanup_human_output_preserves_stale_cleanup_retry_command() {
     assert_human_recovery(output, &pointer);
     assert!(!worktree.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
+    assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
 #[test]
@@ -216,6 +286,7 @@ fn worktree_prune_surfaces_stale_cleanup_as_an_independent_outcome() {
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
     assert_recovery(&reply["result"]["data"], &pointer, &fixture.path);
     assert_human_recovery(run(&fixture, &fixture.path, &["worktree", "prune"]), &pointer);
+    assert_stale_checkout_reserved(&fixture, &pointer);
 }
 
 fn remove_against_integration_base(base: &str, configured: bool) {
@@ -284,8 +355,7 @@ fn recovery_output_sanitizes_details_and_quotes_command_arguments() {
     assert!(text.contains("'/tmp/repo'\"'\"'s checkout'"));
 }
 
-#[test]
-fn branch_hygiene_cleanup_skips_affected_first_candidate_and_removes_unrelated_candidate() {
+fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     let fixture = common::repository();
     create_contained_branch(&fixture, AFFECTED_BRANCH);
     let affected = add_worktree(&fixture, AFFECTED_BRANCH);
@@ -321,21 +391,28 @@ fn branch_hygiene_cleanup_skips_affected_first_candidate_and_removes_unrelated_c
     let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
     assert_eq!(record["checkout"], affected.to_str().unwrap());
     assert_eq!(record["branch_ref"], format!("refs/heads/{AFFECTED_BRANCH}"));
-    record["version"] = Value::from(UNSUPPORTED_JOURNAL_VERSION);
-    let invalid_journal = serde_json::to_vec(&record).unwrap();
-    std::fs::write(&journal, &invalid_journal).unwrap();
+    let (expected_check, failure_path) = if corrupt_pointer {
+        std::fs::write(&pointer, INVALID_POINTER).unwrap();
+        (JSON_DECODE_CHECK, &pointer)
+    } else {
+        record["version"] = Value::from(UNSUPPORTED_JOURNAL_VERSION);
+        std::fs::write(&journal, serde_json::to_vec(&record).unwrap()).unwrap();
+        (JOURNAL_VERSION_CHECK, &journal)
+    };
+    let journal_bytes = std::fs::read(&journal).unwrap();
+    let pointer_bytes = std::fs::read(&pointer).unwrap();
 
     let reply =
         json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
 
     assert_eq!(reply["status"], "success");
     let result = &reply["result"];
-    assert_recovery_error(result, &pointer, &fixture.path, JOURNAL_VERSION_CHECK);
+    assert_recovery_error(result, &pointer, &fixture.path, expected_check);
     let skipped = result["skipped"].as_array().unwrap();
     assert!(!skipped.is_empty());
     let affected_skip = skipped.iter().find(|skip| skip["branchName"] == AFFECTED_BRANCH).unwrap();
     assert_eq!(affected_skip["code"], "refused");
-    assert!(affected_skip["reason"].as_str().unwrap().contains(journal.to_str().unwrap()));
+    assert!(affected_skip["reason"].as_str().unwrap().contains(failure_path.to_str().unwrap()));
     let removed = result["removed"].as_array().unwrap();
     assert!(!removed.is_empty());
     assert_eq!(removed.len(), 2);
@@ -348,10 +425,109 @@ fn branch_hygiene_cleanup_skips_affected_first_candidate_and_removes_unrelated_c
         change["kind"] == "worktree" && change["worktreePath"] == unrelated.to_str().unwrap()
     }));
     assert_eq!(std::fs::read(affected.join(common::TRACKED)).unwrap(), tracked_content);
-    assert_eq!(std::fs::read(&journal).unwrap(), invalid_journal);
+    assert_eq!(std::fs::read(&journal).unwrap(), journal_bytes);
+    assert_eq!(std::fs::read(&pointer).unwrap(), pointer_bytes);
     assert!(pointer.is_file());
     assert!(fixture.repo.find_branch(AFFECTED_BRANCH, BranchType::Local).is_ok());
     assert!(fixture.repo.find_branch(UNRELATED_BRANCH, BranchType::Local).is_err());
     assert!(!unrelated.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population - 1);
+}
+
+#[test]
+fn branch_hygiene_cleanup_skips_affected_first_candidate_and_removes_unrelated_candidate() {
+    hygiene_cleanup_skips_affected_first_candidate(false);
+}
+
+#[test]
+fn branch_hygiene_cleanup_protects_corrupt_pointer_checkout_and_removes_unrelated_candidate() {
+    hygiene_cleanup_skips_affected_first_candidate(true);
+}
+
+#[test]
+fn unknown_cleanup_scope_refuses_both_worktree_removal_modes_and_preserves_targets() {
+    let mut refused = 0;
+    for with_branch in [false, true] {
+        let fixture = common::repository();
+        configure_integration_base(&fixture);
+        create_contained_branch(&fixture, LANDED_BRANCH);
+        let worktree = add_worktree(&fixture, LANDED_BRANCH);
+        let pointer = unknown_scope_pointer(&fixture);
+        let registrations = fixture.repo.worktrees().unwrap().len();
+        assert!(registrations >= 1);
+        let tip = fixture
+            .repo
+            .find_branch(LANDED_BRANCH, BranchType::Local)
+            .unwrap()
+            .get()
+            .target()
+            .unwrap();
+        let content = std::fs::read(worktree.join(common::TRACKED)).unwrap();
+        let mut arguments = vec!["worktree", "remove", worktree.to_str().unwrap(), "--json"];
+        if with_branch {
+            arguments.push("--with-branch");
+        }
+        let output = run(&fixture, &fixture.path, &arguments);
+        assert!(!output.status.success(), "{output:?}");
+        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_failure(&reply, RECOVERY_CODE, "refused");
+        let message = reply["message"].as_str().unwrap();
+        assert!(message.contains(pointer.to_str().unwrap()), "{message}");
+        assert!(message.contains(JSON_DECODE_CHECK), "{message}");
+        assert_eq!(std::fs::read(worktree.join(common::TRACKED)).unwrap(), content);
+        assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations);
+        assert_eq!(
+            fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).unwrap().get().target(),
+            Some(tip)
+        );
+        assert_eq!(std::fs::read_to_string(&pointer).unwrap(), INVALID_POINTER);
+        refused += 1;
+    }
+    assert_eq!(refused, 2);
+}
+
+#[test]
+fn unknown_cleanup_scope_skips_existing_checkout_and_branch_only_hygiene_candidates() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, LANDED_BRANCH);
+    let worktree = add_worktree(&fixture, LANDED_BRANCH);
+    create_contained_branch(&fixture, SECOND_LANDED_BRANCH);
+    let pointer = unknown_scope_pointer(&fixture);
+    let registrations = fixture.repo.worktrees().unwrap().len();
+    assert!(registrations >= 1);
+    let branches = [LANDED_BRANCH, SECOND_LANDED_BRANCH];
+    let tips = branches
+        .iter()
+        .map(|name| {
+            fixture.repo.find_branch(name, BranchType::Local).unwrap().get().target().unwrap()
+        })
+        .collect::<Vec<_>>();
+    let report = json(&fixture, &fixture.path, &["branch", "hygiene"]);
+    let candidates = report["result"]["entries"].as_array().unwrap();
+    assert!(candidates.len() >= 2);
+    for branch in branches {
+        assert!(candidates.iter().any(|candidate| candidate["branchName"] == branch));
+    }
+    let content = std::fs::read(worktree.join(common::TRACKED)).unwrap();
+
+    let reply =
+        json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
+
+    assert_eq!(reply["status"], "success");
+    let result = &reply["result"];
+    assert_recovery(result, &pointer, &fixture.path);
+    let skipped = result["skipped"].as_array().unwrap();
+    assert!(skipped.len() >= 2);
+    for (branch, tip) in branches.into_iter().zip(tips) {
+        let skip = skipped.iter().find(|skip| skip["branchName"] == branch).unwrap();
+        assert_eq!(skip["code"], "refused");
+        assert!(skip["reason"].as_str().unwrap().contains(pointer.to_str().unwrap()));
+        assert_eq!(
+            fixture.repo.find_branch(branch, BranchType::Local).unwrap().get().target(),
+            Some(tip)
+        );
+    }
+    assert!(result["removed"].as_array().unwrap().is_empty());
+    assert_eq!(std::fs::read(worktree.join(common::TRACKED)).unwrap(), content);
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations);
 }

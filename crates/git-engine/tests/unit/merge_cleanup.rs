@@ -1833,3 +1833,243 @@ fn untrusted_merge_cleanup_scope_preserves_missing_registration_after_forged_pat
         registrations.len()
     );
 }
+
+#[cfg(unix)]
+fn assert_cleanup_recovery_cause(
+    error: &shared_errors::Error,
+    path: &std::path::Path,
+    check: &str,
+    json: bool,
+) {
+    use std::error::Error as _;
+
+    let mut causes: Vec<&dyn std::error::Error> = vec![error];
+    let mut cause = error.source();
+    while let Some(source) = cause {
+        causes.push(source);
+        cause = source.source();
+    }
+    assert!(causes.len() >= 3, "runtime recovery cause population");
+    assert!(causes.iter().any(|source| matches!(
+        source.downcast_ref::<shared_errors::Error>(),
+        Some(shared_errors::Error::MergeCleanupRecovery { path: actual, check: actual_check, .. })
+            if actual == path && *actual_check == check
+    )), "{error}");
+    if json {
+        assert!(causes.iter().any(|source| source.is::<serde_json::Error>()));
+    } else {
+        assert!(causes.iter().any(|source| source.is::<std::io::Error>()));
+    }
+    let detail = error.to_string();
+    assert!(detail.contains(path.to_str().expect("diagnostic path")), "{detail}");
+    assert!(detail.contains(check), "{detail}");
+}
+
+#[cfg(unix)]
+fn restore_replay_fixture_checkout(fixture: &DetachedReplayFixture) {
+    std::fs::rename(&fixture.staged, &fixture.checkout).expect("restore existing checkout");
+    let linked = git2::Repository::open(&fixture.checkout).expect("restored repository");
+    linked.set_head("refs/heads/feature").expect("reattach feature");
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_cleanup_json_preserves_existing_checkout_and_reports_decode_cause() {
+    const JSON_DECODE: &str = "cleanup record JSON decoding";
+    let mut checked = 0;
+    for corrupt_pointer in [true, false] {
+        let fixture = detached_replay_fixture();
+        restore_replay_fixture_checkout(&fixture);
+        let corrupt = if corrupt_pointer { &fixture.pointer } else { &fixture.record };
+        std::fs::write(corrupt, b"{").expect("corrupt cleanup JSON");
+        let population = fixture.repo.worktrees().expect("registrations").len();
+        assert_eq!(population, 1);
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        let error = git_engine::remove_worktree(
+            repo_path,
+            fixture.checkout.to_str().expect("checkout path"),
+            0,
+        )
+        .expect_err("corrupt journal owns existing checkout");
+        assert_cleanup_recovery_cause(&error, corrupt, JSON_DECODE, true);
+        assert_eq!(
+            std::fs::read(fixture.checkout.join("tracked")).expect("retained file"),
+            b"tracked"
+        );
+        assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+        assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), population);
+        let result = git_engine::prune_worktrees(repo_path).expect("scoped recovery outcomes");
+        assert_recovery_requires_attention(&result);
+        assert!(result.pruned_registrations.is_empty());
+        assert_eq!(std::fs::read(corrupt).expect("corrupt record unchanged"), b"{");
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_pointer_with_valid_companion_reserves_only_its_existing_checkout() {
+    let fixture = detached_replay_fixture();
+    restore_replay_fixture_checkout(&fixture);
+    std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
+    let unrelated =
+        fixture._checkout_root.path().canonicalize().expect("checkout root").join("unrelated");
+    let commit = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
+    let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.repo.worktree("unrelated", &unrelated, Some(&options)).expect("unrelated checkout");
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 2);
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let removed = git_engine::remove_worktree(repo_path, unrelated.to_str().expect("path"), 0)
+        .expect("validated companion proves unrelated removal safe");
+    assert_eq!(removed.cleanup_recovery.len(), 1);
+    assert_eq!(
+        removed.cleanup_recovery[0].status,
+        shared_types::StagedPathStatus::RequiresAttention
+    );
+    assert!(!unrelated.exists());
+    assert_eq!(std::fs::read(fixture.checkout.join("tracked")).expect("retained file"), b"tracked");
+    assert_eq!(fixture.repo.worktrees().expect("retained registration").len(), population - 1);
+    assert!(fixture.pointer.is_file());
+    assert!(fixture.record.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn corrupt_pointer_without_companion_preserves_existing_checkout() {
+    let fixture = detached_replay_fixture();
+    restore_replay_fixture_checkout(&fixture);
+    let intent = fixture.repo.commondir().join(format!(
+        "{TEST_STAGING_INTENT_PREFIX}{}.json",
+        fixture.staging.file_name().expect("staging name").to_string_lossy()
+    ));
+    std::fs::remove_file(&intent).expect("missing companion intent");
+    std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 1);
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let error = git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
+        .expect_err("unknown scope protects existing checkout");
+    assert_cleanup_recovery_cause(&error, &fixture.pointer, "cleanup record JSON decoding", true);
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+    assert_eq!(fixture.repo.worktrees().expect("retained registration").len(), population);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_pointer_open_failure_preserves_os_cause_and_actual_path() {
+    let fixture = detached_replay_fixture();
+    restore_replay_fixture_checkout(&fixture);
+    let original = fixture.pointer.with_extension("saved");
+    std::fs::rename(&fixture.pointer, &original).expect("save pointer");
+    std::os::unix::fs::symlink(&original, &fixture.pointer).expect("untrusted pointer symlink");
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 1);
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let error = git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
+        .expect_err("NOFOLLOW pointer failure protects checkout");
+    assert_cleanup_recovery_cause(
+        &error,
+        &fixture.pointer,
+        "cleanup record open without following symlinks",
+        false,
+    );
+    assert!(fixture.checkout.join("tracked").is_file());
+    assert_eq!(fixture.repo.worktrees().expect("retained registration").len(), population);
+    assert!(std::fs::symlink_metadata(&fixture.pointer).expect("preserved pointer").is_symlink());
+}
+
+#[cfg(unix)]
+#[test]
+fn forged_current_cleanup_scope_never_releases_the_real_checkout() {
+    let mut checked = 0;
+    for corrupt_pointer in [true, false] {
+        let fixture = detached_replay_fixture();
+        if corrupt_pointer {
+            restore_replay_fixture_checkout(&fixture);
+            std::fs::write(&fixture.pointer, b"{").expect("corrupt pointer");
+        }
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                .expect("JSON");
+        journal["checkout"] = serde_json::json!(fixture._checkout_root.path().join("forged"));
+        journal["branch_ref"] = serde_json::json!("refs/heads/forged");
+        if !corrupt_pointer {
+            journal["quarantine"] = serde_json::json!({
+                "path": fixture.staging.parent().expect("staging root").join("outside"),
+                "staged": journal["checkout_identity"],
+                "quarantine": journal["staging_identity"],
+            });
+        }
+        std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("forged JSON"))
+            .expect("forged journal");
+        let population = fixture.repo.worktrees().expect("registrations").len();
+        assert_eq!(population, 1);
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        let error =
+            git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
+                .expect_err("forged supported-version scope is not ownership proof");
+        assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+        let pruned = git_engine::prune_worktrees(repo_path).expect("report independent failures");
+        assert_recovery_requires_attention(&pruned);
+        assert!(pruned.pruned_registrations.is_empty());
+        assert!(pruned.cleanup_recovery.len() >= 2, "primary and discovery failures");
+        assert!(pruned.cleanup_recovery.iter().any(|outcome| {
+            outcome.detail.as_ref().is_some_and(|detail| detail.contains("ownership discovery"))
+        }));
+        assert_eq!(fixture.repo.worktrees().expect("reserved registration").len(), population);
+        let preserved = if corrupt_pointer { &fixture.checkout } else { &fixture.staged };
+        assert_eq!(std::fs::read(preserved.join("tracked")).expect("preserved file"), b"tracked");
+        assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn detached_stale_cleanup_allows_unrelated_checkout_removal_but_reserves_branch_deletion() {
+    let fixture = detached_replay_fixture();
+    let mut journal: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal")).expect("JSON");
+    journal["version"] = serde_json::json!(u8::MAX);
+    std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("stale JSON"))
+        .expect("stale journal");
+    let head = fixture.repo.head().expect("HEAD");
+    fixture
+        .repo
+        .config()
+        .expect("config")
+        .set_str("gitvane.integrationBase", head.name().expect("base name"))
+        .expect("base");
+    let commit = head.peel_to_commit().expect("commit");
+    let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
+    let unrelated = fixture._checkout_root.path().canonicalize().expect("root").join("unrelated");
+    let mut options = git2::WorktreeAddOptions::new();
+    options.reference(Some(branch.get()));
+    fixture.repo.worktree("unrelated", &unrelated, Some(&options)).expect("unrelated checkout");
+    let population = fixture.repo.worktrees().expect("registrations").len();
+    assert_eq!(population, 2);
+    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+    let request = shared_types::WorktreeRemoveWithBranchRequest {
+        worktree_path: unrelated.to_str().expect("path").to_owned(),
+        branch_name: "unrelated".to_owned(),
+    };
+    let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+        .expect_err("detached cleanup cannot independently identify its branch");
+    assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+    assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), population);
+    assert!(unrelated.join("tracked").is_file());
+    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_ok());
+    let result = git_engine::remove_worktree(repo_path, unrelated.to_str().expect("path"), 0)
+        .expect("plain unrelated removal preserves all branches");
+    assert_eq!(result.cleanup_recovery.len(), 1);
+    assert!(!unrelated.exists());
+    assert_eq!(fixture.repo.worktrees().expect("reserved registration").len(), population - 1);
+    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_ok());
+    assert!(fixture.staged.join("tracked").is_file());
+}

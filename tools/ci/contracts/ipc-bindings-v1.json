@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "d99bc7ef2ec4c0c087023f3eb7702427a2bd475b",
+  "baselineCommit": "34ee6491f39fc457d5e76770e9a750c29c0df3c1",
   "commandCount": 422,
   "commands": [
     "get_host_platform",
@@ -426,6 +426,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 298198,
-  "sha256": "05acba715606ad4a31d870f739057eac6672309ff87cce3cfb6ea9280fda2cb2"
+  "byteLength": 298328,
+  "sha256": "4d6d1c0e9b9d4a9f8c72d8a417efccd24980f60162bf65e4f548acabe741f8bb"
 }

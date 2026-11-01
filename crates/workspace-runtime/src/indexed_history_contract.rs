@@ -193,7 +193,8 @@ impl ReadOperation {
                     && start.checked_add(u64::from(*count)).is_some()
             }
             Self::ResolveMergeBase { base_sha, head_sha } => sha(base_sha) && sha(head_sha),
-            Self::BranchHygiene { stale_after_days, .. } => {
+            Self::BranchHygiene { stale_after_days, .. }
+            | Self::PrepareBranchCleanup { stale_after_days, .. } => {
                 (crate::branch_hygiene::MIN_STALE_AFTER_DAYS
                     ..=crate::branch_hygiene::MAX_STALE_AFTER_DAYS)
                     .contains(stale_after_days)
@@ -672,6 +673,7 @@ impl ReadResult {
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::BranchHygiene(_)
+                | Self::PrepareBranchCleanup(_)
                 | Self::Tags(_)
                 | Self::Status(_)
                 | Self::StatusSnapshot(_)

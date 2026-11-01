@@ -839,6 +839,15 @@ fn assert_cleanup_protects_configured_worktree_base(worktree_config: bool) {
         let protected = git_engine::protected_worktree_base_branches(scratch.path()).unwrap();
         assert!(!protected.is_empty());
         assert!(protected.contains(LINKED_BRANCH));
+        let metadata = git_engine::repository_metadata(scratch.path()).unwrap();
+        let bound_protected = git_engine::with_repository_binding(
+            std::path::Path::new(scratch.path()),
+            &metadata,
+            || git_engine::protected_worktree_base_branches(scratch.path()),
+        )
+        .unwrap();
+        assert!(!bound_protected.is_empty());
+        assert!(bound_protected.contains(LINKED_BRANCH));
         let refused = git_engine::cleanup_branch(
             scratch.path(),
             &candidate,

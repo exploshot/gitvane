@@ -16,9 +16,9 @@ use shared_types::{
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::{CleanupWorktreeBlocker, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
-#[cfg(unix)]
-use crate::repository::repository_directory_error;
 use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
+#[cfg(unix)]
+use crate::repository::{open_worktree_admin_repository, repository_directory_error};
 use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
     UpstreamHistory, WalkedCommit,
@@ -136,7 +136,7 @@ fn missing_worktree_config(repository: &Repository, name: &str) -> Result<Config
         }
         identities.push((metadata.dev(), metadata.ino()));
     }
-    let dependent = Repository::open_bare(&admin).map_err(|error| git_err(OPERATION, error))?;
+    let dependent = open_worktree_admin_repository(&admin, OPERATION)?;
     for (opened, expected) in [(dependent.path(), &admin), (dependent.commondir(), &common)] {
         let canonical =
             opened.canonicalize().map_err(|error| repository_directory_error(opened, error))?;

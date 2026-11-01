@@ -393,6 +393,7 @@ pub enum RemoteConnectFailureCode {
     InvalidIntent,
     InputTooLarge,
     UnsupportedHost,
+    AppArmorProfileUnavailable,
     ConsentMissing,
     ConsentArtifactUnapproved,
     ConsentUnreadable,
@@ -470,6 +471,9 @@ impl RemoteConnectFailure {
             Error::InvalidIntent { .. } => (Code::InvalidIntent, None),
             Error::InputTooLarge => (Code::InputTooLarge, None),
             Error::UnsupportedHost => (Code::UnsupportedHost, Some(Phase::Capability)),
+            Error::AppArmorProfileUnavailable { .. } => {
+                (Code::AppArmorProfileUnavailable, Some(Phase::Launch))
+            }
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),

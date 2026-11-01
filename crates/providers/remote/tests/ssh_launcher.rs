@@ -67,7 +67,7 @@ impl Fixture {
             ("uname", "#!/bin/sh\ncat \"$GITVANE_FIXTURE_ROOT/remote-platform\"\n"),
             (
                 "stat",
-                "#!/bin/sh\ncase \"$2\" in\n%u) cat \"$GITVANE_FIXTURE_ROOT/resource-owner\" ;;\n%a) case \"$(/usr/bin/uname -s)\" in\nDarwin) /usr/bin/stat -f '%OLp' \"$4\" ;;\nLinux) /usr/bin/stat \"$@\" ;;\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$2\" in\n%u) cat \"$GITVANE_FIXTURE_ROOT/resource-owner\" ;;\n%a|%h) case \"$(/usr/bin/uname -s)\" in\nDarwin) case \"$2\" in\n%a) /usr/bin/stat -f '%OLp' \"$4\" ;;\n%h) /usr/bin/stat -f '%l' \"$4\" ;;\nesac ;;\nLinux) /usr/bin/stat \"$@\" ;;\n*) exit 1 ;;\nesac ;;\n*) exit 1 ;;\nesac\n",
             ),
         ] {
             let executable = directory.join(name);
@@ -98,6 +98,11 @@ impl Fixture {
             fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
         }
         fs::create_dir_all(fixture.trusted_resources().join("sidecars")).unwrap();
+        for name in ["cloud-hypervisor", "virtiofsd", "manifest.json"] {
+            let path = fixture.trusted_resources().join("sidecars").join(name);
+            fs::write(&path, b"packaged sidecar fixture").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(FIXTURE_EXECUTABLE_MODE)).unwrap();
+        }
         fixture
     }
     fn trusted_resources(&self) -> PathBuf {
@@ -268,17 +273,26 @@ async fn retained_launcher_uses_fixed_trust_arguments_and_owner_eof_reaps_child(
         "GITVANE_RESOURCE_DIR='{}'; \
          PATH='/run/current-system/sw/bin:/usr/bin:/bin'; export PATH; \
          export {DAEMON_READY_NONCE_ENV} GITVANE_RESOURCE_DIR; unset GITVANE_REQUIRED_APPARMOR_PROFILE; \
-         gitvane_resource_refusal() {{ printf '%s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
+         resource_name=.; gitvane_resource_refusal() {{ printf '%s %s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' \"$resource_name\" >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
            Linux) GITVANE_RESOURCE_DIR='{PACKAGED_RESOURCES}'; \
-             root_uid=0; non_root_write_mode=18; \
-             for directory in '{PACKAGED_RESOURCES}' '{PACKAGED_RESOURCES}/sidecars'; do \
-               [ -d \"$directory\" ] && [ ! -L \"$directory\" ] || gitvane_resource_refusal; \
-               owner=$(stat -c '%u' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
-               mode=$(stat -c '%a' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+             root_uid=0; non_root_write_mode=18; single_link=1; \
+             for resource_name in . sidecars sidecars/cloud-hypervisor sidecars/virtiofsd sidecars/manifest.json; do \
+               resource_path=\"$GITVANE_RESOURCE_DIR\"; \
+               if [ \"$resource_name\" != . ]; then resource_path=\"$resource_path/$resource_name\"; fi; \
+               [ ! -L \"$resource_path\" ] || gitvane_resource_refusal; \
+               case \"$resource_name\" in \
+                 .|sidecars) [ -d \"$resource_path\" ] || gitvane_resource_refusal ;; \
+                 *) [ -f \"$resource_path\" ] && [ -r \"$resource_path\" ] || gitvane_resource_refusal; \
+                    links=$(stat -c '%h' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
+                    [ \"$links\" = \"$single_link\" ] || gitvane_resource_refusal ;; \
+               esac; \
+               owner=$(stat -c '%u' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
+               mode=$(stat -c '%a' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
                case \"$mode\" in ''|*[!0-7]*|?????*) gitvane_resource_refusal ;; esac; \
                [ \"$owner\" = \"$root_uid\" ] && [ \"$((0$mode & non_root_write_mode))\" -eq 0 ] || gitvane_resource_refusal; \
+               case \"$resource_name\" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x \"$resource_path\" ] || gitvane_resource_refusal ;; esac; \
              done ;; \
            Darwin) ;; \
            *) gitvane_resource_refusal ;; \
@@ -474,15 +488,15 @@ async fn absent_apparmor_launches_daemon_without_transition() {
     );
 }
 
-async fn assert_resource_refusal(fixture: &Fixture) {
+async fn assert_resource_refusal(fixture: &Fixture, expected_path: &str) {
     let prepared = fixture.shell_receipt();
     let mut launcher = SshDaemonLauncher::start(fixture.config(), &prepared).unwrap();
     let error =
         tokio::time::timeout(DEADLINE, launcher.wait_for_exit()).await.unwrap().unwrap_err();
     assert!(
-        matches!(&error, Error::ResourceDirectoryUnavailable { path } if *path == PACKAGED_RESOURCES)
+        matches!(&error, Error::ResourceDirectoryUnavailable { path } if *path == expected_path)
     );
-    assert!(error.to_string().contains(PACKAGED_RESOURCES));
+    assert!(error.to_string().contains(expected_path));
     assert_eq!(
         error.typed_code_class(),
         ("remote_connect_resource_directory_unavailable", shared_errors::ErrorClass::Refused)
@@ -504,7 +518,7 @@ async fn assert_resource_refusal(fixture: &Fixture) {
         !Path::new(prepared.executable_path()).parent().unwrap().join("daemon-started").exists()
     );
     assert!(
-        matches!(launcher.shutdown().await, Err(Error::ResourceDirectoryUnavailable { path }) if path == PACKAGED_RESOURCES)
+        matches!(launcher.shutdown().await, Err(Error::ResourceDirectoryUnavailable { path }) if path == expected_path)
     );
 }
 
@@ -539,7 +553,11 @@ async fn missing_packaged_directory_or_sidecars_returns_typed_refusal() {
     for missing in ["", "sidecars"] {
         let fixture = Fixture::shell("apparmor-absent");
         fs::remove_dir_all(fixture.trusted_resources().join(missing)).unwrap();
-        assert_resource_refusal(&fixture).await;
+        assert_resource_refusal(
+            &fixture,
+            format!("{PACKAGED_RESOURCES}/{missing}").trim_end_matches('/'),
+        )
+        .await;
         checked += 1;
     }
     assert_eq!(checked, 2);
@@ -549,7 +567,7 @@ async fn missing_packaged_directory_or_sidecars_returns_typed_refusal() {
 async fn non_root_packaged_directory_returns_typed_refusal() {
     let fixture = Fixture::shell("apparmor-loaded");
     fs::write(fixture.root.path().join("resource-owner"), b"1000\n").unwrap();
-    assert_resource_refusal(&fixture).await;
+    assert_resource_refusal(&fixture, PACKAGED_RESOURCES).await;
 }
 
 #[tokio::test]
@@ -564,7 +582,11 @@ async fn writable_packaged_directories_return_typed_refusal() {
                 fs::Permissions::from_mode(mode),
             )
             .unwrap();
-            assert_resource_refusal(&fixture).await;
+            assert_resource_refusal(
+                &fixture,
+                format!("{PACKAGED_RESOURCES}/{directory}").trim_end_matches('/'),
+            )
+            .await;
             checked += 1;
         }
     }
@@ -580,7 +602,11 @@ async fn symlinked_packaged_directories_return_typed_refusal() {
         let moved = fixture.root.path().join("moved-resources");
         fs::rename(&path, &moved).unwrap();
         std::os::unix::fs::symlink(moved, path).unwrap();
-        assert_resource_refusal(&fixture).await;
+        assert_resource_refusal(
+            &fixture,
+            format!("{PACKAGED_RESOURCES}/{directory}").trim_end_matches('/'),
+        )
+        .await;
         checked += 1;
     }
     assert_eq!(checked, 2);
@@ -619,16 +645,27 @@ async fn resource_refusal_requires_matching_nonce_line_and_exit() {
     let mut checked = 0;
     for (marker, code) in [
         ("", RESOURCE_REFUSAL_EXIT),
-        ("GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE wrong-nonce", RESOURCE_REFUSAL_EXIT),
+        ("GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE", RESOURCE_REFUSAL_EXIT),
         (
-            "prefix GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE",
+            "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE ../unknown",
             RESOURCE_REFUSAL_EXIT,
         ),
         (
-            "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE suffix",
+            "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE wrong-nonce sidecars/virtiofsd",
             RESOURCE_REFUSAL_EXIT,
         ),
-        ("GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE", DAEMON_FAILURE_EXIT),
+        (
+            "prefix GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE sidecars/virtiofsd",
+            RESOURCE_REFUSAL_EXIT,
+        ),
+        (
+            "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE sidecars/virtiofsd suffix",
+            RESOURCE_REFUSAL_EXIT,
+        ),
+        (
+            "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE $GITVANE_READY_NONCE sidecars/virtiofsd",
+            DAEMON_FAILURE_EXIT,
+        ),
     ] {
         let fixture = Fixture::shell("apparmor-absent");
         let prepared = fixture.shell_receipt();
@@ -647,7 +684,7 @@ async fn resource_refusal_requires_matching_nonce_line_and_exit() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 5);
+    assert_eq!(checked, 7);
 }
 
 #[tokio::test]

@@ -19,9 +19,7 @@ pub enum RemoteConnectError {
     UnsupportedHost,
     #[error("remote AppArmor profile {profile} is unavailable")]
     AppArmorProfileUnavailable { profile: &'static str },
-    #[error(
-        "remote packaged resource directory {path} or its sidecars directory is missing or untrusted"
-    )]
+    #[error("remote packaged resource {path} is missing or untrusted")]
     ResourceDirectoryUnavailable { path: &'static str },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,

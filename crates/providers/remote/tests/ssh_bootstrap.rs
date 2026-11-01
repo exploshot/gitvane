@@ -426,7 +426,7 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
 async fn missing_system_sidecars_refuse_resource_staging() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
-    fs::remove_dir(system_sidecars(&fixture)).unwrap();
+    fs::remove_dir_all(system_sidecars(&fixture)).unwrap();
     fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
     fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
@@ -440,11 +440,67 @@ async fn missing_system_sidecars_refuse_resource_staging() {
     .await;
     assert!(matches!(
         result,
-        Err(RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane" })
+        Err(RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane/sidecars" })
     ));
     assert!(!fixture.root.path().join("serving").exists());
     assert!(!fixture.runtime().exists());
     assert!(!installed_resources(&fixture).join("sidecars").exists());
+}
+
+#[tokio::test]
+async fn missing_packaged_files_refuse_launch_with_and_without_resource_bundle() {
+    let mut checked = 0;
+    for with_bundle in [true, false] {
+        let population = Fixture::new("normal", HELPER);
+        let mut names: Vec<_> = fs::read_dir(system_sidecars(&population))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 3);
+        for name in names {
+            let fixture = Fixture::new("normal", HELPER);
+            let resources = resource_fixture(fixture.root.path());
+            provision_system_sidecars(&fixture, &resources);
+            fs::remove_file(system_sidecars(&fixture).join(&name)).unwrap();
+            let staged = fixture.staged().await;
+            let result = if with_bundle {
+                let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
+                let consent = resource_token(&fixture, &bundle);
+                prepare_and_launch_with_resources(
+                    staged,
+                    fixture.config.intent.clone(),
+                    bundle,
+                    &consent,
+                )
+                .await
+            } else {
+                prepare_and_launch(staged, fixture.config.intent.clone()).await
+            };
+            let error = match result {
+                Err(error) => error,
+                Ok(_) => panic!("launched without packaged sidecar {name:?}"),
+            };
+            let expected_path = format!("/usr/lib/GitVane/sidecars/{}", name.to_str().unwrap());
+            assert!(error.to_string().contains(&expected_path));
+            let failure = shared_types::remote_connect::RemoteConnectFailure::from_error(&error);
+            assert_eq!(failure.code(), shared_types::remote_connect::RemoteConnectFailureCode::ResourceDirectoryUnavailable);
+            let mut primary = &error;
+            while let RemoteConnectError::CleanupFailed { primary: nested, .. } = primary {
+                primary = nested;
+            }
+            assert!(
+                matches!(primary, RemoteConnectError::ResourceDirectoryUnavailable { path } if *path == expected_path)
+            );
+            assert!(!fixture.root.path().join("serving").exists());
+            assert!(!installed_resources(&fixture).join("sidecars").exists());
+            if with_bundle {
+                assert!(!fixture.runtime().exists());
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 6);
 }
 
 #[tokio::test]

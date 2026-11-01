@@ -3,8 +3,8 @@ use crate::resource_bundle::VerifiedResourceBundle;
 use crate::ssh_capture;
 use crate::ssh_invocation::{HARDENED_SSH_ARGUMENTS, add_pinned_host, add_port, quote};
 use crate::ssh_launcher::{
-    LINUX_RESOURCE_DIRECTORY, LaunchRefusal, RESOURCE_REFUSAL_EXIT, RESOURCE_REFUSAL_MARKER,
-    classify_launch_error,
+    LINUX_RESOURCE_DIRECTORY, LINUX_RESOURCE_PATHS, LaunchRefusal, RESOURCE_REFUSAL_EXIT,
+    RESOURCE_REFUSAL_MARKER, classify_launch_error,
 };
 use crate::{Cancellation, SshLauncherConfig, VerifiedDaemonArtifact};
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
@@ -212,7 +212,7 @@ async fn stage_resource_files(
             resource.name.to_owned(),
             resource.length.to_string(),
             resource.digest,
-            nonce,
+            nonce.clone(),
         ]);
         let capture = execute(
             &capabilities.trust,
@@ -224,8 +224,11 @@ async fn stage_resource_files(
         )
         .await?;
         let status = capture.status.map_err(|error| {
-            let refusal = (capture.stdout == format!("{refusal_marker}\n").as_bytes())
-                .then_some(LaunchRefusal::Resources);
+            let refusal = LINUX_RESOURCE_PATHS.into_iter().find_map(|(name, path)| {
+                let refusal = LaunchRefusal::Resources { name, path };
+                (capture.stdout == format!("{}\n", refusal.marker(&nonce)).as_bytes())
+                    .then_some(refusal)
+            });
             classify_launch_error(error, refusal)
         });
         match status {

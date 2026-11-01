@@ -7,7 +7,7 @@ root_uid=0
 non_root_write_mode=18
 single_link=1
 resource_directory_refusal() {
-    printf '%s\n' "$resource_refusal_marker"
+    printf '%s %s\n' "$resource_refusal_marker" "$1"
     exit "$resource_refusal_exit"
 }
 [ "$#" = 9 ] || fail
@@ -42,15 +42,16 @@ case "$kind" in
     sidecars)
         if [ "$os" = linux ]; then
             cat > /dev/null || fail
-            for directory in "$system_sidecar_root" "$system_sidecar_root/sidecars"; do
-                [ -d "$directory" ] && [ ! -L "$directory" ] || resource_directory_refusal
-                (metadata "$directory"; [ "$owner" = "$root_uid" ] && [ "$((mode & non_root_write_mode))" -eq 0 ]) || resource_directory_refusal
+            for name in . sidecars; do
+                directory="$system_sidecar_root"
+                if [ "$name" != . ]; then directory="$directory/$name"; fi
+                [ -d "$directory" ] && [ ! -L "$directory" ] || resource_directory_refusal "$name"
+                (metadata "$directory"; [ "$owner" = "$root_uid" ] && [ "$((mode & non_root_write_mode))" -eq 0 ]) || resource_directory_refusal "$name"
             done
             destination="$system_sidecar_root/$6"
-            [ -f "$destination" ] && [ ! -L "$destination" ] || fail
-            metadata "$destination"
-            [ "$owner" = "$root_uid" ] && [ "$links" = "$single_link" ] && [ "$((mode & non_root_write_mode))" -eq 0 ] || fail
-            case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x "$destination" ] || fail ;; esac
+            [ -f "$destination" ] && [ -r "$destination" ] && [ ! -L "$destination" ] || resource_directory_refusal "$6"
+            (metadata "$destination"; [ "$owner" = "$root_uid" ] && [ "$links" = "$single_link" ] && [ "$((mode & non_root_write_mode))" -eq 0 ]) || resource_directory_refusal "$6"
+            case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x "$destination" ] || resource_directory_refusal "$6" ;; esac
             size=$(wc -c < "$destination")
             [ "$size" -eq "$7" ] || fail
             checksum=$(sha256sum < "$destination")

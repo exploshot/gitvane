@@ -22,10 +22,18 @@ const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
 pub(crate) const LINUX_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+pub(crate) const LINUX_RESOURCE_PATHS: [(&str, &str); 5] = [
+    (".", LINUX_RESOURCE_DIRECTORY),
+    ("sidecars", "/usr/lib/GitVane/sidecars"),
+    ("sidecars/cloud-hypervisor", "/usr/lib/GitVane/sidecars/cloud-hypervisor"),
+    ("sidecars/virtiofsd", "/usr/lib/GitVane/sidecars/virtiofsd"),
+    ("sidecars/manifest.json", "/usr/lib/GitVane/sidecars/manifest.json"),
+];
 pub(crate) const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
 pub(crate) const RESOURCE_REFUSAL_EXIT: i32 = 94;
 const ROOT_UID: u32 = 0;
 const NON_ROOT_WRITE_MODE: u32 = 0o022;
+const SINGLE_LINK: u32 = 1;
 const LAUNCH_PATH: &str = "/run/current-system/sw/bin:/usr/bin:/bin";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
@@ -96,10 +104,10 @@ impl SshDaemonLauncher {
             .map_err(|_| io(Phase::Launch, "ready_nonce", std::io::ErrorKind::Other.into()))?;
         let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let ready_line = daemon_ready_line(&nonce);
-        let refusals = vec![
-            RefusalMarker::new(LaunchRefusal::Profile, &nonce),
-            RefusalMarker::new(LaunchRefusal::Resources, &nonce),
-        ];
+        let mut refusals = vec![RefusalMarker::new(LaunchRefusal::Profile, &nonce)];
+        refusals.extend(LINUX_RESOURCE_PATHS.map(|(name, path)| {
+            RefusalMarker::new(LaunchRefusal::Resources { name, path }, &nonce)
+        }));
         let mut command = command(&config, receipt, &nonce)?;
         let child = spawn_with_retry(|| command.spawn())
             .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
@@ -197,21 +205,25 @@ enum Stream {
 #[derive(Clone, Copy)]
 pub(crate) enum LaunchRefusal {
     Profile,
-    Resources,
+    Resources { name: &'static str, path: &'static str },
 }
 impl LaunchRefusal {
     fn exit_code(self) -> i32 {
         match self {
             Self::Profile => APPARMOR_REFUSAL_EXIT,
-            Self::Resources => RESOURCE_REFUSAL_EXIT,
+            Self::Resources { .. } => RESOURCE_REFUSAL_EXIT,
         }
     }
     fn error(self) -> Error {
         match self {
             Self::Profile => Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE },
-            Self::Resources => {
-                Error::ResourceDirectoryUnavailable { path: LINUX_RESOURCE_DIRECTORY }
-            }
+            Self::Resources { path, .. } => Error::ResourceDirectoryUnavailable { path },
+        }
+    }
+    pub(crate) fn marker(self, nonce: &str) -> String {
+        match self {
+            Self::Profile => format!("{APPARMOR_REFUSAL_MARKER} {nonce}"),
+            Self::Resources { name, .. } => format!("{RESOURCE_REFUSAL_MARKER} {nonce} {name}"),
         }
     }
 }
@@ -224,13 +236,9 @@ struct RefusalMarker {
 }
 impl RefusalMarker {
     fn new(refusal: LaunchRefusal, nonce: &str) -> Self {
-        let marker = match refusal {
-            LaunchRefusal::Profile => APPARMOR_REFUSAL_MARKER,
-            LaunchRefusal::Resources => RESOURCE_REFUSAL_MARKER,
-        };
         Self {
             refusal,
-            marker: format!("{marker} {nonce}").into_bytes(),
+            marker: refusal.marker(nonce).into_bytes(),
             matched: 0,
             skip_line: false,
             seen: false,
@@ -497,21 +505,31 @@ fn command(
     if let Some(user) = &config.user {
         command.arg("-l").arg(user);
     }
+    let resource_names = LINUX_RESOURCE_PATHS.map(|(name, _)| name).join(" ");
     let remote = format!(
         "{DAEMON_READY_NONCE_ENV}='{nonce}'; {RESOURCE_DIRECTORY_ENV}='{resources}'; \
          PATH='{LAUNCH_PATH}'; export PATH; \
          export {DAEMON_READY_NONCE_ENV} {RESOURCE_DIRECTORY_ENV}; unset {APPARMOR_REQUIRED_ENV}; \
-         gitvane_resource_refusal() {{ printf '%s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
+         resource_name=.; gitvane_resource_refusal() {{ printf '%s %s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' \"$resource_name\" >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
          platform=$(uname -s) || gitvane_resource_refusal; \
          case \"$platform\" in \
            Linux) {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
-             root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; \
-             for directory in '{LINUX_RESOURCE_DIRECTORY}' '{LINUX_RESOURCE_DIRECTORY}/sidecars'; do \
-               [ -d \"$directory\" ] && [ ! -L \"$directory\" ] || gitvane_resource_refusal; \
-               owner=$(stat -c '%u' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
-               mode=$(stat -c '%a' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+             root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; single_link={SINGLE_LINK}; \
+             for resource_name in {resource_names}; do \
+               resource_path=\"${RESOURCE_DIRECTORY_ENV}\"; \
+               if [ \"$resource_name\" != . ]; then resource_path=\"$resource_path/$resource_name\"; fi; \
+               [ ! -L \"$resource_path\" ] || gitvane_resource_refusal; \
+               case \"$resource_name\" in \
+                 .|sidecars) [ -d \"$resource_path\" ] || gitvane_resource_refusal ;; \
+                 *) [ -f \"$resource_path\" ] && [ -r \"$resource_path\" ] || gitvane_resource_refusal; \
+                    links=$(stat -c '%h' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
+                    [ \"$links\" = \"$single_link\" ] || gitvane_resource_refusal ;; \
+               esac; \
+               owner=$(stat -c '%u' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
+               mode=$(stat -c '%a' -- \"$resource_path\" 2>/dev/null) || gitvane_resource_refusal; \
                case \"$mode\" in ''|*[!0-7]*|?????*) gitvane_resource_refusal ;; esac; \
                [ \"$owner\" = \"$root_uid\" ] && [ \"$((0$mode & non_root_write_mode))\" -eq 0 ] || gitvane_resource_refusal; \
+               case \"$resource_name\" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x \"$resource_path\" ] || gitvane_resource_refusal ;; esac; \
              done ;; \
            Darwin) ;; \
            *) gitvane_resource_refusal ;; \

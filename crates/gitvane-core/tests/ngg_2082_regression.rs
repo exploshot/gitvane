@@ -203,7 +203,7 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
             .await
             .expect("egress outcome");
         assert_eq!(outcome.decisions.len(), 1);
-        assert!(matches!(outcome.decisions[0].verdict, GatewayEgressVerdict::Allowed));
+        assert!(matches!(outcome.decisions[0].verdict, GatewayEgressVerdict::Allowed { .. }));
         assert_eq!(outcome.response.expect("upstream response").status, UPSTREAM_OK);
     }
     gateway
@@ -226,7 +226,7 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
         .await
         .expect("model decision with unapproved agent host");
     assert!(
-        matches!(model.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed))
+        matches!(model.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed { .. }))
     );
     assert_eq!(model.response.expect("model response").status, UPSTREAM_OK);
     let agent_host = gateway
@@ -308,7 +308,7 @@ async fn subscription_codex_model_requests_are_admitted_by_the_session_gateway()
         .await
         .expect("restored model decision");
     assert!(
-        matches!(restored.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed))
+        matches!(restored.decisions.as_slice(), [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed { .. }))
     );
     assert_eq!(restored.response.expect("restored model response").status, UPSTREAM_OK);
     assert_eq!(transport.0.lock().expect("transport calls").len(), admitted_call_count + 1);

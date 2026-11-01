@@ -184,6 +184,8 @@ pub struct FlowExecutionEvent {
     pub node_id: String,
     pub state: FlowNodeState,
     pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<crate::ipc_refusal::IpcRefusal>,
     pub attempt: u32,
     pub at_ms: i64,
 }

@@ -2,11 +2,13 @@ use std::collections::HashSet;
 
 use serde_json::json;
 use shared_errors::{
-    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, ERROR_CODES, Error,
+    AgentRunError, AgentToolingRejection, ConflictAgentRefusal, ERROR_CODES, Error, MicroVmRefusal,
 };
 use shared_types::ipc_refusal::{
     IpcAgentRunRefusal, IpcAgentToolingRefusal, IpcConflictAgentRefusal, IpcRefusal, refusal,
 };
+
+use shared_types::remote_protocol::RpcTypedFailure;
 
 #[test]
 fn conflict_agent_blob_limit_refusal_exports_camel_case_sizes() {
@@ -69,9 +71,105 @@ fn environment_refusals_keep_their_typed_codes() {
     ];
     for (reason, expected) in cases {
         let error = Error::AgentRun { reason };
-        assert_eq!(refusal(&error), Some(IpcRefusal::AgentRun { reason: expected }));
+        assert_eq!(
+            refusal(&error),
+            Some(IpcRefusal::AgentRun { reason: expected, micro_vm_refusal: None })
+        );
         assert_eq!(error.code(), expected.code());
     }
+}
+
+const MICRO_VM_ISOLATION: &str = "MicroVm";
+
+fn micro_vm_isolation_error(reason: Option<MicroVmRefusal>) -> Error {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable {
+            required: MICRO_VM_ISOLATION.into(),
+            micro_vm_refusal: reason,
+        },
+    }
+}
+
+#[test]
+
+fn micro_vm_isolation_refusal_reason_crosses_ipc_and_daemon_protocol() {
+    let reasons = [
+        MicroVmRefusal::MissingGuestImage,
+        MicroVmRefusal::InvalidGuestDigest,
+        MicroVmRefusal::MissingKvm,
+        MicroVmRefusal::MissingEntitlement,
+    ];
+    let mut carried = 0;
+    for reason in reasons {
+        let error = micro_vm_isolation_error(Some(reason));
+        let expected = IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal: Some(reason),
+        };
+        assert_eq!(refusal(&error), Some(expected.clone()));
+        assert_eq!(
+            serde_json::to_value(&expected).expect("encoded refusal")["microVmRefusal"],
+            serde_json::to_value(reason).expect("encoded reason")
+        );
+        assert!(error.to_string().ends_with(&reason.to_string()));
+        let typed = RpcTypedFailure::from_error(&error).expect("typed failure");
+        let wire = serde_json::to_string(&typed).expect("typed wire");
+        let decoded: RpcTypedFailure = serde_json::from_str(&wire).expect("decoded typed failure");
+        assert_eq!(decoded.refusal(), Some(&expected));
+        carried += 1;
+    }
+    assert!(carried > 0);
+    assert_eq!(carried, reasons.len());
+}
+
+#[test]
+
+fn isolation_refusal_without_a_recorded_reason_stays_untagged() {
+    let error = micro_vm_isolation_error(None);
+    assert_eq!(
+        refusal(&error),
+        Some(IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal: None,
+        })
+    );
+    assert_eq!(
+        error.to_string(),
+        "agent run refused: required agent run isolation MicroVm is unavailable"
+    );
+    assert_eq!(
+        serde_json::to_value(refusal(&error).expect("mapped isolation refusal"))
+            .expect("encoded isolation refusal"),
+        json!({ "kind": "agentRun", "reason": "isolationUnavailable" })
+    );
+    let legacy = json!({
+        "code": "agent_run_isolation_unavailable",
+        "class": "refused",
+        "refusal": { "kind": "agentRun", "reason": "isolationUnavailable" }
+    });
+    let decoded: RpcTypedFailure = serde_json::from_value(legacy).expect("legacy typed failure");
+    assert_eq!(
+        decoded.refusal(),
+        Some(&IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal: None,
+        })
+    );
+}
+
+#[test]
+
+fn unrelated_agent_run_refusal_rejects_a_micro_vm_reason() {
+    let error = Error::AgentRun { reason: AgentRunError::InvalidRequest };
+    let invalid = IpcRefusal::AgentRun {
+        reason: IpcAgentRunRefusal::InvalidRequest,
+        micro_vm_refusal: Some(MicroVmRefusal::MissingKvm),
+    };
+    assert!(!invalid.matches_code(error.code()));
+    let typed = RpcTypedFailure::from_error(&error).expect("typed failure");
+    let mut wire = serde_json::to_value(typed).expect("typed wire");
+    wire["refusal"]["microVmRefusal"] = json!("missingKvm");
+    assert!(serde_json::from_value::<RpcTypedFailure>(wire).is_err());
 }
 
 const TOOLING_CODE_PREFIX: &str = "agent_tooling_";

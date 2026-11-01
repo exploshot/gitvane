@@ -11,20 +11,20 @@ use std::{io::IsTerminal, process::ExitCode};
 const JSON_FLAG: &str = "--json";
 const WARNING_PREFIX: &str = "warning: ";
 
-#[tokio::main]
-async fn main() -> Result<ExitCode, Error> {
+fn main() -> Result<ExitCode, Error> {
     let executable = gitvane_cli::release_lease::running_executable()?;
     gitvane_cli::release_lease::launch_current(&executable)?;
     let _release = gitvane_cli::release_lease::hold_release(&executable)?;
     gitvane_cli::release_lease::close_launcher_lease(&executable, &_release)?;
     gitvane_core::feedback_log::initialize_deferred()?;
     git_engine::structural_helper::configure_helper_executable(executable)?;
-    match run().await {
+    match run() {
         Err(Error::CliOutputClosed) => Ok(ExitCode::from(CLOSED_OUTPUT_EXIT_CODE)),
         result => result,
     }
 }
 
+#[tokio::main]
 async fn run() -> Result<ExitCode, Error> {
     let arguments: Vec<_> = std::env::args_os().collect();
     if gitvane_cli::oauth_session::is_service_argument(&arguments) {

@@ -7,6 +7,8 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::ErrorKind;
+#[cfg(target_os = "linux")]
+use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -529,7 +531,7 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
         .arg("mcp")
         .env("GITVANE_DATA_DIR", root.path().join("data"))
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
@@ -540,6 +542,31 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
         assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
+    let process = process_executable.parent().unwrap();
+    let install_lock_path = fs::canonicalize(releases.join(INSTALL_LOCK_NAME)).unwrap();
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    loop {
+        let descriptors = fs::read_dir(process.join("fd"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
+        assert!(!descriptors.is_empty());
+        if descriptors.iter().any(|descriptor| match fs::read_link(descriptor) {
+            Ok(path) => path == install_lock_path,
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) => panic!("cannot inspect direct gv descriptor: {error}"),
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "direct gv did not reach the install lock");
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
+    let threads = fs::read_dir(process.join("task"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    assert_eq!(threads.len(), 1, "direct gv started workers before release recovery");
     let retired = releases.join(".retired-old");
     fs::rename(&old, &retired).unwrap();
     fs::remove_dir_all(&retired).unwrap();
@@ -550,6 +577,24 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
         assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
+    assert!(!try_exclusive(&new));
+    writeln!(
+        running.stdin.as_mut().unwrap(),
+        "{}",
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+    )
+    .unwrap();
+    let mut output = BufReader::new(running.stdout.take().unwrap());
+    let mut descriptor =
+        libc::pollfd { fd: output.get_ref().as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let timeout = i32::try_from(STARTUP_TIMEOUT.as_millis()).unwrap();
+    assert_eq!(unsafe { libc::poll(&mut descriptor, 1, timeout) }, 1);
+    let mut response = String::new();
+    assert!(output.read_line(&mut response).unwrap() > 0);
+    let response: serde_json::Value = serde_json::from_str(&response).unwrap();
+    assert_eq!(response["jsonrpc"], "2.0");
+    assert_eq!(response["id"], 1);
+    assert!(response["result"].is_object(), "{response}");
     assert!(!try_exclusive(&new));
     drop(running.stdin.take());
     assert!(running.wait().unwrap().success());

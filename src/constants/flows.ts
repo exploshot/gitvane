@@ -1,4 +1,5 @@
-import type { FlowNodeType } from '@/types/generated/bindings'
+import { sandboxFallbackReason } from '@/constants/settings'
+import type { FlowNodeType, IpcError } from '@/types/generated/bindings'
 
 export const FLOW_WORKSPACE_FAILURE_IDENTITY = {
   operation: 'operation',
@@ -166,7 +167,7 @@ export const FLOW_COPY = {
   doneNode: 'done',
   missingSimulationNode: 'Simulation step has no matching flow node.',
   runFlow: 'Run flow',
-  isolationUnavailable: 'Agent isolation is unavailable on this host. Flow runs cannot start.',
+  isolationUnavailable: 'Agent isolation is unavailable on this host.',
   isolationStatusUnavailable: 'Agent isolation status could not be loaded. Try opening isolation settings.',
   isolationSettings: 'Isolation settings',
   repositoryRequired: 'Open a repository before starting a flow.',
@@ -174,7 +175,6 @@ export const FLOW_COPY = {
   osSandboxOptInUnavailable: 'Could not check this repository’s OS sandbox setting.',
   osSandboxOptInRequired: 'This repository must allow the weaker OS sandbox before a flow can run.',
   enableOsSandbox: 'Allow OS sandbox for this repository',
-  isolationRefusalPrefix: 'agent run refused: required agent run isolation ',
   addPlan: 'Add a plan (optional)',
   noExecutionsYet: 'No executions yet',
   noExecutionsDetail: 'Use Run flow above to see execution history here.',
@@ -337,4 +337,10 @@ export const FLOW_VALIDATION_COPY: Record<string, string> = {
 
 export function flowValidationErrorText(code: string): string {
   return Object.hasOwn(FLOW_VALIDATION_COPY, code) ? FLOW_VALIDATION_COPY[code] : FLOW_COPY.operationFailed
+}
+
+export function flowIpcErrorText(error: IpcError): string {
+  const text = flowValidationErrorText(error.code)
+  const refusal = error.refusal?.kind === 'agentRun' ? sandboxFallbackReason(error.refusal.microVmRefusal ?? null) : null
+  return refusal === null ? text : `${text} ${refusal}`
 }

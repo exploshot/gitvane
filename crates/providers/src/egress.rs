@@ -7,7 +7,7 @@ use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicBool, Ordering},
 };
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::{
     Url,
@@ -82,6 +82,7 @@ const REDIRECT_STATUSES: &[u16] = &[301, 302, 303, 307, 308];
 const INVALID_EVENT_HOST: &str = "<invalid>";
 const MAX_DNS_LABEL_BYTES: usize = 63;
 const DNS_RESOLUTION_TIMEOUT: Duration = Duration::from_secs(2);
+pub const EGRESS_FIRST_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 pub const MAX_CONCURRENT_DNS_RESOLUTIONS: usize = 16;
 static DNS_RESOLUTION_PERMITS: OnceLock<Arc<Semaphore>> = OnceLock::new();
 const DNS_POLICY_PROBE_ADDRESS: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
@@ -168,6 +169,8 @@ pub struct EgressEvent {
     pub session: MicroVmSessionId,
     pub host: String,
     pub decision: EgressDecision,
+    pub status: Option<u16>,
+    pub elapsed_ms: Option<u64>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -250,6 +253,7 @@ pub struct HttpResponse {
 pub enum EgressBody {
     Complete(Vec<u8>),
     Streaming(mpsc::Receiver<Result<Option<Vec<u8>>>>),
+    Chunked(mpsc::Receiver<Result<Option<Vec<u8>>>>),
 }
 
 pub type HttpFuture<'a> = Pin<Box<dyn Future<Output = Result<HttpResponse>> + Send + 'a>>;
@@ -276,12 +280,11 @@ impl HttpTransport for PinnedHttpsTransport {
     ) -> HttpFuture<'a> {
         Box::pin(async move {
             let timeouts = egress_timeout_contract()?;
-            let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
             let client = reqwest::Client::builder()
                 .https_only(true)
                 .no_proxy()
                 .redirect(Policy::none())
-                .connect_timeout(inter_chunk_timeout)
+                .connect_timeout(EGRESS_FIRST_REPLY_TIMEOUT)
                 .resolve(destination.tls_host(), destination.address())
                 .build()
                 .map_err(|_| refused())?;
@@ -315,22 +318,36 @@ impl HttpTransport for PinnedHttpsTransport {
                 let value = HeaderValue::try_from(value.as_str()).map_err(|_| refused())?;
                 builder = builder.header(name, value);
             }
-            let response = tokio::time::timeout(inter_chunk_timeout, builder.send())
+            let response = tokio::time::timeout(EGRESS_FIRST_REPLY_TIMEOUT, builder.send())
                 .await
                 .map_err(|_| refused())?
                 .map_err(|_| refused())?;
-            receive_upstream_response_with_contract(response, timeouts).await
+            receive_upstream_response_streaming_with_contract(response, timeouts).await
         })
     }
 }
 
 pub async fn receive_upstream_response(response: reqwest::Response) -> Result<HttpResponse> {
-    receive_upstream_response_with_contract(response, egress_timeout_contract()?).await
+    receive_upstream_response_with_contract(response, egress_timeout_contract()?, false).await
+}
+
+pub async fn receive_upstream_response_streaming(
+    response: reqwest::Response,
+) -> Result<HttpResponse> {
+    receive_upstream_response_streaming_with_contract(response, egress_timeout_contract()?).await
+}
+
+async fn receive_upstream_response_streaming_with_contract(
+    response: reqwest::Response,
+    timeouts: EgressTimeoutContract,
+) -> Result<HttpResponse> {
+    receive_upstream_response_with_contract(response, timeouts, true).await
 }
 
 async fn receive_upstream_response_with_contract(
     mut response: reqwest::Response,
     timeouts: EgressTimeoutContract,
+    stream_body: bool,
 ) -> Result<HttpResponse> {
     let status = response.status().as_u16();
     let location = response
@@ -356,13 +373,23 @@ async fn receive_upstream_response_with_contract(
         })
         .transpose()?
         == Some(true);
-    if streaming {
+    if streaming || stream_body {
         let (sender, receiver) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         let inter_chunk_timeout = Duration::from_secs(timeouts.inter_chunk_seconds);
         tokio::spawn(async move {
             let mut total = 0_usize;
+            let deadline = if streaming {
+                None
+            } else {
+                Some(tokio::time::Instant::now() + Duration::from_secs(timeouts.total_seconds))
+            };
             loop {
-                let chunk = tokio::time::timeout(inter_chunk_timeout, response.chunk()).await;
+                let inter_chunk_deadline = tokio::time::Instant::now() + inter_chunk_timeout;
+                let chunk_deadline = match deadline {
+                    Some(total_deadline) => total_deadline.min(inter_chunk_deadline),
+                    None => inter_chunk_deadline,
+                };
+                let chunk = tokio::time::timeout_at(chunk_deadline, response.chunk()).await;
                 let chunk = match chunk {
                     Ok(Ok(Some(chunk))) => chunk,
                     Ok(Ok(None)) => break,
@@ -386,7 +413,9 @@ async fn receive_upstream_response_with_contract(
             }
             let _ = sender.send(Ok(None)).await;
         });
-        return Ok(HttpResponse { status, location, body: EgressBody::Streaming(receiver) });
+        let body =
+            if streaming { EgressBody::Streaming(receiver) } else { EgressBody::Chunked(receiver) };
+        return Ok(HttpResponse { status, location, body });
     }
     let bytes = tokio::time::timeout(Duration::from_secs(timeouts.total_seconds), async {
         let mut bytes = Vec::new();
@@ -748,6 +777,11 @@ pub struct EgressService {
     policy: EgressPolicy,
 }
 
+pub struct EgressExchangeContext {
+    pub session: MicroVmSessionId,
+    pub first_reply_deadline: tokio::time::Instant,
+}
+
 impl EgressService {
     pub fn new(policy: EgressPolicy) -> Self {
         Self { policy }
@@ -762,17 +796,56 @@ impl EgressService {
         transport: &(impl HttpTransport + ?Sized),
         credentials: &(impl CredentialAttachment + ?Sized),
     ) -> Result<EgressExchange> {
-        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
-        let response = Self::execute_checked(
-            &mut proxy,
-            &nonce,
+        self.execute_until(
+            EgressExchangeContext {
+                session,
+                first_reply_deadline: tokio::time::Instant::now() + EGRESS_FIRST_REPLY_TIMEOUT,
+            },
             request,
             body,
             resolver,
             transport,
             credentials,
         )
+        .await
+    }
+
+    pub async fn execute_until(
+        &self,
+        context: EgressExchangeContext,
+        request: EgressRequest,
+        body: &[u8],
+        resolver: &(impl Resolver + ?Sized),
+        transport: &(impl HttpTransport + ?Sized),
+        credentials: &(impl CredentialAttachment + ?Sized),
+    ) -> Result<EgressExchange> {
+        let EgressExchangeContext { session, first_reply_deadline } = context;
+        let (mut proxy, nonce) = EgressProxy::new(session.clone(), self.policy.clone())?;
+        proxy.current_host = event_host(&request.url);
+        let result = tokio::time::timeout_at(
+            first_reply_deadline,
+            Self::execute_checked(
+                &mut proxy,
+                &nonce,
+                request,
+                body,
+                resolver,
+                transport,
+                credentials,
+            ),
+        )
         .await;
+        let response = match result {
+            Ok(response) => response,
+            Err(_) => {
+                proxy.fail_pending_hop();
+                Err(Error::MicroVmFailed {
+                    stage: MicroVmStage::Egress,
+                    session_id: session,
+                    cause: None,
+                })
+            }
+        };
         Ok(EgressExchange { decisions: proxy.events().iter().cloned().collect(), response })
     }
 
@@ -849,6 +922,8 @@ impl EgressService {
             return Err(refused());
         }
         for hop in 0..=MAX_REDIRECTS {
+            let hop_started = Instant::now();
+            proxy.current_host = event_host(&request.url);
             let probe = ResolvedAnswers(vec![IpAddr::V4(DNS_POLICY_PROBE_ADDRESS)]);
             let checked = if hop == 0 {
                 proxy.authorize(session, nonce, &request, &probe)?
@@ -904,10 +979,13 @@ impl EgressService {
             let reply = match transport.exchange(&pinned, &request, body, authorization).await {
                 Ok(reply) => reply,
                 Err(_) => {
-                    proxy.record(pinned.tls_host(), EgressDecision::ConnectFailed);
+                    proxy.fail_hop(pinned.tls_host());
                     return Err(refused());
                 }
             };
+            let elapsed_ms =
+                u64::try_from(hop_started.elapsed().as_millis()).map_err(|_| refused())?;
+            proxy.complete_hop(pinned.tls_host(), reply.status, elapsed_ms)?;
             if REDIRECT_STATUSES.contains(&reply.status)
                 && let Some(location) = reply.location
             {
@@ -996,6 +1074,7 @@ pub struct EgressProxy {
     nonce: EgressNonce,
     policy: EgressPolicy,
     events: EgressEventBuffer,
+    current_host: String,
 }
 
 impl EgressProxy {
@@ -1004,7 +1083,13 @@ impl EgressProxy {
         getrandom::fill(&mut bytes).map_err(|_| refused())?;
         let nonce = EgressNonce(bytes);
         Ok((
-            Self { session, nonce: nonce.clone(), policy, events: EgressEventBuffer::new() },
+            Self {
+                session,
+                nonce: nonce.clone(),
+                policy,
+                events: EgressEventBuffer::new(),
+                current_host: INVALID_EVENT_HOST.to_owned(),
+            },
             nonce,
         ))
     }
@@ -1178,7 +1263,41 @@ impl EgressProxy {
             session: self.session.clone(),
             host: host.to_owned(),
             decision,
+            status: None,
+            elapsed_ms: None,
         });
+    }
+
+    fn complete_hop(&mut self, host: &str, status: u16, elapsed_ms: u64) -> Result<()> {
+        let event = self.events.events.back_mut().ok_or_else(refused)?;
+        if event.host != host || event.decision != EgressDecision::Allowed {
+            return Err(refused());
+        }
+        event.status = Some(status);
+        event.elapsed_ms = Some(elapsed_ms);
+        Ok(())
+    }
+
+    fn fail_hop(&mut self, host: &str) {
+        if let Some(event) = self.events.events.back_mut()
+            && event.host == host
+            && event.decision == EgressDecision::Allowed
+        {
+            event.decision = EgressDecision::ConnectFailed;
+        } else {
+            self.record(host, EgressDecision::ConnectFailed);
+        }
+    }
+
+    fn fail_pending_hop(&mut self) {
+        if let Some(event) = self.events.events.back_mut()
+            && event.decision == EgressDecision::Allowed
+            && event.status.is_none()
+        {
+            event.decision = EgressDecision::ConnectFailed;
+        } else {
+            self.record(&self.current_host.clone(), EgressDecision::ConnectFailed);
+        }
     }
 }
 
@@ -1249,6 +1368,8 @@ impl Gateway {
                 Ok(_) => EgressDecision::Allowed,
                 Err(reason) => EgressDecision::Refused(reason.clone()),
             },
+            status: None,
+            elapsed_ms: None,
         });
         result.map_err(|_| refused())
     }
@@ -1269,6 +1390,8 @@ impl Gateway {
                 Ok(_) => EgressDecision::Allowed,
                 Err(reason) => EgressDecision::Refused(reason.clone()),
             },
+            status: None,
+            elapsed_ms: None,
         });
         result.map_err(|_| refused())
     }

@@ -11,6 +11,7 @@ import { MODEL_PROVIDER_TOOL_LABELS } from '@/constants/settings'
 import { AGENT_EGRESS_DENIAL_COPY, AGENT_HISTORY_CHUNK_MAX_BYTES, AGENT_MAP_COPY, AGENT_RUN_COPY, AGENT_RUN_FAILURE_STAGES, AGENT_RUN_MESSAGE_IDENTITY, AGENT_RUN_PAGE_LIMIT, AGENT_RUN_SHORT_ID_LENGTH, AGENT_WORKBENCH_COPY, AGENT_WORKSPACE_COPY } from '@/constants/agentRuns'
 import { FLOW_COPY } from '@/constants/flows'
 import { REFRESH_COPY } from '@/constants/repositoryRefresh'
+import { SANDBOX_FALLBACK_REASONS } from '@/constants/settings'
 import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useAgentRunsStore } from '@/stores/agentRuns'
@@ -817,6 +818,26 @@ describe('GcAgentsView', () => {
     await flushPromises()
     expect(mocks.startAgentRun).not.toHaveBeenCalled()
     expect(useMessagesStore().items.some(item => item.text === AGENT_RUN_COPY.authorIsolationUnavailable)).toBe(true)
+  })
+
+  it('reports the recorded guest image refusal when author isolation is unavailable', async () => {
+    commands.getAgentSettingsStatus.mockResolvedValue({ status: 'ok', data: {
+      codexInstalled: true, claudeCodeInstalled: false, effectiveBackend: null, fallbackReason: 'invalidGuestDigest',
+      mcpEndpointEnabled: false, mcpEndpointAddress: null,
+    } })
+    const { wrapper, repository } = mountView()
+    repository.branches = [{ name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',
+      remoteName: null, targetSha: commitSha, isHead: true, upstream: null, ahead: 0, behind: 0 }]
+    await flushPromises()
+    await wrapper.get('[data-ui="agent-workspace.new-task"]').trigger('click')
+    await wrapper.get('[data-ui="agent-author.title"]').setValue('Sandbox change')
+    await wrapper.get('[data-ui="agent-author.instructions"]').setValue('Implement the change')
+    await wrapper.get('[data-ui="agent-author.start"]').trigger('click')
+    await flushPromises()
+    expect(mocks.startAgentRun).not.toHaveBeenCalled()
+    const expected = `${AGENT_RUN_COPY.authorIsolationUnavailable} ${SANDBOX_FALLBACK_REASONS.invalidGuestDigest}`
+    const messages = useMessagesStore().items.filter(item => item.text === expected)
+    expect(messages).toHaveLength(1)
   })
 
   it('reports the author start step with detail and a retry in Background jobs', async () => {

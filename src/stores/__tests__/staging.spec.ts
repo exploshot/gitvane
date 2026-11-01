@@ -439,20 +439,48 @@ describe('NGG-2057 stale hunk refresh', () => {
     expect(useMessagesStore().items).toHaveLength(0)
   })
 
-  it('retries the selected line after another line changes in the same hunk', async () => {
+  it('retries the selected line after a separate change block is added in the same hunk', async () => {
     const store = readyStore()
     commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
     const refreshed = editedFile(FRESH_ID)
     const hunk = refreshed.hunks[0]!
-    const addition = { ...hunk.lines[2]!, content: 'another change\n', rawContent: [110] }
-    hunk.lines = [...hunk.lines.slice(0, 2), addition, ...hunk.lines.slice(2)]
+    const addition = { ...hunk.lines[2]!, newLineno: hunk.newStart, content: 'another change\n', rawContent: [110] }
+    hunk.header = '@@ -8,3 +8,4 @@'
+    hunk.newLines += 1
+    hunk.lines = [addition, ...hunk.lines.map(line => line.newLineno === null ? line : { ...line, newLineno: line.newLineno + 1 })]
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [refreshed] })
 
     await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: [2] })
 
     expect(commands.stageHunk).toHaveBeenCalledTimes(2)
+    expect(commands.stageHunk).toHaveBeenNthCalledWith(1, '/repo', { id: 'opaque-selection', lines: { kind: 'lines', lineIndices: [2] } })
     expect(commands.stageHunk).toHaveBeenLastCalledWith('/repo', { id: FRESH_ID, lines: { kind: 'lines', lineIndices: [3] } })
+    expect(store.stagingError).toBeNull()
+    expect(useBackgroundTasksStore().failures).toHaveLength(0)
     expect(useMessagesStore().items).toHaveLength(0)
+  })
+
+  it('refuses the selected line when its change block gains another line', async () => {
+    const store = readyStore()
+    commands.stageHunk.mockResolvedValueOnce({ status: 'error', error: STALE_ERROR })
+    const refreshed = editedFile(FRESH_ID)
+    const hunk = refreshed.hunks[0]!
+    const addition = { ...hunk.lines[2]!, content: 'another change\n', rawContent: [110] }
+    hunk.header = '@@ -8,3 +8,4 @@'
+    hunk.newLines += 1
+    hunk.lines = [...hunk.lines.slice(0, 2), addition, ...hunk.lines.slice(2).map(line =>
+      line.newLineno === null ? line : { ...line, newLineno: line.newLineno + 1 })]
+    commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [refreshed] })
+
+    await store.mutateHunk('opaque-selection', 'stage', null, { kind: 'lines', lineIndices: [2] })
+
+    expect(commands.stageHunk).toHaveBeenCalledTimes(1)
+    expect(commands.stageHunk).toHaveBeenCalledWith('/repo', { id: 'opaque-selection', lines: { kind: 'lines', lineIndices: [2] } })
+    expect(store.stagingError).toEqual({ code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.hunkChanged](diffFile.newPath ?? '') })
+    expect(useMessagesStore().items).toHaveLength(1)
+    expect(useMessagesStore().items[0]?.failure?.code).toBe(STALE_HUNK_ERROR_CODE)
+    expect(useMessagesStore().items[0]?.text).toBe(store.stagingError?.message)
   })
 
   it('never stages a selected line from an unrelated hunk after the source line changes', async () => {

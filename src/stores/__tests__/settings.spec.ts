@@ -163,7 +163,7 @@ describe('settings store', () => {
         fallbackReason: reason, mcpEndpointEnabled: false, mcpEndpointAddress: null,
       } })
       await settings.loadAgentStatus()
-      expect(settings.agentStatus?.fallbackReason).toBe(reason)
+      expect(settings.agentStatus?.fallbackReason).toStrictEqual(reason)
       expect(useMessagesStore().items.filter(item => item.ownerKey === SETTINGS_TOAST_KEYS.agentStatus))
         .toMatchObject([{ key: SETTINGS_TOAST_KEYS.agentStatus, text: message, count: 1 }])
     }

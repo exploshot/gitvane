@@ -445,8 +445,8 @@ fn branch_hygiene_cleanup_protects_corrupt_pointer_checkout_and_removes_unrelate
 }
 
 #[test]
-fn unknown_cleanup_scope_refuses_both_worktree_removal_modes_and_preserves_targets() {
-    let mut refused = 0;
+fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes() {
+    let mut removed = 0;
     for with_branch in [false, true] {
         let fixture = common::repository();
         configure_integration_base(&fixture);
@@ -455,39 +455,27 @@ fn unknown_cleanup_scope_refuses_both_worktree_removal_modes_and_preserves_targe
         let pointer = unknown_scope_pointer(&fixture);
         let registrations = fixture.repo.worktrees().unwrap().len();
         assert!(registrations >= 1);
-        let tip = fixture
-            .repo
-            .find_branch(LANDED_BRANCH, BranchType::Local)
-            .unwrap()
-            .get()
-            .target()
-            .unwrap();
-        let content = std::fs::read(worktree.join(common::TRACKED)).unwrap();
-        let mut arguments = vec!["worktree", "remove", worktree.to_str().unwrap(), "--json"];
+        let mut arguments = vec!["worktree", "remove", worktree.to_str().unwrap()];
         if with_branch {
             arguments.push("--with-branch");
         }
-        let output = run(&fixture, &fixture.path, &arguments);
-        assert!(!output.status.success(), "{output:?}");
-        let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_failure(&reply, RECOVERY_CODE, "refused");
-        let message = reply["message"].as_str().unwrap();
-        assert!(message.contains(pointer.to_str().unwrap()), "{message}");
-        assert!(message.contains(JSON_DECODE_CHECK), "{message}");
-        assert_eq!(std::fs::read(worktree.join(common::TRACKED)).unwrap(), content);
-        assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations);
+        let reply = json(&fixture, &fixture.path, &arguments);
+        let operation = if with_branch { "removeWorktreeWithBranch" } else { "removeWorktree" };
+        assert_success(&reply, "worktree.remove", operation);
+        assert_recovery(&reply["result"]["data"], &pointer, &fixture.path);
+        assert!(!worktree.exists());
+        assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
         assert_eq!(
-            fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).unwrap().get().target(),
-            Some(tip)
+            fixture.repo.find_branch(LANDED_BRANCH, BranchType::Local).is_ok(),
+            !with_branch
         );
-        assert_eq!(std::fs::read_to_string(&pointer).unwrap(), INVALID_POINTER);
-        refused += 1;
+        removed += 1;
     }
-    assert_eq!(refused, 2);
+    assert_eq!(removed, 2);
 }
 
 #[test]
-fn unknown_cleanup_scope_skips_existing_checkout_and_branch_only_hygiene_candidates() {
+fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_candidates() {
     let fixture = common::repository();
     create_contained_branch(&fixture, LANDED_BRANCH);
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
@@ -496,19 +484,12 @@ fn unknown_cleanup_scope_skips_existing_checkout_and_branch_only_hygiene_candida
     let registrations = fixture.repo.worktrees().unwrap().len();
     assert!(registrations >= 1);
     let branches = [LANDED_BRANCH, SECOND_LANDED_BRANCH];
-    let tips = branches
-        .iter()
-        .map(|name| {
-            fixture.repo.find_branch(name, BranchType::Local).unwrap().get().target().unwrap()
-        })
-        .collect::<Vec<_>>();
     let report = json(&fixture, &fixture.path, &["branch", "hygiene"]);
     let candidates = report["result"]["entries"].as_array().unwrap();
     assert!(candidates.len() >= 2);
     for branch in branches {
         assert!(candidates.iter().any(|candidate| candidate["branchName"] == branch));
     }
-    let content = std::fs::read(worktree.join(common::TRACKED)).unwrap();
 
     let reply =
         json(&fixture, &fixture.path, &["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
@@ -516,18 +497,17 @@ fn unknown_cleanup_scope_skips_existing_checkout_and_branch_only_hygiene_candida
     assert_eq!(reply["status"], "success");
     let result = &reply["result"];
     assert_recovery(result, &pointer, &fixture.path);
-    let skipped = result["skipped"].as_array().unwrap();
-    assert!(skipped.len() >= 2);
-    for (branch, tip) in branches.into_iter().zip(tips) {
-        let skip = skipped.iter().find(|skip| skip["branchName"] == branch).unwrap();
-        assert_eq!(skip["code"], "refused");
-        assert!(skip["reason"].as_str().unwrap().contains(pointer.to_str().unwrap()));
-        assert_eq!(
-            fixture.repo.find_branch(branch, BranchType::Local).unwrap().get().target(),
-            Some(tip)
+    let removed = result["removed"].as_array().unwrap();
+    assert_eq!(removed.len(), branches.len() + registrations);
+    for branch in branches {
+        assert!(
+            removed
+                .iter()
+                .any(|removed| removed["kind"] == "branch" && removed["branchName"] == branch)
         );
+        assert!(fixture.repo.find_branch(branch, BranchType::Local).is_err());
     }
-    assert!(result["removed"].as_array().unwrap().is_empty());
-    assert_eq!(std::fs::read(worktree.join(common::TRACKED)).unwrap(), content);
-    assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations);
+    assert!(result["skipped"].as_array().unwrap().is_empty());
+    assert!(!worktree.exists());
+    assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
 }

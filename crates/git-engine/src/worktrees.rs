@@ -1222,6 +1222,62 @@ fn worktree_links_match(admin: &Path, target: &Path) -> Result<bool, Error> {
             .is_some_and(|path| Path::new(path) == admin)))
 }
 
+#[cfg(unix)]
+pub(crate) fn cleanup_target_is_live(
+    repo: &Repository,
+    checkout: Option<&Path>,
+) -> Result<bool, Error> {
+    let names = repo.worktrees().map_err(|error| git_err(REMOVE_OPERATION, error))?;
+    let mut registered_names = HashSet::new();
+    let mut matched = checkout.is_none();
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(REMOVE_OPERATION, error))?
+            .ok_or_else(|| invalid_worktree(REMOVE_OPERATION, MISSING_WORKTREE_NAME))?;
+        registered_names.insert(name);
+        let registration =
+            repo.find_worktree(name).map_err(|error| git_err(FIND_OPERATION, error))?;
+        let path = registration.path();
+        if checkout.is_some_and(|checkout| checkout != path) {
+            continue;
+        }
+        matched = true;
+        let record = worktree_record(repo, &registration)?;
+        if record.unavailable_reason.is_some() || record.branch_name.is_none() {
+            return Ok(false);
+        }
+        let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+        for link in [admin.join(GITDIR_FILE), path.join(GITLINK_FILE)] {
+            match std::fs::symlink_metadata(&link) {
+                Ok(metadata) if metadata.is_file() => {}
+                Ok(_) => return Ok(false),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(worktree_err(REMOVE_OPERATION, &error.to_string())),
+            }
+        }
+        if !worktree_links_match(&admin, path)? {
+            return Ok(false);
+        }
+        let linked = open_admitted_linked_worktree(path, REMOVE_OPERATION)?;
+        if canonicalize_path(linked.path(), REMOVE_OPERATION)?
+            != canonicalize_path(&admin, REMOVE_OPERATION)?
+            || canonicalize_path(linked.commondir(), REMOVE_OPERATION)?
+                != canonicalize_path(repo.commondir(), REMOVE_OPERATION)?
+            || head_details(&linked)?.0 != record.branch_name
+        {
+            return Ok(false);
+        }
+    }
+    if checkout.is_none()
+        && crate::checkout_reservations::reservation_names(repo.commondir())?
+            .iter()
+            .any(|name| !registered_names.contains(name.as_str()))
+    {
+        return Ok(false);
+    }
+    Ok(matched)
+}
+
 fn read_worktree_link(path: &Path) -> Result<Option<String>, Error> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
@@ -1580,9 +1636,9 @@ fn remove_worktree_internal(
     #[cfg(unix)]
     {
         if let Some(branch) = _branch_to_delete {
-            recovery.check_target(None, Some(branch))?;
+            recovery.check_target(&repo, None, Some(branch))?;
         }
-        recovery.check_target(Some(worktree.path()), record.branch_name.as_deref())?;
+        recovery.check_target(&repo, Some(worktree.path()), record.branch_name.as_deref())?;
     }
     if registration_only
         && record.unavailable_reason != Some(WorktreeUnavailableReason::PermissionDenied)

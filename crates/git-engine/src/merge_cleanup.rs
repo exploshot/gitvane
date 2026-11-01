@@ -1865,6 +1865,7 @@ impl MergeCleanupRecovery {
 
     pub(crate) fn check_target(
         &self,
+        repo: &Repository,
         checkout: Option<&std::path::Path>,
         branch_name: Option<&str>,
     ) -> Result<(), Error> {
@@ -1876,9 +1877,14 @@ impl MergeCleanupRecovery {
                     reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name)
                 })
             });
-            let unknown_branch =
-                checkout.is_none() && branch_name.is_some() && scope.branch_ref.is_none();
-            if !scope.validated || same_checkout || same_branch || unknown_branch {
+            let unknown_branch = scope.validated
+                && checkout.is_none()
+                && branch_name.is_some()
+                && scope.branch_ref.is_none();
+            if same_checkout || same_branch || unknown_branch {
+                return Err(error.clone());
+            }
+            if !scope.validated && !crate::worktrees::cleanup_target_is_live(repo, checkout)? {
                 return Err(error.clone());
             }
         }
@@ -2625,7 +2631,7 @@ fn cleanup_branch_inner(
     #[cfg(unix)]
     let recovery = replay_merge_cleanup_quarantines(&repo)?;
     #[cfg(unix)]
-    if let Err(error) = recovery.check_target(None, Some(&candidate.branch_name)) {
+    if let Err(error) = recovery.check_target(&repo, None, Some(&candidate.branch_name)) {
         return Ok(recovery.skipped(error));
     }
     if repo.state() != RepositoryState::Clean {
@@ -2699,6 +2705,7 @@ fn cleanup_branch_inner(
         if worktree.branch_name.as_deref() == Some(candidate.branch_name.as_str()) {
             #[cfg(unix)]
             if let Err(error) = recovery.check_target(
+                &repo,
                 Some(std::path::Path::new(&worktree.path)),
                 Some(&candidate.branch_name),
             ) {
@@ -2815,8 +2822,11 @@ fn cleanup_branch_inner(
             #[cfg(unix)]
             {
                 let restored = replay_merge_cleanup_quarantines(&repo)?;
-                restored
-                    .check_target(Some(std::path::Path::new(path)), Some(&candidate.branch_name))?;
+                restored.check_target(
+                    &repo,
+                    Some(std::path::Path::new(path)),
+                    Some(&candidate.branch_name),
+                )?;
             }
             #[cfg(not(unix))]
             {

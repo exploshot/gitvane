@@ -214,7 +214,7 @@ pub(crate) fn delete_branch_after_worktree_removal(
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
     #[cfg(unix)]
-    recovery.check_target(None, Some(&request.branch_name))?;
+    recovery.check_target(&repo, None, Some(&request.branch_name))?;
     crate::checkout_reservations::require_available(
         &repo,
         repo_path,

@@ -12,6 +12,7 @@ mod worker_catalog;
 
 use daemon_binding::{AgentRunHost, DaemonReadBinding, WorkerHost};
 use providers_remote::{
+    APPARMOR_PROFILE_LABEL, APPARMOR_REFUSAL_EXIT, APPARMOR_REFUSAL_MARKER, APPARMOR_REQUIRED_ENV,
     AuthSecret, DAEMON_READY_LINE, DAEMON_READY_NONCE_ENV, DAEMON_READY_NONCE_HEX_BYTES,
     RemoteServer, TransportLimits, daemon_ready_line,
 };
@@ -58,6 +59,8 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
+const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
+const APPARMOR_PROFILE: &str = "gitvane";
 
 fn worker_backend(config_directory: &Path) -> Arc<dyn agents::ContainedWorkerBackend> {
     Arc::new(worker_backend::LazyWorkerBackend::new(config_directory.to_owned()))
@@ -110,6 +113,11 @@ fn packaged_resource_directory() -> Result<Option<PathBuf>> {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == OWNED_ARGUMENT)
+        && let Err(error) = verify_required_profile()
+    {
+        profile_refusal(error);
+    }
     if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
         eprintln!("{FAILED}: {error}");
         std::process::exit(1);
@@ -125,6 +133,43 @@ fn main() {
         eprintln!("{FAILED}: {error}");
         std::process::exit(1);
     }
+}
+fn verify_required_profile() -> std::result::Result<(), shared_errors::RemoteConnectError> {
+    let required = match std::env::var(APPARMOR_REQUIRED_ENV) {
+        Ok(required) => required,
+        Err(std::env::VarError::NotPresent) => return Ok(()),
+        Err(std::env::VarError::NotUnicode(_)) => {
+            return Err(shared_errors::RemoteConnectError::AppArmorProfileUnavailable {
+                profile: APPARMOR_PROFILE,
+            });
+        }
+    };
+    let unavailable = || shared_errors::RemoteConnectError::AppArmorProfileUnavailable {
+        profile: APPARMOR_PROFILE,
+    };
+    if required != APPARMOR_PROFILE_LABEL {
+        return Err(unavailable());
+    }
+    let current = std::fs::read_to_string(APPARMOR_CURRENT).map_err(|_| unavailable())?;
+    if current.trim_end() != APPARMOR_PROFILE_LABEL {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+fn profile_refusal(error: shared_errors::RemoteConnectError) -> ! {
+    match std::env::var(DAEMON_READY_NONCE_ENV) {
+        Ok(nonce)
+            if nonce.len() == DAEMON_READY_NONCE_HEX_BYTES
+                && nonce
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
+        {
+            eprintln!("{APPARMOR_REFUSAL_MARKER} {nonce}");
+        }
+        Ok(_) | Err(_) => eprintln!("{FAILED}: invalid readiness nonce"),
+    }
+    eprintln!("{FAILED}: {error}");
+    std::process::exit(APPARMOR_REFUSAL_EXIT)
 }
 fn run_preparation() -> std::result::Result<(), shared_errors::DaemonBootstrapError> {
     if std::env::args_os().nth(2).is_some() {

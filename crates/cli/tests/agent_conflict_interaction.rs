@@ -134,6 +134,7 @@ impl ReadHandler for ConflictHost {
                     return Err(shared_errors::Error::AgentRun {
                         reason: shared_errors::AgentRunError::IsolationUnavailable {
                             required: HOST_ISOLATION_REQUIRED.to_owned(),
+                            micro_vm_refusal: None,
                         },
                     });
                 }

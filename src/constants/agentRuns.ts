@@ -401,6 +401,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   environmentRestoreUnavailable: 'preflight', environmentOverlayUnavailable: 'preflight',
   leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'worktree',
   sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight',
+  stagedBundleMismatch: 'preflight',
   modelRejected: 'running', toolDenied: 'running', toolStaleGrant: 'running', toolTimedOut: 'running',
   toolCancelled: 'running', toolResultRejected: 'running', toolPathRejected: 'running',
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
@@ -415,8 +416,10 @@ export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CO
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
+  const code = typeof failure === 'object' && failure !== null && 'stagedBundleMismatch' in failure
+    ? 'stagedBundleMismatch' : String(failure)
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
-    ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[String(failure)]
+    ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
 }
 

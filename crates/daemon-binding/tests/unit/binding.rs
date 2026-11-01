@@ -688,9 +688,11 @@ async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
     };
     let canonical = std::fs::canonicalize(root.path()).unwrap();
     assert_eq!(execution.package.repository_path, canonical.to_str().unwrap());
+    assert_eq!(execution.state, shared_types::flow::FlowExecutionState::Running);
+    assert_eq!(execution.revision, 0);
     let persisted = store.get_flow_execution(execution.id.clone()).await.unwrap();
     assert_eq!(persisted.id, execution.id);
-    assert!(!persisted.events.is_empty());
+    assert!(!persisted.nodes.is_empty());
     let other = tempfile::tempdir().unwrap();
     git2::Repository::init(other.path()).unwrap();
     let other_grant = binding.grant_repository(&session.session_id, other.path()).await.unwrap();
@@ -708,6 +710,82 @@ async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
         binding.execute(read, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+#[tokio::test]
+async fn flow_start_refuses_invalid_packages_without_synchronizing_definitions() {
+    assert_remote_flow_start_refusal(false).await;
+}
+
+#[tokio::test]
+async fn flow_start_refuses_supplied_builtin_definitions_without_catalog_changes() {
+    assert_remote_flow_start_refusal(true).await;
+}
+
+async fn assert_remote_flow_start_refusal(forge_builtin: bool) {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-refusal-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    workspace_runtime::flows::ensure_builtin(&store).await.unwrap();
+    let canonical = workspace_runtime::flows::built_in_definition();
+    let original = store.get_flow(canonical.id.clone()).await.unwrap();
+    assert_eq!(original.versions.len(), 1);
+    let mut definition = canonical.clone();
+    if forge_builtin {
+        definition.name = "Forged built-in".to_owned();
+    } else {
+        definition.id = "invalid-package-custom-flow".to_owned();
+    }
+    let flow_id = definition.id.clone();
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id,
+        incarnation: session.incarnation,
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Start {
+            flow_id: flow_id.clone(),
+            version: if forge_builtin { 2 } else { 1 },
+            package: FlowPackage {
+                repository_path: "/untrusted/client/path".to_owned(),
+                title: if forge_builtin { "Valid package".to_owned() } else { String::new() },
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            definition: Some(Box::new(definition)),
+        }),
+    };
+    let error = binding.execute(request, Cancellation::default()).await.unwrap_err();
+    if forge_builtin {
+        assert!(matches!(error, Error::Flow { reason: shared_errors::FlowRejection::Identity }));
+        let retained = store.get_flow(flow_id).await.unwrap();
+        assert_eq!(retained.versions.len(), original.versions.len());
+        assert_eq!(retained.versions[0].definition, canonical);
+        assert_eq!(retained.draft, original.draft);
+    } else {
+        assert!(matches!(error, Error::Flow { reason: shared_errors::FlowRejection::Package }));
+        assert!(matches!(
+            store.get_flow(flow_id).await,
+            Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+        ));
+    }
 }
 
 #[tokio::test]

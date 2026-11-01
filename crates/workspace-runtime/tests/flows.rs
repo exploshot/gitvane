@@ -2521,3 +2521,137 @@ fn simulation_honors_the_step_limit() {
     definition.limits.max_steps = 1;
     assert_flow_rejection(simulate(&definition, BTreeMap::new()), FlowRejection::SimulationLimit);
 }
+
+#[tokio::test]
+async fn remote_start_returns_admission_and_outlives_request_owner() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(BlockedFlowRunner {
+        entered: Notify::new(),
+        cancelled: Notify::new(),
+        release: Notify::new(),
+        side_effects: AtomicUsize::new(0),
+        cleanups: AtomicUsize::new(0),
+    });
+    let service = Arc::new(FlowService::new(Arc::clone(&store), runner.clone()));
+    let (published, received) = tokio::sync::oneshot::channel();
+    let request = tokio::spawn(async move {
+        let admitted = service
+            .start_remote(built_in_definition().id, 1, package(), None)
+            .await
+            .expect("remote admission");
+        published.send(admitted).expect("request response");
+        std::future::pending::<()>().await;
+        drop(service);
+    });
+    let admitted = tokio::time::timeout(DRIVER_TEST_DEADLINE, received)
+        .await
+        .expect("admission returns before blocked work")
+        .expect("admission response");
+    assert_eq!(admitted.state, FlowExecutionState::Running);
+    assert_eq!(admitted.revision, 0);
+    tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.entered.notified())
+        .await
+        .expect("detached driver reached blocked work");
+    request.abort();
+    assert!(request.await.expect_err("request cancelled").is_cancelled());
+    let observer = FlowService::new(Arc::clone(&store), runner.clone());
+    let active = observer.get(admitted.id.clone()).await.expect("observe detached driver");
+    assert_eq!(active.state, FlowExecutionState::Running);
+    assert!(active.revision > admitted.revision);
+    assert_flow_rejection(
+        observer.resume(active.id.clone(), active.revision).await,
+        FlowRejection::Checkpoint,
+    );
+    let stopped =
+        tokio::time::timeout(DRIVER_TEST_DEADLINE, observer.stop(active.id, active.revision))
+            .await
+            .expect("stop deadline")
+            .expect("stop detached driver");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(runner.side_effects.load(Ordering::SeqCst), 0);
+    assert_eq!(store.get_flow_execution(admitted.id).await.expect("durable stop"), stopped);
+}
+
+#[tokio::test]
+async fn remote_start_invalid_package_does_not_import_custom_definition() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let service =
+        Arc::new(FlowService::new(Arc::clone(&store), Arc::new(StubFlowRunner::new(&[]))));
+    let mut definition = built_in_definition();
+    definition.id = "invalid-remote-package".to_owned();
+    let mut invalid = package();
+    invalid.title.clear();
+    assert_flow_rejection(
+        service
+            .start_remote(definition.id.clone(), 1, invalid, Some(Box::new(definition.clone())))
+            .await,
+        FlowRejection::Package,
+    );
+    assert_flow_rejection(store.get_flow(definition.id).await, FlowRejection::NotFound);
+}
+
+#[tokio::test]
+async fn remote_start_rejects_builtin_definition_before_catalog_write() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let service =
+        Arc::new(FlowService::new(Arc::clone(&store), Arc::new(StubFlowRunner::new(&[]))));
+    let mut spoofed = built_in_definition();
+    spoofed.name = "Remote replacement".to_owned();
+    let result = service
+        .start_remote(spoofed.id.clone(), 1, package(), Some(Box::new(spoofed.clone())))
+        .await;
+    assert!(matches!(result, Err(Error::Flow { .. })));
+    assert_flow_rejection(store.get_flow(spoofed.id).await, FlowRejection::NotFound);
+}
+
+#[tokio::test]
+async fn remote_start_unknown_outcome_is_durably_unavailable() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(StubFlowRunner::new(&["untrusted-unknown-outcome"]));
+    let service = Arc::new(FlowService::new(Arc::clone(&store), runner.clone()));
+    let admitted = service
+        .start_remote(built_in_definition().id, 1, package(), None)
+        .await
+        .expect("admit remote execution");
+    let failed = tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
+        loop {
+            let current = store.get_flow_execution(admitted.id.clone()).await.expect("stored run");
+            if current.state != FlowExecutionState::Running {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("background error becomes durable");
+    assert_eq!(failed.state, FlowExecutionState::Unavailable);
+    assert!(failed.revision > admitted.revision);
+    assert!(!failed.events.is_empty());
+    assert_eq!(failed.events.last().expect("failure event").state, FlowNodeState::Failed);
+    assert_eq!(service.get(admitted.id).await.expect("read durable failure"), failed);
+    assert!(runner.outcomes.lock().expect("outcomes").is_empty());
+}
+
+#[tokio::test]
+async fn remote_execution_admission_rolls_back_import_when_execution_insert_fails() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = store::open_peer_sql_store(directory.path()).expect("flow store");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let mut definition = built_in_definition();
+    definition.id = "remote-admission-existing".to_owned();
+    let existing = flow_execution::start(id.clone(), 1, definition, package(), 10)
+        .expect("existing execution");
+    store.admit_flow_execution(existing.clone(), true, validate).await.expect("first admission");
+    let mut definition = built_in_definition();
+    definition.id = "remote-admission-rollback".to_owned();
+    let conflicting = flow_execution::start(id.clone(), 1, definition.clone(), package(), 20)
+        .expect("conflicting execution");
+    assert!(store.admit_flow_execution(conflicting, true, validate).await.is_err());
+    assert_flow_rejection(store.get_flow(definition.id).await, FlowRejection::NotFound);
+    assert_eq!(store.get_flow_execution(id).await.expect("original retained"), existing);
+}

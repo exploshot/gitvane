@@ -789,12 +789,13 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
         target_branch: BRANCH.to_owned(),
         plan: None,
     };
-    let operation = FlowOperation::Start {
-        flow_id: workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
-        version: 1,
-        package,
-        definition: None,
-    };
+    let directory = tempfile::tempdir().unwrap();
+    let store = store::open_peer_sql_store(directory.path()).unwrap();
+    let flow_id = workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned();
+    let definition =
+        crate::flow_commands::remote_flow_definition(&store, &flow_id, 1).await.unwrap();
+    assert!(definition.is_none());
+    let operation = FlowOperation::Start { flow_id, version: 1, package, definition };
     let result = flow(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
     let FlowResult::Execution(execution) = result else { panic!("flow start result") };
     assert_eq!(execution.package.repository_path, harness.endpoint);

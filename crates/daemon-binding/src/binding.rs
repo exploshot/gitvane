@@ -2880,23 +2880,9 @@ impl ReadHandler for DaemonReadBinding {
                 let result = match operation {
                     FlowOperation::Start { flow_id, version, mut package, definition } => {
                         package.repository_path.clone_from(&grant.repository_path);
-                        if let Some(definition) = definition {
-                            if definition.id != flow_id {
-                                return Err(Error::Flow {
-                                    reason: shared_errors::FlowRejection::Identity,
-                                });
-                            }
-                            store
-                                .synchronize_remote_flow_version(
-                                    shared_types::flow::FlowVersion {
-                                        number: version,
-                                        definition: *definition,
-                                    },
-                                    workspace_runtime::flows::validate,
-                                )
-                                .await?;
-                        }
-                        FlowResult::Execution(service.start(flow_id, version, package).await?)
+                        FlowResult::Execution(
+                            service.start_remote(flow_id, version, package, definition).await?,
+                        )
                     }
                     FlowOperation::Get { id } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
@@ -2926,15 +2912,15 @@ impl ReadHandler for DaemonReadBinding {
                     }
                     FlowOperation::Approve { id, expected_revision } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.approve(id, expected_revision).await?)
+                        FlowResult::Execution(service.approve_remote(id, expected_revision).await?)
                     }
                     FlowOperation::Reject { id, expected_revision } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.reject(id, expected_revision).await?)
+                        FlowResult::Execution(service.reject_remote(id, expected_revision).await?)
                     }
                     FlowOperation::Resume { id, expected_revision } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.resume(id, expected_revision).await?)
+                        FlowResult::Execution(service.resume_remote(id, expected_revision).await?)
                     }
                     FlowOperation::Stop { id, expected_revision } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;

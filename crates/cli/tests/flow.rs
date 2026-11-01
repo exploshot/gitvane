@@ -4,8 +4,222 @@ use gitvane_cli::commands::{
     Command,
     flow::{FlowCommand, FlowRunCommand},
 };
+#[cfg(unix)]
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use shared_types::flow::{FlowExecutionEvent, FlowExecutionState, FlowNodeState, FlowPackage};
+#[cfg(unix)]
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+#[cfg(unix)]
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RpcRequest, ServerWelcome,
+};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command as ProcessCommand;
+#[cfg(unix)]
+use std::time::Duration;
+#[cfg(unix)]
+use tokio::net::UnixListener;
+use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
+#[cfg(unix)]
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+#[cfg(unix)]
+const REMOTE_FLOW_GRANT: &str = "flow-fixture";
+#[cfg(unix)]
+const REMOTE_FLOW_GRANT_ID: &str = "flow-grant";
+#[cfg(unix)]
+const REMOTE_FLOW_HOST_GRANT_ID: &str = "flow-host-grant";
+#[cfg(unix)]
+const REMOTE_FLOW_TOKEN: [u8; 32] = [71; 32];
+#[cfg(unix)]
+const PRIVATE_RUNTIME_MODE: u32 = 0o700;
+#[cfg(unix)]
+const REMOTE_FLOW_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+struct MismatchedFlowHost;
+
+#[cfg(unix)]
+impl ReadHandler for MismatchedFlowHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> shared_errors::Result<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from(REMOTE_FLOW_HOST_GRANT_ID.to_owned())?,
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(REMOTE_FLOW_GRANT_ID.to_owned())?,
+                label: ProtocolText::try_from(REMOTE_FLOW_GRANT.to_owned())?,
+                repository_path: "/fixture/repository".to_owned(),
+            }],
+        }))
+    }
+
+    fn resolve_grant(
+        &self,
+        request: &RpcRequest<RepositoryOperation>,
+    ) -> shared_errors::Result<RemoteGrantId> {
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, _: &RepositoryOperation, _: &RepositoryResult) -> bool {
+        true
+    }
+
+    async fn execute(
+        &self,
+        _: RpcRequest<RepositoryOperation>,
+        _: Cancellation,
+    ) -> shared_errors::Result<RepositoryResult> {
+        Ok(RepositoryResult::Flow(FlowResult::ForRun(None)))
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_flow_rejects_mismatched_result_after_transport() {
+    const REQUESTED_EXECUTION_ID: &str = "requested-execution";
+    const REMOTE_INSTANCE: &str = "flow-mismatch-fixture";
+
+    let runtime = tempfile::tempdir().expect("remote runtime");
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(PRIVATE_RUNTIME_MODE))
+        .expect("private runtime");
+    std::fs::write(runtime.path().join("token"), REMOTE_FLOW_TOKEN).expect("remote token");
+    let listener = UnixListener::bind(runtime.path().join("gitvane.sock")).expect("remote socket");
+    let server = RemoteServer::new(
+        MismatchedFlowHost,
+        AuthSecret::from_bytes(REMOTE_FLOW_TOKEN),
+        RemoteIncarnationId::try_from(REMOTE_INSTANCE.to_owned()).expect("remote instance"),
+        ProtocolText::try_from(REMOTE_INSTANCE.to_owned()).expect("remote version"),
+        TransportLimits::default(),
+    )
+    .expect("remote server");
+    let serving = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("remote connection");
+        server.serve_private_stream(stream).await.expect("serve remote flow");
+    });
+    let runtime_path = runtime.path().to_owned();
+    let process = tokio::task::spawn_blocking(move || {
+        ProcessCommand::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--remote")
+            .arg(runtime_path)
+            .args([
+                "--grant",
+                REMOTE_FLOW_GRANT,
+                "--json",
+                "flow",
+                "run",
+                "status",
+                REQUESTED_EXECUTION_ID,
+            ])
+            .output()
+            .expect("remote flow command")
+    });
+    let output = tokio::time::timeout(REMOTE_FLOW_TIMEOUT, process)
+        .await
+        .expect("remote flow process timed out")
+        .expect("remote flow process");
+    tokio::time::timeout(REMOTE_FLOW_TIMEOUT, serving)
+        .await
+        .expect("remote server timed out")
+        .expect("remote server task");
+    assert!(!output.status.success());
+    let reply: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("remote flow failure");
+    assert_eq!(reply["code"], "repo");
+    assert_eq!(reply["class"], "internal");
+}
+
+#[test]
+fn flow_remote_result_must_match_requested_operation() {
+    const EXECUTION_ID: &str = "flow-execution";
+    const OTHER_EXECUTION_ID: &str = "other-execution";
+    const OTHER_FLOW_ID: &str = "other-flow";
+    const LINKED_RUN_ID: &str = "linked-run";
+    const OTHER_RUN_ID: &str = "other-run";
+    const FLOW_VERSION: u32 = 1;
+    const INITIAL_REVISION: u64 = 0;
+
+    let directory = tempfile::tempdir().expect("flow package directory");
+    let definition = workspace_runtime::flows::built_in_definition();
+    let flow_id = definition.id.clone();
+    let package = FlowPackage {
+        repository_path: directory.path().to_str().expect("package path").to_owned(),
+        title: "Remote result".to_owned(),
+        brief: "Check response correspondence".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: None,
+    };
+    let mut execution = workspace_runtime::flow_execution::start(
+        EXECUTION_ID.to_owned(),
+        FLOW_VERSION,
+        definition,
+        package.clone(),
+        1,
+    )
+    .expect("flow execution");
+    assert!(!execution.nodes.is_empty());
+    execution.nodes[0].agent_run_ids.push(LINKED_RUN_ID.to_owned());
+
+    let get = FlowOperation::Get { id: EXECUTION_ID.to_owned() };
+    let start = FlowOperation::Start {
+        flow_id: flow_id.clone(),
+        version: FLOW_VERSION,
+        package: package.clone(),
+        definition: None,
+    };
+    let list = FlowOperation::List { flow_id: flow_id.clone() };
+    let for_run = FlowOperation::ForRun { run_id: LINKED_RUN_ID.to_owned() };
+    let result = FlowResult::Execution(execution.clone());
+
+    assert!(result.matches(&get));
+    assert!(result.matches(&start));
+    assert!(!result.matches(&FlowOperation::Get { id: OTHER_EXECUTION_ID.to_owned() }));
+    assert!(!result.matches(&FlowOperation::Start {
+        flow_id: flow_id.clone(),
+        version: FLOW_VERSION + 1,
+        package: package.clone(),
+        definition: None,
+    }));
+    assert!(!result.matches(&FlowOperation::Start {
+        flow_id: OTHER_FLOW_ID.to_owned(),
+        version: FLOW_VERSION,
+        package,
+        definition: None,
+    }));
+    assert!(!result.matches(&FlowOperation::Stop {
+        id: OTHER_EXECUTION_ID.to_owned(),
+        expected_revision: INITIAL_REVISION,
+    }));
+    assert!(!result.matches(&list));
+    assert!(
+        !FlowResult::List(vec![execution.clone()])
+            .matches(&FlowOperation::List { flow_id: OTHER_FLOW_ID.to_owned() })
+    );
+    assert!(FlowResult::List(vec![execution.clone()]).matches(&list));
+    assert!(
+        !FlowResult::ForRun(Some(execution.clone()))
+            .matches(&FlowOperation::ForRun { run_id: OTHER_RUN_ID.to_owned() })
+    );
+    assert!(FlowResult::ForRun(Some(execution)).matches(&for_run));
+    assert!(FlowResult::ForRun(None).matches(&for_run));
+}
 
 #[cfg(unix)]
 const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";

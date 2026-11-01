@@ -64,6 +64,26 @@ fn flow_service<R: Runtime>(
     FlowService::new(Arc::clone(store.inner()), runner)
 }
 
+pub(crate) async fn remote_flow_definition(
+    store: &store::SqlStore,
+    flow_id: &str,
+    version: u32,
+) -> Result<Option<Box<FlowDefinition>>, Error> {
+    if flow_id == flows::BUILTIN_FLOW_ID {
+        return Ok(None);
+    }
+    let record = store.get_flow(flow_id.to_owned()).await?;
+    if record.summary.archived {
+        return Err(Error::Flow { reason: FlowRejection::Checkpoint });
+    }
+    let selected = record
+        .versions
+        .into_iter()
+        .find(|entry| entry.number == version)
+        .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?;
+    Ok(Some(Box::new(selected.definition)))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn start_flow_execution(
@@ -75,17 +95,7 @@ pub async fn start_flow_execution(
     window: Window,
 ) -> Result<FlowExecution, IpcError> {
     let definition = if remote_routing::is_remote(&flow_package.repository_path)? {
-        flows::ensure_builtin(&store).await?;
-        let record = store.get_flow(flow_id.clone()).await?;
-        if record.summary.archived {
-            return Err(Error::Flow { reason: FlowRejection::Checkpoint }.into());
-        }
-        let selected = record
-            .versions
-            .into_iter()
-            .find(|entry| entry.number == version)
-            .ok_or(Error::Flow { reason: FlowRejection::VersionNotFound })?;
-        Some(Box::new(selected.definition))
+        remote_flow_definition(&store, &flow_id, version).await?
     } else {
         None
     };

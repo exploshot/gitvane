@@ -38,7 +38,7 @@ use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::configured_pool;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost};
+use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
 
@@ -630,6 +630,101 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
         services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("status after removal"),
         Some(MicroVmRefusal::MissingGuestImage)
     );
+}
+
+struct VirtualizationRefusedProbe(MicroVmRefusal);
+
+impl RunServiceIsolationProbe for VirtualizationRefusedProbe {
+    fn virtualization_available(&self) -> Result<()> {
+        Err(Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: self.0 })
+    }
+
+    fn locate_bundle(
+        &self,
+        resource_dir: &std::path::Path,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Option<MicroVmBundle>> {
+        locate_installed_bundle(resource_dir, app_data_dir)
+    }
+}
+
+fn refusing_run_services(
+    directory: &std::path::Path,
+    probe: Arc<dyn RunServiceIsolationProbe>,
+) -> Arc<RunServices> {
+    let resources = directory.join("resources");
+    std::fs::create_dir_all(&resources).expect("resource directory");
+    let (services, runner) = initialize_run_services(
+        Arc::new(open_app_sql_store(directory).expect("sql store")),
+        directory,
+        Ok(Some(resources)),
+        Arc::new(RepositoryScope::default()),
+        GitScheduler::new(Default::default()).expect("scheduler"),
+        Arc::new(
+            LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                .expect("leases"),
+        ),
+        RunServiceIntegrations {
+            mcp_host: Arc::new(TestMcpHost),
+            bus: None,
+            isolation_probe: Some(probe),
+        },
+    )
+    .expect("run services");
+    assert!(runner.is_none());
+    services
+}
+
+fn assert_micro_vm_refusal_surfaces(services: &RunServices, expected: MicroVmRefusal) {
+    assert_eq!(services.recorded_micro_vm_refusal(), Some(expected));
+    let refused = services.select_runner(IsolationClass::MicroVm).err().expect("isolation refusal");
+    assert!(matches!(
+        &refused,
+        Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable { micro_vm_refusal: Some(reason), .. },
+        } if *reason == expected
+    ));
+    assert!(refused.to_string().ends_with(&expected.to_string()));
+    assert_eq!(refused.code(), "agent_run_isolation_unavailable");
+}
+
+#[test]
+fn missing_guest_image_refusal_carries_its_reason() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let services = refusing_run_services(directory.path(), Arc::new(AvailableIsolationProbe));
+    assert_micro_vm_refusal_surfaces(&services, MicroVmRefusal::MissingGuestImage);
+}
+
+#[test]
+fn stale_guest_image_refusal_carries_its_reason() {
+    let directory = tempfile::tempdir().expect("temporary directory");
+    std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
+    std::fs::write(directory.path().join("guest-image/manifest.json"), b"stale manifest")
+        .expect("guest manifest");
+    let Err(Error::MicroVmRefused {
+        stage: MicroVmStage::Artifact,
+        reason: MicroVmRefusal::InvalidGuestDigest,
+    }) = locate_installed_bundle(&directory.path().join("resources"), directory.path())
+    else {
+        panic!("stale guest image refusal");
+    };
+    let services = refusing_run_services(directory.path(), Arc::new(AvailableIsolationProbe));
+    assert_micro_vm_refusal_surfaces(&services, MicroVmRefusal::InvalidGuestDigest);
+}
+
+#[test]
+fn virtualization_unavailable_refusal_carries_its_reason() {
+    let reasons = [MicroVmRefusal::MissingKvm, MicroVmRefusal::MissingEntitlement];
+    let mut surfaced = 0;
+    for reason in reasons {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let services =
+            refusing_run_services(directory.path(), Arc::new(VirtualizationRefusedProbe(reason)));
+        assert_micro_vm_refusal_surfaces(&services, reason);
+        surfaced += 1;
+    }
+    assert!(surfaced > 0);
+    assert_eq!(surfaced, reasons.len());
 }
 
 impl RunMcpHost for TestMcpHost {

@@ -9,9 +9,10 @@ use std::time::Duration;
 use diesel::{Connection, RunQueryDsl, sql_query};
 use tokio::sync::Notify;
 
-use shared_errors::{Error, FlowRejection};
+use shared_errors::{AgentRunError, Error, FlowRejection, MicroVmRefusal};
 use shared_types::flow::{FlowEdge, FlowNode, FlowNodeType};
 use shared_types::flow::{FlowExecution, FlowExecutionState, FlowNodeState, FlowPackage};
+use shared_types::ipc_refusal::{IpcAgentRunRefusal, IpcRefusal};
 use workspace_runtime::flow_execution::{self, FlowNodeResult, FlowNodeRunner, FlowProgress};
 use workspace_runtime::flow_live::{LiveWaitMode, await_live_work};
 use workspace_runtime::flow_service::{FlowCheckpointBarrier, FlowService};
@@ -596,6 +597,7 @@ async fn execution_history_survives_flow_archive_and_rejects_rewritten_events() 
         node_id: "package".to_owned(),
         state: shared_types::flow::FlowNodeState::Completed,
         outcome: Some("received".to_owned()),
+        refusal: None,
         attempt: 1,
         at_ms: 11,
     });
@@ -659,6 +661,148 @@ async fn missing_repository_becomes_typed_unavailable_execution() {
     assert_eq!(execution.state, FlowExecutionState::Unavailable);
     assert_eq!(execution.current_node_id, "plan");
     assert!(execution.events.len() >= 3);
+}
+
+struct IsolationRefusedFlowRunner {
+    micro_vm_refusal: Option<MicroVmRefusal>,
+    fail_at: FlowNodeType,
+    steps: StubFlowRunner,
+}
+
+impl IsolationRefusedFlowRunner {
+    fn error(&self) -> Error {
+        Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                required: "MicroVm".to_owned(),
+                micro_vm_refusal: self.micro_vm_refusal,
+            },
+        }
+    }
+}
+
+impl FlowNodeRunner for IsolationRefusedFlowRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        if node.kind == self.fail_at && node.kind != FlowNodeType::DeliveryIntegrate {
+            return Box::pin(async move { Err(self.error()) });
+        }
+        self.steps.execute(node, execution, progress)
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        if self.fail_at == FlowNodeType::DeliveryIntegrate {
+            return Box::pin(async move { Err(self.error()) });
+        }
+        self.steps.integrate(execution, progress)
+    }
+}
+
+#[tokio::test]
+async fn isolation_refusals_survive_flow_history_reload() {
+    let reasons = [
+        Some(MicroVmRefusal::MissingGuestImage),
+        Some(MicroVmRefusal::InvalidGuestDigest),
+        Some(MicroVmRefusal::MissingKvm),
+        Some(MicroVmRefusal::WrongArchitecture),
+        None,
+    ];
+    let stages =
+        [FlowNodeType::AgentsPlan, FlowNodeType::DeliveryCleanup, FlowNodeType::DeliveryIntegrate];
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let mut surfaced = 0;
+    let mut resumed = 0;
+    for micro_vm_refusal in reasons {
+        for fail_at in stages {
+            let runner = IsolationRefusedFlowRunner {
+                micro_vm_refusal,
+                fail_at,
+                steps: StubFlowRunner::new(&[
+                    STUB_OUTCOME_COMPLETED,
+                    STUB_OUTCOME_COMPLETED,
+                    STUB_OUTCOME_ACCEPTED,
+                    STUB_OUTCOME_COMPLETED,
+                    STUB_OUTCOME_PASSED,
+                ]),
+            };
+            let service = FlowService::new(Arc::clone(&store), Arc::new(runner));
+            let mut execution = service
+                .start(built_in_definition().id, 1, package())
+                .await
+                .expect("start execution");
+            if fail_at != FlowNodeType::AgentsPlan {
+                assert_eq!(execution.state, FlowExecutionState::WaitingReview);
+                execution = service
+                    .approve(execution.id, execution.revision)
+                    .await
+                    .expect("approve review");
+                assert_eq!(execution.state, FlowExecutionState::WaitingDelivery);
+                execution = service
+                    .approve(execution.id, execution.revision)
+                    .await
+                    .expect("approve delivery");
+            }
+            assert_eq!(execution.state, FlowExecutionState::Unavailable);
+            let expected = Some(IpcRefusal::AgentRun {
+                reason: IpcAgentRunRefusal::IsolationUnavailable,
+                micro_vm_refusal,
+            });
+            let failure = execution.events.last().expect("failed event");
+            assert_eq!(failure.state, FlowNodeState::Failed);
+            assert_eq!(failure.refusal, expected);
+            let stored = store
+                .get_flow_execution(execution.id.clone())
+                .await
+                .expect("reload failed execution");
+            assert_eq!(stored, execution);
+            if fail_at == FlowNodeType::DeliveryIntegrate {
+                let retried = service
+                    .resume(execution.id, execution.revision)
+                    .await
+                    .expect("resume approved integration");
+                assert_eq!(retried.state, FlowExecutionState::Unavailable);
+                assert!(retried.revision > stored.revision);
+                assert_eq!(retried.events.last().expect("resumed failure").refusal, expected);
+                assert_eq!(
+                    store
+                        .get_flow_execution(retried.id.clone())
+                        .await
+                        .expect("reload resumed failure"),
+                    retried
+                );
+                resumed += 1;
+            }
+            surfaced += 1;
+        }
+    }
+    assert!(surfaced > 0);
+    assert_eq!(surfaced, reasons.len() * stages.len());
+    assert!(resumed > 0);
+    assert_eq!(resumed, reasons.len());
+}
+
+#[test]
+fn flow_event_without_refusal_still_deserializes() {
+    let stored = serde_json::json!({
+        "sequence": 1,
+        "nodeId": "plan",
+        "state": "failed",
+        "outcome": "recorded failure from an earlier build",
+        "attempt": 1,
+        "atMs": 11,
+    });
+    let event: shared_types::flow::FlowExecutionEvent =
+        serde_json::from_value(stored.clone()).expect("read older event");
+    assert_eq!(event.refusal, None);
+    assert_eq!(serde_json::to_value(event).expect("write older event"), stored);
 }
 
 #[tokio::test]

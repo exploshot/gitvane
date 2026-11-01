@@ -67,6 +67,7 @@ MAX_RESPONSE_BODY = 64 * 1024 * 1024
 MIN_JSON_INTEGER = -(1 << 63)
 MAX_JSON_INTEGER = (1 << 64) - 1
 CLIENT_TIMEOUT_SECONDS = 2
+HOST_WRITE_TIMEOUT_SECONDS = 2
 EGRESS_TIMEOUTS = json.loads(Path(__file__).with_name("egress-timeouts.json").read_text())
 FIRST_REPLY_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["first_reply_seconds"]
 INTER_CHUNK_TIMEOUT_SECONDS = EGRESS_TIMEOUTS["inter_chunk_seconds"]
@@ -93,7 +94,11 @@ HTTP_BAD_REQUEST = 400
 HTTP_REQUEST_TOO_LARGE = 413
 HTTP_UPGRADE_REQUIRED = 426
 HTTP_SERVICE_UNAVAILABLE = 503
+HTTP_NO_CONTENT = 204
+HTTP_NOT_MODIFIED = 304
+BODYLESS_RESPONSE_STATUSES = frozenset((HTTP_NO_CONTENT, HTTP_NOT_MODIFIED))
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
+CHUNKED_LENGTH = STREAM_LENGTH - 1
 STREAM_DATA = 1
 STREAM_END = 0
 STREAM_FAILED = 2
@@ -107,12 +112,18 @@ HTTP_CRLF = b"\r\n"
 def exact(stream, length, deadline=None):
     result = bytearray()
     while len(result) < length:
+        remaining = None
         if deadline is not None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("egress client deadline elapsed")
             stream.settimeout(remaining)
-        chunk = stream.recv(length - len(result))
+        try:
+            chunk = stream.recv(length - len(result))
+        except BlockingIOError:
+            if not select.select((stream,), (), (), remaining)[0]:
+                raise TimeoutError("egress client deadline elapsed")
+            continue
         if not chunk:
             raise ValueError("egress channel closed")
         result.extend(chunk)
@@ -126,8 +137,52 @@ def read_message(stream, deadline=None):
     return exact(stream, length, deadline)
 
 
-def write_message(stream, payload):
-    stream.sendall(struct.pack(">I", len(payload)) + payload)
+def read_message_while_connected(stream, client, timeout=FIRST_REPLY_TIMEOUT_SECONDS):
+    deadline = time.monotonic() + timeout
+
+    def receive(length):
+        result = bytearray()
+        while len(result) < length:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("egress response deadline elapsed")
+            readable, _, _ = select.select((client, stream), (), (),
+                                           min(remaining, CLIENT_POLL_SECONDS))
+            if client in readable:
+                client.settimeout(CLIENT_POLL_SECONDS)
+                if client.recv(DISCONNECT_PEEK_BYTES):
+                    raise ValueError("egress client sent unexpected data")
+                raise ConnectionError("egress client disconnected")
+            if stream in readable:
+                chunk = stream.recv(length - len(result))
+                if not chunk:
+                    raise ValueError("egress channel closed")
+                result.extend(chunk)
+        return bytes(result)
+
+    length = struct.unpack(">I", receive(LENGTH_BYTES))[0]
+    if length > MAX_PAYLOAD + HEADER_BYTES:
+        raise ValueError("egress frame too large")
+    return receive(length)
+
+
+def write_message(stream, payload, deadline=None):
+    encoded = struct.pack(">I", len(payload)) + payload
+    if deadline is None:
+        stream.sendall(encoded)
+        return
+    pending = memoryview(encoded)
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select((), (stream,), (), remaining)[1]:
+            raise TimeoutError("egress host write deadline elapsed")
+        try:
+            written = stream.send(pending, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            continue
+        if written == 0:
+            raise ConnectionError("egress channel closed")
+        pending = pending[written:]
 
 
 def is_stream_request(body):
@@ -293,6 +348,7 @@ class ReplyMailbox:
 class EgressBridge:
     def __init__(self, host, identity, capability):
         self.host = host
+        self.host.setblocking(False)
         self.identity = identity
         self.capability = capability
         self.lock = threading.Lock()
@@ -300,6 +356,14 @@ class EgressBridge:
         self.last_reply_sequence = 0
         self.mailboxes = {}
         self.failed = False
+
+    def write_host_message(self, frame):
+        try:
+            write_message(self.host, frame, time.monotonic() + HOST_WRITE_TIMEOUT_SECONDS)
+        except OSError:
+            self.failed = True
+            self.host.shutdown(socket.SHUT_RDWR)
+            raise
 
     def submit(self, encoded):
         if len(encoded) > MAX_REQUEST_PAYLOAD:
@@ -315,7 +379,7 @@ class EgressBridge:
                 frame += bytes((EGRESS_REQUEST,))
                 frame += struct.pack(">I", MAX_QUEUED_REPLY_FRAMES) + encoded
                 self.mailboxes[sequence] = mailbox
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence = sequence
         except (OSError, ValueError, struct.error):
             self.fail()
@@ -332,7 +396,7 @@ class EgressBridge:
                 frame += struct.pack(">Q", sequence)
                 frame += bytes((EGRESS_REQUEST,))
                 frame += struct.pack(">I", CREDIT_PER_FRAME) + INVALID_EGRESS_REQUEST
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence = sequence
         except (OSError, ValueError, struct.error):
             self.fail()
@@ -347,7 +411,7 @@ class EgressBridge:
                 frame += struct.pack(">Q", self.sequence + 1)
                 frame += bytes((EGRESS_CANCEL,)) + struct.pack(">Q", sequence)
                 try:
-                    write_message(self.host, frame)
+                    self.write_host_message(frame)
                     self.sequence += 1
                 except OSError:
                     host_failed = True
@@ -362,7 +426,7 @@ class EgressBridge:
                 frame = bytes((PROTOCOL_VERSION, EGRESS_CHANNEL)) + self.identity
                 frame += struct.pack(">Q", self.sequence + 1)
                 frame += bytes((EGRESS_CREDIT,)) + struct.pack(">QI", sequence, CREDIT_PER_FRAME)
-                write_message(self.host, frame)
+                self.write_host_message(frame)
                 self.sequence += 1
         except OSError:
             self.fail()
@@ -428,7 +492,7 @@ def serve_client(client, bridge):
                     raise ValueError("invalid egress response")
                 remaining = struct.unpack(">I", chunk[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
                 client.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
-                streaming = remaining == STREAM_LENGTH
+                streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
                 if not streaming and remaining > MAX_RESPONSE_BODY:
                     raise ValueError("egress response too large")
                 content = chunk[STATUS_BYTES + LENGTH_BYTES:]
@@ -482,7 +546,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             if self.response_started:
                 self.close_connection = True
             else:
-                self.send_error(HTTP_SERVICE_UNAVAILABLE)
+                try:
+                    self.send_error(HTTP_SERVICE_UNAVAILABLE)
+                except OSError:
+                    self.close_connection = True
 
     def forward(self, method):
         target = urlsplit(self.path)
@@ -556,28 +623,40 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             channel.settimeout(FIRST_REPLY_TIMEOUT_SECONDS)
             channel.connect(SOCKET_PATH)
             write_message(channel, payload)
-            reply = read_message(channel)
+            reply = read_message_while_connected(channel, self.connection)
             channel.settimeout(GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
             if len(reply) < STATUS_BYTES + LENGTH_BYTES:
                 raise ValueError("invalid egress response")
             status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
             remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
             content = reply[STATUS_BYTES + LENGTH_BYTES:]
-            streaming = remaining == STREAM_LENGTH
+            event_stream = remaining == STREAM_LENGTH
+            streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
             if (not streaming and (remaining > MAX_RESPONSE_BODY or len(content) > remaining)) \
                     or (streaming and content):
                 raise ValueError("invalid egress response length")
             routing_response = (not package_request and parts[1] == CHATGPT_ROUTE
                                 and parts[3] == CHATGPT_ROUTING_PATH and status == 200)
             if routing_response:
-                if streaming:
-                    raise ValueError("invalid workspace routing response")
                 payload = bytearray(content)
-                while len(payload) < remaining:
-                    chunk = read_message(channel)
-                    if not chunk or len(payload) + len(chunk) > remaining:
-                        raise ValueError("invalid egress response length")
-                    payload.extend(chunk)
+                if streaming:
+                    while True:
+                        chunk = read_message_while_connected(
+                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                        if chunk == bytes((STREAM_END,)):
+                            break
+                        if chunk == bytes((STREAM_FAILED,)) or len(chunk) < 2 or chunk[0] != STREAM_DATA:
+                            raise ValueError("invalid workspace routing response")
+                        if len(payload) + len(chunk) - 1 > MAX_RESPONSE_BODY:
+                            raise ValueError("invalid egress response length")
+                        payload.extend(chunk[1:])
+                else:
+                    while len(payload) < remaining:
+                        chunk = read_message_while_connected(
+                            channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
+                        if not chunk or len(payload) + len(chunk) > remaining:
+                            raise ValueError("invalid egress response length")
+                        payload.extend(chunk)
                 selected_account_id = self.headers.get(CHATGPT_ACCOUNT_HEADER)
                 if not selected_account_id:
                     raise ValueError("missing workspace routing account")
@@ -585,21 +664,27 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 if host is not None:
                     WORKSPACE_ROUTES.set(account_id, selected_account_id, host)
                 remaining = len(content)
+                streaming = False
+                event_stream = False
             self.send_response(status)
-            if streaming:
-                self.send_header("Transfer-Encoding", HTTP_CHUNKED)
-            else:
-                self.send_header("Content-Length", str(remaining))
+            if status not in BODYLESS_RESPONSE_STATUSES:
+                if streaming:
+                    self.send_header("Transfer-Encoding", HTTP_CHUNKED)
+                else:
+                    self.send_header("Content-Length", str(remaining))
             content_type = "application/octet-stream" if package_request else (
-                "text/event-stream" if streaming or is_stream_request(body) else "application/json")
+                "text/event-stream" if event_stream or is_stream_request(body) else "application/json")
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()
             self.response_started = True
+            if status in BODYLESS_RESPONSE_STATUSES:
+                return
             if streaming:
                 streamed = 0
                 while True:
-                    chunk = read_message(channel)
+                    chunk = read_message_while_connected(
+                        channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                     if chunk == bytes((STREAM_END,)):
                         self.wfile.write(HTTP_CHUNK_END)
                         self.wfile.flush()
@@ -617,7 +702,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:
-                content = read_message(channel)
+                content = read_message_while_connected(
+                    channel, self.connection, GUEST_INTER_CHUNK_TIMEOUT_SECONDS)
                 if not content or len(content) > remaining:
                     raise ValueError("invalid egress response length")
                 self.wfile.write(content)
@@ -664,7 +750,12 @@ def serve_local_clients(local, bridge):
     while True:
         client = local.accept()[0]
         if not slots.acquire(blocking=False):
-            client.close()
+            with client:
+                try:
+                    client.settimeout(CLIENT_TIMEOUT_SECONDS)
+                    write_message(client, struct.pack(">HI", HTTP_SERVICE_UNAVAILABLE, 0))
+                except OSError:
+                    pass
             continue
         worker = threading.Thread(target=serve_local_client, args=(client, bridge, slots), daemon=True)
         try:
@@ -721,7 +812,7 @@ def request():
             return 1
         status = struct.unpack(">H", reply[:STATUS_BYTES])[0]
         remaining = struct.unpack(">I", reply[STATUS_BYTES:STATUS_BYTES + LENGTH_BYTES])[0]
-        streaming = remaining == STREAM_LENGTH
+        streaming = remaining in (STREAM_LENGTH, CHUNKED_LENGTH)
         if not streaming and remaining > MAX_RESPONSE_BODY:
             return 1
         content = reply[STATUS_BYTES + LENGTH_BYTES:]

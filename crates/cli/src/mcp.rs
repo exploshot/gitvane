@@ -1358,12 +1358,13 @@ fn bound_tool_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Err
 
 fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), Error> {
     let (skeleton, message, warning, mut result) = match reply {
-        Reply::Failure { schema_version, code, class, message, warning } => (
+        Reply::Failure { schema_version, code, class, message, micro_vm_refusal, warning } => (
             Reply::Failure {
                 schema_version: *schema_version,
                 code: code.clone(),
                 class,
                 message: String::new(),
+                micro_vm_refusal: *micro_vm_refusal,
                 warning: None,
             },
             message,
@@ -1375,6 +1376,7 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
             code,
             class,
             message,
+            micro_vm_refusal,
             command,
             result,
             warning,
@@ -1384,6 +1386,7 @@ fn bound_failure_reply_to_budget(reply: &mut Reply, limit: usize) -> Result<(), 
                 code: code.clone(),
                 class,
                 message: String::new(),
+                micro_vm_refusal: *micro_vm_refusal,
                 command,
                 result: Value::Null,
                 warning: None,

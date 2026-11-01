@@ -443,7 +443,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
     );
     let mut launch = trusted_profile();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
-    let services = RunServices::new_isolated(
+    let mut services = RunServices::new_isolated(
         scope,
         store,
         GitScheduler::new(Default::default()).unwrap(),
@@ -460,6 +460,28 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         services.select_runner(IsolationClass::DirectProcess),
         Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
+    let reasons = [
+        MicroVmRefusal::MissingGuestImage,
+        MicroVmRefusal::InvalidGuestDigest,
+        MicroVmRefusal::MissingKvm,
+        MicroVmRefusal::MissingEntitlement,
+    ];
+    let mut surfaced = 0;
+    for reason in reasons {
+        services.set_micro_vm_refusal(Some(reason));
+        assert!(matches!(
+            services.effective_isolation_for(RunKind::LocalTask, None),
+            Err(Error::AgentRun {
+                reason: AgentRunError::IsolationUnavailable {
+                    required,
+                    micro_vm_refusal: Some(actual),
+                },
+            }) if required == format!("{:?}", IsolationClass::MicroVm) && actual == reason
+        ));
+        surfaced += 1;
+    }
+    assert!(surfaced > 0);
+    assert_eq!(surfaced, reasons.len());
     let missing = scratch.path().join("missing-bundle");
     assert!(
         workspace_runtime::agent_run_microvm::MicroVmBundle::locate(&missing, scratch.path())

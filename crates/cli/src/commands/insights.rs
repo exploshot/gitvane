@@ -794,9 +794,9 @@ pub(crate) fn insight_failure(error: &Failure) -> Option<InsightUnavailability> 
         Failure::Remote { code, .. } => InsightUnavailability::from_remote_code(code),
         Failure::Host { code, .. } => InsightUnavailability::from_remote_code(code),
         Failure::Settlement { primary, .. } => insight_failure(primary),
-        Failure::PushUpstream { source } | Failure::PartialActions { source, .. } => {
-            insight_failure(source)
-        }
+        Failure::PushUpstream { source }
+        | Failure::PartialActions { source, .. }
+        | Failure::MicroVmRefused { source, .. } => insight_failure(source),
         Failure::Clone { .. } | Failure::CloneCancelled => None,
     }
 }

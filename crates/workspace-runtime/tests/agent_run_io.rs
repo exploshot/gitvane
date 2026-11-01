@@ -21,15 +21,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
-    AGENT_ARTIFACTS_PER_RUN_MAX, AgentEgressDenialRecordInput, open_app_sql_store,
-    sql_database_path,
+    AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX, AgentEgressDenialRecordInput,
+    open_app_sql_store, sql_database_path,
 };
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
 use workspace_runtime::agent_runs::{
-    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_denial,
-    validate_egress_denial_host, validate_runner_output, validate_runner_output_with_limit,
-    validate_runner_output_with_stop_for_test,
+    DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunServices, record_egress_allowed,
+    record_egress_denial, validate_egress_denial_host, validate_runner_output,
+    validate_runner_output_with_limit, validate_runner_output_with_stop_for_test,
 };
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::{
@@ -69,6 +69,8 @@ const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;
 const INITIAL_EVENT_CURSOR: u64 = 0;
 const CAPACITY_FILL_ARTIFACT_KIND: &str = "capacity-fill";
+const EGRESS_OK_STATUS: u16 = 200;
+const EGRESS_ELAPSED_MS: u64 = 37;
 
 #[test]
 fn egress_denial_host_validation_rejects_request_secrets() {
@@ -489,6 +491,77 @@ async fn egress_denial_frame_is_visible_in_live_and_replayed_run_history() {
         assert_eq!(detail.egress_denials[0].port, Some(EGRESS_HTTPS_PORT));
         assert_eq!(detail.egress_denials[0].reason, EgressDenyReason::HostNotAllowed);
         assert_eq!(detail.egress_denials[0].count, 1);
+        fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn egress_allowed_frame_persists_status_and_elapsed_time() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let fixture = fixture_with_argument(LONG_RUNNING_ARGUMENT).await;
+        let request = request(&fixture.path, FIRST_RUN_BYTE, FIRST_INSTRUCTIONS);
+        let running = fixture.services.submit(request.clone()).await.expect("running run");
+        assert_eq!(running.state, RunState::Running);
+        let (handle, sender) = fake_handle(FIRST_RUN_BYTE);
+        sender
+            .send(SessionEvent::EgressAllowed {
+                sequence: FIRST_SEQUENCE,
+                host: EgressHost::try_from("api.example.test".to_owned()).expect("host"),
+                status: EGRESS_OK_STATUS,
+                elapsed_ms: EGRESS_ELAPSED_MS,
+            })
+            .await
+            .expect("allowed frame");
+        sender
+            .send(SessionEvent::Exited {
+                sequence: SECOND_SEQUENCE,
+                outcome: GuestExit::Code { code: EXIT_CODE },
+            })
+            .await
+            .expect("terminal frame");
+        let mut stream = handle.take_output().await.expect("stream");
+        let _ = validate_runner_output_with_limit(
+            request.run_id,
+            &mut stream,
+            false,
+            false,
+            Some(Arc::clone(&fixture.store)),
+        )
+        .await
+        .expect("ingest allowed frame");
+        let detail = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("detail");
+        assert!(!detail.egress_allowed.is_empty());
+        assert_eq!(detail.egress_allowed.len(), 1);
+        assert_eq!(detail.egress_allowed[0].host, "api.example.test");
+        assert_eq!(detail.egress_allowed[0].status, EGRESS_OK_STATUS);
+        assert_eq!(detail.egress_allowed[0].elapsed_ms, EGRESS_ELAPSED_MS);
+        assert_eq!(detail.egress_allowed_overflow, 0);
+        let host = EgressHost::try_from("api.example.test".to_owned()).expect("host");
+        for _ in 0..AGENT_EGRESS_ALLOWED_PER_RUN_MAX {
+            record_egress_allowed(
+                Arc::clone(&fixture.store),
+                request.run_id,
+                &host,
+                EGRESS_OK_STATUS,
+                EGRESS_ELAPSED_MS,
+            )
+            .await
+            .expect("bounded allowed decision");
+        }
+        let bounded = fixture
+            .store
+            .get_agent_run_detail(request.run_id, None, None, RUN_DETAIL_PAGE_LIMIT)
+            .await
+            .expect("bounded detail");
+        assert!(!bounded.egress_allowed.is_empty());
+        assert_eq!(bounded.egress_allowed.len() as i64, AGENT_EGRESS_ALLOWED_PER_RUN_MAX);
+        assert_eq!(bounded.egress_allowed_overflow, 1);
         fixture.services.cancel(request.run_id, detail.run.revision).await.expect("cancel");
     })
     .await

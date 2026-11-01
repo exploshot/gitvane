@@ -146,7 +146,7 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .expect("model decision");
     assert!(matches!(
         model.decisions.as_slice(),
-        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed { .. })
     ));
     assert_eq!(model.response.expect("model response").status, UPSTREAM_OK);
 
@@ -161,7 +161,7 @@ async fn model_host_survives_a_non_empty_repository_agent_host_list() {
         .expect("agent decision");
     assert!(matches!(
         agent.decisions.as_slice(),
-        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed { .. })
     ));
     assert_eq!(agent.response.expect("agent response").status, UPSTREAM_OK);
     let calls = transport.0.lock().expect("transport calls").clone();

@@ -482,6 +482,33 @@ fn located_bundle_refuses_base_removal_until_released() {
     assert!(!guest.exists());
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn idle_replaceable_runner_allows_base_removal_and_reinstallation() {
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let staged = staged_fixture(&resource, &app_data);
+    let cache = GuestLayerCache::new(&app_data).expect("cache");
+    install_fixture_base(&cache, &app_data, &staged);
+    let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
+    let scheduler =
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
+    let runner = locate_fixture(&resource, &app_data)
+        .expect("bundle")
+        .replaceable_runner(
+            store,
+            Arc::new(RefusingGateway),
+            scheduler,
+            Arc::new(RefusingLayerFetcher),
+        )
+        .expect("replaceable runner");
+    assert_eq!(cache.remove_and_prune("base").expect("remove idle image"), 1);
+    install_fixture_base(&cache, &app_data, &staged);
+    locate_fixture(&resource, &app_data).expect("reinstalled image");
+    drop(runner);
+}
+
 #[test]
 fn bundle_refuses_substituted_manifest_with_matching_guest_layers() {
     let root = tempfile::tempdir().expect("root");
@@ -1220,4 +1247,117 @@ async fn base_only_bundle_selects_micro_vm_before_and_after_cli_layer_install() 
         services.isolation_status_for(RunKind::Author, None).expect("status after install"),
         (Some(IsolationClass::MicroVm), None)
     );
+}
+
+#[cfg(target_os = "linux")]
+const GUEST_MANIFEST: &str = "guest-image/manifest.json";
+#[cfg(target_os = "linux")]
+const INVALID_MANIFEST_BYTES: &[u8] = b"invalid manifest";
+
+#[cfg(target_os = "linux")]
+fn services_awaiting_guest_image(
+    resource: &Path,
+    app_data: &Path,
+    store: &Arc<store::SqlStore>,
+) -> workspace_runtime::agent_runs::RunServices {
+    let scheduler =
+        workspace_runtime::jobs::GitScheduler::new(Default::default()).expect("scheduler");
+    let launch = workspace_runtime::agent_run_launch::RunLaunchConfig::default();
+    let leases = Arc::new(
+        agents::LeaseService::new(STATUS_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+            .expect("leases"),
+    );
+    let detector_resource = resource.to_path_buf();
+    let detector_app_data = app_data.to_path_buf();
+    let detector_store = Arc::clone(store);
+    let detector_scheduler = scheduler.clone();
+    let redetector: Arc<workspace_runtime::isolation_backend::MicroVmRedetector> =
+        Arc::new(move |_| {
+            use workspace_runtime::isolation_backend::MicroVmDetection;
+            if !detector_app_data.join(GUEST_MANIFEST).exists() {
+                return MicroVmDetection::Refused(MicroVmRefusal::MissingGuestImage);
+            }
+            let runner =
+                locate_fixture(&detector_resource, &detector_app_data).and_then(|bundle| {
+                    bundle.runner(
+                        Arc::clone(&detector_store),
+                        Arc::new(RefusingGateway),
+                        detector_scheduler.clone(),
+                        Arc::new(RefusingLayerFetcher),
+                    )
+                });
+            match runner {
+                Ok(runner) => MicroVmDetection::Available(Arc::new(runner)),
+                Err(Error::MicroVmRefused { reason, .. }) => MicroVmDetection::Refused(reason),
+                Err(_) => MicroVmDetection::Refused(MicroVmRefusal::RunnerUnavailable),
+            }
+        });
+    let mut services = workspace_runtime::agent_runs::RunServices::new(
+        Arc::new(workspace_runtime::repository_scope::RepositoryScope::default()),
+        Arc::clone(store),
+        scheduler,
+        leases,
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        launch,
+    )
+    .expect("run services")
+    .with_micro_vm_redetector(redetector);
+    services.set_micro_vm_refusal(Some(MicroVmRefusal::MissingGuestImage));
+    services
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn guest_image_installed_after_initialization_is_detected_and_admitted() {
+    use shared_types::agent_runtime::{IsolationClass, RunKind};
+
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
+    let services = services_awaiting_guest_image(&resource, &app_data, &store);
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
+    settings.agents.codex_model = Some(
+        shared_types::agent_tooling::ModelField::new(CODEX_MODEL.to_owned()).expect("Codex model"),
+    );
+    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+        .expect("save Codex model");
+    assert_eq!(
+        services.micro_vm_refusal_for(RunKind::Author, None).expect("status before install"),
+        Some(MicroVmRefusal::MissingGuestImage)
+    );
+    assert!(services.select_runner(IsolationClass::MicroVm).is_err());
+    fixture(&resource, &app_data);
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("status after install"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+    assert!(services.select_runner(IsolationClass::MicroVm).is_ok());
+    assert_eq!(
+        services.effective_isolation_for(RunKind::Author, None).expect("admitted isolation"),
+        IsolationClass::MicroVm
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn invalid_guest_image_installed_after_initialization_stays_refused() {
+    use shared_types::agent_runtime::{IsolationClass, RunKind};
+
+    let root = tempfile::tempdir().expect("root");
+    let resource = root.path().canonicalize().expect("resource path");
+    let app_data = resource.join("app-data");
+    let store = Arc::new(store::open_app_sql_store(&resource).expect("store"));
+    let services = services_awaiting_guest_image(&resource, &app_data, &store);
+    fixture(&resource, &app_data);
+    let invalid = app_data.join("guest-image/invalid-manifest.json");
+    fs::write(&invalid, INVALID_MANIFEST_BYTES).expect("invalid manifest");
+    fs::rename(invalid, app_data.join(GUEST_MANIFEST)).expect("replace manifest");
+    let refusal = services
+        .micro_vm_refusal_for(RunKind::Author, None)
+        .expect("status after invalid install")
+        .expect("typed refusal");
+    assert_eq!(refusal, MicroVmRefusal::InvalidGuestDigest);
+    assert!(services.select_runner(IsolationClass::MicroVm).is_err());
 }

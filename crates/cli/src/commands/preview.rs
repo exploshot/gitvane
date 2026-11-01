@@ -731,7 +731,7 @@ async fn run_pr_configuration(
         Err(reason) => return configuration_unavailable(name, export, reason),
     };
     let source = with_scoped_repository(&path, || {
-        Ok(service.configuration_source(&path, &identity, &context, detection_only))
+        service.configuration_source(&path, &identity, &context, detection_only)
     })?;
     if export {
         let outcome = match &source {

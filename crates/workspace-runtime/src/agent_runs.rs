@@ -8,6 +8,7 @@ use crate::agent_environment::AgentEnvironmentPlan;
 use crate::agent_environment::{runtime_environment_plan, stage_agent_environment};
 use crate::agent_history::AgentHistoryService;
 use crate::agent_run_launch::RunLaunchConfig;
+use crate::isolation_backend::{IsolationBackend, MicroVmDetection, MicroVmRedetector};
 use crate::jobs::{GitScheduler, MutationInterruption};
 use crate::lease_gate::{LeaseMutationAdmission, map_lease_error};
 use crate::local_checks::WorktreeDirectoryIdentity;
@@ -79,7 +80,7 @@ use store::{
     SqlStore, list_server_activations, matching_tool_approvals,
 };
 
-use tokio::sync::{Mutex as AsyncMutex, Notify};
+use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
 
 use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::RepositoryAdmission;
@@ -634,6 +635,8 @@ pub fn require_isolation(kind: RunKind, provenance: RunProvenance) -> Result<Iso
 
 struct LiveRun {
     handle: Arc<RunHandle>,
+    runner: Arc<dyn AgentRunner>,
+    lifecycle: Arc<RunLifecycle>,
     output_slot: Arc<OutputSlot>,
     permit: Arc<RepositoryLocalLeasePermit>,
     repository_id: String,
@@ -920,6 +923,12 @@ pub struct GuestMcpRun {
 }
 
 #[derive(Clone)]
+struct PendingRecoveryProof {
+    runner: Arc<dyn AgentRunner>,
+    proof: RunnerStopProof,
+}
+
+#[derive(Clone)]
 pub struct RunServices {
     scope: Arc<RepositoryScope>,
     reconciliation_repository: Option<String>,
@@ -944,18 +953,16 @@ pub struct RunServices {
     queue_lifetime: Arc<()>,
     command_run_ids: Option<Arc<Mutex<HashSet<AgentRunId>>>>,
     launch: RunLaunchConfig,
-    lifecycle: Arc<RunLifecycle>,
-    runner: Arc<dyn AgentRunner>,
-    runner_configured: bool,
-    micro_vm_refusal: Option<MicroVmRefusal>,
-    micro_vm_runner_attached: bool,
+    backend: Arc<watch::Sender<IsolationBackend>>,
+    micro_vm_redetector: Option<Arc<MicroVmRedetector>>,
+    redetect_lock: Arc<Mutex<()>>,
     mcp_host: Option<Arc<dyn RunMcpHost>>,
     bus: Option<BusService>,
     live: Arc<AsyncMutex<HashMap<AgentRunId, LiveRun>>>,
     abandoned_authors: Arc<AsyncMutex<HashSet<AgentRunId>>>,
     terminal_recovery: Arc<AsyncMutex<HashMap<AgentRunId, RunFailure>>>,
     pending_terminal_settlements: Arc<AsyncMutex<HashSet<AgentRunId>>>,
-    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, RunnerStopProof>>>,
+    pending_recovery_proofs: Arc<AsyncMutex<HashMap<AgentRunId, PendingRecoveryProof>>>,
     outputs: Arc<AsyncMutex<HashMap<AgentRunId, Arc<OutputSlot>>>>,
     retained_outputs: Arc<AsyncMutex<HashMap<AgentRunId, VecDeque<Arc<OutputSlot>>>>>,
     idle_wakes: Arc<AsyncMutex<HashSet<AgentRunId>>>,
@@ -1030,11 +1037,12 @@ impl RunServices {
     }
 
     pub fn conflict_model_family(&self) -> Result<Option<String>> {
+        self.refresh_micro_vm()?;
         let account_pool_available = self.current_account_pool()?.is_some();
         if !(self.reconciled.load(Ordering::Acquire)
             && self.history_root.is_some()
-            && self.runner_configured
-            && self.runner.isolation() == IsolationClass::MicroVm
+            && self.runner_configured()
+            && self.runner().isolation() == IsolationClass::MicroVm
             && account_pool_available
             && self.account_lanes_configured())
         {
@@ -1088,10 +1096,7 @@ impl RunServices {
             return;
         }
         let runner: Arc<dyn AgentRunner> = Arc::new(UnavailableRunner);
-        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
-        self.runner = runner;
-        self.runner_configured = false;
-        self.micro_vm_runner_attached = false;
+        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, false));
     }
 
     pub fn new(
@@ -1131,7 +1136,7 @@ impl RunServices {
         } else {
             None
         };
-        let lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&store), Arc::clone(&runner)));
+        let backend = IsolationBackend::new(&store, runner, cfg!(feature = "test-support"));
         Ok(Self {
             scope,
             reconciliation_repository: None,
@@ -1156,11 +1161,9 @@ impl RunServices {
             queue_lifetime: Arc::new(()),
             command_run_ids: None,
             launch,
-            lifecycle,
-            runner,
-            runner_configured: cfg!(feature = "test-support"),
-            micro_vm_refusal: None,
-            micro_vm_runner_attached: false,
+            backend: Arc::new(watch::channel(backend).0),
+            micro_vm_redetector: None,
+            redetect_lock: Arc::new(Mutex::new(())),
             mcp_host: None,
             bus: None,
             live: Arc::new(AsyncMutex::new(HashMap::new())),
@@ -1233,14 +1236,17 @@ impl RunServices {
 
     #[cfg(feature = "test-support")]
     pub fn with_runner_for_test(mut self, runner: Arc<dyn AgentRunner>) -> Self {
-        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
-        self.runner = runner;
-        self.runner_configured = true;
-        self.micro_vm_runner_attached = false;
+        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
         if self.account_pool.is_none() && self.lane_profile_root.is_none() {
             self.durable_account_pool = false;
         }
         self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn attach_micro_vm_runner_for_test(&self, runner: Arc<dyn AgentRunner>) {
+        self.backend
+            .send_modify(|backend| backend.attach_micro_vm_runner_for_test(&self.store, runner));
     }
 
     #[cfg(feature = "test-support")]
@@ -1516,7 +1522,7 @@ impl RunServices {
         if entry.handle.isolation() != IsolationClass::MicroVm {
             return Ok(None);
         }
-        let stop = self
+        let stop = entry
             .lifecycle
             .stop(
                 current.run.run_id,
@@ -1564,7 +1570,8 @@ impl RunServices {
             )
             .await?
         };
-        self.lifecycle
+        entry
+            .lifecycle
             .settle_with_failure_artifacts(
                 current.run.run_id,
                 current.run.revision,
@@ -1622,7 +1629,7 @@ impl RunServices {
             gate.release.notified().await;
         }
         entry.output_slot.pending_inbox_failure_stop.store(true, Ordering::Release);
-        let stop = self
+        let stop = entry
             .lifecycle
             .stop(
                 intent.run.run_id,
@@ -1767,7 +1774,8 @@ impl RunServices {
                         continue;
                     }
                     entry.account_lease = None;
-                    if let Err(error) = cleanup_live(self.lifecycle.as_ref(), entry, &current).await
+                    if let Err(error) =
+                        cleanup_live(entry.lifecycle.as_ref(), entry, &current).await
                     {
                         eprintln!("agent run terminal recovery cleanup failed: {error}");
                         continue;
@@ -1837,8 +1845,8 @@ impl RunServices {
 
     async fn retry_pending_recovery_proofs(&self) {
         let pending = self.pending_recovery_proofs.lock().await.clone();
-        for (run_id, proof) in pending {
-            match self.runner.complete_recovery(proof).await {
+        for (run_id, pending_proof) in pending {
+            match pending_proof.runner.complete_recovery(pending_proof.proof).await {
                 Ok(()) => {
                     self.pending_recovery_proofs.lock().await.remove(&run_id);
                 }
@@ -1848,13 +1856,10 @@ impl RunServices {
     }
 
     async fn retry_terminal_direct_recoveries(&self) -> Result<bool> {
-        let direct =
-            agents::DirectProcessRunner::new(Arc::clone(&self.leases), Arc::clone(&self.store));
-        let runner: &dyn AgentRunner = if self.runner.isolation() != IsolationClass::MicroVm {
-            self.runner.as_ref()
-        } else {
-            &direct
-        };
+        let direct: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::new(
+            Arc::clone(&self.leases),
+            Arc::clone(&self.store),
+        ));
         let mut cursor = None;
         let mut pending = false;
         loop {
@@ -1865,6 +1870,23 @@ impl RunServices {
             let has_more = rows.len() == AGENT_RUN_PAGE_LIMIT as usize;
             for (run_id, attempt, value) in rows {
                 cursor = Some(run_id);
+                let record = self.store.get_agent_run(run_id).await?;
+                let runner = match record.run.required_isolation {
+                    IsolationClass::OsSandbox => {
+                        self.backend.borrow().runner_for(IsolationClass::OsSandbox)
+                    }
+                    IsolationClass::DirectProcess => {
+                        match self.backend.borrow().runner_for(IsolationClass::DirectProcess) {
+                            Some(runner) => Some(runner),
+                            None => Some(Arc::clone(&direct)),
+                        }
+                    }
+                    IsolationClass::MicroVm => return Err(persistence()),
+                };
+                let Some(runner) = runner else {
+                    pending = true;
+                    continue;
+                };
                 let fence = match RepositoryLeaseFence::new(value) {
                     Ok(fence) => fence,
                     Err(error) => {
@@ -1894,9 +1916,9 @@ impl RunServices {
     }
 
     async fn retry_unsettled_microvm_recoveries(&self) -> Result<bool> {
-        if self.runner.isolation() != IsolationClass::MicroVm {
+        let Some(runner) = self.backend.borrow().runner_for(IsolationClass::MicroVm) else {
             return Ok(false);
-        }
+        };
         let records = self.store.list_unsettled_microvms().await?;
         let mut attempted = HashSet::new();
         let mut pending = false;
@@ -1924,11 +1946,11 @@ impl RunServices {
                     continue;
                 }
             };
-            match self.runner.recover_lost(run.run.run_id, run.run.attempt, fence).await {
+            match runner.recover_lost(run.run.run_id, run.run.attempt, fence).await {
                 Ok(Some(proof))
                     if proof.matches_attempt(run.run.run_id, run.run.attempt, fence) =>
                 {
-                    if let Err(error) = self.runner.complete_recovery(proof).await {
+                    if let Err(error) = runner.complete_recovery(proof).await {
                         eprintln!("agent run recovery completion unavailable: {error}");
                         pending = true;
                     }
@@ -2000,27 +2022,24 @@ impl RunServices {
     }
 
     pub fn with_micro_vm_runner(
-        mut self,
+        self,
         runner: Arc<agents::microvm::session::MicroVmRunner>,
     ) -> Self {
-        self.micro_vm_runner_attached = true;
-        let runner: Arc<dyn AgentRunner> = runner;
-        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
-        self.runner = runner;
-        self.runner_configured = true;
-        self.micro_vm_refusal = None;
+        self.backend.send_modify(|backend| backend.attach_micro_vm(&self.store, runner));
         self
     }
 
-    pub fn with_os_sandbox_runner(mut self) -> Result<Self> {
+    pub fn with_micro_vm_redetector(mut self, redetector: Arc<MicroVmRedetector>) -> Self {
+        self.micro_vm_redetector = Some(redetector);
+        self
+    }
+
+    pub fn with_os_sandbox_runner(self) -> Result<Self> {
         let runner: Arc<dyn AgentRunner> = Arc::new(agents::DirectProcessRunner::os_sandbox(
             Arc::clone(&self.leases),
             Arc::clone(&self.store),
         )?);
-        self.lifecycle = Arc::new(RunLifecycle::new(Arc::clone(&self.store), Arc::clone(&runner)));
-        self.runner = runner;
-        self.runner_configured = true;
-        self.micro_vm_runner_attached = false;
+        self.backend.send_modify(|backend| backend.replace_runner(&self.store, runner, true));
         Ok(self)
     }
 
@@ -2485,23 +2504,74 @@ impl RunServices {
     }
 
     pub fn select_runner(&self, isolation: IsolationClass) -> Result<Arc<dyn AgentRunner>> {
-        if !self.runner_configured || !self.runner.supports_isolation(isolation) {
-            return Err(run_error(AgentRunError::IsolationUnavailable {
-                required: format!("{isolation:?}"),
-            }));
+        self.select_backend(isolation).map(|(runner, _)| runner)
+    }
+
+    fn select_backend(
+        &self,
+        isolation: IsolationClass,
+    ) -> Result<(Arc<dyn AgentRunner>, Arc<RunLifecycle>)> {
+        if isolation == IsolationClass::MicroVm {
+            self.refresh_micro_vm()?;
+            if let Some(reason) = self.micro_vm_refusal() {
+                return Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason });
+            }
         }
+        let backend = self.backend.borrow();
+        let runner = backend.runner_for(isolation).ok_or_else(|| {
+            run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
+        })?;
+        let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
         #[cfg(feature = "test-support")]
         if isolation == IsolationClass::DirectProcess {
-            return Ok(Arc::clone(&self.runner));
+            return Ok((runner, lifecycle));
         }
         if !matches!(isolation, IsolationClass::MicroVm | IsolationClass::OsSandbox) {
             return Err(isolation_unavailable());
         }
-        Ok(Arc::clone(&self.runner))
+        Ok((runner, lifecycle))
     }
 
     pub fn set_micro_vm_refusal(&mut self, reason: Option<MicroVmRefusal>) {
-        self.micro_vm_refusal = reason;
+        self.backend.send_modify(|backend| backend.micro_vm_refusal = reason);
+    }
+
+    fn runner(&self) -> Arc<dyn AgentRunner> {
+        Arc::clone(&self.backend.borrow().runner)
+    }
+
+    fn runner_configured(&self) -> bool {
+        self.backend.borrow().runner_configured
+    }
+
+    fn micro_vm_runner_attached(&self) -> bool {
+        self.backend.borrow().micro_vm_runner_attached
+    }
+
+    fn micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        self.backend.borrow().micro_vm_refusal
+    }
+
+    fn refresh_micro_vm(&self) -> Result<()> {
+        let Some(redetector) = &self.micro_vm_redetector else {
+            return Ok(());
+        };
+        let _redetecting = self.redetect_lock.lock().map_err(|_| persistence())?;
+        let current = self.backend.borrow();
+        let digest =
+            current.manifest_digest.as_deref().filter(|_| current.micro_vm_refusal.is_none());
+        let detection = redetector(digest);
+        drop(current);
+        match detection {
+            MicroVmDetection::Refused(reason) => {
+                self.backend.send_modify(|backend| backend.micro_vm_refusal = Some(reason));
+            }
+            MicroVmDetection::Available(runner) => {
+                self.backend.send_modify(|backend| backend.attach_micro_vm(&self.store, runner));
+            }
+            MicroVmDetection::Unchanged => {}
+        }
+        Ok(())
     }
 
     pub fn micro_vm_refusal_for(
@@ -2509,11 +2579,13 @@ impl RunServices {
         kind: RunKind,
         input: Option<&AgentRunInput>,
     ) -> Result<Option<MicroVmRefusal>> {
-        if let Some(reason) = self.micro_vm_refusal {
-            return Ok(Some(reason));
-        }
-        if self.select_runner(IsolationClass::MicroVm).is_err() {
-            return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+        match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {}
+            Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+            }
+            Err(error) => return Err(error),
         }
         let cli = self.cli_for_run(kind, input)?;
         match self.launch.resolve_guest_run(cli) {
@@ -2600,7 +2672,8 @@ impl RunServices {
     }
 
     fn validate_micro_vm_model(&self, cli: AgentCli, input: Option<&AgentRunInput>) -> Result<()> {
-        if !self.micro_vm_runner_attached || input.and_then(AgentRunInput::provider_model).is_some()
+        if !self.micro_vm_runner_attached()
+            || input.and_then(AgentRunInput::provider_model).is_some()
         {
             return Ok(());
         }
@@ -2648,6 +2721,7 @@ impl RunServices {
         request: AgentRunRequest,
         automatic_author_isolation: bool,
     ) -> Result<AgentRun> {
+        self.refresh_micro_vm()?;
         let dispatch = Arc::clone(&self.dispatch_lock).lock_owned().await;
         let run = Box::pin(self.admit_submission(request, automatic_author_isolation)).await?;
         if run.state != RunState::Queued {
@@ -2802,7 +2876,7 @@ impl RunServices {
             request = self.authorize_request(request)?;
         }
         if request.required_isolation == IsolationClass::MicroVm
-            && self.micro_vm_runner_attached
+            && self.micro_vm_runner_attached()
             && request.input.provider_model().is_none()
         {
             let settings = crate::operational_settings::app_settings(self.store.as_ref())?;
@@ -2981,8 +3055,7 @@ impl RunServices {
         {
             return Err(isolation_unavailable());
         }
-        let required = if self.runner_configured
-            && self.runner.supports_isolation(IsolationClass::OsSandbox)
+        let required = if self.select_runner(IsolationClass::OsSandbox).is_ok()
             && request.required_isolation == IsolationClass::OsSandbox
         {
             let admission = self.scope.admit(Path::new(&request.repository_path))?;
@@ -2995,13 +3068,13 @@ impl RunServices {
         };
         #[cfg(feature = "test-support")]
         let required = if request.required_isolation == IsolationClass::DirectProcess
-            && self.runner_configured
-            && self.runner.supports_isolation(IsolationClass::DirectProcess)
+            && self.runner_configured()
+            && self.runner().supports_isolation(IsolationClass::DirectProcess)
         {
             IsolationClass::DirectProcess
         } else if request.required_isolation == IsolationClass::MicroVm
-            && self.runner_configured
-            && self.runner.supports_isolation(IsolationClass::MicroVm)
+            && self.runner_configured()
+            && self.runner().supports_isolation(IsolationClass::MicroVm)
         {
             IsolationClass::MicroVm
         } else {
@@ -3321,7 +3394,7 @@ impl RunServices {
                 .sandboxing
                 .runtime_seconds,
         );
-        self.select_runner(run.required_isolation)?;
+        let backend = self.select_backend(run.required_isolation)?;
         if run.required_isolation == IsolationClass::OsSandbox {
             self.require_os_sandbox_opt_in(Path::new(&run.repository_id))?;
         }
@@ -3359,9 +3432,15 @@ impl RunServices {
             .map_err(map_lease_conflict)?,
         );
         let grant = RunGrant { permit, admission, repository_path, owner };
-        let result =
-            Box::pin(self.dispatch_with_permit(run, launch, grant, account_lease, lane_launch))
-                .await;
+        let result = Box::pin(self.dispatch_with_permit(
+            run,
+            launch,
+            grant,
+            backend,
+            account_lease,
+            lane_launch,
+        ))
+        .await;
         if let Err(error) = &result {
             self.settle_preparing_dispatch_error(run_id, error).await?;
         }
@@ -3373,9 +3452,11 @@ impl RunServices {
         run: AgentRun,
         launch: agents::RunLaunch,
         grant: RunGrant,
+        backend: (Arc<dyn AgentRunner>, Arc<RunLifecycle>),
         account_lease: Option<AccountLeaseGuard>,
         lane_launch: Option<LaneLaunch>,
     ) -> Result<AgentRun> {
+        let (runner, lifecycle) = backend;
         let run_id = run.run_id;
         let permit = Arc::clone(&grant.permit);
         let repository_path = grant.repository_path.clone();
@@ -3401,7 +3482,7 @@ impl RunServices {
             Vec::new()
         };
         let prepared = match Box::pin(
-            self.lifecycle.prepare(
+            lifecycle.prepare(
                 run_id,
                 run.revision,
                 permit.as_ref(),
@@ -3447,6 +3528,7 @@ impl RunServices {
             return Err(persistence());
         }
         let started = Box::pin(self.start_prepared(
+            Arc::clone(&lifecycle),
             prepared.clone(),
             grant,
             launch,
@@ -3845,6 +3927,8 @@ impl RunServices {
                     run_id,
                     LiveRun {
                         handle: Arc::clone(&handle),
+                        runner: Arc::clone(&runner),
+                        lifecycle: Arc::clone(&lifecycle),
                         output_slot: Arc::clone(&terminal_slot),
                         permit,
                         repository_id: running.run.repository_id.clone(),
@@ -3857,7 +3941,7 @@ impl RunServices {
                     },
                 );
                 let live = Arc::clone(&self.live);
-                let lifecycle = Arc::clone(&self.lifecycle);
+                let lifecycle = Arc::clone(&lifecycle);
                 let store = Arc::clone(&self.store);
                 let queue_notify = Arc::clone(&self.queue_notify);
                 let services = self.clone();
@@ -3955,7 +4039,7 @@ impl RunServices {
                         && terminal_signal.is_some()
                         && terminal_result.is_ok()
                     {
-                        match services.runner.inspect(entry.handle.as_ref()).await {
+                        match entry.runner.inspect(entry.handle.as_ref()).await {
                             Ok(RunnerLiveness::Exited(RunnerExitEvidence::Process(
                                 WorkerOutcome::Exited { code },
                             ))) => code != SUCCESS_PROCESS_EXIT_CODE,
@@ -4610,6 +4694,7 @@ impl RunServices {
 
     async fn start_prepared(
         &self,
+        lifecycle: Arc<RunLifecycle>,
         prepared: AgentRunRecord,
         grant: RunGrant,
         mut launch: agents::RunLaunch,
@@ -4634,7 +4719,7 @@ impl RunServices {
         let prepared = if prepared.run.worktree_id.is_some() {
             prepared
         } else {
-            Box::pin(self.lifecycle.create_worktree(
+            Box::pin(lifecycle.create_worktree(
                 run_id,
                 prepared.run.revision,
                 RepositoryLeaseScope { repository_path: &repository_path, permit: &permit },
@@ -4812,7 +4897,7 @@ impl RunServices {
             environment,
             restored_environment_key,
         };
-        let (record, handle) = Box::pin(self.lifecycle.start(
+        let (record, handle) = Box::pin(lifecycle.start(
             run_id,
             prepared.run.revision,
             &permit,
@@ -5415,14 +5500,14 @@ impl RunServices {
             run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
         })?;
         if record.session.state == MicroVmState::Ready {
-            let handle = {
+            let (handle, runner) = {
                 let live = self.live.lock().await;
                 let entry = live.get(&run_id).ok_or_else(|| {
                     run_error(AgentRunError::SessionUnavailable { run_id: run_id.to_hex() })
                 })?;
-                Arc::clone(&entry.handle)
+                (Arc::clone(&entry.handle), Arc::clone(&entry.runner))
             };
-            if !matches!(self.runner.inspect(handle.as_ref()).await, Ok(RunnerLiveness::Alive)) {
+            if !matches!(runner.inspect(handle.as_ref()).await, Ok(RunnerLiveness::Alive)) {
                 return Err(run_error(AgentRunError::SessionUnavailable {
                     run_id: run_id.to_hex(),
                 }));
@@ -5800,6 +5885,8 @@ impl RunServices {
                         Err(error) => return Err(error),
                     }
                 }
+                let recovery_runner =
+                    self.backend.borrow().runner_for(record.run.required_isolation);
                 let stop = if unavailable
                     || owner_live
                     || recovery_refused
@@ -5822,9 +5909,8 @@ impl RunServices {
                         },
                         None => None,
                     };
-                    match fence {
-                        Some(fence) => match self
-                            .runner
+                    match (fence, recovery_runner.as_ref()) {
+                        (Some(fence), Some(runner)) => match runner
                             .recover_lost(record.run.run_id, record.run.attempt, fence)
                             .await
                         {
@@ -5843,7 +5929,7 @@ impl RunServices {
                                 None
                             }
                         },
-                        None => None,
+                        _ => None,
                     }
                 };
                 let recovery_permit = if stop.is_some() {
@@ -5973,10 +6059,14 @@ impl RunServices {
                 if stopped
                     && matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && let Some(proof) = stop
-                    && let Err(error) = self.runner.complete_recovery(proof).await
+                    && let Some(runner) = recovery_runner
+                    && let Err(error) = runner.complete_recovery(proof).await
                 {
                     eprintln!("agent run recovery completion unavailable: {error}");
-                    self.pending_recovery_proofs.lock().await.insert(settled.run_id, proof);
+                    self.pending_recovery_proofs
+                        .lock()
+                        .await
+                        .insert(settled.run_id, PendingRecoveryProof { runner, proof });
                 }
                 if matches!(settled.state, RunState::Failed | RunState::Cancelled)
                     && settled.worktree_id.is_some()
@@ -6370,8 +6460,8 @@ impl RunServices {
             gate.acquire_run_lease(admission, &owner, &record.task_ref, &path)
                 .map_err(map_lease_conflict)?,
         );
-        let recovered = self
-            .lifecycle
+        let lifecycle = Arc::clone(&self.backend.borrow().lifecycle);
+        let recovered = lifecycle
             .recover_orphan(
                 record.run.run_id,
                 record.run.revision,
@@ -6536,8 +6626,13 @@ impl RunServices {
         }
         let old_fence = RepositoryLeaseFence::new(record.lease_fence.ok_or_else(persistence)?)
             .map_err(|_| persistence())?;
-        let proof = self
-            .runner
+        let runner =
+            self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
+                run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{:?}", record.run.required_isolation),
+                })
+            })?;
+        let proof = runner
             .recover_lost(record.run.run_id, record.run.attempt, old_fence)
             .await?
             .ok_or_else(|| {
@@ -6557,9 +6652,12 @@ impl RunServices {
         let intent = self.terminal_transition(&record, RunTransition::CancelRequested).await?;
         let current = self.store.get_agent_run(intent.run_id).await?;
         let mut cancelled = self.terminal_transition(&current, RunTransition::Cancelled).await?;
-        if let Err(error) = self.runner.complete_recovery(proof).await {
+        if let Err(error) = runner.complete_recovery(proof).await {
             eprintln!("agent run recovery completion unavailable: {error}");
-            self.pending_recovery_proofs.lock().await.insert(cancelled.run_id, proof);
+            self.pending_recovery_proofs
+                .lock()
+                .await
+                .insert(cancelled.run_id, PendingRecoveryProof { runner, proof });
         }
         if cancelled.worktree_id.is_some() && cancelled.disposition == WorktreeDisposition::Active {
             let current = self.store.get_agent_run(cancelled.run_id).await?;
@@ -6720,7 +6818,7 @@ impl RunServices {
             }
             let now = now_ms()?.max(record.run.updated_at_ms);
             if matches!(action, Control::Cancel) && self.admit_record(&record).is_err() {
-                let result = self
+                let result = entry
                     .lifecycle
                     .cancel_owned_after_admission_loss(
                         run_id,
@@ -6747,7 +6845,8 @@ impl RunServices {
             }
             let result = match action {
                 Control::Cancel => {
-                    self.lifecycle
+                    entry
+                        .lifecycle
                         .cancel(
                             run_id,
                             revision,
@@ -6758,7 +6857,8 @@ impl RunServices {
                         .await?
                 }
                 Control::Pause => {
-                    self.lifecycle
+                    entry
+                        .lifecycle
                         .pause(
                             run_id,
                             revision,
@@ -6770,7 +6870,7 @@ impl RunServices {
                 }
             };
             if result.run.state == RunState::Paused {
-                let proof = self
+                let proof = entry
                     .lifecycle
                     .stop(run_id, result.run.revision, entry.permit.as_ref(), entry.handle.as_ref())
                     .await?;
@@ -6794,7 +6894,7 @@ impl RunServices {
                     self.hand_off_terminal_recovery(run_id, RunFailure::Persistence).await;
                     return Err(error);
                 }
-                let cleaned = cleanup_live(self.lifecycle.as_ref(), entry, &result).await?;
+                let cleaned = cleanup_live(entry.lifecycle.as_ref(), entry, &result).await?;
                 live.remove(&run_id);
                 self.queue_notify.notify_one();
                 return Ok(cleaned.run);
@@ -6906,8 +7006,12 @@ impl RunServices {
             .await?;
             return Ok(retained);
         };
-        let cleaned = self
-            .lifecycle
+        let lifecycle = self
+            .backend
+            .borrow()
+            .lifecycle_for(current.run.required_isolation)
+            .ok_or_else(isolation_unavailable)?;
+        let cleaned = lifecycle
             .cleanup(
                 run_id,
                 current.run.revision,

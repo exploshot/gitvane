@@ -116,7 +116,12 @@ impl IpcRefusal {
 #[serde(rename_all = "camelCase")]
 pub enum IpcConflictAgentRefusal {
     InvalidBundle,
-    BlobTooLarge { input_bytes: usize, limit_bytes: usize },
+    BlobTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
     OutsideConflictSet,
     EmptyResolutions,
     AcceptanceRequired,

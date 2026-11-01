@@ -15,7 +15,9 @@ def setup_harness_source():
     service = SERVICE.read_text()
     start = service.index('static int prepare_setup_output_directory(')
     end = service.index('static int task_memory_ceiling(', start)
-    setup = service[start:end]
+    bundle_start = service.index('static int staged_conflict_bundle_file(void)', start, end)
+    overlay_start = service.index('static int remove_overlay_entry(', bundle_start, end)
+    setup = service[start:bundle_start] + service[overlay_start:end]
     defines = '\n'.join(line for line in service.splitlines()
                         if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
                                             '#define SETUP_STAGE_PREFIX ',

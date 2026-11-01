@@ -335,6 +335,7 @@ export const REMOTE_CONNECT_FAILURE_COPY: Record<RemoteConnectFailureCode, strin
   invalidIntent: 'The connection details were rejected by the host.',
   inputTooLarge: 'The connection request was too large.',
   unsupportedHost: "GitVane could not verify this host's platform details or find a matching remote daemon in this build. Supported hosts are 64-bit Linux (x86_64 or arm64) and arm64 macOS.",
+  appArmorProfileUnavailable: 'The remote host cannot launch GitVane under the required gitvane AppArmor profile. Load the profile and install aa-exec.',
   // see NGG-277: consent is scoped per host+artifact sha256 - keep these
   // three distinct. consentMissing/consentArtifactUnapproved surface an
   // approval action in GcRemoteConnectDialog; consentUnreadable does not.

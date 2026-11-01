@@ -450,6 +450,7 @@ async fn flow_run_status_human_output_names_failed_node_and_reason() {
         node_id: "plan".to_owned(),
         state: FlowNodeState::Failed,
         outcome: Some("agent isolation unavailable".to_owned()),
+        refusal: None,
         attempt: 1,
         at_ms: 2,
     });

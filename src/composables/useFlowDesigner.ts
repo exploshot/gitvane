@@ -2,7 +2,7 @@ import GcTextInput from '@/components/atoms/GcTextInput.vue'
 import { computed, nextTick, onBeforeUnmount, toRaw, watch, type Ref } from 'vue';
 import { FlowApiError } from '@/api/flows';
 import { layoutFlow } from '@/composables/flowLayout';
-import { FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE, FLOW_DEFAULT_RETRIES, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_NODE_TYPES, FLOW_PROVIDERS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE, FLOW_YAML_VALIDATION_DELAY_MS, flowValidationErrorText } from '@/constants/flows';
+import { FLOW_CANVAS, FLOW_COPY, FLOW_DEFAULT_CONCURRENCY, FLOW_DEFAULT_ROLE, FLOW_DEFAULT_RETRIES, FLOW_MAX_POSITION, FLOW_MAX_RETRIES, FLOW_NODE_TYPES, FLOW_PROVIDERS, FLOW_VALIDATION_COPY, FLOW_WORKSPACE, FLOW_YAML_VALIDATION_DELAY_MS, flowIpcErrorText } from '@/constants/flows';
 import type { FlowDefinition, FlowExecution, FlowNodeType, FlowRecord, FlowSimulation } from '@/types/generated/bindings';
 import type { NodeCanvasGraph, NodeCanvasNode } from '@/types/nodeCanvas';
 import { useFlowWorkspaceOperationsStore } from '@/stores/flowWorkspaceOperations';
@@ -130,7 +130,7 @@ const canvasGraph = computed<NodeCanvasGraph>(() => {
 
 function errorText(error: unknown): string {
   if (error instanceof FlowApiError) {
-    return flowValidationErrorText(error.ipcError.code)
+    return flowIpcErrorText(error.ipcError)
   }
   return FLOW_COPY.operationFailed
 }

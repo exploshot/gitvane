@@ -122,7 +122,10 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             ErrorClass::Refused,
         ),
         (
-            AgentRunError::IsolationUnavailable { required: "microVm".into() },
+            AgentRunError::IsolationUnavailable {
+                required: "microVm".into(),
+                micro_vm_refusal: None,
+            },
             "agent_run_isolation_unavailable",
             ErrorClass::Refused,
         ),

@@ -271,6 +271,7 @@ fn execution_rejects_rewritten_plan_and_node_evidence() {
         node_id: "worker".to_owned(),
         state: FlowNodeState::Completed,
         outcome: Some("completed".to_owned()),
+        refusal: None,
         attempt: 1,
         at_ms: 11,
     });
@@ -313,6 +314,7 @@ fn execution_rejects_changed_creation_time_without_corrupting_history() {
         node_id: "worker".to_owned(),
         state: FlowNodeState::Completed,
         outcome: Some("completed".to_owned()),
+        refusal: None,
         attempt: 1,
         at_ms: 11,
     });

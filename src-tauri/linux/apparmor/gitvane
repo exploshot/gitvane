@@ -6,6 +6,7 @@ profile gitvane /usr/bin/{ngg,gv} flags=(attach_disconnected) {
   /** rwlkm,
   network,
   dbus,
+  signal (receive) set=(term, int) peer=unconfined,
   signal peer=gitvane,
   signal peer=gitvane-cloud-hypervisor,
   signal peer=gitvane-virtiofsd,

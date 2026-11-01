@@ -2339,12 +2339,18 @@ impl RunServices {
         if isolation == IsolationClass::MicroVm {
             self.refresh_micro_vm()?;
             if let Some(reason) = self.micro_vm_refusal() {
-                return Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason });
+                return Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{isolation:?}"),
+                    micro_vm_refusal: Some(reason),
+                }));
             }
         }
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {
-            run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
+            run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{isolation:?}"),
+                micro_vm_refusal: self.recorded_refusal_for(isolation),
+            })
         })?;
         let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
         #[cfg(feature = "test-support")]
@@ -2399,6 +2405,17 @@ impl RunServices {
         Ok(())
     }
 
+    pub fn recorded_micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        self.micro_vm_refusal()
+    }
+
+    fn recorded_refusal_for(&self, isolation: IsolationClass) -> Option<MicroVmRefusal> {
+        match isolation {
+            IsolationClass::MicroVm => self.micro_vm_refusal(),
+            IsolationClass::DirectProcess | IsolationClass::OsSandbox => None,
+        }
+    }
+
     pub fn micro_vm_refusal_for(
         &self,
         kind: RunKind,
@@ -2406,9 +2423,13 @@ impl RunServices {
     ) -> Result<Option<MicroVmRefusal>> {
         match self.select_runner(IsolationClass::MicroVm) {
             Ok(_) => {}
-            Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+            Err(Error::AgentRun {
+                reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
+            }) => {
+                return Ok(Some(match micro_vm_refusal {
+                    Some(reason) => reason,
+                    None => MicroVmRefusal::RunnerUnavailable,
+                }));
             }
             Err(error) => return Err(error),
         }
@@ -2451,12 +2472,24 @@ impl RunServices {
         input: Option<&AgentRunInput>,
     ) -> Result<IsolationClass> {
         let cli = self.cli_for_run(kind, input)?;
-        if self.select_runner(IsolationClass::MicroVm).is_ok() {
-            self.launch.resolve_guest_run(cli)?;
-            self.validate_micro_vm_model(cli, input)?;
-            return Ok(IsolationClass::MicroVm);
+        let micro_vm_refusal = match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {
+                self.launch.resolve_guest_run(cli)?;
+                self.validate_micro_vm_model(cli, input)?;
+                return Ok(IsolationClass::MicroVm);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => {}
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Err(micro_vm_refusal);
+            }
+            Err(error) => return Err(error),
         }
-        self.select_runner(IsolationClass::OsSandbox)?;
         self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
@@ -6440,6 +6473,7 @@ impl RunServices {
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", record.run.required_isolation),
+                    micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
                 })
             })?;
         let proof = runner
@@ -7487,6 +7521,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
+        micro_vm_refusal: None,
     })
 }
 

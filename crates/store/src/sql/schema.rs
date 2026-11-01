@@ -374,6 +374,24 @@ diesel::table! {
 }
 
 diesel::table! {
+    agent_egress_allowed (run_id, sequence) {
+        run_id -> Text,
+        sequence -> BigInt,
+        host -> Text,
+        status -> Integer,
+        elapsed_ms -> BigInt,
+        observed_at_ms -> BigInt,
+    }
+}
+
+diesel::table! {
+    agent_egress_allowed_overflow (run_id) {
+        run_id -> Text,
+        count -> BigInt,
+    }
+}
+
+diesel::table! {
     agent_egress_host_approvals (repository_identity, host_set_digest) {
         repository_identity -> Text,
         host_set_digest -> Text,
@@ -1270,6 +1288,8 @@ diesel::joinable!(agent_run_usage -> agent_runs (run_id));
 diesel::joinable!(agent_artifacts -> agent_runs (run_id));
 diesel::joinable!(agent_egress_denials -> agent_runs (run_id));
 diesel::joinable!(agent_egress_denial_overflow -> agent_runs (run_id));
+diesel::joinable!(agent_egress_allowed -> agent_runs (run_id));
+diesel::joinable!(agent_egress_allowed_overflow -> agent_runs (run_id));
 diesel::joinable!(agent_run_provenance -> agent_runs (run_id));
 diesel::joinable!(agent_tool_calls -> agent_runs (run_id));
 diesel::joinable!(agent_run_unread_output -> agent_runs (run_id));
@@ -1310,6 +1330,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_artifacts,
     agent_egress_denials,
     agent_egress_denial_overflow,
+    agent_egress_allowed,
+    agent_egress_allowed_overflow,
     agent_egress_host_approvals,
     agent_run_provenance,
     agent_tool_calls,

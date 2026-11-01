@@ -109,7 +109,8 @@ if [ -f "$root/shim-apparmor-fixture" ]; then
 		-e "s@/sys/module/apparmor/parameters/enabled@$root/apparmor-enabled@g" \
 		-e "s@/sys/kernel/security/apparmor/profiles@$root/apparmor-profiles@g" \
 		-e "s@/usr/bin/aa-exec@$root/bin/aa-exec@g" \
-		-e "s@/usr/lib/GitVane@$root/trusted-resources@g")
+		-e "s@/usr/lib/GitVane@$root/trusted-resources@g" \
+		-e "s@/run/current-system/sw/bin:/usr/bin:/bin@$root/bin:/usr/bin:/bin@g")
 	PATH="$root/bin:$PATH"
 	export PATH
 fi

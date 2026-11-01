@@ -14,6 +14,7 @@ BUNDLE = ROOT / 'src-tauri/tauri.linux.bundle.conf.json'
 AGENT_WORKTREES = ROOT / 'crates/git-engine/src/agent_worktrees.rs'
 PREVIEW = ROOT / 'crates/agents/src/microvm/preview.rs'
 LINUX_BACKEND = ROOT / 'crates/agents/src/microvm/linux.rs'
+UNCONFINED_SHUTDOWN_RULE = 'signal (receive) set=(term, int) peer=unconfined,'
 
 
 def string_constant(source: str, name: str) -> str:
@@ -100,7 +101,10 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '  ptrace (read) peer=gitvane-cloud-hypervisor,',
             '  ptrace (read) peer=gitvane-virtiofsd,',
         ])
-        self.assertNotRegex(profile, r'\bpeer\s*=\s*unconfined\b')
+        self.assertEqual(profile.count(UNCONFINED_SHUTDOWN_RULE), 1)
+        self.assertNotRegex(
+            profile.replace(UNCONFINED_SHUTDOWN_RULE, '', 1),
+            r'\bpeer\s*=\s*unconfined\b')
         capabilities = {
             name: re.findall(r'^\s*capability ([a-z_]+),\s*$', block, re.MULTILINE)
             for name, block in rules.items()
@@ -153,14 +157,36 @@ class AppArmorChildNamespaceTests(unittest.TestCase):
             '/**/template-*/empty-share/',
         })
 
-    def test_signal_and_ptrace_peers_are_only_bundled_profiles(self):
+    def test_unconfined_signal_receive_is_limited_to_parent_term_and_int(self):
+        blocks = re.findall(r'^profile ([^ ]+) [^\n]+ \{(.*?)^\}',
+                            PROFILE.read_text(), re.MULTILINE | re.DOTALL)
+        self.assertEqual(len(blocks), 3)
+        profiles = dict(blocks)
+        self.assertEqual(set(profiles), {
+            'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'
+        })
+        bundled_rules = {f'signal peer={name},' for name in profiles}
+        for name, block in profiles.items():
+            with self.subTest(profile=name):
+                rules = re.findall(
+                    r'\b(?:(?:allow|deny|audit|owner)\s+)*signal\b'
+                    r'(?:[^,()]|\([^)]*\))*,', block)
+                expected = bundled_rules.copy()
+                if name == 'gitvane':
+                    expected.add(UNCONFINED_SHUTDOWN_RULE)
+                self.assertEqual(len(rules), len(expected))
+                self.assertEqual(set(rules), expected)
+
+    def test_signal_and_ptrace_peers_are_bundled_or_unconfined_shutdown(self):
         profile = PROFILE.read_text()
         peers = {'gitvane', 'gitvane-cloud-hypervisor', 'gitvane-virtiofsd'}
         rules = re.findall(
             r'^\s*(?:(?:allow|deny|audit|owner)\s+)*(?:signal|ptrace)\b[^\n]*$',
             profile, re.MULTILINE)
-        self.assertEqual(len(rules), 14)
+        self.assertEqual(len(rules), 15)
         for rule in rules:
+            if rule.strip() == UNCONFINED_SHUTDOWN_RULE:
+                continue
             peer = re.findall(r'\bpeer=([A-Za-z0-9-]+)\b', rule)
             self.assertEqual(len(peer), 1)
             self.assertIn(peer[0], peers)

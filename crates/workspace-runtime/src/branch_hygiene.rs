@@ -74,6 +74,8 @@ pub enum BranchCleanupSkipReason {
     InUse,
     Head,
     Base,
+    DependentWorktree,
+    NotLanded,
     MainWorktree,
     CurrentWorktree,
     Locked,
@@ -82,7 +84,6 @@ pub enum BranchCleanupSkipReason {
     StatusUnavailable,
     MultipleWorktrees,
     TipUnavailable,
-    Refused(String),
 }
 
 impl fmt::Display for BranchCleanupSkipReason {
@@ -92,6 +93,8 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::InUse => "in use",
             Self::Head => "HEAD",
             Self::Base => "base",
+            Self::DependentWorktree => "base of another worktree",
+            Self::NotLanded => "not landed",
             Self::MainWorktree => "main worktree",
             Self::CurrentWorktree => "current worktree",
             Self::Locked => "locked",
@@ -100,7 +103,6 @@ impl fmt::Display for BranchCleanupSkipReason {
             Self::StatusUnavailable => "status unavailable",
             Self::MultipleWorktrees => "multiple worktrees",
             Self::TipUnavailable => "tip unavailable",
-            Self::Refused(reason) => reason,
         };
         formatter.write_str(reason)
     }
@@ -113,6 +115,8 @@ impl BranchCleanupSkipReason {
             Self::InUse => "inUse",
             Self::Head => "head",
             Self::Base => "base",
+            Self::DependentWorktree => "dependentWorktree",
+            Self::NotLanded => "notLanded",
             Self::MainWorktree => "mainWorktree",
             Self::CurrentWorktree => "currentWorktree",
             Self::Locked => "locked",
@@ -121,7 +125,6 @@ impl BranchCleanupSkipReason {
             Self::StatusUnavailable => "statusUnavailable",
             Self::MultipleWorktrees => "multipleWorktrees",
             Self::TipUnavailable => "tipUnavailable",
-            Self::Refused(_) => "refused",
         }
     }
 }
@@ -149,10 +152,16 @@ pub enum BranchCleanupAction {
     RemovedBranch { branch_name: String },
 }
 
+pub struct BranchCleanupFailure<E> {
+    pub branch_name: String,
+    pub worktree_path: Option<String>,
+    pub error: E,
+}
+
 pub struct BranchCleanupRun<E> {
     pub actions: Vec<BranchCleanupAction>,
     pub worktree_logical_bytes: HashMap<String, u64>,
-    pub error: Option<E>,
+    pub failures: Vec<BranchCleanupFailure<E>>,
 }
 
 pub fn classify(repo_path: &str, base_ref: &str) -> SharedResult<BranchHygieneReport> {
@@ -390,6 +399,10 @@ pub fn undo(repo_path: &str, branch_name: &str) -> SharedResult<BranchRemovalUnd
     git_engine::undo_branch_removal(repo_path, branch_name)
 }
 
+pub fn protected_worktree_bases(repo_path: &str) -> SharedResult<HashSet<String>> {
+    Ok(git_engine::protected_worktree_base_branches(repo_path)?.into_iter().collect())
+}
+
 pub fn cleanup_plan(
     report: &BranchHygieneReport,
     include_ignored: bool,
@@ -404,13 +417,20 @@ pub fn cleanup_plan_guarded(
     fresh_grace: Duration,
     leased_paths: Option<&HashSet<String>>,
 ) -> Vec<BranchCleanupDecision> {
+    let no_protected = HashSet::new();
+    cleanup_plan_with_protected(report, include_ignored, fresh_grace, leased_paths, &no_protected)
+}
+
+fn cleanup_plan_with_protected(
+    report: &BranchHygieneReport,
+    include_ignored: bool,
+    fresh_grace: Duration,
+    leased_paths: Option<&HashSet<String>>,
+    protected_branches: &HashSet<String>,
+) -> Vec<BranchCleanupDecision> {
     let mut decisions: Vec<_> = report
         .entries
         .iter()
-        .filter(|entry| {
-            is_removable_verdict(&entry.verdict)
-                || matches!(entry.verdict, BranchHygieneVerdict::Fresh)
-        })
         .map(|entry| {
             cleanup_decision(
                 entry,
@@ -418,6 +438,7 @@ pub fn cleanup_plan_guarded(
                 include_ignored,
                 fresh_grace,
                 leased_paths,
+                protected_branches,
             )
         })
         .collect();
@@ -432,29 +453,31 @@ pub fn cleanup_plan_guarded(
     decisions
 }
 
-pub async fn execute_cleanup<F, Fut, E, R, M>(
+pub async fn execute_cleanup<F, Fut, E, M>(
     report: &BranchHygieneReport,
     dry_run: bool,
     include_ignored: bool,
     measure: M,
     mutate: F,
-    refusal_reason: R,
 ) -> BranchCleanupRun<E>
 where
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    R: Fn(&E) -> Option<BranchCleanupSkipReason>,
     M: FnMut(&Path) -> SharedResult<u64>,
 {
     let no_leases = HashSet::new();
+    let no_protected = HashSet::new();
     execute_cleanup_guarded(
         report,
         dry_run,
         include_ignored,
-        CleanupGuard { fresh_grace: Duration::ZERO, leased_paths: Some(&no_leases) },
+        CleanupGuard {
+            fresh_grace: Duration::ZERO,
+            leased_paths: Some(&no_leases),
+            protected_branches: &no_protected,
+        },
         measure,
         mutate,
-        refusal_reason,
     )
     .await
 }
@@ -463,28 +486,32 @@ where
 pub struct CleanupGuard<'a> {
     pub fresh_grace: Duration,
     pub leased_paths: Option<&'a HashSet<String>>,
+    pub protected_branches: &'a HashSet<String>,
 }
 
-pub async fn execute_cleanup_guarded<F, Fut, E, R, M>(
+pub async fn execute_cleanup_guarded<F, Fut, E, M>(
     report: &BranchHygieneReport,
     dry_run: bool,
     include_ignored: bool,
     guard: CleanupGuard<'_>,
     mut measure: M,
     mut mutate: F,
-    refusal_reason: R,
 ) -> BranchCleanupRun<E>
 where
     F: FnMut(MutationOperation) -> Fut,
     Fut: Future<Output = std::result::Result<MergeCleanup, E>>,
-    R: Fn(&E) -> Option<BranchCleanupSkipReason>,
     M: FnMut(&Path) -> SharedResult<u64>,
 {
     let mut actions = Vec::new();
     let mut worktree_logical_bytes = HashMap::new();
-    for decision in
-        cleanup_plan_guarded(report, include_ignored, guard.fresh_grace, guard.leased_paths)
-    {
+    let mut failures = Vec::new();
+    for decision in cleanup_plan_with_protected(
+        report,
+        include_ignored,
+        guard.fresh_grace,
+        guard.leased_paths,
+        guard.protected_branches,
+    ) {
         match decision {
             BranchCleanupDecision::Skip { branch_name, reason } => {
                 actions.push(BranchCleanupAction::Skip { branch_name, reason });
@@ -525,29 +552,13 @@ where
                         }
                     }
                     Err(error) => {
-                        if let Some(mut reason) = refusal_reason(&error) {
-                            if matches!(reason, BranchCleanupSkipReason::Ignored(_))
-                                && let Some(path) = &worktree_path
-                            {
-                                reason = match git_engine::ignored_worktree_top_level_paths(path) {
-                                    Ok(paths) => BranchCleanupSkipReason::Ignored(paths),
-                                    Err(_) => BranchCleanupSkipReason::StatusUnavailable,
-                                };
-                            }
-                            actions.push(BranchCleanupAction::Skip { branch_name, reason });
-                        } else {
-                            return BranchCleanupRun {
-                                actions,
-                                worktree_logical_bytes,
-                                error: Some(error),
-                            };
-                        }
+                        failures.push(BranchCleanupFailure { branch_name, worktree_path, error });
                     }
                 }
             }
         }
     }
-    BranchCleanupRun { actions, worktree_logical_bytes, error: None }
+    BranchCleanupRun { actions, worktree_logical_bytes, failures }
 }
 
 fn cleanup_decision(
@@ -556,6 +567,7 @@ fn cleanup_decision(
     include_ignored: bool,
     fresh_grace: Duration,
     leased_paths: Option<&HashSet<String>>,
+    protected_branches: &HashSet<String>,
 ) -> BranchCleanupDecision {
     let ignored_worktree = entry.worktrees.iter().find(|worktree| {
         !include_ignored && worktree.cleanliness == BranchWorktreeCleanliness::Ignored
@@ -564,6 +576,8 @@ fn cleanup_decision(
         Some(BranchCleanupSkipReason::Head)
     } else if format!("{LOCAL_BRANCH_REF_PREFIX}{}", entry.branch_name) == base_ref_name {
         Some(BranchCleanupSkipReason::Base)
+    } else if protected_branches.contains(&entry.branch_name) {
+        Some(BranchCleanupSkipReason::DependentWorktree)
     } else if entry
         .worktrees
         .iter()
@@ -572,6 +586,8 @@ fn cleanup_decision(
         Some(BranchCleanupSkipReason::InUse)
     } else if matches!(entry.verdict, BranchHygieneVerdict::Fresh) {
         Some(BranchCleanupSkipReason::Fresh)
+    } else if !is_removable_verdict(&entry.verdict) {
+        Some(BranchCleanupSkipReason::NotLanded)
     } else if entry.worktrees.iter().any(|worktree| worktree.is_main) {
         Some(BranchCleanupSkipReason::MainWorktree)
     } else if entry.worktrees.iter().any(|worktree| worktree.is_current) {

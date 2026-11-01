@@ -10,7 +10,7 @@ use shared_types::{
 };
 use std::collections::HashSet;
 use std::time::Duration;
-use workspace_runtime::branch_hygiene::{BranchCleanupAction, BranchCleanupSkipReason};
+use workspace_runtime::branch_hygiene::BranchCleanupAction;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -35,12 +35,10 @@ const CONFIRM_REQUIRED: &str = "branch removal requires --yes after reviewing br
 const INVALID_REMOVAL_REQUEST: &str = "invalid branch removal request";
 const MUTATION_HYGIENE_FLAGS: &str = "hygiene parent flags cannot be used with a subcommand";
 const DEFAULT_HYGIENE_BASE: &str = "HEAD";
+const CLEANUP_BASE_REQUIRED: &str = "branch hygiene cleanup requires --base";
 const INVALID_FRESH_GRACE: &str = "fresh grace must be a duration such as 30s, 10m, or 1h";
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
-const WORKTREE_REMOVE_IGNORED_CODE: &str = "worktree_remove_ignored";
-const WORKTREE_REMOVE_DIRTY_CODE: &str = "worktree_remove_dirty";
-const WORKTREE_REMOVE_LOCKED_CODE: &str = "worktree_remove_locked";
 const PARTIAL_CREATE_ACTIONS: &str = "created branch; checkout did not complete";
 const LOGICAL_BYTES_UNAVAILABLE: &str = "logical bytes unavailable";
 
@@ -74,9 +72,21 @@ struct CleanupSkip {
     branch_name: String,
     code: &'static str,
     reason: String,
-    skip_reason: BranchCleanupSkipReason,
+    skip_reason: workspace_runtime::branch_hygiene::BranchCleanupSkipReason,
     #[serde(skip_serializing_if = "Option::is_none")]
     ignored_paths: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CleanupFailure {
+    branch_name: String,
+    worktree_path: Option<String>,
+    branch_present: Option<bool>,
+    worktree_registered: Option<bool>,
+    worktree_exists: Option<bool>,
+    state_error: Option<String>,
+    cause: String,
 }
 
 #[derive(Serialize)]
@@ -85,6 +95,7 @@ struct HygieneCleanupResult {
     removed: Vec<CleanupChange>,
     skipped: Vec<CleanupSkip>,
     planned: Vec<CleanupChange>,
+    failures: Vec<CleanupFailure>,
     report: Option<shared_types::BranchHygieneReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report_error: Option<String>,
@@ -95,12 +106,14 @@ impl HygieneCleanupResult {
         report: Option<shared_types::BranchHygieneReport>,
         report_error: Option<String>,
         actions: Vec<BranchCleanupAction>,
+        failures: Vec<CleanupFailure>,
         worktree_bytes: &std::collections::HashMap<String, u64>,
     ) -> Self {
         let mut result = Self {
             removed: Vec::new(),
             skipped: Vec::new(),
             planned: Vec::new(),
+            failures,
             report,
             report_error,
         };
@@ -108,7 +121,9 @@ impl HygieneCleanupResult {
             match action {
                 BranchCleanupAction::Skip { branch_name, reason } => {
                     let ignored_paths = match &reason {
-                        BranchCleanupSkipReason::Ignored(paths) => Some(paths.clone()),
+                        workspace_runtime::branch_hygiene::BranchCleanupSkipReason::Ignored(
+                            paths,
+                        ) => Some(paths.clone()),
                         _ => None,
                     };
                     result.skipped.push(CleanupSkip {
@@ -153,6 +168,32 @@ impl HygieneCleanupResult {
                 views::sanitize(&skip.branch_name),
                 views::sanitize(&skip.reason)
             ));
+        }
+        for failure in &self.failures {
+            let branch_state = match failure.branch_present {
+                Some(true) => "present",
+                Some(false) => "absent",
+                None => "unavailable",
+            };
+            let worktree_state = match (failure.worktree_registered, failure.worktree_exists) {
+                (Some(true), Some(true)) => "registered and present",
+                (Some(true), Some(false)) => "registered and absent",
+                (Some(false), Some(true)) => "unregistered and present",
+                (Some(false), Some(false)) => "unregistered and absent",
+                _ => "unavailable",
+            };
+            let worktree = match &failure.worktree_path {
+                Some(path) => format!("worktree {} {worktree_state}", views::sanitize(path)),
+                None => "no linked worktree".to_owned(),
+            };
+            lines.push(format!(
+                "Failed branch {}: branch {branch_state}; {worktree}; cause: {}",
+                views::sanitize(&failure.branch_name),
+                views::sanitize(&failure.cause)
+            ));
+            if let Some(error) = &failure.state_error {
+                lines.push(format!("State read failed: {}", views::sanitize(error)));
+            }
         }
         if lines.is_empty() {
             return "No branches to clean up\n".to_owned();
@@ -348,10 +389,9 @@ pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Fail
             fresh_grace,
         } => {
             if cleanup {
-                let base = match base {
-                    Some(base) => base,
-                    None => DEFAULT_HYGIENE_BASE.to_owned(),
-                };
+                let base = base.ok_or_else(|| shared_errors::Error::Validation {
+                    reason: CLEANUP_BASE_REQUIRED.to_owned(),
+                })?;
                 let stale_after_days = match stale_after_days {
                     Some(days) => days,
                     None => workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
@@ -491,6 +531,8 @@ async fn cleanup_branches(
         return Err(shared_errors::Error::AgentLeaseOwnerStale.into());
     }
     let leased_paths = leases.into_iter().map(|lease| lease.worktree_path).collect::<HashSet<_>>();
+    let protected_branches =
+        workspace_runtime::branch_hygiene::protected_worktree_bases(target.repository_path()?)?;
     let run = workspace_runtime::branch_hygiene::execute_cleanup_guarded(
         &report,
         dry_run,
@@ -498,6 +540,7 @@ async fn cleanup_branches(
         workspace_runtime::branch_hygiene::CleanupGuard {
             fresh_grace,
             leased_paths: Some(&leased_paths),
+            protected_branches: &protected_branches,
         },
         workspace_runtime::branch_hygiene::worktree_logical_bytes,
         |operation| async move {
@@ -507,20 +550,76 @@ async fn cleanup_branches(
                 _ => Err(result_mismatch(HYGIENE_COMMAND)),
             }
         },
-        |error: &Failure| {
-            if error.class() == shared_errors::ErrorClass::Refused {
-                Some(match error.code() {
-                    WORKTREE_REMOVE_IGNORED_CODE => BranchCleanupSkipReason::Ignored(Vec::new()),
-                    WORKTREE_REMOVE_DIRTY_CODE => BranchCleanupSkipReason::Dirty,
-                    WORKTREE_REMOVE_LOCKED_CODE => BranchCleanupSkipReason::Locked,
-                    _ => BranchCleanupSkipReason::Refused(error.message()),
-                })
-            } else {
-                None
-            }
-        },
     )
     .await;
+    let branches = if run.failures.is_empty() {
+        None
+    } else {
+        Some(target.read(ReadOperation::Branches {}).await)
+    };
+    let worktrees = if run.failures.is_empty() {
+        None
+    } else {
+        Some(target.read(ReadOperation::Worktrees {}).await)
+    };
+    let mut first_error = None;
+    let mut failures = Vec::new();
+    for failed in run.failures {
+        let mut state_errors = Vec::new();
+        let branch_present = match &branches {
+            Some(Ok(ReadResult::Branches(branches))) => Some(branches.iter().any(|branch| {
+                matches!(branch.kind, shared_types::RefKind::LocalBranch)
+                    && branch.name == failed.branch_name
+            })),
+            Some(Ok(_)) => {
+                state_errors.push(result_mismatch(HYGIENE_COMMAND).message());
+                None
+            }
+            Some(Err(error)) => {
+                state_errors.push(error.message());
+                None
+            }
+            None => None,
+        };
+        let worktree_registered = match (&worktrees, &failed.worktree_path) {
+            (Some(Ok(ReadResult::Worktrees(worktrees))), Some(path)) => {
+                Some(worktrees.iter().any(|worktree| worktree.path == *path))
+            }
+            (Some(Ok(_)), Some(_)) => {
+                state_errors.push(result_mismatch(HYGIENE_COMMAND).message());
+                None
+            }
+            (Some(Err(error)), Some(_)) => {
+                state_errors.push(error.message());
+                None
+            }
+            (_, None) => None,
+            (None, Some(_)) => None,
+        };
+        let worktree_exists = match &failed.worktree_path {
+            Some(path) => match std::fs::symlink_metadata(path) {
+                Ok(_) => Some(true),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+                Err(error) => {
+                    state_errors.push(error.to_string());
+                    None
+                }
+            },
+            None => None,
+        };
+        failures.push(CleanupFailure {
+            branch_name: failed.branch_name,
+            worktree_path: failed.worktree_path,
+            branch_present,
+            worktree_registered,
+            worktree_exists,
+            state_error: if state_errors.is_empty() { None } else { Some(state_errors.join("; ")) },
+            cause: failed.error.message(),
+        });
+        if first_error.is_none() {
+            first_error = Some(failed.error);
+        }
+    }
     let post_report = if dry_run {
         Ok(report)
     } else {
@@ -539,11 +638,17 @@ async fn cleanup_branches(
         post_report,
         report_error.as_ref().map(Failure::message),
         run.actions,
+        failures,
         &run.worktree_logical_bytes,
     );
     let text = result.text();
     let output = Output::new(HYGIENE_COMMAND, &result, text.clone())?;
-    match (run.error, report_error) {
+    let output = if first_error.is_some() {
+        output.with_exit_status(crate::reply::exit_code(shared_errors::ErrorClass::Internal))
+    } else {
+        output
+    };
+    match (first_error, report_error) {
         (None, None) => Ok(output),
         (Some(error), None) => Ok(output.with_partial_failure(Failure::PartialActions {
             source: Box::new(error),

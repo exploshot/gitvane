@@ -41,6 +41,33 @@ const REMOTE_PATH_SEPARATOR: char = '/';
 const UNRESOLVED_TIP_NEITHER_DIRECT_NOR_SYMBOLIC: &str =
     "branch ref has neither a direct nor a symbolic target";
 
+pub fn protected_worktree_base_branches(repo_path: &str) -> Result<BTreeSet<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    let mut protected = BTreeSet::new();
+    for worktree in list_worktrees(repo_path)? {
+        let Some(branch_name) = worktree.branch_name else {
+            continue;
+        };
+        let config = repository.config().map_err(|error| git_err(OPERATION, error))?;
+        let Some(merge_ref) = configured_branch_value(&config, &branch_name, BRANCH_MERGE_KEY)?
+        else {
+            continue;
+        };
+        if let Some(base_branch) = merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+            && base_branch != branch_name
+        {
+            match repository.find_branch(base_branch, BranchType::Local) {
+                Ok(_) => {
+                    protected.insert(base_branch.to_owned());
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(OPERATION, error)),
+            }
+        }
+    }
+    Ok(protected)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BranchHygieneLimits {
     max_branches: usize,

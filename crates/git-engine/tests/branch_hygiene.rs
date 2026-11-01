@@ -85,6 +85,27 @@ const EXPECTED_TOTAL_WORKTREE_RECORDS: usize = 2;
 const EXPECTED_WORKTREE_RECORDS_FOR_BRANCH: usize = 2;
 const SINGLE_BRANCH_CLASSIFIER_DECLARATION: &str = "pub fn classify_local_branch(";
 const SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER: &str = "// see NGG-444";
+#[cfg(unix)]
+const IGNORED_FINDER_FILE: &str = ".DS_Store";
+#[cfg(unix)]
+const IGNORED_GATE_FILE: &str = ".gate.fast.log";
+#[cfg(unix)]
+const IGNORED_DIRECTORY: &str = "build-cache";
+#[cfg(unix)]
+const IGNORED_DIRECTORY_FILE: &str = "artifact";
+#[cfg(unix)]
+const IGNORED_INITIAL_CONTENT: &str = "initial";
+#[cfg(unix)]
+const IGNORED_CHANGED_CONTENT: &str = "changed";
+#[cfg(unix)]
+const IGNORED_EXCLUSIONS: &str = ".DS_Store\n.gate.fast.log\nbuild-cache/\n";
+#[cfg(unix)]
+const DELETE_LOCK_FILE: &str = "refs/heads/wip/linked.lock";
+#[cfg(unix)]
+const LATE_UNTRACKED_FILE: &str = "late-untracked-file";
+const DEPENDENT_BRANCH: &str = "wip/dependent";
+const DEPENDENT_WORKTREE_NAME: &str = "dependent-worktree";
+const DEPENDENT_MERGE_KEY: &str = "branch.wip/dependent.merge";
 
 #[test]
 fn single_branch_classifier_has_no_explanatory_comment() {
@@ -472,6 +493,132 @@ fn cleanup_removes_contained_branch_with_commits_and_linked_worktree() {
 
 #[cfg(unix)]
 #[test]
+fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
+    let scratch = init_repo("hygiene-cleanup-ignored-snapshot-churn");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    std::fs::write(scratch.repo.path().join("info/exclude"), IGNORED_EXCLUSIONS).unwrap();
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    std::fs::write(
+        std::path::Path::new(&linked.worktree.path).join(IGNORED_FINDER_FILE),
+        IGNORED_INITIAL_CONTENT,
+    )
+    .unwrap();
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    let classified = entry(&report, LINKED_BRANCH);
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(classified.verdict.clone()),
+        include_ignored: true,
+    };
+    let result = git_engine::cleanup_branch_with_recovery_move(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, staging| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
+                let recovery = staging.join("recovery");
+                std::fs::write(recovery.join(IGNORED_FINDER_FILE), IGNORED_CHANGED_CONTENT)?;
+                std::fs::write(recovery.join(IGNORED_GATE_FILE), IGNORED_CHANGED_CONTENT)?;
+                let ignored_directory = recovery.join(IGNORED_DIRECTORY);
+                std::fs::create_dir(&ignored_directory)?;
+                std::fs::write(
+                    ignored_directory.join(IGNORED_DIRECTORY_FILE),
+                    IGNORED_CHANGED_CONTENT,
+                )?;
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(result.branch_deleted);
+    assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
+    assert!(!std::path::Path::new(&linked.worktree.path).exists());
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[cfg(unix)]
+fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_path: &str) {
+    let scratch = init_repo("hygiene-cleanup-nonignored-snapshot-churn");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(entry(&report, LINKED_BRANCH).verdict.clone()),
+        include_ignored: true,
+    };
+    let result = git_engine::cleanup_branch_with_recovery_move(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, staging| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
+                std::fs::write(staging.join("recovery").join(changed_path), DIRTY_CONTENT)?;
+            }
+            Ok(())
+        },
+    );
+    assert!(matches!(result, Err(Error::WorktreeRemoveDirty { .. })));
+    assert!(std::path::Path::new(&linked.worktree.path).exists());
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_including_ignored_still_refuses_tracked_snapshot_change() {
+    assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(FEATURE_FILE);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_including_ignored_still_refuses_untracked_snapshot_change() {
+    assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(LATE_UNTRACKED_FILE);
+}
+
+#[cfg(unix)]
+#[test]
 fn cleanup_recovery_move_failure_removes_recorded_backup_before_journal() {
     let scratch = init_repo("hygiene-cleanup-recovery-move-failure");
     let root = root_commit(&scratch.repo);
@@ -570,6 +717,104 @@ fn cleanup_recovery_validation_failure_removes_backup_before_journal() {
     assert!(!journal.exists());
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
     git_engine::prune_worktrees(scratch.path()).expect("replay after rollback");
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_branch_deletion_restores_registered_worktree_and_keeps_full_cause() {
+    let scratch = init_repo("hygiene-cleanup-branch-delete-lock");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let linked = git_engine::add_worktree(
+        scratch.path(),
+        LINKED_WORKTREE_NAME,
+        LINKED_WORKTREE_NAME,
+        LINKED_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    let lock = scratch.repo.path().join(DELETE_LOCK_FILE);
+    let result = git_engine::cleanup_branch_with_recovery_move(
+        scratch.path(),
+        &git_engine::MergeCleanupCandidate {
+            branch_name: LINKED_BRANCH.to_owned(),
+            tip_oid: branch_tip.to_string(),
+        },
+        &git_engine::BranchCleanupCondition::Head,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        |phase, _| {
+            if phase == git_engine::MergeCleanupMovePhase::RecoveryMoved {
+                std::fs::write(&lock, IGNORED_INITIAL_CONTENT)?;
+            }
+            Ok(())
+        },
+    );
+    let error = result.expect_err("branch deletion is locked");
+    assert!(error.to_string().contains(DELETE_LOCK_FILE), "{error}");
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
+    assert!(std::path::Path::new(&linked.worktree.path).is_dir());
+    let worktrees = git_engine::list_worktrees(scratch.path()).unwrap();
+    assert!(worktrees.len() >= 2);
+    assert!(worktrees.iter().any(|worktree| worktree.path == linked.worktree.path));
+    std::fs::remove_file(lock).unwrap();
+}
+
+#[test]
+fn cleanup_protects_a_branch_configured_as_another_worktrees_base() {
+    let scratch = init_repo("hygiene-cleanup-dependent-base");
+    let root = root_commit(&scratch.repo);
+    let branch_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    let base_tip =
+        commit_with_files(&scratch.repo, branch_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    set_branch(&scratch.repo, BASE_BRANCH, base_tip);
+    set_branch(&scratch.repo, LINKED_BRANCH, branch_tip);
+    set_branch(&scratch.repo, DEPENDENT_BRANCH, branch_tip);
+    check_out(&scratch, BASE_BRANCH);
+    let dependent = git_engine::add_worktree(
+        scratch.path(),
+        DEPENDENT_WORKTREE_NAME,
+        DEPENDENT_WORKTREE_NAME,
+        DEPENDENT_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .unwrap();
+    scratch
+        .repo
+        .config()
+        .unwrap()
+        .set_str(DEPENDENT_MERGE_KEY, &format!("refs/heads/{LINKED_BRANCH}"))
+        .unwrap();
+    let protected = git_engine::protected_worktree_base_branches(scratch.path()).unwrap();
+    assert!(!protected.is_empty());
+    assert!(protected.contains(LINKED_BRANCH));
+    let report = classify(&scratch);
+    assert!(!report.entries.is_empty());
+    let candidate = git_engine::MergeCleanupCandidate {
+        branch_name: LINKED_BRANCH.to_owned(),
+        tip_oid: branch_tip.to_string(),
+    };
+    let condition = git_engine::BranchCleanupCondition::Hygiene {
+        base_ref: report.base_ref.clone(),
+        base_tip_oid: report.base_tip_oid.clone(),
+        verdict: Box::new(entry(&report, LINKED_BRANCH).verdict.clone()),
+        include_ignored: false,
+    };
+    let refused = git_engine::cleanup_branch(
+        scratch.path(),
+        &candidate,
+        &condition,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    );
+    assert!(matches!(refused, Err(Error::BranchMutationRefused { .. })));
+    assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
+    assert!(std::path::Path::new(&dependent.worktree.path).is_dir());
 }
 
 #[test]

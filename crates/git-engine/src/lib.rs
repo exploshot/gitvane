@@ -106,6 +106,7 @@ pub use agent_worktrees::{
     remove_clean_agent_worktree, validate_agent_worktree_directory,
 };
 pub use branch_fast_forward::fast_forward_branch;
+pub use branch_hygiene::protected_worktree_base_branches;
 pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,

@@ -394,6 +394,7 @@ pub enum RemoteConnectFailureCode {
     InputTooLarge,
     UnsupportedHost,
     AppArmorProfileUnavailable,
+    ResourceDirectoryUnavailable,
     ConsentMissing,
     ConsentArtifactUnapproved,
     ConsentUnreadable,
@@ -474,6 +475,9 @@ impl RemoteConnectFailure {
             Error::AppArmorProfileUnavailable { .. } => {
                 (Code::AppArmorProfileUnavailable, Some(Phase::Launch))
             }
+            Error::ResourceDirectoryUnavailable { .. } => {
+                (Code::ResourceDirectoryUnavailable, Some(Phase::Launch))
+            }
             Error::ConsentMissing => (Code::ConsentMissing, None),
             Error::ConsentArtifactUnapproved => (Code::ConsentArtifactUnapproved, None),
             Error::ConsentUnreadable => (Code::ConsentUnreadable, None),
@@ -487,8 +491,7 @@ impl RemoteConnectFailure {
             Error::Artifact(_) => (Code::ArtifactRejected, None),
             Error::Preparation(_) => (Code::PreparationFailed, Some(Phase::Preparation)),
             Error::Tunnel(_) => (Code::TunnelFailed, Some(Phase::Launch)),
-            // NGG-269: this build shipped no daemon artifact at all, refused
-            // before any SSH work; keep it apart from a real handshake failure.
+            // see NGG-269
             Error::Protocol(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {
                 (Code::ArtifactUnavailable, None)
             }

@@ -19,6 +19,10 @@ pub enum RemoteConnectError {
     UnsupportedHost,
     #[error("remote AppArmor profile {profile} is unavailable")]
     AppArmorProfileUnavailable { profile: &'static str },
+    #[error(
+        "remote packaged resource directory {path} or its sidecars directory is missing or untrusted"
+    )]
+    ResourceDirectoryUnavailable { path: &'static str },
     #[error("remote host has no recorded deployment consent")]
     ConsentMissing,
     #[error("recorded deployment consent does not cover the offered artifacts and resources")]
@@ -91,6 +95,9 @@ impl RemoteConnectError {
             Self::UnsupportedHost => ("remote_connect_unsupported_host", Class::Refused),
             Self::AppArmorProfileUnavailable { .. } => {
                 ("remote_connect_apparmor_profile_unavailable", Class::Refused)
+            }
+            Self::ResourceDirectoryUnavailable { .. } => {
+                ("remote_connect_resource_directory_unavailable", Class::Refused)
             }
             Self::ConsentMissing => ("remote_connect_consent_missing", Class::Refused),
             Self::ConsentArtifactUnapproved => {

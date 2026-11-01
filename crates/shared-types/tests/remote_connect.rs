@@ -456,6 +456,10 @@ fn public_failure_projection_never_copies_internal_source_field_or_nested_cleanu
             RemoteConnectError::AppArmorProfileUnavailable { profile: "gitvane" },
             Code::AppArmorProfileUnavailable,
         ),
+        (
+            RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane" },
+            Code::ResourceDirectoryUnavailable,
+        ),
         (RemoteConnectError::ConsentMissing, Code::ConsentMissing),
         (RemoteConnectError::ConsentArtifactUnapproved, Code::ConsentArtifactUnapproved),
         (RemoteConnectError::ConsentUnreadable, Code::ConsentUnreadable),

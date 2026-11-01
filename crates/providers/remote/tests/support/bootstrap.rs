@@ -57,6 +57,9 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         fs::create_dir(&home).unwrap();
+        fs::create_dir_all(root.path().join("trusted-resources/sidecars")).unwrap();
+        fs::write(root.path().join("shim-sidecar-fixture"), b"").unwrap();
+        fs::write(root.path().join("apparmor-enabled"), b"N\n").unwrap();
         for directory in [root.path(), home.as_path()] {
             fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
         }

@@ -63,7 +63,7 @@ fn provision_system_sidecars(fixture: &Fixture, resources: &Path) {
         fs::set_permissions(target, fs::Permissions::from_mode(mode)).unwrap();
     }
     fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
-    fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
+    fs::write(fixture.root.path().join("apparmor-enabled"), b"N\n").unwrap();
 }
 
 fn rewrite_manifest(path: &Path, field: &str, value: serde_json::Value) {
@@ -426,6 +426,7 @@ async fn missing_and_mismatched_guest_resources_are_typed_unavailable() {
 async fn missing_system_sidecars_refuse_resource_staging() {
     let fixture = Fixture::new("normal", HELPER);
     let resources = resource_fixture(fixture.root.path());
+    fs::remove_dir(system_sidecars(&fixture)).unwrap();
     fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
     fs::write(fixture.root.path().join("apparmor-enabled"), b"Y\n").unwrap();
     let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
@@ -437,19 +438,26 @@ async fn missing_system_sidecars_refuse_resource_staging() {
         &consent,
     )
     .await;
-    assert!(matches!(result, Err(RemoteConnectError::ResourceBundleUnavailable)));
+    assert!(matches!(
+        result,
+        Err(RemoteConnectError::ResourceDirectoryUnavailable { path: "/usr/lib/GitVane" })
+    ));
+    assert!(!fixture.root.path().join("serving").exists());
+    assert!(!fixture.runtime().exists());
     assert!(!installed_resources(&fixture).join("sidecars").exists());
 }
 
 #[tokio::test]
-async fn without_apparmor_sidecars_stage_beside_daemon() {
+async fn without_apparmor_sidecars_use_packaged_directory() {
     let mut checked = 0;
     for enabled in [None, Some("N\n")] {
         let fixture = Fixture::new("normal", HELPER);
         let resources = resource_fixture(fixture.root.path());
-        fs::write(fixture.root.path().join("shim-sidecar-fixture"), b"").unwrap();
+        provision_system_sidecars(&fixture, &resources);
         if let Some(enabled) = enabled {
             fs::write(fixture.root.path().join("apparmor-enabled"), enabled).unwrap();
+        } else {
+            fs::remove_file(fixture.root.path().join("apparmor-enabled")).unwrap();
         }
         let bundle = VerifiedResourceBundle::open(&resources, resource_target()).unwrap();
         let consent = resource_token(&fixture, &bundle);
@@ -462,14 +470,14 @@ async fn without_apparmor_sidecars_stage_beside_daemon() {
         .await
         .unwrap();
         fixture.marker("serving").await;
-        let installed = installed_resources(&fixture).join("sidecars");
+        let installed = system_sidecars(&fixture);
         for name in ["cloud-hypervisor", "virtiofsd"] {
             let sidecar = installed.join(name);
             assert_eq!(fs::read(&sidecar).unwrap(), SIDECAR_BYTES);
-            assert_eq!(fs::metadata(&sidecar).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&sidecar).unwrap().permissions().mode() & 0o777, 0o755);
         }
         assert!(installed.join("manifest.json").exists());
-        assert!(!system_sidecars(&fixture).exists());
+        assert!(!installed_resources(&fixture).join("sidecars").exists());
         owner.shutdown().await.unwrap();
         checked += 1;
     }

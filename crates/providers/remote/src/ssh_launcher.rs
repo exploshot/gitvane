@@ -21,7 +21,12 @@ const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
 const RESOURCE_DIRECTORY_ENV: &str = "GITVANE_RESOURCE_DIR";
-const LINUX_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+pub(crate) const LINUX_RESOURCE_DIRECTORY: &str = "/usr/lib/GitVane";
+pub(crate) const RESOURCE_REFUSAL_MARKER: &str = "GITVANE_RESOURCE_DIRECTORY_UNAVAILABLE";
+pub(crate) const RESOURCE_REFUSAL_EXIT: i32 = 94;
+const ROOT_UID: u32 = 0;
+const NON_ROOT_WRITE_MODE: u32 = 0o022;
+const LAUNCH_PATH: &str = "/run/current-system/sw/bin:/usr/bin:/bin";
 const APPARMOR_ENABLED: &str = "/sys/module/apparmor/parameters/enabled";
 const APPARMOR_PROFILES: &str = "/sys/kernel/security/apparmor/profiles";
 const APPARMOR_PROFILE: &str = "gitvane";
@@ -68,7 +73,7 @@ pub struct SshLauncherExit {
 enum State {
     Running,
     Exited(Option<i32>),
-    ProfileUnavailable,
+    Refused(LaunchRefusal),
     Failed,
 }
 pub struct SshDaemonLauncher {
@@ -91,7 +96,10 @@ impl SshDaemonLauncher {
             .map_err(|_| io(Phase::Launch, "ready_nonce", std::io::ErrorKind::Other.into()))?;
         let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
         let ready_line = daemon_ready_line(&nonce);
-        let profile_refusal = format!("{APPARMOR_REFUSAL_MARKER} {nonce}").into_bytes();
+        let refusals = vec![
+            RefusalMarker::new(LaunchRefusal::Profile, &nonce),
+            RefusalMarker::new(LaunchRefusal::Resources, &nonce),
+        ];
         let mut command = command(&config, receipt, &nonce)?;
         let child = spawn_with_retry(|| command.spawn())
             .map_err(|error| io(Phase::Launch, "spawn_launcher", error))?;
@@ -105,7 +113,7 @@ impl SshDaemonLauncher {
             worker_stop,
             sender,
             (ready_sender, ready_line),
-            profile_refusal,
+            refusals,
             stderr_sender,
             config.graceful_timeout,
         ));
@@ -124,7 +132,7 @@ impl SshDaemonLauncher {
     pub fn exit_code(&self) -> Option<i32> {
         match *self.state.borrow() {
             State::Exited(code) => code,
-            State::Running | State::ProfileUnavailable | State::Failed => None,
+            State::Running | State::Refused(_) | State::Failed => None,
         }
     }
     pub fn stderr_tail(&self) -> SshStderrTail {
@@ -134,9 +142,7 @@ impl SshDaemonLauncher {
         loop {
             match self.state.borrow().clone() {
                 State::Exited(code) => return Ok(code),
-                State::ProfileUnavailable => {
-                    return Err(Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE });
-                }
+                State::Refused(refusal) => return Err(refusal.error()),
                 State::Failed => return Err(Error::SupervisorStopped),
                 State::Running => {}
             }
@@ -148,9 +154,7 @@ impl SshDaemonLauncher {
         loop {
             match self.state.borrow().clone() {
                 State::Exited(code) => return Err(Error::Exited { phase: Phase::Launch, code }),
-                State::ProfileUnavailable => {
-                    return Err(Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE });
-                }
+                State::Refused(refusal) => return Err(refusal.error()),
                 State::Failed => return Err(Error::SupervisorStopped),
                 State::Running => {}
             }
@@ -190,13 +194,75 @@ enum Stream {
     Stdout,
     Stderr,
 }
-type Reader = (Stream, Result<(SshLauncherOutput, bool)>);
+#[derive(Clone, Copy)]
+pub(crate) enum LaunchRefusal {
+    Profile,
+    Resources,
+}
+impl LaunchRefusal {
+    fn exit_code(self) -> i32 {
+        match self {
+            Self::Profile => APPARMOR_REFUSAL_EXIT,
+            Self::Resources => RESOURCE_REFUSAL_EXIT,
+        }
+    }
+    fn error(self) -> Error {
+        match self {
+            Self::Profile => Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE },
+            Self::Resources => {
+                Error::ResourceDirectoryUnavailable { path: LINUX_RESOURCE_DIRECTORY }
+            }
+        }
+    }
+}
+struct RefusalMarker {
+    refusal: LaunchRefusal,
+    marker: Vec<u8>,
+    matched: usize,
+    skip_line: bool,
+    seen: bool,
+}
+impl RefusalMarker {
+    fn new(refusal: LaunchRefusal, nonce: &str) -> Self {
+        let marker = match refusal {
+            LaunchRefusal::Profile => APPARMOR_REFUSAL_MARKER,
+            LaunchRefusal::Resources => RESOURCE_REFUSAL_MARKER,
+        };
+        Self {
+            refusal,
+            marker: format!("{marker} {nonce}").into_bytes(),
+            matched: 0,
+            skip_line: false,
+            seen: false,
+        }
+    }
+    fn read(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            if *byte == b'\n' {
+                self.seen |= !self.skip_line && self.matched == self.marker.len();
+                self.matched = 0;
+                self.skip_line = false;
+            } else if !self.skip_line {
+                if self.marker.get(self.matched) == Some(byte) {
+                    self.matched += 1;
+                } else {
+                    self.skip_line = true;
+                }
+            }
+        }
+    }
+    fn finish(self) -> Option<LaunchRefusal> {
+        (self.seen || (!self.skip_line && self.matched == self.marker.len()))
+            .then_some(self.refusal)
+    }
+}
+type Reader = (Stream, Result<(SshLauncherOutput, Vec<LaunchRefusal>)>);
 async fn supervise(
     mut child: tokio::process::Child,
     stop: Cancellation,
     state: watch::Sender<State>,
     readiness: (watch::Sender<bool>, Vec<u8>),
-    profile_refusal: Vec<u8>,
+    refusals: Vec<RefusalMarker>,
     stderr_tail: watch::Sender<SshStderrTail>,
     grace: Duration,
 ) -> Result<SshLauncherExit> {
@@ -204,12 +270,12 @@ async fn supervise(
     let mut readers = JoinSet::<Reader>::new();
     let mut stdout = None;
     let mut stderr = None;
-    let mut profile_refusal_seen = false;
+    let mut refusals_seen = Vec::new();
     let input = child.stdin.take();
     match child.stdout.take() {
         Some(pipe) => {
             readers.spawn(async move {
-                (Stream::Stdout, read_output(pipe, None, Some(readiness), None).await)
+                (Stream::Stdout, read_output(pipe, None, Some(readiness), Vec::new()).await)
             });
         }
         None => append(&mut failure, Error::SupervisorStopped),
@@ -217,10 +283,7 @@ async fn supervise(
     match child.stderr.take() {
         Some(pipe) => {
             readers.spawn(async move {
-                (
-                    Stream::Stderr,
-                    read_output(pipe, Some(stderr_tail), None, Some(profile_refusal)).await,
-                )
+                (Stream::Stderr, read_output(pipe, Some(stderr_tail), None, refusals).await)
             });
         }
         None => append(&mut failure, Error::SupervisorStopped),
@@ -241,7 +304,7 @@ async fn supervise(
                         completed,
                         &mut stdout,
                         &mut stderr,
-                        &mut profile_refusal_seen,
+                        &mut refusals_seen,
                     ) {
                         append(&mut failure, error);
                         break None;
@@ -287,12 +350,7 @@ async fn supervise(
     };
     let drained = tokio::time::timeout(PIPE_LIMIT, async {
         while !readers.is_empty() {
-            collect(
-                readers.join_next().await,
-                &mut stdout,
-                &mut stderr,
-                &mut profile_refusal_seen,
-            )?;
+            collect(readers.join_next().await, &mut stdout, &mut stderr, &mut refusals_seen)?;
         }
         Ok(())
     })
@@ -304,16 +362,16 @@ async fn supervise(
     }
     readers.abort_all();
     while readers.join_next().await.is_some() {}
-    let profile_unavailable = code == Some(APPARMOR_REFUSAL_EXIT) && profile_refusal_seen;
-    state.send_replace(if profile_unavailable {
-        State::ProfileUnavailable
+    let refusal = refusals_seen.into_iter().find(|refusal| code == Some(refusal.exit_code()));
+    state.send_replace(if let Some(refusal) = refusal {
+        State::Refused(refusal)
     } else if wait_failed {
         State::Failed
     } else {
         State::Exited(code)
     });
     if let Some(error) = failure {
-        let error = classify_profile_error(error, profile_unavailable);
+        let error = classify_launch_error(error, refusal);
         return Err(match &stderr {
             Some(output) => crate::ssh_capture::classify_connect_error(error, &output.bytes),
             None => error,
@@ -325,16 +383,12 @@ async fn supervise(
         stderr: stderr.ok_or(Error::SupervisorStopped)?,
     })
 }
-fn classify_profile_error(error: Error, profile_unavailable: bool) -> Error {
-    if !profile_unavailable {
-        return error;
-    }
+pub(crate) fn classify_launch_error(error: Error, refusal: Option<LaunchRefusal>) -> Error {
+    let Some(refusal) = refusal else { return error };
     match error {
-        Error::Exited { phase: Phase::Launch, code: Some(APPARMOR_REFUSAL_EXIT) } => {
-            Error::AppArmorProfileUnavailable { profile: APPARMOR_PROFILE }
-        }
+        Error::Exited { code: Some(code), .. } if code == refusal.exit_code() => refusal.error(),
         Error::CleanupFailed { primary, cleanup } => Error::CleanupFailed {
-            primary: Box::new(classify_profile_error(*primary, true)),
+            primary: Box::new(classify_launch_error(*primary, Some(refusal))),
             cleanup,
         },
         other => other,
@@ -344,18 +398,18 @@ fn collect(
     completed: Option<std::result::Result<Reader, tokio::task::JoinError>>,
     stdout: &mut Option<SshLauncherOutput>,
     stderr: &mut Option<SshLauncherOutput>,
-    profile_refusal_seen: &mut bool,
+    refusals_seen: &mut Vec<LaunchRefusal>,
 ) -> Result<()> {
     let (stream, result) =
         completed.ok_or(Error::SupervisorStopped)?.map_err(|_| Error::SupervisorStopped)?;
-    let (output, refusal_seen) = result?;
+    let (output, seen) = result?;
     match stream {
         Stream::Stdout => {
             *stdout = Some(output);
         }
         Stream::Stderr => {
             *stderr = Some(output);
-            *profile_refusal_seen = refusal_seen;
+            *refusals_seen = seen;
         }
     }
     Ok(())
@@ -364,48 +418,25 @@ async fn read_output(
     mut pipe: impl AsyncRead + Unpin,
     live: Option<watch::Sender<SshStderrTail>>,
     mut ready: Option<(watch::Sender<bool>, Vec<u8>)>,
-    profile_refusal: Option<Vec<u8>>,
-) -> Result<(SshLauncherOutput, bool)> {
+    mut refusals: Vec<RefusalMarker>,
+) -> Result<(SshLauncherOutput, Vec<LaunchRefusal>)> {
     let mut retained = SshStderrTail::default();
     let mut chunk = [0; READ_CHUNK];
     let mut ready_bytes = 0;
     let mut skip_line = false;
-    let mut refusal_bytes = 0;
-    let mut skip_refusal_line = false;
-    let mut refusal_seen = false;
     loop {
         let count = pipe
             .read(&mut chunk)
             .await
             .map_err(|error| io(Phase::Launch, "read_launcher_output", error))?;
         if count == 0 {
-            if profile_refusal
-                .as_ref()
-                .is_some_and(|marker| !skip_refusal_line && refusal_bytes == marker.len())
-            {
-                refusal_seen = true;
-            }
             return Ok((
                 SshLauncherOutput { bytes: retained.bytes, truncated: retained.truncated },
-                refusal_seen,
+                refusals.into_iter().filter_map(RefusalMarker::finish).collect(),
             ));
         }
-        if let Some(marker) = &profile_refusal {
-            for byte in &chunk[..count] {
-                if *byte == b'\n' {
-                    if !skip_refusal_line && refusal_bytes == marker.len() {
-                        refusal_seen = true;
-                    }
-                    refusal_bytes = 0;
-                    skip_refusal_line = false;
-                } else if !skip_refusal_line {
-                    if marker.get(refusal_bytes) == Some(byte) {
-                        refusal_bytes += 1;
-                    } else {
-                        skip_refusal_line = true;
-                    }
-                }
-            }
+        for refusal in &mut refusals {
+            refusal.read(&chunk[..count]);
         }
         if ready.is_some() {
             for byte in &chunk[..count] {
@@ -468,13 +499,28 @@ fn command(
     }
     let remote = format!(
         "{DAEMON_READY_NONCE_ENV}='{nonce}'; {RESOURCE_DIRECTORY_ENV}='{resources}'; \
+         PATH='{LAUNCH_PATH}'; export PATH; \
          export {DAEMON_READY_NONCE_ENV} {RESOURCE_DIRECTORY_ENV}; unset {APPARMOR_REQUIRED_ENV}; \
+         gitvane_resource_refusal() {{ printf '%s\\n' '{RESOURCE_REFUSAL_MARKER} {nonce}' >&2; exit {RESOURCE_REFUSAL_EXIT}; }}; \
+         platform=$(uname -s) || gitvane_resource_refusal; \
+         case \"$platform\" in \
+           Linux) {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; \
+             root_uid={ROOT_UID}; non_root_write_mode={NON_ROOT_WRITE_MODE}; \
+             for directory in '{LINUX_RESOURCE_DIRECTORY}' '{LINUX_RESOURCE_DIRECTORY}/sidecars'; do \
+               [ -d \"$directory\" ] && [ ! -L \"$directory\" ] || gitvane_resource_refusal; \
+               owner=$(stat -c '%u' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+               mode=$(stat -c '%a' -- \"$directory\" 2>/dev/null) || gitvane_resource_refusal; \
+               case \"$mode\" in ''|*[!0-7]*|?????*) gitvane_resource_refusal ;; esac; \
+               [ \"$owner\" = \"$root_uid\" ] && [ \"$((0$mode & non_root_write_mode))\" -eq 0 ] || gitvane_resource_refusal; \
+             done ;; \
+           Darwin) ;; \
+           *) gitvane_resource_refusal ;; \
+         esac; \
          gitvane_profile_refusal() {{ printf '%s\\n' '{APPARMOR_REFUSAL_MARKER} {nonce}' >&2; exit {APPARMOR_REFUSAL_EXIT}; }}; \
          if [ -e {APPARMOR_ENABLED} ]; then \
            case \"$(cat {APPARMOR_ENABLED})\" in \
               Y) [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES} && [ -x {APPARMOR_EXEC} ] || gitvane_profile_refusal; \
                  {APPARMOR_REQUIRED_ENV}='{APPARMOR_PROFILE_LABEL}'; export {APPARMOR_REQUIRED_ENV}; \
-                 {RESOURCE_DIRECTORY_ENV}='{LINUX_RESOURCE_DIRECTORY}'; export {RESOURCE_DIRECTORY_ENV}; \
                  {APPARMOR_EXEC} -p {APPARMOR_PROFILE} -- '{}' --serve-owned '{}'; status=$?; \
                  if [ \"$status\" -eq 0 ]; then exit 0; fi; \
                  if [ -r {APPARMOR_PROFILES} ] && grep -Fxq '{APPARMOR_PROFILE_LABEL}' {APPARMOR_PROFILES}; then exit \"$status\"; fi; \

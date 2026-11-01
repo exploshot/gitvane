@@ -252,6 +252,29 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.recordFor(ENDPOINT)).toBeNull()
   })
 
+  it('reports unavailable packaged resources with their paths in the message centre', async () => {
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect', message: 'packaged resources unavailable',
+        remoteConnect: {
+          schemaVersion: 2, code: 'resourceDirectoryUnavailable', phase: 'launch',
+          exitCode: null, cleanupCode: null, stagingPath: null,
+        },
+      },
+    })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(store.connectFailure?.code).toBe('resourceDirectoryUnavailable')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe(REMOTE_CONNECT_FAILURE_COPY.resourceDirectoryUnavailable)
+    expect(messages[0]?.text).toContain('/usr/lib/GitVane')
+    expect(messages[0]?.text).toContain('/usr/lib/GitVane/sidecars')
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
   it('names both protocol versions in the dialog and message centre', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({

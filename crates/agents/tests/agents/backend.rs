@@ -2243,7 +2243,7 @@ fn guest_image_enables_mount_namespaces_for_setup_overlay() {
 }
 
 #[test]
-fn preview_recovery_removes_recorded_share_after_vm_exit() {
+fn preview_recovery_requires_proven_exit_before_removing_share() {
     let root = tempfile::tempdir().expect("scratch root");
     let session_id = MicroVmSessionId::try_from(SESSION_ID.to_owned()).expect("session id");
     let scratch_root_path = root.path().join("scratch");
@@ -2277,6 +2277,17 @@ fn preview_recovery_removes_recorded_share_after_vm_exit() {
         launched: true,
     };
     drop(layer);
+    #[cfg(target_os = "linux")]
+    let ownership = {
+        assert!(matches!(
+            recover_preview_vm(&ownership),
+            Err(Error::MicroVmTeardown { ref residue, .. })
+                if residue.iter().any(|item| item.kind == shared_errors::microvm::ResidueKind::VmProcess)
+        ));
+        assert!(share_path.exists());
+        assert!(scratch_path.exists());
+        PreviewVmOwnership { launched: false, ..ownership }
+    };
     recover_preview_vm(&ownership).expect("recover share");
     assert!(!share_path.exists());
     assert!(!scratch_path.exists());

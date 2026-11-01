@@ -8,7 +8,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use git_engine::AgentWorktreeIdentity;
@@ -908,7 +908,45 @@ pub struct SessionArtifacts {
     runtime_directory: PathBuf,
     layers: Vec<GuestLayerDisk>,
     user_layer: Option<UserLayerAttachment>,
+    _base_view_lease: Option<Arc<dyn std::any::Any + Send + Sync>>,
     _artifact_leases: Vec<Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+type BaseViewLease = Arc<dyn std::any::Any + Send + Sync>;
+
+static HELD_BASE_VIEW_LEASES: OnceLock<Mutex<BTreeMap<String, BaseViewLease>>> = OnceLock::new();
+
+pub(super) fn retain_base_view_lease(id: &MicroVmSessionId, lease: Option<BaseViewLease>) {
+    if let Some(lease) = lease {
+        let leases = HELD_BASE_VIEW_LEASES.get_or_init(|| Mutex::new(BTreeMap::new()));
+        let mut leases = match leases.lock() {
+            Ok(leases) => leases,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        leases.insert(id.as_str().to_owned(), lease);
+    }
+}
+
+pub(super) fn release_base_view_lease(id: &MicroVmSessionId) {
+    if let Some(leases) = HELD_BASE_VIEW_LEASES.get() {
+        let mut leases = match leases.lock() {
+            Ok(leases) => leases,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        leases.remove(id.as_str());
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn base_view_lease_held(id: &MicroVmSessionId) -> bool {
+    let Some(leases) = HELD_BASE_VIEW_LEASES.get() else {
+        return false;
+    };
+    let leases = match leases.lock() {
+        Ok(leases) => leases,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    leases.contains_key(id.as_str())
 }
 
 const USER_LAYER_DISK_NAME: &str = "user";
@@ -963,6 +1001,19 @@ impl SessionArtifacts {
     ) -> Self {
         self._artifact_leases = leases;
         self
+    }
+
+    pub fn with_base_view_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
+        self._base_view_lease = Some(lease);
+        self
+    }
+
+    pub fn release_base_view_lease(&mut self) {
+        self._base_view_lease = None;
+    }
+
+    fn base_view_lease(&self) -> Option<BaseViewLease> {
+        self._base_view_lease.clone()
     }
 
     pub fn with_artifact_lease(mut self, lease: Arc<dyn std::any::Any + Send + Sync>) -> Self {
@@ -1100,6 +1151,7 @@ impl SessionArtifacts {
             runtime_directory,
             layers: Vec::new(),
             user_layer: None,
+            _base_view_lease: None,
             _artifact_leases: Vec::new(),
         })
     }
@@ -1770,6 +1822,7 @@ struct StartupGuard {
     profile_nonce: Option<[u8; HOST_NONCE_BYTES]>,
     gateway_issued: bool,
     pending: Option<tokio::task::JoinHandle<Result<()>>>,
+    base_view_lease: Option<BaseViewLease>,
     armed: bool,
 }
 
@@ -1780,6 +1833,7 @@ impl StartupGuard {
         runtime: tokio::runtime::Handle,
         share: WorktreeShare,
         scratch: ScratchLayer,
+        base_view_lease: Option<BaseViewLease>,
     ) -> Self {
         Self {
             id,
@@ -1793,6 +1847,7 @@ impl StartupGuard {
             profile_nonce: None,
             gateway_issued: false,
             pending: None,
+            base_view_lease,
             armed: true,
         }
     }
@@ -1959,6 +2014,7 @@ impl StartupGuard {
                     residue.push(residue_step(ResidueKind::Socket, &self.id, PROFILE_RESIDUE));
                 }
                 if stopped.is_err() {
+                    retain_base_view_lease(&self.id, self.base_view_lease.take());
                     residue.push(residue_item(ResidueKind::VmProcess, &self.id));
                 }
                 if challenge_error.is_some() {
@@ -2026,6 +2082,7 @@ impl Drop for StartupGuard {
             profile_nonce: self.profile_nonce.take(),
             gateway_issued: self.gateway_issued,
             pending: self.pending.take(),
+            base_view_lease: self.base_view_lease.take(),
             armed: false,
         };
         self.armed = false;
@@ -2086,6 +2143,7 @@ impl MicroVmSession {
             runtime.clone(),
             share,
             scratch,
+            spec.artifacts.base_view_lease(),
         );
         let restored_source = if let Some((cache, selected)) = spec.restored_environment.as_ref() {
             let restored = guard
@@ -2413,6 +2471,7 @@ impl MicroVmSession {
         let (stopped_tx, _) = watch::channel(false);
         let mut description = spec.description;
         description.state = MicroVmState::Ready;
+        retain_base_view_lease(&description.session_id, spec.artifacts.base_view_lease());
         let validator = GuestFrameValidator::new(description.session_id.clone(), nonce);
         let inner = Arc::new(SessionInner {
             description,
@@ -3948,6 +4007,7 @@ async fn stop_inner_with_failure(
     }
     if guest_stopped {
         lock(&inner.artifacts, id)?.take();
+        release_base_view_lease(id);
         let worktree_valid =
             lock(&inner.share, id)?.as_ref().is_some_and(|share| share.revalidate().is_ok());
         if !worktree_valid
@@ -4171,6 +4231,9 @@ impl StartupGuard {
         }
         if !backend_stopped && stdin_send_failed {
             residue.push(residue_step(ResidueKind::Socket, id, STDIN_RESIDUE));
+        }
+        if !backend_stopped {
+            retain_base_view_lease(id, self.base_view_lease.clone());
         }
         if backend_stopped {
             if !matches!(share.as_mut().map(WorktreeShare::discard_unstarted), Some(Ok(()))) {
@@ -4874,7 +4937,11 @@ pub struct MicroVmRunner {
     selected_cli_profile: Option<Arc<SelectedCliProfileLoader>>,
     layer_loader: Option<Arc<GuestLayerLoader>>,
     limits_loader: Option<Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>>,
+    base_view_lease_loader: Option<Arc<BaseViewLeaseLoader>>,
 }
+
+pub type BaseViewLeaseLoader =
+    dyn Fn() -> Result<Arc<dyn std::any::Any + Send + Sync>> + Send + Sync;
 
 pub type SelectedCliProfileLoader = dyn Fn(AccountId) -> Pin<Box<dyn Future<Output = Result<SelectedCliProfile>> + Send>>
     + Send
@@ -4883,6 +4950,10 @@ pub type GuestLayerLoader =
     dyn Fn(&str) -> Pin<Box<dyn Future<Output = Result<GuestLayerDisk>> + Send>> + Send + Sync;
 
 impl MicroVmRunner {
+    pub fn manifest_digest(&self) -> &str {
+        &self.manifest_digest
+    }
+
     pub fn new(
         architecture: shared_types::microvm::GuestArchitecture,
         manifest_digest: String,
@@ -4912,6 +4983,7 @@ impl MicroVmRunner {
             selected_cli_profile: None,
             layer_loader: None,
             limits_loader: None,
+            base_view_lease_loader: None,
         })
     }
 
@@ -4930,6 +5002,11 @@ impl MicroVmRunner {
         loader: Arc<dyn Fn() -> Result<ResourceLimits> + Send + Sync>,
     ) -> Self {
         self.limits_loader = Some(loader);
+        self
+    }
+
+    pub fn with_base_view_lease_loader(mut self, loader: Arc<BaseViewLeaseLoader>) -> Self {
+        self.base_view_lease_loader = Some(loader);
         self
     }
 }
@@ -5097,6 +5174,7 @@ impl AgentRunner for MicroVmRunner {
         let architecture = self.architecture;
         let digest = self.manifest_digest.clone();
         let artifacts = self.artifacts.clone();
+        let base_view_lease_loader = self.base_view_lease_loader.clone();
         let scratch_root = self.scratch_root.clone();
         let limits = self.limits;
         let limits_loader = self.limits_loader.clone();
@@ -5105,6 +5183,16 @@ impl AgentRunner for MicroVmRunner {
         let selected_cli_profile = self.selected_cli_profile.clone();
         let layer_loader = self.layer_loader.clone();
         Box::pin(async move {
+            let artifacts = match base_view_lease_loader {
+                Some(loader) => {
+                    let lease =
+                        tokio::task::spawn_blocking(move || loader()).await.map_err(|_| {
+                            refused(MicroVmStage::Artifact, MicroVmRefusal::RunnerUnavailable)
+                        })??;
+                    artifacts.with_base_view_lease(lease)
+                }
+                None => artifacts,
+            };
             let limits = match limits_loader {
                 Some(loader) => loader()?,
                 None => limits,
@@ -5600,6 +5688,7 @@ impl AgentRunner for MicroVmRunner {
                 .and_then(|result| result);
                 match recovered {
                     Ok(report) if clean(&report) => {
+                        release_base_view_lease(&record.session.session_id);
                         records.residue(record.session.session_id.clone(), Vec::new()).await?;
                         if record.session.state != MicroVmState::Stopping {
                             let current = if matches!(

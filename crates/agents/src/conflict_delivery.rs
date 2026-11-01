@@ -8,7 +8,8 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error, MicroVmRefusal, MicroVmStage, Result};
 use shared_types::agent_runtime::AgentRunInput;
 use shared_types::conflict_agent::{
-    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATHS,
+    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
+    MAX_CONFLICT_AGENT_METADATA_BYTES, MAX_CONFLICT_AGENT_PATHS,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -21,7 +22,21 @@ pub const STAGED_CONFLICT_BUNDLE_PATH_ENV: &str = "GITVANE_CONFLICT_BUNDLE_PATH"
 const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
-pub const MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES: usize = 16 * 1024 * 1024;
+const MAX_JSON_ESCAPE_BYTES: usize = r"\u0000".len();
+const GUEST_BUNDLE_JSON_FRAME_BYTES: usize =
+    r#"{"node":{"stackId":"","operationId":"","branchName":""},"paths":[]}"#.len();
+const GUEST_PATH_JSON_FRAME_BYTES: usize =
+    r#"{"path":"","stages":{"ancestor":null,"ours":null,"theirs":null}}"#.len();
+const GUEST_BLOB_JSON_FRAME_BYTES: usize = r#"{"oid":"","mode":4294967295,"content":""}"#.len();
+const JSON_NULL_BYTES: usize = "null".len();
+const JSON_SEPARATOR_BYTES: usize = ",".len();
+pub const MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES: usize = MAX_CONFLICT_AGENT_METADATA_BYTES
+    * MAX_JSON_ESCAPE_BYTES
+    + GUEST_BUNDLE_JSON_FRAME_BYTES
+    + MAX_CONFLICT_AGENT_PATHS
+        * (GUEST_PATH_JSON_FRAME_BYTES
+            + CONFLICT_AGENT_STAGES_PER_PATH * (GUEST_BLOB_JSON_FRAME_BYTES - JSON_NULL_BYTES))
+    + (MAX_CONFLICT_AGENT_PATHS - 1) * JSON_SEPARATOR_BYTES;
 pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = MAX_CONFLICT_AGENT_PATHS
     * CONFLICT_AGENT_STAGES_PER_PATH
     * MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3)

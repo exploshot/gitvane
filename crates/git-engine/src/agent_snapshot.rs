@@ -23,7 +23,8 @@ const GUEST_DIRECTORY: &str = "guest.git";
 pub const MICROVM_WORKTREE_GIT_DIRECTORY: &str = ".gitvane-guest-git";
 const MICROVM_WORKTREE_PATH: &str = "/worktree";
 const MICROVM_WORKTREE_GIT_FILE: &str = ".git";
-const MICROVM_WORKTREE_EXCLUDE: &str = ".gitvane-guest-git/\n.gitvane-mount-nonce\n";
+const MICROVM_WORKTREE_EXCLUDE: &str =
+    ".gitvane-guest-git/\n.gitvane-mount-nonce\n/.gitvane-conflict-bundle-*.json\n";
 const OBJECTS_DIRECTORY: &str = "objects";
 const ALTERNATES_FILE: &str = "objects/info/alternates";
 const CONFIG_FILE: &str = "config";

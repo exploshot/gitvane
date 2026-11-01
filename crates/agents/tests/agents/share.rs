@@ -1,8 +1,7 @@
 use agents::RepositoryLeaseFence;
 use agents::conflict_delivery::{
-    ConflictBundleFile, MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES,
-    STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle, guest_stdin_bytes,
-    stage_conflict_bundle, stage_for_launch,
+    ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
+    guest_stdin_bytes, stage_conflict_bundle, stage_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
@@ -15,6 +14,7 @@ use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
+use shared_types::conflict_agent::MAX_CONFLICT_AGENT_METADATA_BYTES;
 use shared_types::{
     AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
     ConflictAgentStages, ConflictBlob, StackId, StackOperationId, WorktreeId,
@@ -210,6 +210,14 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     host_index.add_path(Path::new("pre-staged")).expect("pre-stage file");
     host_index.write().expect("write pre-staged index");
     let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("conflict bundle reference");
+    stage_for_launch(&mut share, &input, &stdin).expect("stage conflict bundle");
+    let bundle_path = staged_path(&fixture.identity.canonical_path, &staged_reference(&stdin));
+    let bundle_name = bundle_path.file_name().expect("staged bundle filename");
+    assert!(
+        fs::metadata(&bundle_path).expect("staged bundle metadata").len() > MAX_INPUT_BYTES as u64
+    );
     let host_pointer = fs::read_to_string(fixture.identity.canonical_path.join(GIT_DIRECTORY))
         .expect("host worktree pointer");
     assert!(host_pointer.starts_with(GIT_DIRECTORY_POINTER_PREFIX));
@@ -224,6 +232,7 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     let guest_root = tempfile::tempdir().expect("guest root");
     let guest_gitdir = guest_root.path().join(MICROVM_WORKTREE_GIT_DIRECTORY);
     copy_guest_gitdir(&staged, &guest_gitdir);
+    fs::copy(&bundle_path, guest_root.path().join(bundle_name)).expect("guest conflict bundle");
     fs::write(guest_root.path().join(INITIAL_FILE), INITIAL_FILE_BYTES)
         .expect("guest initial file");
     fs::write(guest_root.path().join("pre-staged"), b"staged before boot\n")
@@ -260,11 +269,13 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
     assert!(index.get_path(Path::new("guest-change"), 0).is_some());
     assert!(index.get_path(Path::new(GUEST_HIDDEN_FILE), 0).is_some());
     assert!(index.get_path(Path::new(MOUNT_NONCE_FILE), 0).is_none());
+    assert!(index.get_path(Path::new(bundle_name), 0).is_none());
     index.remove_path(Path::new(GUEST_HIDDEN_FILE)).expect("unstage hidden control");
     index.write().expect("write guest index");
     let tree_id = index.write_tree().expect("guest tree id");
     let tree = guest.find_tree(tree_id).expect("guest tree");
     assert!(tree.get_name(MOUNT_NONCE_FILE).is_none());
+    assert!(tree.get_path(Path::new(bundle_name)).is_err());
     let parent = guest.find_commit(initial).expect("guest parent");
     let author = Signature::now(AUTHOR_NAME, AUTHOR_EMAIL).expect("guest author");
     let committed = guest
@@ -1582,28 +1593,40 @@ fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
 }
 
 #[test]
-fn direct_staging_refuses_oversized_metadata_before_creating_a_file() {
+fn direct_staging_delivers_escaped_metadata_at_the_shared_limit() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let bundle = input.conflict_bundle().expect("bundle");
+    let mut node = bundle.node().clone();
+    let entry = &bundle.paths()[0];
+    let other_bytes = node.operation_id.as_str().len()
+        + node.branch_name.len()
+        + entry.path.len()
+        + entry.stages.ancestor.as_ref().expect("ancestor").oid.len();
+    node.stack_id = StackId::new("\0".repeat(MAX_CONFLICT_AGENT_METADATA_BYTES - other_bytes));
+    let bundle =
+        ConflictAgentBundle::seal(node, bundle.paths().to_vec()).expect("shared metadata limit");
+    let reference = describe_conflict_bundle(&bundle).expect("expanded metadata reference");
+    assert!(reference.bytes > MAX_CONFLICT_AGENT_METADATA_BYTES);
+    stage_conflict_bundle(&mut share, &bundle, &reference).expect("stage maximum escaped metadata");
+    let staged = staged_path(&fixture.identity.canonical_path, &reference);
+    let bytes = fs::read(&staged).expect("staged bytes");
+    assert_eq!(bytes.len(), reference.bytes);
+    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), reference.sha256);
+    drop(share);
+    assert!(!staged.exists());
+}
+
+#[test]
+fn direct_staging_refuses_an_incorrect_byte_count_before_creating_a_file() {
     let fixture = Fixture::new();
     let mut share = fixture.share();
     let input = staged_input();
     let bundle = input.conflict_bundle().expect("bundle");
     let mut reference = describe_conflict_bundle(bundle).expect("reference");
-    let mut node = bundle.node().clone();
-    node.stack_id = StackId::new(
-        "s".repeat(MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + node.stack_id.as_str().len()),
-    );
-    let bundle = ConflictAgentBundle::seal(node, bundle.paths().to_vec()).expect("sealed bundle");
-    let size = reference.bytes + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES;
-    let limit = STANDARD.encode(staged_blob()).len() + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES;
-    assert!(size > limit);
-    reference.bytes = size;
-    assert!(matches!(
-        stage_conflict_bundle(&mut share, &bundle, &reference),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        }) if input_bytes == size && limit_bytes == limit
-    ));
+    reference.bytes += 1;
+    assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
     assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
 }
 

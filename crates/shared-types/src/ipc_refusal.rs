@@ -122,6 +122,12 @@ pub enum IpcConflictAgentRefusal {
         #[serde(rename = "limitBytes")]
         limit_bytes: usize,
     },
+    MetadataTooLarge {
+        #[serde(rename = "inputBytes")]
+        input_bytes: usize,
+        #[serde(rename = "limitBytes")]
+        limit_bytes: usize,
+    },
     OutsideConflictSet,
     EmptyResolutions,
     AcceptanceRequired,
@@ -135,6 +141,9 @@ impl From<&shared_errors::ConflictAgentRefusal> for IpcConflictAgentRefusal {
             shared_errors::ConflictAgentRefusal::InvalidBundle => Self::InvalidBundle,
             shared_errors::ConflictAgentRefusal::BlobTooLarge { input_bytes, limit_bytes } => {
                 Self::BlobTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
+            }
+            shared_errors::ConflictAgentRefusal::MetadataTooLarge { input_bytes, limit_bytes } => {
+                Self::MetadataTooLarge { input_bytes: *input_bytes, limit_bytes: *limit_bytes }
             }
             shared_errors::ConflictAgentRefusal::OutsideConflictSet => Self::OutsideConflictSet,
             shared_errors::ConflictAgentRefusal::EmptyResolutions => Self::EmptyResolutions,

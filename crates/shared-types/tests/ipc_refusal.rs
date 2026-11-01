@@ -28,6 +28,25 @@ fn conflict_agent_blob_limit_refusal_exports_camel_case_sizes() {
 }
 
 #[test]
+fn conflict_agent_metadata_limit_refusal_exports_camel_case_sizes() {
+    let reason = ConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 };
+    let mapped = refusal(&Error::ConflictAgentRefused { reason })
+        .expect("conflict agent refusal must be mapped");
+    assert_eq!(
+        mapped,
+        IpcRefusal::ConflictAgent {
+            reason: IpcConflictAgentRefusal::MetadataTooLarge { input_bytes: 5, limit_bytes: 4 }
+        }
+    );
+    let wire = json!({
+        "kind": "conflictAgent",
+        "reason": {"metadataTooLarge": {"inputBytes": 5, "limitBytes": 4}}
+    });
+    assert_eq!(serde_json::to_value(&mapped).expect("refusal serializes"), wire);
+    assert_eq!(serde_json::from_value::<IpcRefusal>(wire).expect("refusal deserializes"), mapped);
+}
+
+#[test]
 fn environment_refusals_keep_their_typed_codes() {
     let cases = [
         (

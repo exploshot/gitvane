@@ -5,11 +5,12 @@ use agents::conflict_delivery::{
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
+use sha2::{Digest, Sha256};
+use shared_errors::{ConflictAgentRefusal, Error};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::conflict_agent::{
-    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES,
-    MAX_CONFLICT_AGENT_PATHS,
+    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
+    MAX_CONFLICT_AGENT_METADATA_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -22,7 +23,8 @@ const INSTRUCTIONS: &str = "Resolve the conflict";
 const BUNDLE_PATH: &str = "src/lib.rs";
 const SHA256_HEX_BYTES: usize = 64;
 const TIGHT_LIMIT_BYTES: usize = 1024;
-const UNBOUNDED_IDENTIFIER_COUNT: usize = 3;
+const IDENTIFIER_COUNT: usize = 3;
+const BRANCH_NAME: &str = "feature/conflict";
 const JSON_CONTROL_ESCAPE_BYTES: usize = 6;
 
 fn bundle_result(content: Vec<u8>) -> shared_errors::Result<ConflictAgentBundle> {
@@ -44,7 +46,7 @@ fn bundle_with_identifiers(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new(stack_id),
             operation_id: StackOperationId::new(operation_id),
-            branch_name: "feature/conflict".to_owned(),
+            branch_name: BRANCH_NAME.to_owned(),
         },
         vec![ConflictAgentPath {
             path: BUNDLE_PATH.to_owned(),
@@ -92,26 +94,25 @@ fn reference_serialization(bundle: &ConflictAgentBundle) -> Vec<u8> {
     .expect("reference serialization")
 }
 
-fn bundle_with_metadata_bytes(content: Vec<u8>, metadata_bytes: usize) -> ConflictAgentBundle {
-    let empty = bundle_with_identifiers(Vec::new(), String::new(), String::new(), String::new())
-        .expect("sealed empty identifiers");
-    let identifier_bytes = metadata_bytes - reference_serialization(&empty).len();
-    let per_identifier_bytes = identifier_bytes / UNBOUNDED_IDENTIFIER_COUNT;
+fn bundle_with_metadata_bytes(
+    content: Vec<u8>,
+    metadata_bytes: usize,
+) -> shared_errors::Result<ConflictAgentBundle> {
+    let identifier_bytes = metadata_bytes - BRANCH_NAME.len() - BUNDLE_PATH.len();
+    let per_identifier_bytes = identifier_bytes / IDENTIFIER_COUNT;
     bundle_with_identifiers(
         content,
         "s".repeat(per_identifier_bytes),
         "p".repeat(per_identifier_bytes),
-        "o".repeat(identifier_bytes - per_identifier_bytes * (UNBOUNDED_IDENTIFIER_COUNT - 1)),
+        "o".repeat(identifier_bytes - per_identifier_bytes * (IDENTIFIER_COUNT - 1)),
     )
-    .expect("sealed metadata fixture")
 }
 
-fn assert_staged_size_refusal(error: Error, size: usize, limit: usize) {
+fn assert_metadata_refusal(error: Error, size: usize, limit: usize) {
     assert!(matches!(
         error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        Error::ConflictAgentRefused {
+            reason: ConflictAgentRefusal::MetadataTooLarge { input_bytes, limit_bytes },
         } if input_bytes == size && limit_bytes == limit
     ));
     let message = error.to_string();
@@ -205,13 +206,14 @@ fn blob_seal_refusal_names_the_limit_and_actual_size() {
 }
 
 #[test]
-fn staged_metadata_at_the_limit_is_deliverable() {
+fn staged_metadata_at_the_shared_limit_is_deliverable() {
     let content = vec![BLOB_FILL; MAX_INPUT_BYTES];
-    let limit = MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + STANDARD.encode(&content).len();
-    let bundle = bundle_with_metadata_bytes(content, MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES);
-    assert_eq!(reference_serialization(&bundle).len(), limit);
+    let bundle = bundle_with_metadata_bytes(content, MAX_CONFLICT_AGENT_METADATA_BYTES)
+        .expect("metadata at shared limit");
+    let expected = reference_serialization(&bundle);
     let described = describe_conflict_bundle(&bundle).expect("metadata at limit");
-    assert_eq!(described.bytes, limit);
+    assert_eq!(described.bytes, expected.len());
+    assert_eq!(described.sha256, format!("{:x}", Sha256::digest(&expected)));
     assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
     let input =
         AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned()).expect("text"), vec![])
@@ -222,45 +224,94 @@ fn staged_metadata_at_the_limit_is_deliverable() {
 }
 
 #[test]
-fn staged_size_refusal_names_the_limit_and_actual_size() {
-    let content = vec![BLOB_FILL; MAX_INPUT_BYTES];
-    let limit = MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + STANDARD.encode(&content).len();
-    let bundle = bundle_with_metadata_bytes(content, MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + 1);
-    let size = reference_serialization(&bundle).len();
-    assert_eq!(size, limit + 1);
-    assert_staged_size_refusal(
-        describe_conflict_bundle(&bundle).expect_err("counted staged limit"),
-        size,
-        limit,
-    );
-    let input =
-        AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned()).expect("text"), vec![])
-            .expect("input")
-            .with_conflict_bundle(bundle);
-    assert_staged_size_refusal(
-        guest_stdin_bytes(&input).expect_err("stdin staged limit"),
+fn metadata_seal_refusal_names_the_limit_and_actual_size() {
+    let limit = MAX_CONFLICT_AGENT_METADATA_BYTES;
+    let size = limit + 1;
+    assert_metadata_refusal(
+        bundle_with_metadata_bytes(vec![BLOB_FILL; MAX_INPUT_BYTES], size)
+            .expect_err("shared metadata limit"),
         size,
         limit,
     );
 }
 
 #[test]
-fn escaped_identifiers_count_toward_the_staged_limit() {
-    let stack_id =
-        "\0".repeat(MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES / JSON_CONTROL_ESCAPE_BYTES + 1);
-    assert!(stack_id.len() < MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES);
-    let content = vec![BLOB_FILL; MAX_INPUT_BYTES];
-    let limit = MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES + STANDARD.encode(&content).len();
-    let bundle =
-        bundle_with_identifiers(content, stack_id, "operation".to_owned(), "oid".to_owned())
-            .expect("sealed escaped identifier");
-    let size = reference_serialization(&bundle).len();
-    assert!(size > limit);
-    assert_staged_size_refusal(
-        describe_conflict_bundle(&bundle).expect_err("escaped metadata limit"),
-        size,
-        limit,
+fn escaped_identifiers_at_the_shared_metadata_limit_are_deliverable() {
+    let operation = "operation";
+    let oid = "oid";
+    let stack_bytes = MAX_CONFLICT_AGENT_METADATA_BYTES
+        - BRANCH_NAME.len()
+        - BUNDLE_PATH.len()
+        - operation.len()
+        - oid.len();
+    let bundle = bundle_with_identifiers(
+        vec![BLOB_FILL; MAX_INPUT_BYTES],
+        "\0".repeat(stack_bytes),
+        operation.to_owned(),
+        oid.to_owned(),
+    )
+    .expect("sealed escaped identifier at shared limit");
+    let expected = reference_serialization(&bundle);
+    let described = describe_conflict_bundle(&bundle).expect("escaped metadata delivered");
+    assert!(described.bytes > MAX_CONFLICT_AGENT_METADATA_BYTES);
+    assert_eq!(described.bytes, expected.len());
+    assert_eq!(described.sha256, format!("{:x}", Sha256::digest(&expected)));
+    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+}
+
+#[test]
+fn staged_metadata_ceiling_covers_every_path_and_stage_frame() {
+    let paths: Vec<_> = (0..MAX_CONFLICT_AGENT_PATHS)
+        .map(|index| ConflictAgentPath {
+            path: format!("path-{index}"),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: String::new(),
+                    mode: u32::MAX,
+                    content: Vec::new(),
+                }),
+                ours: Some(ConflictBlob {
+                    oid: String::new(),
+                    mode: u32::MAX,
+                    content: Vec::new(),
+                }),
+                theirs: Some(ConflictBlob {
+                    oid: String::new(),
+                    mode: u32::MAX,
+                    content: Vec::new(),
+                }),
+            },
+        })
+        .collect();
+    let path_bytes: usize = paths.iter().map(|entry| entry.path.len()).sum();
+    let stack_bytes = MAX_CONFLICT_AGENT_METADATA_BYTES - BRANCH_NAME.len() - path_bytes;
+    let bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("\0".repeat(stack_bytes)),
+            operation_id: StackOperationId::new(String::new()),
+            branch_name: BRANCH_NAME.to_owned(),
+        },
+        paths,
+    )
+    .expect("maximum populated metadata");
+    assert_eq!(bundle.paths().len(), MAX_CONFLICT_AGENT_PATHS);
+    let populated_stages = bundle
+        .paths()
+        .iter()
+        .flat_map(|entry| [&entry.stages.ancestor, &entry.stages.ours, &entry.stages.theirs])
+        .flatten()
+        .count();
+    assert_eq!(populated_stages, MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH);
+    let expected = reference_serialization(&bundle);
+    let frame_bytes =
+        expected.len() - stack_bytes * JSON_CONTROL_ESCAPE_BYTES - BRANCH_NAME.len() - path_bytes;
+    assert_eq!(
+        MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES,
+        MAX_CONFLICT_AGENT_METADATA_BYTES * JSON_CONTROL_ESCAPE_BYTES + frame_bytes,
     );
+    let described = describe_conflict_bundle(&bundle).expect("maximum frames delivered");
+    assert_eq!(described.bytes, expected.len());
+    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES);
 }
 
 #[test]
@@ -272,7 +323,7 @@ fn sealed_identifiers_above_the_old_aggregate_cap_are_deliverable() {
         ConflictAgentNodeIdentity {
             stack_id: StackId::new(long_id),
             operation_id: StackOperationId::new(operation_id.to_owned()),
-            branch_name: "feature/conflict".to_owned(),
+            branch_name: BRANCH_NAME.to_owned(),
         },
         vec![ConflictAgentPath {
             path: BUNDLE_PATH.to_owned(),

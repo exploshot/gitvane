@@ -1,3 +1,4 @@
+use agents::conflict_delivery::{ConflictBundleFile, describe_conflict_bundle};
 use agents::microvm::task_protocol::{
     GuestTaskProtocol, MAX_INPUT_BYTES, checked_guest_task_input,
 };
@@ -830,16 +831,6 @@ fn conflict_input(content: Vec<u8>) -> Result<AgentRunInput> {
         .with_conflict_bundle(bundle))
 }
 
-fn input_too_large(result: Result<GuestCommandSpec>) -> Option<(usize, usize)> {
-    match result {
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        }) => Some((input_bytes, limit_bytes)),
-        _ => None,
-    }
-}
-
 #[test]
 fn guest_task_input_limit_accepts_the_limit_and_refuses_one_byte_more() {
     assert!(checked_guest_task_input(&vec![OVERSIZED_BLOB_BYTE; MAX_INPUT_BYTES]).is_ok());
@@ -855,42 +846,57 @@ fn guest_task_input_limit_accepts_the_limit_and_refuses_one_byte_more() {
 }
 
 #[test]
-fn oversized_conflict_bundle_is_refused_before_launch_with_limit_and_size() -> Result<()> {
+fn conflict_bundle_above_the_stdin_limit_launches_with_a_bounded_reference() -> Result<()> {
     let input = conflict_input(vec![OVERSIZED_BLOB_BYTE; MAX_INPUT_BYTES + 1])?;
-    let serialized_bytes = serde_json::to_vec(&input).expect("serialized run input").len();
-    assert!(serialized_bytes > MAX_INPUT_BYTES);
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))?;
+    assert!(reference.bytes > MAX_INPUT_BYTES);
     let claude_request =
         AgentLaunchRequest::new(input.clone(), vec![model(CLAUDE_MODEL)?], vec![])?;
     let codex_request = AgentLaunchRequest::new(input, vec![model(CODEX_MODEL)?], vec![])?;
-    let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&claude_request);
-    let codex = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&codex_request);
-    let claude_message = claude.as_ref().err().map(ToString::to_string).expect("claude refusal");
-    assert!(claude_message.contains(&serialized_bytes.to_string()));
-    assert!(claude_message.contains(&MAX_INPUT_BYTES.to_string()));
-    assert_eq!(input_too_large(claude), Some((serialized_bytes, MAX_INPUT_BYTES)));
-    assert_eq!(input_too_large(codex), Some((serialized_bytes, MAX_INPUT_BYTES)));
+    let claude = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&claude_request)?;
+    let codex = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&codex_request)?;
+    for command in [claude, codex] {
+        assert!(command.stdin.len() <= MAX_INPUT_BYTES);
+        let stdin: serde_json::Value = serde_json::from_slice(&command.stdin).expect("stdin json");
+        assert_eq!(stdin.get("conflictBundle"), None);
+        let staged: ConflictBundleFile =
+            serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
+        assert_eq!(staged, reference);
+    }
     Ok(())
 }
 
 #[test]
 fn cli_launch_preserves_context_and_conflict_bundle() -> Result<()> {
     let input = conflict_input(CONFLICT_BLOB.to_vec())?;
+    let reference = describe_conflict_bundle(input.conflict_bundle().expect("bundle"))?;
     let claude_request =
         AgentLaunchRequest::new(input.clone(), vec![model(CLAUDE_MODEL)?], vec![])?;
     let codex_request = AgentLaunchRequest::new(input.clone(), vec![model(CODEX_MODEL)?], vec![])?;
     let claude_command =
         ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&claude_request)?;
     let codex_command = CodexDriver::new(model(CODEX_MODEL)?, None).guest_launch(&codex_request)?;
-    let claude_input: AgentRunInput =
-        serde_json::from_slice(&claude_command.stdin).expect("complete claude input");
-    let codex_input: AgentRunInput =
-        serde_json::from_slice(&codex_command.stdin).expect("complete codex input");
-    assert_eq!(claude_input, input);
-    assert_eq!(codex_input, input);
-    assert_eq!(claude_input.context_refs().len(), 1);
-    assert_eq!(codex_input.context_refs().len(), 1);
-    assert_eq!(claude_input.conflict_bundle().expect("claude bundle").paths().len(), 1);
-    assert_eq!(codex_input.conflict_bundle().expect("codex bundle").paths().len(), 1);
+    for command in [claude_command, codex_command] {
+        let stdin: serde_json::Value = serde_json::from_slice(&command.stdin).expect("stdin json");
+        assert_eq!(stdin["instructions"], INSTRUCTIONS);
+        assert_eq!(stdin["contextRefs"].as_array().expect("context refs").len(), 1);
+        assert_eq!(stdin["contextRefs"][0], "host:review-2032");
+        assert_eq!(stdin.get("conflictBundle"), None);
+        let staged: ConflictBundleFile =
+            serde_json::from_value(stdin["conflictBundleFile"].clone()).expect("bundle reference");
+        assert_eq!(staged, reference);
+        assert_eq!(command.input, input);
+    }
+    Ok(())
+}
+
+#[test]
+fn guest_launch_without_a_bundle_keeps_the_run_input_as_stdin() -> Result<()> {
+    let request = request(CLAUDE_MODEL)?;
+    let command = ClaudeCodeDriver::new(model(CLAUDE_MODEL)?).guest_launch(&request)?;
+    let stdin: AgentRunInput = serde_json::from_slice(&command.stdin).expect("run input stdin");
+    assert_eq!(&stdin, request.input());
+    assert_eq!(command.stdin, serde_json::to_vec(request.input()).expect("serialized input"));
     Ok(())
 }
 

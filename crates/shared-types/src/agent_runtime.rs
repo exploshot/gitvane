@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 const ID_BYTES: usize = 16;
 const ID_HEX_BYTES: usize = ID_BYTES * 2;
+const SHA256_HEX_BYTES: usize = 64;
 const MAX_RUN_GROUP_ID_BYTES: usize = 128;
 const MAX_REPOSITORY_PATH_BYTES: usize = 4096;
 const MAX_REPOSITORY_ID_BYTES: usize = 4096;
@@ -350,7 +351,7 @@ impl RelayExitSignal {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RunFailure {
     Admission,
     ModelRequired,
@@ -399,6 +400,17 @@ pub enum RunFailure {
     },
     InboxProtocolRejected,
     UserLayerBaseIncompatible,
+    StagedBundleMismatch {
+        path: String,
+        #[serde(rename = "expectedSha256")]
+        expected_sha256: String,
+        #[serde(rename = "actualSha256")]
+        actual_sha256: String,
+        #[serde(rename = "expectedBytes")]
+        expected_bytes: usize,
+        #[serde(rename = "actualBytes")]
+        actual_bytes: usize,
+    },
     RunnerLost,
     RunnerFailed,
     EgressSocketStalled,
@@ -628,6 +640,35 @@ impl AgentRunInput {
             return Err(invalid_request());
         }
         Ok(())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuestAgentRunInput<'a, F: Serialize> {
+    instructions: &'a BoundedText,
+    context_refs: &'a [AgentContextRef],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    conflict_bundle_file: Option<&'a F>,
+    provider_model: Option<&'a crate::agent_tooling::ModelField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected_cli: Option<crate::AgentCli>,
+    account_pin: Option<&'a AccountId>,
+}
+
+impl AgentRunInput {
+    pub fn guest_view<'a, F: Serialize>(
+        &'a self,
+        conflict_bundle_file: Option<&'a F>,
+    ) -> GuestAgentRunInput<'a, F> {
+        GuestAgentRunInput {
+            instructions: &self.instructions,
+            context_refs: &self.context_refs,
+            conflict_bundle_file,
+            provider_model: self.provider_model.as_ref(),
+            selected_cli: self.selected_cli,
+            account_pin: self.account_pin.as_ref(),
+        }
     }
 }
 
@@ -883,6 +924,17 @@ impl AgentRun {
     pub fn validate(&self) -> Result<()> {
         validate_repository_id(&self.repository_id)?;
         validate_origin(&self.display_name, &self.provider, &self.ticket_ref)?;
+        if let Some(RunFailure::StagedBundleMismatch {
+            path, expected_sha256, actual_sha256, ..
+        }) = self.failure.as_ref()
+            && (!valid_absolute_path(path, MAX_WORKTREE_PATH_BYTES)
+                || [expected_sha256, actual_sha256].iter().any(|digest| {
+                    digest.len() != SHA256_HEX_BYTES
+                        || !digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                }))
+        {
+            return Err(invalid_request());
+        }
         if self.worktree_id.is_some() != self.worktree_path.is_some()
             || matches!(
                 (self.required_isolation, self.actual_isolation),

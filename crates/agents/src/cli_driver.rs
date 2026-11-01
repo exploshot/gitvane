@@ -1,4 +1,5 @@
 use crate::AgentRunFuture;
+use crate::conflict_delivery::guest_stdin_bytes;
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
 use serde_json::Value;
@@ -57,8 +58,7 @@ fn rejected(reason: AgentToolingRejection) -> Error {
 }
 
 fn guest_stdin(input: &AgentRunInput) -> Result<Vec<u8>> {
-    let stdin =
-        serde_json::to_vec(input).map_err(|_| rejected(AgentToolingRejection::ProtocolRejected))?;
+    let stdin = guest_stdin_bytes(input)?;
     checked_guest_task_input(&stdin)?;
     Ok(stdin)
 }

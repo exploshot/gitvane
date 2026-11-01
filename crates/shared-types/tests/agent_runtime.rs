@@ -593,6 +593,33 @@ fn environment_setup_timeout_round_trips_as_typed_state() {
 }
 
 #[test]
+fn staged_bundle_mismatch_round_trips_with_path_and_both_digests() {
+    const STAGED_PATH: &str = "/worktree/.gitvane-conflict-bundle.json";
+    const EXPECTED_DIGEST: &str =
+        "1111111111111111111111111111111111111111111111111111111111111111";
+    const ACTUAL_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    const EXPECTED_BYTES: usize = 17;
+    const ACTUAL_BYTES: usize = 19;
+    let mut failed = run();
+    failed.state = RunState::Failed;
+    failed.failure = Some(RunFailure::StagedBundleMismatch {
+        path: STAGED_PATH.to_owned(),
+        expected_sha256: EXPECTED_DIGEST.to_owned(),
+        actual_sha256: ACTUAL_DIGEST.to_owned(),
+        expected_bytes: EXPECTED_BYTES,
+        actual_bytes: ACTUAL_BYTES,
+    });
+    let encoded = serde_json::to_value(&failed).expect("typed bundle failure");
+    assert_eq!(encoded["failure"]["stagedBundleMismatch"]["path"], STAGED_PATH);
+    assert_eq!(encoded["failure"]["stagedBundleMismatch"]["expectedSha256"], EXPECTED_DIGEST);
+    assert_eq!(encoded["failure"]["stagedBundleMismatch"]["actualSha256"], ACTUAL_DIGEST);
+    assert_eq!(encoded["failure"]["stagedBundleMismatch"]["expectedBytes"], json!(EXPECTED_BYTES));
+    assert_eq!(encoded["failure"]["stagedBundleMismatch"]["actualBytes"], json!(ACTUAL_BYTES));
+    let decoded: AgentRun = serde_json::from_value(encoded).expect("decoded bundle failure");
+    assert_eq!(decoded.failure, failed.failure);
+}
+
+#[test]
 fn pool_refusals_match_their_error_codes() {
     let cases = [
         (shared_errors::AgentRunError::PoolCooling, IpcAgentRunRefusal::PoolCooling),

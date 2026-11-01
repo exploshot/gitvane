@@ -247,7 +247,8 @@ fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
     let verifications: Vec<_> =
         body.match_indices("verify_snapshot_checkout(").map(|(offset, _)| offset).collect();
     let unix_delete = body.find("remove_merge_cleanup_snapshot_with(&recovery,").unwrap();
-    let other_platform_delete = body.find("remove_snapshot_directory(&recovery,&entries)").unwrap();
+    let other_platform_delete =
+        body.find("remove_snapshot_directory(&recovery,&deletion_entries)").unwrap();
     assert!(source.contains("files_equal(&path,&snapshot_path)?"));
     assert_eq!(verifications.len(), EXPECTED_VERIFICATIONS);
     for verify in verifications {
@@ -264,7 +265,7 @@ fn merge_cleanup_verifies_recovery_contents_after_rename_before_deletion() {
 fn merge_cleanup_removes_recovery_before_branch_and_registration() {
     let source = include_str!("../../git-engine/src/merge_cleanup.rs");
     let body = source.split_once("pub fn cleanup_branch(").unwrap().1;
-    let checkout = body.find("remove_snapshot_directory(&recovery, &entries)").unwrap();
+    let checkout = body.find("remove_snapshot_directory(&recovery, &deletion_entries)").unwrap();
     let branch = body.find(".arg(UPDATE_REF)").unwrap();
     let registration = body.find("registration.prune(None)").unwrap();
     assert!(checkout < branch && branch < registration);

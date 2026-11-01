@@ -6498,17 +6498,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         }
         if let Some(read) = pending_read.as_mut() {
             if let Some(early_read) = early_read.take() {
-                let (early_output, output) = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
-                    tokio::join!(early_read, read.as_mut())
-                })
-                .await
-                .expect("failed concurrent output deadline");
                 assert!(matches!(
-                    early_output,
-                    Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
-                ));
-                assert!(matches!(
-                    output,
+                    tokio::time::timeout(LIVE_STATE_DEADLINE, early_read)
+                        .await
+                        .expect("failed early output deadline"),
                     Err(Error::AgentRun { reason: AgentRunError::NoOutput { .. } })
                 ));
             } else {

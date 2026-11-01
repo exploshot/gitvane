@@ -85,23 +85,16 @@ const EXPECTED_TOTAL_WORKTREE_RECORDS: usize = 2;
 const EXPECTED_WORKTREE_RECORDS_FOR_BRANCH: usize = 2;
 const SINGLE_BRANCH_CLASSIFIER_DECLARATION: &str = "pub fn classify_local_branch(";
 const SINGLE_BRANCH_CLASSIFIER_TICKET_POINTER: &str = "// see NGG-444";
-#[cfg(unix)]
 const IGNORED_FINDER_FILE: &str = ".DS_Store";
-#[cfg(unix)]
 const IGNORED_GATE_FILE: &str = ".gate.fast.log";
-#[cfg(unix)]
+const IGNORED_REMOVED_FILE: &str = ".gate.fast.sha";
 const IGNORED_DIRECTORY: &str = "build-cache";
-#[cfg(unix)]
 const IGNORED_DIRECTORY_FILE: &str = "artifact";
-#[cfg(unix)]
 const IGNORED_INITIAL_CONTENT: &str = "initial";
-#[cfg(unix)]
 const IGNORED_CHANGED_CONTENT: &str = "changed";
-#[cfg(unix)]
-const IGNORED_EXCLUSIONS: &str = ".DS_Store\n.gate.fast.log\nbuild-cache/\n";
+const IGNORED_EXCLUSIONS: &str = ".DS_Store\n.gate.fast.log\n.gate.fast.sha\nbuild-cache/\n";
 #[cfg(unix)]
 const DELETE_LOCK_FILE: &str = "refs/heads/wip/linked.lock";
-#[cfg(unix)]
 const LATE_UNTRACKED_FILE: &str = "late-untracked-file";
 const DEPENDENT_BRANCH: &str = "wip/dependent";
 const DEPENDENT_WORKTREE_NAME: &str = "dependent-worktree";
@@ -491,7 +484,6 @@ fn cleanup_removes_contained_branch_with_commits_and_linked_worktree() {
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
 }
 
-#[cfg(unix)]
 #[test]
 fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
     let scratch = init_repo("hygiene-cleanup-ignored-snapshot-churn");
@@ -517,6 +509,11 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
         IGNORED_INITIAL_CONTENT,
     )
     .unwrap();
+    std::fs::write(
+        std::path::Path::new(&linked.worktree.path).join(IGNORED_REMOVED_FILE),
+        IGNORED_INITIAL_CONTENT,
+    )
+    .unwrap();
     let report = classify(&scratch);
     assert!(!report.entries.is_empty());
     let classified = entry(&report, LINKED_BRANCH);
@@ -530,6 +527,7 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
         verdict: Box::new(classified.verdict.clone()),
         include_ignored: true,
     };
+    let mut churn_applied = false;
     let result = git_engine::cleanup_branch_with_recovery_move(
         scratch.path(),
         &candidate,
@@ -540,24 +538,26 @@ fn cleanup_including_ignored_accepts_snapshot_churn_and_new_ignored_file() {
                 let recovery = staging.join("recovery");
                 std::fs::write(recovery.join(IGNORED_FINDER_FILE), IGNORED_CHANGED_CONTENT)?;
                 std::fs::write(recovery.join(IGNORED_GATE_FILE), IGNORED_CHANGED_CONTENT)?;
+                std::fs::remove_file(recovery.join(IGNORED_REMOVED_FILE))?;
                 let ignored_directory = recovery.join(IGNORED_DIRECTORY);
                 std::fs::create_dir(&ignored_directory)?;
                 std::fs::write(
                     ignored_directory.join(IGNORED_DIRECTORY_FILE),
                     IGNORED_CHANGED_CONTENT,
                 )?;
+                churn_applied = true;
             }
             Ok(())
         },
     )
     .unwrap();
+    assert!(churn_applied);
     assert!(result.branch_deleted);
     assert_eq!(result.worktree_removed.as_deref(), Some(linked.worktree.path.as_str()));
     assert!(!std::path::Path::new(&linked.worktree.path).exists());
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_err());
 }
 
-#[cfg(unix)]
 fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_path: &str) {
     let scratch = init_repo("hygiene-cleanup-nonignored-snapshot-churn");
     let root = root_commit(&scratch.repo);
@@ -605,13 +605,11 @@ fn assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(changed_p
     assert!(scratch.repo.find_branch(LINKED_BRANCH, git2::BranchType::Local).is_ok());
 }
 
-#[cfg(unix)]
 #[test]
 fn cleanup_including_ignored_still_refuses_tracked_snapshot_change() {
     assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(FEATURE_FILE);
 }
 
-#[cfg(unix)]
 #[test]
 fn cleanup_including_ignored_still_refuses_untracked_snapshot_change() {
     assert_cleanup_including_ignored_refuses_nonignored_snapshot_change(LATE_UNTRACKED_FILE);

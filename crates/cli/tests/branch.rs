@@ -25,7 +25,11 @@ const HYGIENE_DATA_DIRECTORY: &str = "hygiene-data";
 #[cfg(unix)]
 const CLEANUP_HOOK_CAUSE: &str = "full branch deletion cause from hook";
 #[cfg(unix)]
-const CLEANUP_HOOK_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  while read -r old new ref; do\n    if [ \"$ref\" = refs/heads/landed-first ]; then\n      echo \"full branch deletion cause from hook\" >&2\n      exit 1\n    fi\n  done\nfi\nexit 0\n";
+const CLEANUP_HOOK_STDOUT: &str = "full branch deletion stdout from hook";
+#[cfg(unix)]
+const CLEANUP_HOOK_PADDING_CHARS: usize = 8192;
+#[cfg(unix)]
+const CLEANUP_HOOK_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  while read -r old new ref; do\n    if [ \"$ref\" = refs/heads/landed-first ]; then\n      echo \"full branch deletion cause from hook\" >&2\n      echo \"full branch deletion stdout from hook\"\n      exit 1\n    fi\n  done\nfi\nexit 0\n";
 #[cfg(unix)]
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 
@@ -539,6 +543,13 @@ fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
 #[cfg(unix)]
 #[test]
 fn branch_hygiene_cleanup_reports_failure_state_and_continues() {
+    for json in [false, true] {
+        assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json);
+    }
+}
+
+#[cfg(unix)]
+fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool) {
     let fixture = common::repository();
     for name in ["landed-first", "landed-second", "landed-third"] {
         create_contained_branch(&fixture, name);
@@ -546,18 +557,47 @@ fn branch_hygiene_cleanup_reports_failure_state_and_continues() {
     let population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
     assert!(population >= 4);
     let hook = fixture.repo.path().join("hooks/reference-transaction");
-    std::fs::write(&hook, CLEANUP_HOOK_SCRIPT).unwrap();
+    let padding = "x".repeat(CLEANUP_HOOK_PADDING_CHARS);
+    let cause = format!("{padding}{CLEANUP_HOOK_CAUSE}{padding}");
+    let hook_stdout = format!("{padding}{CLEANUP_HOOK_STDOUT}{padding}");
+    let script = CLEANUP_HOOK_SCRIPT
+        .replace(CLEANUP_HOOK_CAUSE, &cause)
+        .replace(CLEANUP_HOOK_STDOUT, &hook_stdout);
+    std::fs::write(&hook, script).unwrap();
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
         .unwrap();
-    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
+    let mut command = hygiene_command(&fixture.path);
+    if json {
+        command.arg("--json");
+    }
+    let output =
+        command.args(["branch", "hygiene", "--cleanup", "--base", "HEAD"]).output().unwrap();
     assert_ne!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert!(stdout.contains("Failed branch landed-first: branch present"), "{stdout}");
-    assert!(stdout.contains("cause:"), "{stdout}");
-    assert!(stdout.contains(CLEANUP_HOOK_CAUSE), "{stdout}");
-    assert!(stdout.contains("Removed branch landed-second"), "{stdout}");
-    assert!(stdout.contains("Removed branch landed-third"), "{stdout}");
-    assert_eq!(stdout.lines().filter(|line| line.contains("branch landed-")).count(), 3);
+    if json {
+        let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let failures = reply["result"]["failures"].as_array().unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["branchName"], "landed-first");
+        assert_eq!(failures[0]["branchPresent"], true);
+        let detail = failures[0]["cause"].as_str().unwrap();
+        assert!(detail.contains(&cause), "{detail}");
+        assert!(detail.contains(&hook_stdout), "{detail}");
+        let removed = reply["result"]["removed"].as_array().unwrap();
+        assert_eq!(removed.len(), 2);
+        assert_eq!(removed[0]["kind"], "branch");
+        assert_eq!(removed[0]["branchName"], "landed-second");
+        assert_eq!(removed[1]["kind"], "branch");
+        assert_eq!(removed[1]["branchName"], "landed-third");
+    } else {
+        assert!(stdout.contains("Failed branch landed-first: branch present"), "{stdout}");
+        assert!(stdout.contains("cause:"), "{stdout}");
+        assert!(stdout.contains(&cause), "{stdout}");
+        assert!(stdout.contains(&hook_stdout), "{stdout}");
+        assert!(stdout.contains("Removed branch landed-second"), "{stdout}");
+        assert!(stdout.contains("Removed branch landed-third"), "{stdout}");
+        assert_eq!(stdout.lines().filter(|line| line.contains("branch landed-")).count(), 3);
+    }
     assert!(fixture.repo.find_branch("landed-first", BranchType::Local).is_ok());
     assert!(fixture.repo.find_branch("landed-second", BranchType::Local).is_err());
     assert!(fixture.repo.find_branch("landed-third", BranchType::Local).is_err());

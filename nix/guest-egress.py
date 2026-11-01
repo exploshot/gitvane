@@ -93,6 +93,9 @@ HTTP_BAD_REQUEST = 400
 HTTP_REQUEST_TOO_LARGE = 413
 HTTP_UPGRADE_REQUIRED = 426
 HTTP_SERVICE_UNAVAILABLE = 503
+HTTP_NO_CONTENT = 204
+HTTP_NOT_MODIFIED = 304
+BODYLESS_RESPONSE_STATUSES = frozenset((HTTP_NO_CONTENT, HTTP_NOT_MODIFIED))
 STREAM_LENGTH = (1 << (LENGTH_BYTES * BITS_PER_BYTE)) - 1
 CHUNKED_LENGTH = STREAM_LENGTH - 1
 STREAM_DATA = 1
@@ -633,16 +636,19 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                 streaming = False
                 event_stream = False
             self.send_response(status)
-            if streaming:
-                self.send_header("Transfer-Encoding", HTTP_CHUNKED)
-            else:
-                self.send_header("Content-Length", str(remaining))
+            if status not in BODYLESS_RESPONSE_STATUSES:
+                if streaming:
+                    self.send_header("Transfer-Encoding", HTTP_CHUNKED)
+                else:
+                    self.send_header("Content-Length", str(remaining))
             content_type = "application/octet-stream" if package_request else (
                 "text/event-stream" if event_stream or is_stream_request(body) else "application/json")
             self.send_header("Content-Type", content_type)
             self.send_header("Connection", "close")
             self.end_headers()
             self.response_started = True
+            if status in BODYLESS_RESPONSE_STATUSES:
+                return
             if streaming:
                 streamed = 0
                 while True:

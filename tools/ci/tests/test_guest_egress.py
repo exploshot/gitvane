@@ -879,6 +879,52 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
 
+    def test_model_http_bridge_omits_framing_for_bodyless_statuses(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        statuses = (module.HTTP_NO_CONTENT, module.HTTP_NOT_MODIFIED)
+        self.assertGreater(len(statuses), 0)
+        observed = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(len(statuses))
+                listener.settimeout(1)
+
+                def answer():
+                    for status in statuses:
+                        with listener.accept()[0] as connection:
+                            module.read_message(connection)
+                            module.write_message(connection,
+                                                 struct.pack('>HI', status, module.CHUNKED_LENGTH))
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        for status in statuses:
+                            client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                                timeout=1)
+                            client.request('GET', f'/openai/{account}/v1/models')
+                            response = client.getresponse()
+                            observed.append(response.status)
+                            self.assertIsNone(response.getheader('transfer-encoding'))
+                            self.assertIsNone(response.getheader('content-length'))
+                            self.assertEqual(response.read(), b'')
+                            client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+        self.assertEqual(len(observed), len(statuses))
+        self.assertEqual(observed, list(statuses))
+
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'
         first = b'data: one\n\n'

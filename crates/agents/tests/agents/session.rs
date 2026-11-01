@@ -8618,6 +8618,98 @@ async fn host_egress_sends_first_stream_frame_before_completion() {
 }
 
 #[tokio::test]
+async fn host_egress_body_error_records_denial_and_keeps_next_request_running() {
+    const STREAM_REQUEST_ID: u64 = 1;
+    const NEXT_REQUEST_ID: u64 = 2;
+    const STREAM_FAILED: u8 = 2;
+    const FAILED_FRAMES: usize = 2;
+    const NEXT_BODY: &[u8] = b"ok";
+    let mut fixture = Fixture::new(None);
+    let (sender, receiver) = mpsc::channel(1);
+    fixture.gateway_service =
+        Arc::new(StreamingGateway { streams: Mutex::new(vec![receiver].into()) });
+    fixture.services = SessionServices::new(
+        Arc::clone(&fixture.backend_service),
+        Arc::clone(&fixture.record_service),
+        Arc::clone(&fixture.gateway_service),
+        Arc::clone(&fixture.transport_service),
+        Arc::clone(&fixture.clock_service),
+    );
+    let replies = Arc::clone(&fixture.egress_replies);
+    let frames = Arc::clone(&fixture.frames);
+    let available = Arc::clone(&fixture.frames_available);
+    let nonce = Arc::clone(&fixture.guest_nonce);
+    let (session, mut events) =
+        MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        STREAM_REQUEST_ID,
+        egress_request_with_credit(
+            LARGE_EGRESS_URL,
+            b"stream capability",
+            TEST_EGRESS_MAILBOX_CREDITS,
+        ),
+    );
+    let allowed = tokio::time::timeout(EVENT_WAIT, events.recv())
+        .await
+        .expect("allowed deadline")
+        .expect("allowed decision");
+    assert!(matches!(allowed, SessionEvent::EgressAllowed { .. }));
+    let header = wait_for_egress_frames(&replies, STREAM_REQUEST_ID, 1).await;
+    assert_eq!(header.len(), 1);
+    sender
+        .send(Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Egress,
+            reason: MicroVmRefusal::EgressDenied,
+        }))
+        .await
+        .expect("body failure");
+    let failed = wait_for_egress_frames(&replies, STREAM_REQUEST_ID, FAILED_FRAMES).await;
+    assert_eq!(failed.len(), FAILED_FRAMES);
+    assert_eq!(failed[1], vec![STREAM_FAILED]);
+    let denied = tokio::time::timeout(EVENT_WAIT, events.recv())
+        .await
+        .expect("denial deadline")
+        .expect("denial decision");
+    assert!(matches!(
+        denied,
+        SessionEvent::EgressDenied {
+            host,
+            reason: EgressDenyReason::TransportFailed,
+            ..
+        } if host.as_str() == "allowed.example.test"
+    ));
+    queue_egress_frame(
+        &session,
+        &nonce,
+        &frames,
+        &available,
+        NEXT_REQUEST_ID,
+        egress_request_with_credit("https://allowed.example.test/", b"stream capability", 1),
+    );
+    let next = wait_for_egress_frames(&replies, NEXT_REQUEST_ID, 1).await;
+    assert_eq!(next.len(), 1);
+    assert_eq!(
+        next[0],
+        [
+            &TEST_EGRESS_OK_STATUS.to_be_bytes()[..],
+            &u32::try_from(NEXT_BODY.len()).expect("next body length").to_be_bytes()[..],
+            NEXT_BODY,
+        ]
+        .concat()
+    );
+    let next_allowed = tokio::time::timeout(EVENT_WAIT, events.recv())
+        .await
+        .expect("next decision deadline")
+        .expect("next allowed decision");
+    assert!(matches!(next_allowed, SessionEvent::EgressAllowed { .. }));
+    session.stop(STOP_GRACE).await.expect("stop");
+}
+
+#[tokio::test]
 async fn host_egress_completes_second_request_while_first_stream_is_open() {
     const FIRST_EVENT: &[u8] = b"data: one\n\n";
     let payloads: Vec<Vec<u8>> = [LARGE_EGRESS_URL, "https://allowed.example.test/"]

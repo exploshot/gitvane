@@ -3315,10 +3315,15 @@ async fn monitor(inner: Arc<SessionInner>) {
                             }
                             let refusal_inner = Arc::clone(&inner);
                             let request_id = frame.sequence();
+                            let refusal_host = match EgressHost::try_from(INVALID_EGRESS_HOST.to_owned()) {
+                                Ok(host) => host,
+                                Err(error) => break Err(error),
+                            };
                             refusals.spawn(async move {
                                 send_egress_response(
                                     &refusal_inner,
                                     request_id,
+                                    &refusal_host,
                                     Err(failed(MicroVmStage::Egress, &refusal_inner.description.session_id)),
                                     &EgressFlow::new(EGRESS_ERROR_REPLY_CREDITS),
                                 ).await
@@ -3504,7 +3509,7 @@ async fn accept_egress(
     flow: &EgressFlow,
 ) -> Result<()> {
     let request_id = frame.sequence();
-    let mut outcome = match frame
+    let (mut outcome, response_host) = match frame
         .payload()
         .get(EGRESS_OPCODE_BYTES + EGRESS_CREDIT_BYTES..)
         .filter(|_| egress_initial_credit(frame.payload()).is_ok())
@@ -3512,7 +3517,8 @@ async fn accept_egress(
     {
         Some(request) => {
             let host = egress_event_host(&request.url)?;
-            tokio::select! {
+            let response_host = host.clone();
+            let outcome = tokio::select! {
             biased;
             () = flow.cancelled() => return Ok(()),
             result = inner.services.gateway.request(
@@ -3530,15 +3536,25 @@ async fn accept_egress(
                     response: Err(error),
                 },
             },
-            }
+            };
+            (outcome, response_host)
         }
-        None => GatewayEgressOutcome {
-            decisions: vec![GatewayEgressDecision {
-                host: EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
-                verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
-            }],
-            response: Err(refused(MicroVmStage::Egress, MicroVmRefusal::InvalidGuestProtocol)),
-        },
+        None => {
+            let host = EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?;
+            (
+                GatewayEgressOutcome {
+                    decisions: vec![GatewayEgressDecision {
+                        host: host.clone(),
+                        verdict: GatewayEgressVerdict::Denied(EgressDenyReason::InvalidRequest),
+                    }],
+                    response: Err(refused(
+                        MicroVmStage::Egress,
+                        MicroVmRefusal::InvalidGuestProtocol,
+                    )),
+                },
+                host,
+            )
+        }
     };
     if outcome.response.is_err()
         && !outcome
@@ -3546,12 +3562,8 @@ async fn accept_egress(
             .iter()
             .any(|decision| matches!(&decision.verdict, GatewayEgressVerdict::Denied(_)))
     {
-        let host = match outcome.decisions.first() {
-            Some(decision) => decision.host.clone(),
-            None => EgressHost::try_from(INVALID_EGRESS_HOST.to_owned())?,
-        };
         outcome.decisions.push(GatewayEgressDecision {
-            host,
+            host: response_host.clone(),
             verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
         });
     }
@@ -3561,14 +3573,14 @@ async fn accept_egress(
     );
     for decision in outcome.decisions {
         if let Err(error) = inner.emit_egress(decision).await {
-            send_egress_response(inner, request_id, Err(error), flow).await?;
+            send_egress_response(inner, request_id, &response_host, Err(error), flow).await?;
             if refresh_failed {
                 return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
             }
             return Ok(());
         }
     }
-    send_egress_response(inner, request_id, outcome.response, flow).await?;
+    send_egress_response(inner, request_id, &response_host, outcome.response, flow).await?;
     if refresh_failed {
         return Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed });
     }
@@ -3589,6 +3601,7 @@ fn egress_event_host(raw: &str) -> Result<EgressHost> {
 async fn send_egress_response(
     inner: &Arc<SessionInner>,
     request_id: u64,
+    response_host: &EgressHost,
     response: Result<GatewayEgressResponse>,
     flow: &EgressFlow,
 ) -> Result<()> {
@@ -3670,6 +3683,7 @@ async fn send_egress_response(
                                 send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED])
                                     .await?;
                                 permit.forget();
+                                record_egress_stream_failure(inner, response_host).await?;
                                 break;
                             }
                         };
@@ -3699,11 +3713,17 @@ async fn send_egress_response(
                     )) => {
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
                         permit.forget();
-                        return Err(error);
+                        return Err(
+                            match record_egress_stream_failure(inner, response_host).await {
+                                Ok(()) => error,
+                                Err(event_error) => error.with_cleanup(event_error),
+                            },
+                        );
                     }
                     Some(Ok(Some(_))) | Some(Err(_)) | None => {
                         send_egress_frame(inner, request_id, vec![EGRESS_STREAM_FAILED]).await?;
                         permit.forget();
+                        record_egress_stream_failure(inner, response_host).await?;
                         break;
                     }
                 }
@@ -3711,6 +3731,15 @@ async fn send_egress_response(
             Ok(())
         }
     }
+}
+
+async fn record_egress_stream_failure(inner: &Arc<SessionInner>, host: &EgressHost) -> Result<()> {
+    inner
+        .emit_egress(GatewayEgressDecision {
+            host: host.clone(),
+            verdict: GatewayEgressVerdict::Denied(EgressDenyReason::TransportFailed),
+        })
+        .await
 }
 
 async fn send_egress_stream_frame(

@@ -2590,11 +2590,7 @@ impl RunServices {
             };
             let result = Box::pin(services.drain_queue_locked(Some(run_id))).await;
             if let Err(error) = &result {
-                eprintln!("agent run {run_id} dispatch failed: {error}");
-                if let Err(settlement_error) = services.settle_dispatch_error(run_id, error).await {
-                    eprintln!("agent run {run_id} dispatch settlement failed: {settlement_error}");
-                    return Err(settlement_error);
-                }
+                eprintln!("agent run queue drain failed while submitting {run_id}: {error}");
             }
             result
         })
@@ -6135,7 +6131,16 @@ impl RunServices {
                 self.fail_queued(record.run.run_id, RunFailure::IsolationUnavailable).await?;
                 continue;
             }
-            let cli = self.cli_for_run(record.run.kind, record.input.as_ref())?;
+            let cli = match self.cli_for_run(record.run.kind, record.input.as_ref()) {
+                Ok(cli) => cli,
+                Err(error) => {
+                    self.settle_dispatch_error(record.run.run_id, &error).await?;
+                    if submitted_run == Some(record.run.run_id) {
+                        return Err(error);
+                    }
+                    continue;
+                }
+            };
             let launch = match self.resolve_run_launch(record.run.required_isolation, cli) {
                 Ok(launch) => launch,
                 Err(
@@ -6237,6 +6242,7 @@ impl RunServices {
                 }
                 Err(error) => {
                     if submitted_run == Some(run_id) {
+                        self.settle_dispatch_error(run_id, &error).await?;
                         return Err(error);
                     }
                     pending = true;

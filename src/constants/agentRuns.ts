@@ -263,6 +263,8 @@ export const AGENT_RUN_COPY = {
   toolServerActivationRejected: 'The agent tool server activation was rejected.',
   toolServerLaunchRejected: 'The agent tool server launch was rejected.',
   invalidRequest: 'The agent run request is invalid.',
+  invalidRequestAt: (site: string) => `The agent run request is invalid at ${site}.`,
+  validation: (reason: string) => `The agent run request is invalid: ${reason}`,
   outputUnread: 'Previous agent output is still unread.',
   runSourceUnavailable: 'Repository or worktree unavailable',
   worktreeChanged: 'The run worktree changed.',
@@ -392,7 +394,8 @@ export type AgentRunFailureStage = keyof typeof AGENT_RUN_FAILURE_STAGES
 const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureStage>> = {
   admission: 'admission', isolationUnavailable: 'preflight',
   modelRequired: 'preflight', subscriptionRefreshFailed: 'preflight', modelUnavailable: 'preflight',
-  invalidRequest: 'preflight', outputUnread: 'preflight',
+  invalidRequest: 'preflight', invalidRequestAt: 'preflight', validation: 'preflight',
+  outputUnread: 'preflight',
   environmentConfigurationInvalid: 'preflight', environmentConfigurationVersion: 'preflight',
   environmentRepositoryUnavailable: 'preflight', environmentSetupUnsupported: 'preflight',
   environmentSetupFailed: 'preflight', environmentSetupTimedOut: 'preflight',
@@ -411,11 +414,22 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
 }
 export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CODE)
 
+export function agentRunFailureCode(failure: AgentRun['failure']): string | null {
+  if (failure === null) return null
+  if (typeof failure === 'string') return failure
+  if ('invalidRequestAt' in failure && typeof failure.invalidRequestAt === 'string') return 'invalidRequestAt'
+  if ('validation' in failure && failure.validation !== null
+    && typeof failure.validation === 'object' && 'reason' in failure.validation
+    && typeof failure.validation.reason === 'string') return 'validation'
+  return null
+}
+
 export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRun['state']): string | null {
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
-  const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
-    ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[String(failure)]
+  const code = agentRunFailureCode(failure)
+  const stage = state === 'recoveryBlocked' && (code === 'worktreeChanged' || code === 'stopUnconfirmed')
+    ? 'recovering' : code === null ? undefined : AGENT_RUN_FAILURE_STAGE_BY_CODE[code]
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
 }
 
@@ -423,7 +437,18 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
-  switch (String(failure)) {
+  if (typeof failure !== 'string') {
+    if ('invalidRequestAt' in failure && typeof failure.invalidRequestAt === 'string') {
+      return AGENT_RUN_COPY.invalidRequestAt(failure.invalidRequestAt)
+    }
+    if ('validation' in failure && failure.validation !== null
+      && typeof failure.validation === 'object' && 'reason' in failure.validation
+      && typeof failure.validation.reason === 'string') {
+      return AGENT_RUN_COPY.validation(failure.validation.reason)
+    }
+    return AGENT_RUN_COPY.runFailed
+  }
+  switch (failure) {
     case 'modelRequired': return AGENT_RUN_COPY.modelRequired
     case 'subscriptionRefreshFailed': return AGENT_RUN_COPY.subscriptionRefreshFailed
     case 'modelUnavailable': return AGENT_RUN_COPY.modelUnavailable

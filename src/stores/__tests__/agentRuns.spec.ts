@@ -192,6 +192,27 @@ describe('agent runs store', () => {
       expect(useMessagesStore().items).toHaveLength(1)
       expect(useMessagesStore().items[0].text).toContain(AGENT_RUN_COPY.runnerFailed)
     })
+
+    it('publishes a changed validation reason under the same failure code', async () => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      const first = { validation: { reason: 'first field' } } as AgentRun['failure']
+      const second = { validation: { reason: 'second field' } } as AgentRun['failure']
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5, failure: first }))
+      receiveEvent()(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        failure: { kind: 'agent-run', code: 'validation' },
+        text: `${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('first field')}`,
+      }])
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 6, failure: second }))
+      receiveEvent()(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
+      await flushPromises()
+      expect(useMessagesStore().items).toMatchObject([{
+        count: 1, failure: { kind: 'agent-run', code: 'validation' },
+        text: `${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('second field')}`,
+      }])
+    })
   })
 
   it('publishes a live environment refusal to Messages', async () => {

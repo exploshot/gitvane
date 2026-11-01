@@ -5,7 +5,7 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const EXPECTED_RUN_FAILURES = 45
+const EXPECTED_RUN_FAILURES = 47
 const EXPECTED_FAILURE_TEXT = {
   admission: ['admission', 'admission'],
   isolationUnavailable: ['preflight', 'isolationUnavailable'],
@@ -13,6 +13,8 @@ const EXPECTED_FAILURE_TEXT = {
   subscriptionRefreshFailed: ['preflight', 'subscriptionRefreshFailed'],
   modelUnavailable: ['preflight', 'modelUnavailable'],
   invalidRequest: ['preflight', 'invalidRequest'],
+  invalidRequestAt: ['preflight', 'invalidRequestAt'],
+  validation: ['preflight', 'validation'],
   outputUnread: ['preflight', 'outputUnread'],
   environmentConfigurationInvalid: ['preflight', 'environmentConfigurationInvalid'],
   environmentConfigurationVersion: ['preflight', 'environmentConfigurationVersion'],
@@ -117,7 +119,7 @@ function rustTokens(source: string): string[] {
   return tokens
 }
 
-function rustRunFailureCodes(source: string): string[] {
+function rustRunFailureVariants(source: string): { code: string; structured: boolean }[] {
   const tokens = rustTokens(source)
   const declarations: number[] = []
   for (let index = 0; index < tokens.length - 2; index += 1) {
@@ -132,24 +134,38 @@ function rustRunFailureCodes(source: string): string[] {
   let cursor = declaration + 3
   if (tokens[cursor] !== '{') throw new Error('RunFailure body not found')
   cursor += 1
-  const codes: string[] = []
+  const variants: { code: string; structured: boolean }[] = []
   while (tokens[cursor] !== '}') {
     const variant = tokens[cursor]
     if (variant === undefined || !isIdentifierStart(variant.charAt(0))) {
       throw new Error('Expected a RunFailure variant')
     }
-    codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
+    const opening = tokens[cursor]
+    const structured = opening === '(' || opening === '{'
+    if (structured) {
+      const closing = opening === '(' ? ')' : '}'
+      let depth = 1
+      cursor += 1
+      while (depth > 0 && cursor < tokens.length) {
+        if (tokens[cursor] === opening) depth += 1
+        if (tokens[cursor] === closing) depth -= 1
+        cursor += 1
+      }
+      if (depth !== 0) throw new Error(`RunFailure variant ${variant} is not closed`)
+    }
+    variants.push({ code: variant.charAt(0).toLowerCase() + variant.slice(1), structured })
     if (tokens[cursor] === '}') break
-    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not a unit variant`)
+    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not separated`)
     cursor += 1
   }
   if (tokens[cursor] !== '}') throw new Error('RunFailure body is not closed')
-  return codes
+  return variants
 }
 
 describe('agent run failure text', () => {
-  const codes = rustRunFailureCodes(runtimeSource)
+  const variants = rustRunFailureVariants(runtimeSource)
+  const codes = variants.map(variant => variant.code)
 
   it('covers every Rust RunFailure variant with a stage', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
@@ -160,11 +176,23 @@ describe('agent run failure text', () => {
     expect(codes).toHaveLength(EXPECTED_RUN_FAILURES)
     expect(Object.keys(EXPECTED_FAILURE_TEXT)).toHaveLength(EXPECTED_RUN_FAILURES)
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
-    for (const code of codes) {
+    for (const { code, structured } of variants) {
+      if (structured) continue
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      const copy = AGENT_RUN_COPY[cause]
+      if (typeof copy !== 'string') throw new Error(`Expected fixed copy for ${code}`)
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
-        .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
+        .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${copy}`)
     }
+  })
+
+  it('names the site and validation reason in structured failures', () => {
+    const site = { invalidRequestAt: 'workerProfileInvalid' } as AgentRun['failure']
+    const validation = { validation: { reason: 'worker profile is not bound' } } as AgentRun['failure']
+    expect(agentRunFailureText(site, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.invalidRequestAt('workerProfileInvalid')}`)
+    expect(agentRunFailureText(validation, 'failed'))
+      .toBe(`${AGENT_RUN_FAILURE_STAGES.preflight}: ${AGENT_RUN_COPY.validation('worker profile is not bound')}`)
   })
 
   it('names the typed cause and stage for admission and runner loss', () => {

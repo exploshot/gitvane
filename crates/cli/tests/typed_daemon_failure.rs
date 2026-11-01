@@ -1,6 +1,8 @@
-use gitvane_cli::reply::{EXIT_BUSY, EXIT_INVALID_INPUT, Failure, Output, Reply, settle_live};
+use gitvane_cli::reply::{
+    EXIT_BUSY, EXIT_INVALID_INPUT, EXIT_REFUSED, Failure, Output, Reply, settle_live,
+};
 use gitvane_core::live_jobs::connection_failure;
-use shared_errors::{Error, RemoteCloneRefusal, RemoteConnectError};
+use shared_errors::{AgentRunError, Error, MicroVmRefusal, RemoteCloneRefusal, RemoteConnectError};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcTypedFailure,
@@ -178,4 +180,68 @@ fn live_start_and_launch_keep_job_ids_when_shutdown_fails() {
         assert_eq!(reply["result"], job_id);
         assert!(reply["warning"].as_str().unwrap().contains("shutdown failed"));
     }
+}
+
+fn micro_vm_isolation_error(reason: MicroVmRefusal) -> Error {
+    Error::AgentRun {
+        reason: AgentRunError::IsolationUnavailable {
+            required: "MicroVm".to_owned(),
+            micro_vm_refusal: Some(reason),
+        },
+    }
+}
+
+#[test]
+fn daemon_micro_vm_isolation_refusal_shows_its_reason_in_text_and_json() {
+    let reasons = [
+        MicroVmRefusal::MissingGuestImage,
+        MicroVmRefusal::InvalidGuestDigest,
+        MicroVmRefusal::MissingKvm,
+    ];
+    let mut shown = 0;
+    for reason in reasons {
+        let original = micro_vm_isolation_error(reason);
+        let failure = Failure::from_rpc(RpcErrorResponse {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            session_id: RemoteSessionId::try_from("fixture-session-id".to_owned()).unwrap(),
+            incarnation: RemoteIncarnationId::try_from("fixture-incarnation".to_owned()).unwrap(),
+            id: RequestId::new(1).unwrap(),
+            grant_id: RemoteGrantId::try_from("fixture-grant-id".to_owned()).unwrap(),
+            error: RpcFailure {
+                code: RpcFailureCode::ExecutionFailed,
+                message: ProtocolText::try_from(original.to_string()).unwrap(),
+                data: None,
+                typed: Some(Box::new(RpcTypedFailure::from_error(&original).unwrap())),
+                git_exit: None,
+            },
+        });
+        assert_eq!(failure.code(), "agent_run_isolation_unavailable");
+        assert_eq!(failure.exit_code(), EXIT_REFUSED);
+        assert_eq!(failure.micro_vm_refusal(), Some(reason));
+        assert!(failure.message().ends_with(&reason.to_string()));
+        let reply: serde_json::Value =
+            serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+        assert_eq!(reply["microVmRefusal"], serde_json::to_value(reason).unwrap());
+        assert_eq!(reply["message"], original.to_string());
+        shown += 1;
+    }
+    assert!(shown > 0);
+    assert_eq!(shown, reasons.len());
+}
+
+#[test]
+fn local_micro_vm_isolation_refusal_shows_its_reason_in_json() {
+    let failure = Failure::from(micro_vm_isolation_error(MicroVmRefusal::MissingGuestImage));
+    let reply: serde_json::Value =
+        serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+    assert_eq!(reply["microVmRefusal"], "missingGuestImage");
+    assert!(failure.message().ends_with(&MicroVmRefusal::MissingGuestImage.to_string()));
+}
+
+#[test]
+fn failures_without_a_micro_vm_reason_omit_the_field() {
+    let reply: serde_json::Value =
+        serde_json::from_str(&Reply::failure(&remote_validation()).to_json().unwrap()).unwrap();
+    assert!(reply.get("microVmRefusal").is_none());
 }

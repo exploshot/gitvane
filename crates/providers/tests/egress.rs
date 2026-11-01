@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use providers::egress::{
-    AllowedHost, Connector, CredentialAttachment, EgressBody, EgressDecision, EgressMethod,
-    EgressPolicy, EgressProxy, EgressRefusal, EgressRequest, EgressService, Gateway, HttpFuture,
-    HttpResponse, HttpTransport, MAX_CONCURRENT_DNS_RESOLUTIONS, MAX_EGRESS_EVENTS, NoCredentials,
-    PinnedDestination, PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
-    receive_upstream_response,
+    AllowedHost, Connector, CredentialAttachment, EGRESS_FIRST_REPLY_TIMEOUT, EgressBody,
+    EgressDecision, EgressMethod, EgressPolicy, EgressProxy, EgressRefusal, EgressRequest,
+    EgressService, Gateway, HttpFuture, HttpResponse, HttpTransport,
+    MAX_CONCURRENT_DNS_RESOLUTIONS, MAX_EGRESS_EVENTS, NoCredentials, PinnedDestination,
+    PinnedHttpsTransport, ProfileCredentials, Resolver, egress_timeout_contract,
+    receive_upstream_response, receive_upstream_response_streaming,
 };
 use providers::model_lanes::{ModelKeychain, ModelSecret};
 use reqwest::{
@@ -960,6 +961,30 @@ struct FakeHttpTransport {
     calls: Mutex<Vec<RecordedHttpCall>>,
 }
 
+struct TimedRedirectTransport {
+    calls: AtomicUsize,
+    pending: Arc<tokio::sync::Notify>,
+}
+
+impl HttpTransport for TimedRedirectTransport {
+    fn exchange<'a>(
+        &'a self,
+        _destination: &'a PinnedDestination,
+        _request: &'a EgressRequest,
+        _body: &'a [u8],
+        _authorization: Option<(HeaderName, HeaderValue)>,
+    ) -> HttpFuture<'a> {
+        Box::pin(async move {
+            if self.calls.fetch_add(1, Ordering::AcqRel) == 0 {
+                Ok(reply(302, Some("https://elsewhere.example.test/final")))
+            } else {
+                self.pending.notify_one();
+                std::future::pending().await
+            }
+        })
+    }
+}
+
 impl FakeHttpTransport {
     fn new(replies: Vec<HttpResponse>) -> Self {
         Self { replies: Mutex::new(replies.into()), calls: Mutex::new(Vec::new()) }
@@ -1073,6 +1098,43 @@ async fn upstream_sse_chunk_arrives_before_upstream_finishes() {
             .expect("completion")
             .is_none()
     );
+    server.join().expect("server");
+}
+
+#[tokio::test]
+async fn non_sse_headers_return_before_body_finishes() {
+    const TEST_TIMEOUT: Duration = Duration::from_secs(2);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let address = listener.local_addr().expect("address");
+    let (finish, released) = sync_mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().expect("connection");
+        socket.set_read_timeout(Some(TEST_TIMEOUT)).expect("read timeout");
+        let mut request = [0_u8; 1024];
+        assert!(socket.read(&mut request).expect("request") > 0);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n")
+            .expect("first chunk");
+        released.recv_timeout(TEST_TIMEOUT).expect("release");
+        socket.write_all(b"0\r\n\r\n").expect("end body");
+    });
+    let client = reqwest::Client::builder().no_proxy().build().expect("client");
+    let response = client.get(format!("http://{address}/body")).send().await.expect("response");
+    let response =
+        tokio::time::timeout(TEST_TIMEOUT, receive_upstream_response_streaming(response))
+            .await
+            .expect("first reply deadline")
+            .expect("first reply");
+    assert_eq!(response.status, 200);
+    let EgressBody::Chunked(mut body) = response.body else {
+        panic!("non-SSE body must be chunked");
+    };
+    assert_eq!(body.recv().await.expect("body result").expect("body chunk"), Some(b"{}".to_vec()));
+    tokio::time::pause();
+    tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    finish.send(()).expect("release upstream");
+    assert!(matches!(body.recv().await, Some(Ok(None))));
     server.join().expect("server");
 }
 
@@ -1268,6 +1330,8 @@ async fn live_egress_redirect_to_unlisted_host_is_denied_before_attachment() {
     assert_denied(exchange.response);
     assert_eq!(exchange.decisions.len(), 2);
     assert_eq!(exchange.decisions[0].decision, EgressDecision::Allowed);
+    assert_eq!(exchange.decisions[0].status, Some(302));
+    assert!(exchange.decisions[0].elapsed_ms.is_some());
     assert_eq!(
         exchange.decisions[1].decision,
         EgressDecision::Refused(EgressRefusal::RedirectNotAllowed)
@@ -1277,6 +1341,73 @@ async fn live_egress_redirect_to_unlisted_host_is_denied_before_attachment() {
         credentials.hosts.lock().expect("hosts").as_slice(),
         &[format!("{ALLOWED_HOST}|{FIRST_ACCOUNT}")]
     );
+}
+
+#[tokio::test]
+async fn redirect_hops_record_their_own_status_and_elapsed_time() {
+    const REDIRECT_STATUS: u16 = 302;
+    const FINAL_STATUS: u16 = 201;
+    let resolver = FakeResolver::new(&[PUBLIC_V4]);
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(ALLOWED_HOST, vec![EgressMethod::Get]).expect("first host"),
+        AllowedHost::new(OTHER_HOST, vec![EgressMethod::Get]).expect("second host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let transport = FakeHttpTransport::new(vec![
+        reply(REDIRECT_STATUS, Some("https://elsewhere.example.test/final")),
+        reply(FINAL_STATUS, None),
+    ]);
+    let exchange = EgressService::new(policy)
+        .execute(session('a'), request(ALLOWED_HOST), &[], &resolver, &transport, &NoCredentials)
+        .await
+        .expect("redirect exchange");
+    assert_eq!(exchange.response.expect("final response").status, FINAL_STATUS);
+    assert_eq!(exchange.decisions.len(), 2);
+    assert_eq!(exchange.decisions[0].host, ALLOWED_HOST);
+    assert_eq!(exchange.decisions[0].status, Some(REDIRECT_STATUS));
+    assert!(exchange.decisions[0].elapsed_ms.is_some());
+    assert_eq!(exchange.decisions[1].host, OTHER_HOST);
+    assert_eq!(exchange.decisions[1].status, Some(FINAL_STATUS));
+    assert!(exchange.decisions[1].elapsed_ms.is_some());
+}
+
+#[tokio::test]
+async fn later_redirect_timeout_keeps_first_hop_and_failed_host() {
+    const TEST_START_TIMEOUT: Duration = Duration::from_secs(2);
+    let pending = Arc::new(tokio::sync::Notify::new());
+    let transport = Arc::new(TimedRedirectTransport {
+        calls: AtomicUsize::new(0),
+        pending: Arc::clone(&pending),
+    });
+    let policy = EgressPolicy::new(vec![
+        AllowedHost::new(ALLOWED_HOST, vec![EgressMethod::Get]).expect("first host"),
+        AllowedHost::new(OTHER_HOST, vec![EgressMethod::Get]).expect("second host"),
+    ]);
+    assert_eq!(policy.hosts().len(), 2);
+    let task = tokio::spawn(async move {
+        EgressService::new(policy)
+            .execute(
+                session('a'),
+                request(ALLOWED_HOST),
+                &[],
+                &FakeResolver::new(&[PUBLIC_V4]),
+                transport.as_ref(),
+                &NoCredentials,
+            )
+            .await
+    });
+    tokio::time::timeout(TEST_START_TIMEOUT, pending.notified()).await.expect("second hop started");
+    tokio::time::pause();
+    tokio::time::advance(EGRESS_FIRST_REPLY_TIMEOUT).await;
+    tokio::time::resume();
+    let exchange = task.await.expect("exchange task").expect("exchange");
+    assert!(exchange.response.is_err());
+    assert_eq!(exchange.decisions.len(), 2);
+    assert_eq!(exchange.decisions[0].host, ALLOWED_HOST);
+    assert_eq!(exchange.decisions[0].status, Some(302));
+    assert!(exchange.decisions[0].elapsed_ms.is_some());
+    assert_eq!(exchange.decisions[1].host, OTHER_HOST);
+    assert_eq!(exchange.decisions[1].decision, EgressDecision::ConnectFailed);
 }
 
 #[test]

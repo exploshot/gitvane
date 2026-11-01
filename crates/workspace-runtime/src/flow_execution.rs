@@ -215,6 +215,7 @@ fn append_event(
         node_id: execution.current_node_id.clone(),
         state,
         outcome: outcome.map(str::to_owned),
+        refusal: None,
         attempt,
         at_ms: now_ms,
     });
@@ -253,6 +254,15 @@ fn change_node(
     }
     let attempt = entry.attempts;
     append_event(execution, state, outcome, attempt, now_ms)
+}
+
+fn fail_node(execution: &mut FlowExecution, error: &Error, now_ms: i64) -> Result<()> {
+    execution.state = FlowExecutionState::Unavailable;
+    change_node(execution, FlowNodeState::Failed, Some(&error.to_string()), now_ms)?;
+    let event =
+        execution.events.last_mut().ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+    event.refusal = shared_types::ipc_refusal::refusal(error);
+    Ok(())
 }
 
 fn restart_node(execution: &mut FlowExecution, now_ms: i64) -> Result<()> {
@@ -442,9 +452,7 @@ pub async fn drive_with_progress(
                         change_node(execution, FlowNodeState::Completed, None, now_ms)?;
                     }
                     Err(error) => {
-                        execution.state = FlowExecutionState::Unavailable;
-                        let reason = error.to_string();
-                        change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
+                        fail_node(execution, &error, now_ms)?;
                     }
                 }
             }
@@ -460,9 +468,7 @@ pub async fn drive_with_progress(
                 let result = match attempted {
                     Ok(result) => result,
                     Err(error) => {
-                        execution.state = FlowExecutionState::Unavailable;
-                        let reason = error.to_string();
-                        change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
+                        fail_node(execution, &error, now_ms)?;
                         progress.persist(execution).await?;
                         break;
                     }
@@ -562,9 +568,7 @@ pub async fn approve_with_progress(
             }
             progress.ensure_active()?;
             if let Err(error) = integrated {
-                execution.state = FlowExecutionState::Unavailable;
-                let reason = error.to_string();
-                change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
+                fail_node(execution, &error, now_ms)?;
                 progress.persist(execution).await?;
                 return Ok(());
             }
@@ -705,9 +709,7 @@ pub async fn resume_with_progress(
         }
         progress.ensure_active()?;
         if let Err(error) = integrated {
-            execution.state = FlowExecutionState::Unavailable;
-            let reason = error.to_string();
-            change_node(execution, FlowNodeState::Failed, Some(&reason), now_ms)?;
+            fail_node(execution, &error, now_ms)?;
             progress.persist(execution).await?;
             return Ok(());
         }

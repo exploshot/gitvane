@@ -400,7 +400,10 @@ fn run_refusal_uses_typed_ipc_reason() {
     let error =
         shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::InvalidRequest };
     let value = refusal(&error).unwrap();
-    assert_eq!(value, IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequest });
+    assert_eq!(
+        value,
+        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequest, micro_vm_refusal: None }
+    );
     assert!(value.matches_code(error.code()));
     assert_eq!(
         serde_json::to_value(value).unwrap(),
@@ -416,7 +419,10 @@ fn run_refusal_uses_typed_ipc_reason() {
     assert!(field_error.to_string().contains("taskRef"));
     assert_eq!(
         field_refusal,
-        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::InvalidRequestField }
+        IpcRefusal::AgentRun {
+            reason: IpcAgentRunRefusal::InvalidRequestField,
+            micro_vm_refusal: None,
+        }
     );
     assert!(field_refusal.matches_code(field_error.code()));
 }
@@ -426,7 +432,10 @@ fn model_required_refusal_uses_typed_ipc_reason() {
     let error =
         shared_errors::Error::AgentRun { reason: shared_errors::AgentRunError::ModelRequired };
     let value = refusal(&error).expect("model refusal must be mapped");
-    assert_eq!(value, IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::ModelRequired });
+    assert_eq!(
+        value,
+        IpcRefusal::AgentRun { reason: IpcAgentRunRefusal::ModelRequired, micro_vm_refusal: None }
+    );
     assert!(value.matches_code(error.code()));
     assert_eq!(
         serde_json::to_value(value).expect("model refusal serializes"),
@@ -453,7 +462,7 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::AccountCredentialUnavailable,
         AgentRunError::SubscriptionRefreshFailed,
         AgentRunError::LimitAttemptsExhausted { run_id: RUN_HEX.into(), attempts: LIMIT_ATTEMPTS },
-        AgentRunError::IsolationUnavailable { required: "microVm".into() },
+        AgentRunError::IsolationUnavailable { required: "microVm".into(), micro_vm_refusal: None },
         AgentRunError::FilteredWorktreeUnavailable { driver: "filter".into(), path_count: 1 },
         AgentRunError::SessionUnavailable { run_id: RUN_HEX.into() },
         AgentRunError::LeaseOccupied { owner: "owner".into(), task_id: "task".into() },
@@ -600,7 +609,8 @@ fn pool_refusals_match_their_error_codes() {
         .filter(|(reason, expected)| {
             let error = shared_errors::Error::AgentRun { reason: reason.clone() };
             let value = refusal(&error).unwrap();
-            value == IpcRefusal::AgentRun { reason: *expected } && value.matches_code(error.code())
+            value == IpcRefusal::AgentRun { reason: *expected, micro_vm_refusal: None }
+                && value.matches_code(error.code())
         })
         .count();
     assert_eq!(matched, 3);

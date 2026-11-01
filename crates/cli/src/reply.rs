@@ -2,9 +2,10 @@ use crate::views;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use gitvane_core::remote_connections::remote_code;
 use serde::Serialize;
-use shared_errors::{Error, ErrorClass, RemoteCloneRefusal};
+use shared_errors::{Error, ErrorClass, MicroVmRefusal, RemoteCloneRefusal};
+use shared_types::ipc_refusal::{IpcRefusal, refusal};
 use shared_types::remote_clone::CloneFailure;
-use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
+use shared_types::remote_protocol::{RpcErrorResponse, RpcFailure, RpcFailureCode};
 use std::error::Error as StdError;
 
 pub const SCHEMA_VERSION: u32 = 1;
@@ -75,6 +76,7 @@ pub enum Failure {
     Settlement { primary: Box<Failure>, cleanup: Error },
     PushUpstream { source: Box<Failure> },
     PartialActions { source: Box<Failure>, actions: String },
+    MicroVmRefused { source: Box<Failure>, refusal: MicroVmRefusal },
     Clone { failure: CloneFailure, detail: Option<String> },
     CloneCancelled,
 }
@@ -141,6 +143,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.code(),
             Self::PushUpstream { source } => source.code(),
             Self::PartialActions { source, .. } => source.code(),
+            Self::MicroVmRefused { source, .. } => source.code(),
             Self::Clone { failure: CloneFailure::DestinationRefused, .. } => {
                 Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination }.code()
             }
@@ -158,6 +161,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.class(),
             Self::PushUpstream { source } => source.class(),
             Self::PartialActions { source, .. } => source.class(),
+            Self::MicroVmRefused { source, .. } => source.class(),
             Self::Clone { failure, .. } => match failure {
                 CloneFailure::DestinationRefused | CloneFailure::DaemonRefused => {
                     ErrorClass::Refused
@@ -187,6 +191,7 @@ impl Failure {
             Self::PartialActions { source, actions } => {
                 format!("{}; applied actions:\n{actions}", source.message())
             }
+            Self::MicroVmRefused { source, .. } => source.message(),
             Self::Clone { failure, detail } => match detail {
                 Some(detail) => format!("local clone {failure:?}: {detail}"),
                 None => format!("local clone {failure:?}"),
@@ -210,6 +215,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.exit_code(),
             Self::PushUpstream { source } => source.exit_code(),
             Self::PartialActions { source, .. } => source.exit_code(),
+            Self::MicroVmRefused { source, .. } => source.exit_code(),
             Self::Clone { .. } | Self::CloneCancelled => exit_code(self.class()),
             Self::Local(
                 Error::RevertMainlineRequired { .. } | Error::RevertMainlineInvalid { .. },
@@ -229,6 +235,7 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.warning(),
             Self::PushUpstream { source } => source.warning(),
             Self::PartialActions { source, .. } => source.warning(),
+            Self::MicroVmRefused { source, .. } => source.warning(),
             Self::Clone { .. } | Self::CloneCancelled => None,
         }
     }
@@ -239,13 +246,41 @@ impl Failure {
             Self::Settlement { primary, .. } => primary.git_output(),
             Self::PushUpstream { source } => source.git_output(),
             Self::PartialActions { source, .. } => source.git_output(),
+            Self::MicroVmRefused { source, .. } => source.git_output(),
             Self::Clone { .. } | Self::CloneCancelled => None,
             _ => None,
         }
     }
 
+    pub fn micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        match self {
+            Self::Local(error) => micro_vm_refusal_of(error),
+            Self::LocalWithWarning { error, .. } | Self::GitProcess { error, .. } => {
+                micro_vm_refusal_of(error)
+            }
+            Self::MicroVmRefused { refusal, .. } => Some(*refusal),
+            Self::Settlement { primary, .. } => primary.micro_vm_refusal(),
+            Self::PushUpstream { source } | Self::PartialActions { source, .. } => {
+                source.micro_vm_refusal()
+            }
+            Self::Remote { .. } | Self::Host { .. } | Self::Clone { .. } | Self::CloneCancelled => {
+                None
+            }
+        }
+    }
+
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
         let error = failure.error;
+        let micro_vm_refusal =
+            error.typed.as_deref().and_then(|typed| micro_vm_refusal_in(typed.refusal()));
+        let remote = Self::from_rpc_failure(error);
+        match micro_vm_refusal {
+            Some(refusal) => Self::MicroVmRefused { source: Box::new(remote), refusal },
+            None => remote,
+        }
+    }
+
+    fn from_rpc_failure(error: RpcFailure) -> Self {
         if let (RpcFailureCode::GitExit, Some(git_exit)) = (error.code, &error.git_exit) {
             return Self::from(Error::GitExit {
                 operation: REMOTE_GIT_OPERATION,
@@ -296,6 +331,20 @@ impl Failure {
                 Err(Self::Settlement { primary: Box::new(primary), cleanup })
             }
         }
+    }
+}
+
+fn micro_vm_refusal_of(error: &Error) -> Option<MicroVmRefusal> {
+    micro_vm_refusal_in(refusal(error).as_ref())
+}
+
+fn micro_vm_refusal_in(refusal: Option<&IpcRefusal>) -> Option<MicroVmRefusal> {
+    match refusal {
+        Some(IpcRefusal::AgentRun {
+            reason: shared_types::ipc_refusal::IpcAgentRunRefusal::IsolationUnavailable,
+            micro_vm_refusal,
+        }) => *micro_vm_refusal,
+        _ => None,
     }
 }
 
@@ -449,6 +498,8 @@ pub enum Reply {
         class: &'static str,
         message: String,
         #[serde(skip_serializing_if = "Option::is_none")]
+        micro_vm_refusal: Option<MicroVmRefusal>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
     #[serde(rename = "failure")]
@@ -457,6 +508,8 @@ pub enum Reply {
         code: String,
         class: &'static str,
         message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        micro_vm_refusal: Option<MicroVmRefusal>,
         command: &'static str,
         result: serde_json::Value,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -472,6 +525,7 @@ impl Reply {
                 code: failure.code().to_owned(),
                 class: failure.class().as_str(),
                 message: failure.message(),
+                micro_vm_refusal: failure.micro_vm_refusal(),
                 command: output.command,
                 result: output.result.clone(),
                 warning: output.warning.clone(),
@@ -502,6 +556,7 @@ impl Reply {
             code: failure.code().to_owned(),
             class: failure.class().as_str(),
             message: failure.message(),
+            micro_vm_refusal: failure.micro_vm_refusal(),
             warning: failure.warning().map(str::to_owned),
         }
     }

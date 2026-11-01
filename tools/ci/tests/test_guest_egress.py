@@ -32,6 +32,7 @@ HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
 REPLY_CHUNK_BYTES = 64 * 1024 - module.STATUS_BYTES - module.LENGTH_BYTES
 LARGE_POST_BYTES = 32 * 1024
+HOST_SEND_BUFFER_BYTES = 4096
 SLOW_READ_DELAY_SECONDS = 0.02
 UPSTREAM_CHUNK_HEADROOM_SECONDS = 1
 ZSTD_BODY = bytes.fromhex('28b52ffd20021100007b7d')
@@ -228,6 +229,270 @@ class GuestEgressTests(unittest.TestCase):
             self.assertEqual(cancel[module.HEADER_BYTES:],
                              bytes((module.EGRESS_CANCEL,)) +
                              request[66:module.HEADER_BYTES])
+
+    def test_origin_tcp_disconnect_releases_pending_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            host, remote = socket.socketpair()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as http, \
+                    host, remote:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(ROUTING_DEADLINE_SECONDS)
+                remote.settimeout(ROUTING_DEADLINE_SECONDS)
+                bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+                slots = threading.BoundedSemaphore(1)
+
+                def serve_one():
+                    client = listener.accept()[0]
+                    self.assertTrue(slots.acquire(blocking=False))
+                    module.serve_local_client(client, bridge, slots)
+
+                local_worker = threading.Thread(target=serve_one)
+                http_worker = threading.Thread(target=http.handle_request)
+                with mock.patch.object(module, 'SOCKET_PATH', path):
+                    local_worker.start()
+                    http_worker.start()
+                    origin = socket.create_connection(http.server_address)
+                    origin.sendall(b'GET /package/cache.nixos.org/nix/store HTTP/1.1\r\n'
+                                   b'Host: localhost\r\n\r\n')
+                    request = module.read_message(remote)
+                    self.assertEqual(request[module.HEADER_BYTES], module.EGRESS_REQUEST)
+                    origin.shutdown(socket.SHUT_RDWR)
+                    origin.close()
+                    cancel = module.read_message(remote)
+                    local_worker.join(ROUTING_DEADLINE_SECONDS)
+                    http_worker.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(local_worker.is_alive())
+                self.assertFalse(http_worker.is_alive())
+                self.assertEqual(cancel[module.HEADER_BYTES:],
+                                 bytes((module.EGRESS_CANCEL,)) +
+                                 request[66:module.HEADER_BYTES])
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+
+    def test_disconnected_client_releases_slot_when_host_stops_reading(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS), \
+                mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            worker = threading.Thread(target=module.serve_local_client,
+                                      args=(client, bridge, slots), daemon=True)
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker.start()
+            try:
+                request = module.read_message(remote)
+                self.assertEqual(request[module.HEADER_BYTES], module.EGRESS_REQUEST)
+                self.assertEqual(len(bridge.mailboxes), 1)
+                buffered = 0
+                while True:
+                    try:
+                        buffered += host.send(b'x' * HOST_SEND_BUFFER_BYTES, socket.MSG_DONTWAIT)
+                    except BlockingIOError:
+                        break
+                self.assertGreater(buffered, 0)
+                self.assertEqual(host.gettimeout(), 0)
+                peer.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(worker.is_alive())
+                self.assertTrue(bridge.failed)
+                self.assertEqual(len(bridge.mailboxes), 0)
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+            finally:
+                remote.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+
+    def test_partial_host_write_timeout_prevents_following_frames(self):
+        host, remote = socket.socketpair()
+        with host, remote, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            body = b'x' * LARGE_REPLY_BYTES
+            with self.assertRaisesRegex(TimeoutError, 'host write deadline elapsed'):
+                bridge.submit(body)
+            self.assertTrue(bridge.failed)
+            self.assertEqual(bridge.sequence, 0)
+            self.assertEqual(len(bridge.mailboxes), 1)
+            with self.assertRaisesRegex(ValueError, 'host unavailable'):
+                bridge.submit(b'{}')
+            with self.assertRaisesRegex(ValueError, 'host unavailable'):
+                next(iter(bridge.mailboxes.values())).receive()
+            received = bytearray()
+            while True:
+                chunk = remote.recv(LARGE_REPLY_BYTES)
+                if not chunk:
+                    break
+                received.extend(chunk)
+            self.assertGreater(len(received), module.LENGTH_BYTES)
+            declared = struct.unpack('>I', received[:module.LENGTH_BYTES])[0]
+            self.assertEqual(declared,
+                             module.HEADER_BYTES + module.EGRESS_REQUEST_HEADER_BYTES + len(body))
+            self.assertLess(len(received), module.LENGTH_BYTES + declared)
+            self.assertEqual(host.gettimeout(), 0)
+
+    def test_disconnected_client_releases_slot_behind_stalled_host_write(self):
+        host, remote = socket.socketpair()
+        client, peer = socket.socketpair()
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        write_started = threading.Event()
+        finish_started = threading.Event()
+        release_write = threading.Event()
+        failures = []
+        with host, remote, client, peer, \
+                mock.patch.object(module, 'HOST_WRITE_TIMEOUT_SECONDS', SOCKET_TIMEOUT_SECONDS), \
+                mock.patch.object(module, 'CLIENT_POLL_SECONDS', SOCKET_TIMEOUT_SECONDS):
+            host.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HOST_SEND_BUFFER_BYTES)
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            bridge = module.EgressBridge(host, IDENTITY, CAPABILITY)
+            write = bridge.write_host_message
+            finish = bridge.finish
+
+            def waiting_write(frame):
+                write_started.set()
+                if not release_write.wait(ROUTING_DEADLINE_SECONDS):
+                    raise TimeoutError('test host write was not released')
+                write(frame)
+
+            def waiting_finish(sequence, cancelled):
+                finish_started.set()
+                finish(sequence, cancelled)
+
+            def credit(sequence):
+                try:
+                    bridge.credit(sequence)
+                except OSError as error:
+                    failures.append(error)
+
+            module.write_message(peer, json.dumps({
+                'account_id': ACCOUNT_ID,
+                'url': f'https://{HOST}/',
+                'method': 'GET',
+                'body': [],
+            }).encode())
+            worker = threading.Thread(target=module.serve_local_client,
+                                      args=(client, bridge, slots), daemon=True)
+            worker.start()
+            request = module.read_message(remote)
+            sequence = struct.unpack(
+                '>Q', request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES])[0]
+            buffered = 0
+            while True:
+                try:
+                    buffered += host.send(b'x' * HOST_SEND_BUFFER_BYTES, socket.MSG_DONTWAIT)
+                except BlockingIOError:
+                    break
+            self.assertGreater(buffered, 0)
+            writer = threading.Thread(target=credit, args=(sequence,), daemon=True)
+            try:
+                with mock.patch.object(bridge, 'write_host_message', side_effect=waiting_write), \
+                        mock.patch.object(bridge, 'finish', side_effect=waiting_finish):
+                    writer.start()
+                    self.assertTrue(write_started.wait(ROUTING_DEADLINE_SECONDS))
+                    peer.close()
+                    self.assertTrue(finish_started.wait(ROUTING_DEADLINE_SECONDS))
+                    release_write.set()
+                    worker.join(ROUTING_DEADLINE_SECONDS)
+                    writer.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(writer.is_alive())
+                self.assertEqual(len(failures), 1)
+                self.assertIsInstance(failures[0], TimeoutError)
+                self.assertTrue(bridge.failed)
+                self.assertEqual(len(bridge.mailboxes), 0)
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+            finally:
+                release_write.set()
+                remote.close()
+                worker.join(ROUTING_DEADLINE_SECONDS)
+                writer.join(ROUTING_DEADLINE_SECONDS)
+
+    def test_origin_tcp_disconnect_after_first_reply_releases_pending_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            host, remote = socket.socketpair()
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as http, \
+                    host, remote:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(ROUTING_DEADLINE_SECONDS)
+                remote.settimeout(ROUTING_DEADLINE_SECONDS)
+                bridge = self.bridge_for(host)
+                slots = threading.BoundedSemaphore(1)
+
+                def serve_one():
+                    client = listener.accept()[0]
+                    self.assertTrue(slots.acquire(blocking=False))
+                    module.serve_local_client(client, bridge, slots)
+
+                local_worker = threading.Thread(target=serve_one)
+                http_worker = threading.Thread(target=http.handle_request)
+                with mock.patch.object(module, 'SOCKET_PATH', path):
+                    local_worker.start()
+                    http_worker.start()
+                    origin = socket.create_connection(http.server_address)
+                    origin.settimeout(ROUTING_DEADLINE_SECONDS)
+                    origin.sendall(b'GET /package/cache.nixos.org/nix/store HTTP/1.1\r\n'
+                                   b'Host: localhost\r\n\r\n')
+                    request = module.read_message(remote)
+                    self.assertEqual(request[module.HEADER_BYTES], module.EGRESS_REQUEST)
+                    module.write_message(
+                        remote,
+                        request[:module.HEADER_BYTES - module.REQUEST_ID_BYTES] +
+                        struct.pack('>Q', 1) +
+                        request[module.HEADER_BYTES - module.REQUEST_ID_BYTES:module.HEADER_BYTES] +
+                        struct.pack('>HI', HTTP_OK, 1),
+                    )
+                    self.assertIn(b'HTTP/1.1 200', origin.recv(4096))
+                    origin.shutdown(socket.SHUT_RDWR)
+                    origin.close()
+                    credit = module.read_message(remote)
+                    cancel = module.read_message(remote)
+                    local_worker.join(ROUTING_DEADLINE_SECONDS)
+                    http_worker.join(ROUTING_DEADLINE_SECONDS)
+                self.assertFalse(local_worker.is_alive())
+                self.assertFalse(http_worker.is_alive())
+                self.assertEqual(credit[module.HEADER_BYTES], module.EGRESS_CREDIT)
+                self.assertEqual(cancel[module.HEADER_BYTES:],
+                                 bytes((module.EGRESS_CANCEL,)) +
+                                 request[66:module.HEADER_BYTES])
+                self.assertTrue(slots.acquire(blocking=False))
+                slots.release()
+
+    def test_full_pending_pool_answers_framed_503(self):
+        host, remote = socket.socketpair()
+        first, first_peer = socket.socketpair()
+        second, second_peer = socket.socketpair()
+        with host, remote, first, first_peer, second, second_peer:
+            remote.settimeout(ROUTING_DEADLINE_SECONDS)
+            second_peer.settimeout(ROUTING_DEADLINE_SECONDS)
+            listener = mock.Mock()
+            listener.accept.side_effect = [(first, None), (second, None), StopIteration]
+            with mock.patch.object(module, 'MAX_PENDING_REQUESTS', 1):
+                with self.assertRaises(StopIteration):
+                    module.serve_local_clients(listener,
+                                               module.EgressBridge(host, IDENTITY, CAPABILITY))
+            reply = module.read_message(second_peer)
+            self.assertEqual(reply, struct.pack('>HI', module.HTTP_SERVICE_UNAVAILABLE, 0))
+            self.assertEqual(listener.accept.call_count, 3)
+            first_peer.close()
 
     def test_idle_response_deadline_sends_cancel(self):
         host, remote = socket.socketpair()
@@ -718,6 +983,100 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
 
+    def test_model_http_bridge_delivers_chunked_json_before_host_finishes(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        first = b'{"ok":'
+        second = b'true}'
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(1)
+                listener.settimeout(1)
+
+                def answer():
+                    with listener.accept()[0] as connection:
+                        module.read_message(connection)
+                        module.write_message(connection,
+                                             struct.pack('>HI', HTTP_OK, module.CHUNKED_LENGTH))
+                        module.write_message(connection, bytes((module.STREAM_DATA,)) + first)
+                        if release.wait(1):
+                            module.write_message(connection, bytes((module.STREAM_DATA,)) + second)
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                            timeout=1)
+                        client.request('POST', f'/anthropic/{account}/v1/messages', b'{}')
+                        response = client.getresponse()
+                        self.assertEqual(response.status, HTTP_OK)
+                        self.assertEqual(response.getheader('transfer-encoding'), 'chunked')
+                        self.assertEqual(response.getheader('content-type'), 'application/json')
+                        self.assertEqual(response.read(len(first)), first)
+                        release.set()
+                        self.assertEqual(response.read(), second)
+                        client.close()
+                finally:
+                    release.set()
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+
+    def test_model_http_bridge_omits_framing_for_bodyless_statuses(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        statuses = (module.HTTP_NO_CONTENT, module.HTTP_NOT_MODIFIED)
+        self.assertGreater(len(statuses), 0)
+        observed = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / 'egress.sock')
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+                    module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
+                listener.bind(path)
+                listener.listen(len(statuses))
+                listener.settimeout(1)
+
+                def answer():
+                    for status in statuses:
+                        with listener.accept()[0] as connection:
+                            module.read_message(connection)
+                            module.write_message(connection,
+                                                 struct.pack('>HI', status, module.CHUNKED_LENGTH))
+                            module.write_message(connection, bytes((module.STREAM_END,)))
+
+                host = threading.Thread(target=answer)
+                worker = threading.Thread(target=server.serve_forever)
+                host.start()
+                worker.start()
+                try:
+                    with mock.patch.object(module, 'SOCKET_PATH', path):
+                        for status in statuses:
+                            client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
+                                                                timeout=1)
+                            client.request('GET', f'/openai/{account}/v1/models')
+                            response = client.getresponse()
+                            observed.append(response.status)
+                            self.assertIsNone(response.getheader('transfer-encoding'))
+                            self.assertIsNone(response.getheader('content-length'))
+                            self.assertEqual(response.read(), b'')
+                            client.close()
+                finally:
+                    server.shutdown()
+                    worker.join(1)
+                    host.join(1)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(host.is_alive())
+        self.assertEqual(len(observed), len(statuses))
+        self.assertEqual(observed, list(statuses))
+
     def test_model_http_bridge_reports_midstream_failure(self):
         account = '11111111-1111-1111-1111-111111111111'
         first = b'data: one\n\n'
@@ -874,8 +1233,17 @@ class GuestEgressTests(unittest.TestCase):
                     for reply in replies:
                         with listener.accept()[0] as connection:
                             forwarded.append(json.loads(module.read_message(connection)))
-                            module.write_message(connection,
-                                                 struct.pack('>HI', HTTP_OK, len(reply)) + reply)
+                            if reply == routed:
+                                module.write_message(connection,
+                                                     struct.pack('>HI', HTTP_OK,
+                                                                 module.CHUNKED_LENGTH))
+                                module.write_message(connection,
+                                                     bytes((module.STREAM_DATA,)) + reply)
+                                module.write_message(connection,
+                                                     bytes((module.STREAM_END,)))
+                            else:
+                                module.write_message(connection,
+                                                     struct.pack('>HI', HTTP_OK, len(reply)) + reply)
 
                 host = threading.Thread(target=answer)
                 worker = threading.Thread(target=server.serve_forever)

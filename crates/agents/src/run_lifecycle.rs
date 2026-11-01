@@ -47,7 +47,7 @@ pub enum RunnerControlFrame {
     OutputTruncated { dropped_bytes: u64 },
     OutputFrameLimitExceeded,
     EgressDenied { host: EgressHost, reason: EgressDenyReason },
-    EgressAllowed { host: EgressHost },
+    EgressAllowed { host: EgressHost, status: u16, elapsed_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,8 +191,12 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
         SessionEvent::EgressDenied { host, reason, .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason })
         }
-        SessionEvent::EgressAllowed { host, .. } => {
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { host })
+        SessionEvent::EgressAllowed { host, status, elapsed_ms, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
+                host,
+                status,
+                elapsed_ms,
+            })
         }
         SessionEvent::Exited { outcome, .. } => {
             if let GuestExit::Refused { reason } = outcome {
@@ -485,6 +489,7 @@ impl RunHandle {
         if backend.isolation() != IsolationClass::MicroVm {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", IsolationClass::MicroVm),
+                micro_vm_refusal: None,
             }));
         }
         let status = backend.terminal_status();
@@ -541,6 +546,7 @@ impl RunHandle {
             RunHandleKind::DirectProcess(_, _) => {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::MicroVm),
+                    micro_vm_refusal: None,
                 }))
             }
         }
@@ -574,6 +580,7 @@ impl RunHandle {
             RunHandleKind::DirectProcess(_, _) => Box::pin(async {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::MicroVm),
+                    micro_vm_refusal: None,
                 }))
             }),
         }
@@ -646,6 +653,7 @@ impl RunHandle {
             RunHandleKind::DirectProcess(_, _) => Box::pin(async move {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::MicroVm),
+                    micro_vm_refusal: None,
                 }))
             }),
         }
@@ -1090,6 +1098,7 @@ impl AgentRunner for DirectProcessRunner {
             if context.required_isolation != isolation {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", context.required_isolation),
+                    micro_vm_refusal: None,
                 }));
             }
             if context.guest_mcp.is_some() {
@@ -1278,6 +1287,7 @@ impl AgentRunner for DirectProcessRunner {
         } else {
             Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", self.isolation()),
+                micro_vm_refusal: None,
             }))
         };
         Box::pin(async move { result })
@@ -1289,6 +1299,7 @@ impl AgentRunner for DirectProcessRunner {
             return Box::pin(async move {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{isolation:?}"),
+                    micro_vm_refusal: None,
                 }))
             });
         }
@@ -1341,6 +1352,7 @@ fn stop_direct_process(handle: &RunHandle) -> AgentRunFuture<RunnerStopReport> {
             return Box::pin(async {
                 Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", IsolationClass::DirectProcess),
+                    micro_vm_refusal: None,
                 }))
             });
         }
@@ -1521,6 +1533,7 @@ pub fn apply_run_transition(
             if *isolation != next.run.required_isolation || next.run.worktree_id.is_none() {
                 return Err(run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", next.run.required_isolation),
+                    micro_vm_refusal: None,
                 }));
             }
             next.run.actual_isolation = Some(*isolation);
@@ -1931,6 +1944,7 @@ impl RunLifecycle {
         if !self.runner.supports_isolation(current.run.required_isolation) {
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", current.run.required_isolation),
+                micro_vm_refusal: None,
             }));
         }
         if current.run.state != RunState::Preparing
@@ -1988,6 +2002,7 @@ impl RunLifecycle {
             }
             return Err(run_error(AgentRunError::IsolationUnavailable {
                 required: format!("{:?}", current.run.required_isolation),
+                micro_vm_refusal: None,
             }));
         }
         match self
@@ -3098,6 +3113,7 @@ impl RunLifecycle {
                 } else if handle.isolation() != runner.isolation() {
                     run_error(AgentRunError::IsolationUnavailable {
                         required: format!("{:?}", runner.isolation()),
+                        micro_vm_refusal: None,
                     })
                 } else {
                     run_error(AgentRunError::InvalidRequest)

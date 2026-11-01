@@ -74,8 +74,9 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use store::{
-    AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord,
-    SqlStore, list_server_activations, matching_tool_approvals,
+    AGENT_RUN_PAGE_LIMIT, AgentArtifactWriteInput, AgentEgressAllowedRecordInput,
+    AgentEgressDenialRecordInput, AgentRunRecord, SqlStore, list_server_activations,
+    matching_tool_approvals,
 };
 
 use tokio::sync::{Mutex as AsyncMutex, Notify, watch};
@@ -2342,12 +2343,18 @@ impl RunServices {
         if isolation == IsolationClass::MicroVm {
             self.refresh_micro_vm()?;
             if let Some(reason) = self.micro_vm_refusal() {
-                return Err(Error::MicroVmRefused { stage: MicroVmStage::Artifact, reason });
+                return Err(run_error(AgentRunError::IsolationUnavailable {
+                    required: format!("{isolation:?}"),
+                    micro_vm_refusal: Some(reason),
+                }));
             }
         }
         let backend = self.backend.borrow();
         let runner = backend.runner_for(isolation).ok_or_else(|| {
-            run_error(AgentRunError::IsolationUnavailable { required: format!("{isolation:?}") })
+            run_error(AgentRunError::IsolationUnavailable {
+                required: format!("{isolation:?}"),
+                micro_vm_refusal: self.recorded_refusal_for(isolation),
+            })
         })?;
         let lifecycle = backend.lifecycle_for(isolation).ok_or_else(persistence)?;
         #[cfg(feature = "test-support")]
@@ -2402,6 +2409,17 @@ impl RunServices {
         Ok(())
     }
 
+    pub fn recorded_micro_vm_refusal(&self) -> Option<MicroVmRefusal> {
+        self.micro_vm_refusal()
+    }
+
+    fn recorded_refusal_for(&self, isolation: IsolationClass) -> Option<MicroVmRefusal> {
+        match isolation {
+            IsolationClass::MicroVm => self.micro_vm_refusal(),
+            IsolationClass::DirectProcess | IsolationClass::OsSandbox => None,
+        }
+    }
+
     pub fn micro_vm_refusal_for(
         &self,
         kind: RunKind,
@@ -2409,9 +2427,13 @@ impl RunServices {
     ) -> Result<Option<MicroVmRefusal>> {
         match self.select_runner(IsolationClass::MicroVm) {
             Ok(_) => {}
-            Err(Error::MicroVmRefused { reason, .. }) => return Ok(Some(reason)),
-            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
-                return Ok(Some(MicroVmRefusal::RunnerUnavailable));
+            Err(Error::AgentRun {
+                reason: AgentRunError::IsolationUnavailable { micro_vm_refusal, .. },
+            }) => {
+                return Ok(Some(match micro_vm_refusal {
+                    Some(reason) => reason,
+                    None => MicroVmRefusal::RunnerUnavailable,
+                }));
             }
             Err(error) => return Err(error),
         }
@@ -2454,12 +2476,24 @@ impl RunServices {
         input: Option<&AgentRunInput>,
     ) -> Result<IsolationClass> {
         let cli = self.cli_for_run(kind, input)?;
-        if self.select_runner(IsolationClass::MicroVm).is_ok() {
-            self.launch.resolve_guest_run(cli)?;
-            self.validate_micro_vm_model(cli, input)?;
-            return Ok(IsolationClass::MicroVm);
+        let micro_vm_refusal = match self.select_runner(IsolationClass::MicroVm) {
+            Ok(_) => {
+                self.launch.resolve_guest_run(cli)?;
+                self.validate_micro_vm_model(cli, input)?;
+                return Ok(IsolationClass::MicroVm);
+            }
+            Err(error @ Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                error
+            }
+            Err(error) => return Err(error),
+        };
+        match self.select_runner(IsolationClass::OsSandbox) {
+            Ok(_) => {}
+            Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => {
+                return Err(micro_vm_refusal);
+            }
+            Err(error) => return Err(error),
         }
-        self.select_runner(IsolationClass::OsSandbox)?;
         self.launch.resolve_explicit_local_task()?;
         Ok(IsolationClass::OsSandbox)
     }
@@ -6443,6 +6477,7 @@ impl RunServices {
             self.backend.borrow().runner_for(record.run.required_isolation).ok_or_else(|| {
                 run_error(AgentRunError::IsolationUnavailable {
                     required: format!("{:?}", record.run.required_isolation),
+                    micro_vm_refusal: self.recorded_refusal_for(record.run.required_isolation),
                 })
             })?;
         let proof = runner
@@ -6900,6 +6935,27 @@ pub async fn record_egress_denial(
     Err(run_error(AgentRunError::RevisionConflict { run_id: run_id.to_hex() }))
 }
 
+pub async fn record_egress_allowed(
+    store: Arc<SqlStore>,
+    run_id: AgentRunId,
+    host: &EgressHost,
+    status: u16,
+    elapsed_ms: u64,
+) -> Result<()> {
+    validate_egress_denial_host(host)?;
+    store
+        .record_agent_egress_allowed(
+            run_id,
+            AgentEgressAllowedRecordInput {
+                host: host.as_str().to_owned(),
+                status,
+                elapsed_ms,
+                observed_at_ms: now_ms()?,
+            },
+        )
+        .await
+}
+
 fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -7087,7 +7143,16 @@ async fn validate_runner_output_until_stop(
                 }
                 invalid = true;
             }
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { .. }) => {}
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
+                host,
+                status,
+                elapsed_ms,
+            }) => {
+                if let Some(store) = &egress {
+                    record_egress_allowed(Arc::clone(store), run_id, &host, status, elapsed_ms)
+                        .await?;
+                }
+            }
             RunnerOutputFrame::Terminal(status) => {
                 break match status {
                     RunnerLiveness::Exited(RunnerExitEvidence::Process(
@@ -7506,6 +7571,7 @@ fn tooling_run_failure(reason: AgentToolingRejection) -> RunFailure {
 fn isolation_unavailable() -> Error {
     run_error(AgentRunError::IsolationUnavailable {
         required: format!("{:?}", IsolationClass::MicroVm),
+        micro_vm_refusal: None,
     })
 }
 

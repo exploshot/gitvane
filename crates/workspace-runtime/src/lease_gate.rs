@@ -148,10 +148,10 @@ impl CleanupDirectoryLock {
 }
 impl Drop for CleanupDirectoryLock {
     fn drop(&mut self) {
-        if !self.released {
-            if let Err(error) = flock(&self.file, FlockOperation::Unlock) {
-                eprintln!("cleanup directory unlock failed: {error}");
-            }
+        if !self.released
+            && let Err(error) = flock(&self.file, FlockOperation::Unlock)
+        {
+            eprintln!("cleanup directory unlock failed: {error}");
         }
     }
 }

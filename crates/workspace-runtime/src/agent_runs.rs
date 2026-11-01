@@ -3851,7 +3851,7 @@ impl RunServices {
                             Some(RunFailure::Persistence)
                         }
                     };
-                    let recovery_failure = match &inbox_failure {
+                    let recovery_failure = match inbox_failure.as_ref() {
                         Some(failure) => failure.clone(),
                         None => RunFailure::Persistence,
                     };
@@ -7594,6 +7594,22 @@ fn launch_error_transition(error: &Error) -> RunTransition {
             RunTransition::Failed(RunFailure::Validation { reason: reason.clone() })
         }
         Error::AgentTooling { reason } => RunTransition::Failed(tooling_run_failure(*reason)),
+        Error::ConflictAgentRefused {
+            reason:
+                ConflictAgentRefusal::StagedBundleMismatch {
+                    path,
+                    expected_sha256,
+                    actual_sha256,
+                    expected_bytes,
+                    actual_bytes,
+                },
+        } => RunTransition::Failed(RunFailure::StagedBundleMismatch {
+            path: path.clone(),
+            expected_sha256: expected_sha256.clone(),
+            actual_sha256: actual_sha256.clone(),
+            expected_bytes: *expected_bytes,
+            actual_bytes: *actual_bytes,
+        }),
         Error::MicroVmRefused { reason: MicroVmRefusal::UserLayerBaseIncompatible, .. } => {
             RunTransition::Failed(RunFailure::UserLayerBaseIncompatible)
         }

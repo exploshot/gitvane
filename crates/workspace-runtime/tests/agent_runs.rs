@@ -16,6 +16,8 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
     apply_run_transition,
 };
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Binary, Text};
 use git_engine::{
@@ -7701,7 +7703,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .with_model_account_policy(Arc::clone(&subscription_pool), MODEL_FAMILY.to_owned(), true)
         .with_lane_dispatcher(subscription_dispatcher);
     std::fs::create_dir(&profile_directory).expect("subscription profile directory");
-    let oversized_bundle = ConflictAgentBundle::seal(
+    let large_bundle = ConflictAgentBundle::seal(
         ConflictAgentNodeIdentity {
             stack_id: StackId::new("stack-2032".to_owned()),
             operation_id: StackOperationId::new("operation-2032".to_owned()),
@@ -7720,7 +7722,59 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
             },
         }],
     )
+    .expect("large conflict bundle");
+    let large_input = request(&fixture.path)
+        .input
+        .with_conflict_bundle(large_bundle)
+        .with_provider_model(ModelField::new(API_MODEL_ID.to_owned()).expect("selected model"))
+        .with_selected_cli(AgentCli::Codex);
+    agents::validate_guest_run_input(&large_input).expect("bundle above the old stdin limit");
+    let oversized_bundle = ConflictAgentBundle::seal(
+        ConflictAgentNodeIdentity {
+            stack_id: StackId::new("stack-2033".to_owned()),
+            operation_id: StackOperationId::new("operation-2033".to_owned()),
+            branch_name: "feature/conflict".to_owned(),
+        },
+        vec![ConflictAgentPath {
+            path: "src/lib.rs".to_owned(),
+            stages: ConflictAgentStages {
+                ancestor: Some(ConflictBlob {
+                    oid: "ancestor".to_owned(),
+                    mode: 0o100644,
+                    content: vec![
+                        b'x';
+                        agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3
+                            / 4
+                    ],
+                }),
+                ours: None,
+                theirs: None,
+            },
+        }],
+    )
     .expect("oversized conflict bundle");
+    let oversized_path = &oversized_bundle.paths()[0];
+    let oversized_blob = oversized_path.stages.ancestor.as_ref().expect("ancestor blob");
+    let expected_serialized_bytes = serde_json::to_vec(&serde_json::json!({
+        "node": oversized_bundle.node(),
+        "paths": [{
+            "path": oversized_path.path,
+            "stages": {
+                "ancestor": {
+                    "oid": oversized_blob.oid,
+                    "mode": oversized_blob.mode,
+                    "content": STANDARD.encode(&oversized_blob.content),
+                },
+                "ours": null,
+                "theirs": null,
+            },
+        }],
+    }))
+    .expect("reference guest bundle serialization")
+    .len();
+    assert!(
+        expected_serialized_bytes > agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    );
     let mut oversized = request(&fixture.path);
     oversized.kind = RunKind::Conflict;
     oversized.required_isolation = IsolationClass::MicroVm;
@@ -7732,14 +7786,13 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let oversized_id = oversized.run_id;
     let mut queued_oversized = oversized.clone();
     queued_oversized.run_id = AgentRunId::generate().expect("queued run ID");
-    let serialized_size = serde_json::to_vec(&oversized.input).expect("serialized input").len();
-    assert!(serialized_size > agents::microvm::task_protocol::MAX_INPUT_BYTES);
     assert!(matches!(
         fixture.services.submit(oversized).await,
         Err(Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
             reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-            ..
-        }) if input_bytes == serialized_size && limit_bytes == agents::microvm::task_protocol::MAX_INPUT_BYTES
+        }) if input_bytes == expected_serialized_bytes
+            && limit_bytes == agents::conflict_delivery::MAX_STAGED_CONFLICT_BUNDLE_BYTES
     ));
     let failed = fixture.services.get(oversized_id).await.expect("settled oversized run");
     assert_eq!(failed.state, RunState::Failed);

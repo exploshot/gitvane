@@ -247,6 +247,7 @@ export const AGENT_RUN_COPY = {
   worktrees: 'Worktree ownership',
   worktreeUnavailable: 'Worktree unavailable',
   runFailed: 'Agent run failed',
+  stagedBundleMismatch: 'Staged conflict bundle changed',
   modelRequired: 'Choose a model for this run or set a CLI default in Agent settings.',
   subscriptionRefreshFailed: 'The model account session expired. Sign in to this account again.',
   modelUnavailable: 'The selected model is unavailable for this agent CLI.',
@@ -403,6 +404,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   environmentRestoreUnavailable: 'preflight', environmentOverlayUnavailable: 'preflight',
   leaseOccupied: 'preflight', leaseFenced: 'preflight', worktreeChanged: 'worktree',
   sourceUnavailable: 'preflight', userLayerBaseIncompatible: 'preflight',
+  stagedBundleMismatch: 'preflight',
   modelRejected: 'running', toolDenied: 'running', toolStaleGrant: 'running', toolTimedOut: 'running',
   toolCancelled: 'running', toolResultRejected: 'running', toolPathRejected: 'running',
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
@@ -417,6 +419,7 @@ export const AGENT_RUN_FAILURE_CODES = Object.keys(AGENT_RUN_FAILURE_STAGE_BY_CO
 export function agentRunFailureCode(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   if (typeof failure === 'string') return failure
+  if ('stagedBundleMismatch' in failure) return 'stagedBundleMismatch'
   if ('invalidRequestAt' in failure && typeof failure.invalidRequestAt === 'string') return 'invalidRequestAt'
   if ('validation' in failure && failure.validation !== null
     && typeof failure.validation === 'object' && 'reason' in failure.validation
@@ -438,6 +441,10 @@ export type AgentRecordedLogPhase = 'loading' | 'ready' | 'unavailable' | 'empty
 export function agentRunUnavailableReason(failure: AgentRun['failure']): string | null {
   if (failure === null) return null
   if (typeof failure !== 'string') {
+    if ('stagedBundleMismatch' in failure) {
+      const mismatch = failure.stagedBundleMismatch
+      return `${AGENT_RUN_COPY.stagedBundleMismatch}: ${mismatch.path}; expected SHA-256 ${mismatch.expectedSha256} (${mismatch.expectedBytes} bytes), actual SHA-256 ${mismatch.actualSha256} (${mismatch.actualBytes} bytes).`
+    }
     if ('invalidRequestAt' in failure && typeof failure.invalidRequestAt === 'string') {
       return AGENT_RUN_COPY.invalidRequestAt(failure.invalidRequestAt)
     }

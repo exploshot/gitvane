@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use agents::conflict_delivery::guest_stdin_bytes;
 use agents::microvm::task_protocol::{
     DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_PROCESS_CAP, encode_cli_request,
     encode_inbox_doorbell, encode_request, supported_executable, supported_preview_command,
@@ -180,17 +181,16 @@ fn field(bytes: &[u8], cursor: &mut usize) -> Vec<u8> {
 }
 
 fn cli_command() -> GuestCommandSpec {
+    let input =
+        AgentRunInput::new(BoundedText::new(CLI_INPUT.to_owned()).expect("input text"), Vec::new())
+            .expect("input");
     GuestCommandSpec {
         program: "/bin/codex",
         arguments: vec!["exec".to_owned(), "-".to_owned()],
         environment: vec![("CODEX_HOME".to_owned(), "/run/gitvane/codex".to_owned())],
-        stdin: CLI_INPUT.as_bytes().to_vec(),
+        stdin: guest_stdin_bytes(&input).expect("guest stdin"),
         stdin_mode: GuestStdinMode::ClosedAfterPayload,
-        input: AgentRunInput::new(
-            BoundedText::new(CLI_INPUT.to_owned()).expect("input text"),
-            Vec::new(),
-        )
-        .expect("input"),
+        input,
         resume_session: Some(CliSessionId::new(CLI_SESSION.to_owned()).expect("session")),
     }
 }
@@ -240,7 +240,11 @@ fn cli_launch_frame_round_trips_selected_program_arguments_and_resume_session() 
     assert_eq!(environment[0], b"CODEX_HOME=/run/gitvane/codex");
     assert_eq!(&body[cursor..cursor + CLI_SESSION.len()], CLI_SESSION.as_bytes());
     cursor += CLI_SESSION.len();
-    assert_eq!(&body[cursor..], CLI_INPUT.as_bytes());
+    assert_eq!(&body[cursor..], command.stdin.as_slice());
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body[cursor..]).expect("guest stdin JSON")["instructions"],
+        CLI_INPUT
+    );
 }
 
 #[test]

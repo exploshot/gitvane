@@ -2955,20 +2955,43 @@ impl MicroVmSession {
         command: &GuestCommandSpec,
         environment_overlay: bool,
     ) -> Result<()> {
-        let runtime = self.inner.limits.runtime;
-        let request = task_protocol::encode_cli_request(
-            command,
-            runtime,
-            crate::MAX_WORKER_OUTPUT_UPDATES,
-            environment_overlay,
-        )?;
-        self.launch_guest_request(request, command.stdin_mode).await
+        let bundle_descriptor =
+            crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
+        let request = {
+            let _scan_guard = self.inner.worktree_scan_lock.write().await;
+            let mut held_share = lock(&self.inner.share, &self.inner.description.session_id)?;
+            let share = held_share
+                .as_mut()
+                .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+            let share = Arc::get_mut(share)
+                .ok_or_else(|| failed(MicroVmStage::Mount, &self.inner.description.session_id))?;
+            crate::conflict_delivery::stage_for_launch(
+                &mut *share,
+                &command.input,
+                &command.stdin,
+            )?;
+            let runtime = self.inner.limits.runtime;
+            let request = task_protocol::encode_cli_request(
+                command,
+                runtime,
+                crate::MAX_WORKER_OUTPUT_UPDATES,
+                environment_overlay,
+            )?;
+            crate::conflict_delivery::verify_staged_for_launch(
+                &mut *share,
+                &command.input,
+                &command.stdin,
+            )?;
+            request
+        };
+        self.launch_guest_request(request, command.stdin_mode, bundle_descriptor).await
     }
 
     async fn launch_guest_request(
         &self,
         request: Vec<u8>,
         stdin_mode: GuestStdinMode,
+        bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
@@ -2979,7 +3002,8 @@ impl MicroVmSession {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
-                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?;
+                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
+                        .with_bundle_descriptor(bundle_descriptor);
                 protocol.acknowledge_until(
                     &mut stream,
                     Instant::now() + runtime.min(CLI_ACK_DEADLINE),

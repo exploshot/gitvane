@@ -80,7 +80,7 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     let directory = root.path().join("searchable");
     fs::create_dir(&directory).unwrap();
     let executable = directory.join(EXECUTABLE_NAME);
-    fs::hard_link(binary, &executable).unwrap();
+    fs::copy(binary, &executable).unwrap();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o111)).unwrap();
     let held = hold_release(&executable).unwrap();
     let mut command = Command::new(&executable);
@@ -214,7 +214,7 @@ fn native_launcher_runs_without_python_on_path() {
     std::fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     std::fs::copy(executable, releases.join("launcher")).unwrap();
-    std::fs::hard_link(executable, current.join("gv")).unwrap();
+    std::fs::copy(executable, current.join("gv")).unwrap();
     std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
     let output = Command::new(releases.join("launcher"))
         .arg("--help")
@@ -234,7 +234,7 @@ fn native_launcher_accepts_relative_and_nested_current_targets() {
     fs::write(releases.join(INSTALL_LOCK_NAME), b"").unwrap();
     let executable = Path::new(env!("CARGO_BIN_EXE_gv"));
     fs::copy(executable, releases.join(LAUNCHER_NAME)).unwrap();
-    fs::hard_link(executable, release.join(EXECUTABLE_NAME)).unwrap();
+    fs::copy(executable, release.join(EXECUTABLE_NAME)).unwrap();
     for target in ["./nested/build", "nested/build"] {
         let current = releases.join(CURRENT_NAME);
         if current.exists() {

@@ -131,6 +131,8 @@ const GUEST_TURN_FAILED_OUTPUT: &str =
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
 const GUEST_FAILURE_STDERR_SEQUENCE: u64 = CORRUPT_OUTPUT_SEQUENCE + 1;
 const CLI_STDERR_SESSION_SECRET: &str = "secret";
+const CLI_DIAGNOSTIC_REDACTED_FIELD: &str = "[redacted]";
+const CLI_DIAGNOSTIC_SENSITIVE_FIELDS: [&str; 2] = ["session_id", "thread_id"];
 const CLI_STDERR_SESSION_LINES: &str = concat!(
     "failed session_id=secret while opening stream\n",
     r#"{"thread_id":"secret","message":"bridge refused","detail":{"session_id":"secret","note":"retry thread_id=secret after pause"}}"#,
@@ -3878,8 +3880,16 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(code, DOORBELL_FAILURE_EXIT_CODE);
     assert_eq!(relay_reason, None);
     let diagnostic = diagnostic.expect("stderr exit diagnostic");
-    assert_eq!(diagnostic.as_str(), stderr_expected.lines().last().expect("stderr line"));
+    let expected_diagnostic = CLI_DIAGNOSTIC_SENSITIVE_FIELDS
+        .iter()
+        .fold(stderr_expected.lines().last().expect("stderr line").to_owned(), |line, field| {
+            line.replace(field, CLI_DIAGNOSTIC_REDACTED_FIELD)
+        });
+    assert_eq!(diagnostic.as_str(), expected_diagnostic);
     assert!(!diagnostic.as_str().contains(CLI_STDERR_SESSION_SECRET));
+    assert!(
+        !CLI_DIAGNOSTIC_SENSITIVE_FIELDS.iter().any(|field| diagnostic.as_str().contains(field))
+    );
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history

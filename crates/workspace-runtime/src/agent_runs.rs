@@ -740,7 +740,11 @@ fn redact_cli_stderr_text(text: &str) -> String {
 
 fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     let mut bounded = String::new();
-    for character in redact_cli_stderr_text(text.trim()).chars() {
+    let redacted = redact_cli_stderr_text(text.trim());
+    let safe = CLI_SESSION_FIELDS
+        .iter()
+        .fold(redacted, |text, field| text.replace(field, CLI_STDERR_REDACTED_VALUE));
+    for character in safe.chars() {
         if character.is_control() {
             continue;
         }

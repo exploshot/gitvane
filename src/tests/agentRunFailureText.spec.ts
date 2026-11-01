@@ -5,7 +5,7 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const EXPECTED_RUN_FAILURES = 45
+const EXPECTED_RUN_FAILURES = 46
 const EXPECTED_FAILURE_TEXT = {
   admission: ['admission', 'admission'],
   isolationUnavailable: ['preflight', 'isolationUnavailable'],
@@ -45,6 +45,7 @@ const EXPECTED_FAILURE_TEXT = {
   inboxDeliveryFailed: ['running', 'inboxDeliveryFailed'],
   inboxRelayUnavailable: ['running', 'inboxRelayUnavailable'],
   inboxRelayExited: ['running', 'inboxRelayExited'],
+  agentCliExited: ['running', 'agentCliExited'],
   inboxProtocolRejected: ['running', 'inboxProtocolRejected'],
   runnerLost: ['running', 'runnerLost'],
   runnerFailed: ['running', 'runnerFailed'],
@@ -140,8 +141,19 @@ function rustRunFailureCodes(source: string): string[] {
     }
     codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
+    if (tokens[cursor] === '{' || tokens[cursor] === '(') {
+      const opening = tokens[cursor]
+      const closing = opening === '{' ? '}' : ')'
+      let depth = 0
+      do {
+        if (tokens[cursor] === opening) depth += 1
+        if (tokens[cursor] === closing) depth -= 1
+        cursor += 1
+      } while (depth > 0 && cursor < tokens.length)
+      if (depth !== 0) throw new Error(`RunFailure variant ${variant} is not closed`)
+    }
     if (tokens[cursor] === '}') break
-    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not a unit variant`)
+    if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not separated`)
     cursor += 1
   }
   if (tokens[cursor] !== '}') throw new Error('RunFailure body is not closed')
@@ -162,6 +174,12 @@ describe('agent run failure text', () => {
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
     for (const code of codes) {
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      if (code === 'agentCliExited') {
+        const failure = { agentCliExited: { code: 1, diagnostic: 'CLI failed', relayReason: 'eof' } } as AgentRun['failure']
+        expect(agentRunFailureText(failure, 'failed'))
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY.agentCliExited} 1: CLI failed`)
+        continue
+      }
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
         .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
     }

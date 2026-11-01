@@ -276,7 +276,6 @@ export const AGENT_RUN_COPY = {
   leaseOccupied: 'The worktree is leased by another task.',
   leaseFenced: 'The run lost its worktree lease.',
   inboxRelayUnavailable: 'The agent inbox relay is unavailable.',
-  inboxRelayExited: 'The agent inbox relay exited.',
   userLayerBaseIncompatible: 'The user layer is incompatible with the base image.',
   runnerLost: 'The agent runner was lost.',
   runnerFailed: 'The agent runner failed.',
@@ -407,7 +406,7 @@ const AGENT_RUN_FAILURE_STAGE_BY_CODE: Readonly<Record<string, AgentRunFailureSt
   toolLimitExceeded: 'running', toolProtocolRejected: 'running', toolStreamRejected: 'running',
   toolServerActivationRejected: 'running', toolServerLaunchRejected: 'running',
   sessionUnavailable: 'session', inboxDeliveryFailed: 'running', inboxRelayUnavailable: 'running',
-  inboxRelayExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
+  inboxRelayExited: 'running', agentCliExited: 'running', inboxProtocolRejected: 'running', runnerLost: 'running',
   runnerFailed: 'running', egressSocketStalled: 'running', limitAttemptsExhausted: 'running',
   stopUnconfirmed: 'stopping', persistence: 'saving',
 }
@@ -417,7 +416,7 @@ export function agentRunFailureText(failure: AgentRun['failure'], state: AgentRu
   const cause = agentRunUnavailableReason(failure)
   if (cause === null) return null
   const stage = state === 'recoveryBlocked' && (failure === 'worktreeChanged' || failure === 'stopUnconfirmed')
-    ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[String(failure)]
+    ? 'recovering' : AGENT_RUN_FAILURE_STAGE_BY_CODE[agentRunFailureCode(failure) ?? '']
   return stage === undefined ? cause : AGENT_RUN_COPY.failureText(AGENT_RUN_FAILURE_STAGES[stage], cause)
 }
 

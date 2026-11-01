@@ -36,6 +36,15 @@ const SETTLEMENT_INSPECTION_MODE: u32 = 0o700;
 const PRIVATE_SETTLEMENT_MODE: u32 = 0o300;
 const BLOCKED_WRITE_MODE: u32 = 0o500;
 const PERMISSION_BITS: u32 = 0o777;
+const TEMPORARY_SUFFIX_LENGTH: usize = 32;
+const TEMPORARY_FIXTURE_SUFFIX: &str = "0123456789abcdef0123456789abcdef";
+
+fn is_temporary_name(name: &str) -> bool {
+    name.strip_prefix(TEMPORARY_CREDENTIAL_PREFIX).is_some_and(|suffix| {
+        suffix.len() == TEMPORARY_SUFFIX_LENGTH
+            && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
 
 fn profile() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let root = tempfile::tempdir().expect("profile root");
@@ -214,11 +223,11 @@ fn preserved_entries(profile: &Path) -> Vec<String> {
 }
 
 fn temporary_entries(profile: &Path) -> Vec<PathBuf> {
-    settlement_members(profile, TEMPORARY_CREDENTIAL_PREFIX)
-}
-
-fn settlement_members(profile: &Path, prefix: &str) -> Vec<PathBuf> {
-    let mut entries = Vec::new();
+    let mut entries = profile_entries(profile)
+        .into_iter()
+        .filter(|entry| is_temporary_name(entry))
+        .map(PathBuf::from)
+        .collect::<Vec<_>>();
     for settlement in settlement_entries(profile) {
         let directory = profile.join(&settlement);
         let permissions = std::fs::metadata(&directory).expect("settlement metadata").permissions();
@@ -228,13 +237,34 @@ fn settlement_members(profile: &Path, prefix: &str) -> Vec<PathBuf> {
         )
         .expect("inspect settlement");
         for entry in profile_entries(&directory) {
-            if entry.starts_with(prefix) {
+            if is_temporary_name(&entry) {
                 entries.push(PathBuf::from(&settlement).join(entry));
             }
         }
         std::fs::set_permissions(&directory, permissions).expect("restore settlement");
     }
     entries
+}
+
+#[test]
+fn temporary_inventory_counts_top_level_and_nested_files() {
+    let PublicationFixture { _temporary, root: _, profile } = PublicationFixture::new();
+    let temporary = format!("{TEMPORARY_CREDENTIAL_PREFIX}{TEMPORARY_FIXTURE_SUFFIX}");
+    let settlement = format!("{SETTLEMENT_DIRECTORY_PREFIX}{TEMPORARY_FIXTURE_SUFFIX}");
+    let nested = PathBuf::from(&settlement).join(&temporary);
+    std::fs::create_dir(profile.join(&settlement)).expect("settlement");
+    std::fs::write(profile.join(&temporary), REFRESHED_SESSION).expect("top-level temporary");
+    std::fs::write(profile.join(&nested), COMPETING_REFRESH).expect("nested temporary");
+    let mut entries = temporary_entries(&profile);
+    entries.sort();
+    let mut expected = vec![PathBuf::from(&temporary), nested.clone()];
+    expected.sort();
+    assert_eq!(entries, expected);
+    assert!(entries.len() >= 2);
+    std::fs::remove_file(profile.join(temporary)).expect("remove top-level temporary");
+    std::fs::remove_file(profile.join(nested)).expect("remove nested temporary");
+    assert!(temporary_entries(&profile).is_empty());
+    assert_eq!(settlement_entries(&profile), vec![settlement]);
 }
 
 fn publish_with_cleanup(
@@ -309,7 +339,7 @@ fn uncontended_refresh_is_published_without_changing_vendor_file() {
 }
 
 #[test]
-fn first_managed_publish_discards_modified_own_inode_after_competing_refresh() {
+fn first_managed_publish_preserves_modified_bytes_after_competing_refresh() {
     let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
     let path = profile.join(CODEX_CREDENTIAL_FILE);
     let staged_count = std::cell::Cell::new(0);
@@ -341,21 +371,20 @@ fn first_managed_publish_discards_modified_own_inode_after_competing_refresh() {
         },
         || {},
     );
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert_eq!(std::fs::read(&retained).expect("modified bytes"), HOST_LOGIN);
     assert!(staged_count.get() >= 1);
     assert_eq!(temporary_entries(&profile).len(), 0);
-    assert_eq!(preserved_entries(&profile).len(), 0);
+    let preserved = preserved_entries(&profile);
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(retained, profile.join(&preserved[0]));
     assert_eq!(settlement_entries(&profile).len(), 0);
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
     assert_eq!(std::fs::read(&path).expect("vendor credential"), ORIGINAL_SESSION);
-    assert_eq!(
-        profile_entries(&profile),
-        vec![
-            MANAGED_CREDENTIAL_FILE.to_owned(),
-            MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
-            CODEX_CREDENTIAL_FILE.to_owned(),
-        ]
-    );
+    assert_eq!(profile_entries(&profile).len(), 4);
 }
 
 #[test]
@@ -714,7 +743,10 @@ fn failed_write_with_settlement_collision_reconciles_temporary_name() {
     };
     assert!(staged_count.get() >= 1);
     let collision = collision.into_inner().expect("collision path");
-    assert_eq!(retained, collision.parent().expect("settlement"));
+    assert_eq!(retained, profile.join(collision.file_name().expect("settled name")));
+    std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+        .expect("inspect unverified bytes");
+    assert_eq!(std::fs::read(&retained).expect("unverified bytes"), HOST_LOGIN);
     assert_eq!(std::fs::read(&collision).expect("collision login"), LATER_HOST_LOGIN);
     assert_eq!(preserved_entries(&profile).len(), 0);
     assert!(temporary_entries(&profile).is_empty());
@@ -727,6 +759,7 @@ fn failed_metadata_read_reconciles_temporary_file_by_descriptor_identity() {
     for replace_temporary in [false, true] {
         let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
         let staged_count = std::cell::Cell::new(0);
+        let mut metadata_reads = 0;
         let outcome = replace_selected_cli_credential_with_cleanup_for_test(
             AccountToolKind::Codex,
             &root,
@@ -746,9 +779,14 @@ fn failed_metadata_read_reconciles_temporary_file_by_descriptor_identity() {
                     }
                     Ok(())
                 },
-                read_metadata: |pending| {
+                read_metadata: |pending: &std::fs::File| {
                     assert!(pending.metadata().expect("pending descriptor").len() > 0);
-                    Err(std::io::Error::from(std::io::ErrorKind::Other))
+                    metadata_reads += 1;
+                    if metadata_reads == 1 {
+                        Err(std::io::Error::from(std::io::ErrorKind::Other))
+                    } else {
+                        pending.metadata()
+                    }
                 },
                 before_publish: || {},
                 after_publish: || {},
@@ -756,6 +794,7 @@ fn failed_metadata_read_reconciles_temporary_file_by_descriptor_identity() {
                 before_settlement: |_: &Path| {},
             },
         );
+        assert_eq!(metadata_reads, 2);
         assert!(staged_count.get() >= 1);
         assert!(temporary_entries(&profile).is_empty());
         assert!(settlement_entries(&profile).is_empty());
@@ -780,6 +819,120 @@ fn failed_metadata_read_reconciles_temporary_file_by_descriptor_identity() {
             assert_eq!(profile_entries(&profile), vec![CODEX_CREDENTIAL_FILE.to_owned()]);
         }
     }
+}
+
+#[test]
+fn repeated_metadata_failure_reconciles_without_claiming_host_login() {
+    for replace_temporary in [false, true] {
+        let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
+        let staged_count = std::cell::Cell::new(0);
+        let mut metadata_reads = 0;
+        let outcome = replace_selected_cli_credential_with_cleanup_for_test(
+            AccountToolKind::Codex,
+            &root,
+            &profile,
+            ORIGINAL_SESSION,
+            REFRESHED_SESSION,
+            CredentialPublicationHooks {
+                before_write: |_: &Path| {
+                    let pending = temporary_entries(&profile);
+                    staged_count.set(pending.len());
+                    assert_eq!(staged_count.get(), 1);
+                    if replace_temporary {
+                        let staged = profile.join(STAGED_LOGIN_FILE);
+                        std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+                        std::fs::rename(staged, profile.join(&pending[0]))
+                            .expect("replace temporary inode");
+                    }
+                    Ok(())
+                },
+                read_metadata: |_: &std::fs::File| {
+                    metadata_reads += 1;
+                    Err(std::io::Error::from(std::io::ErrorKind::Other))
+                },
+                before_publish: || {},
+                after_publish: || {},
+                before_cleanup: || {},
+                before_settlement: |_: &Path| {},
+            },
+        );
+        let retained = match outcome {
+            Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+            other => panic!("unexpected publication: {other:?}"),
+        };
+        assert_eq!(metadata_reads, 2);
+        assert!(staged_count.get() >= 1);
+        assert_eq!(retained.parent(), Some(profile.as_path()));
+        assert!(
+            retained
+                .file_name()
+                .expect("retained name")
+                .to_str()
+                .expect("utf-8 name")
+                .starts_with(SETTLED_CREDENTIAL_PREFIX)
+        );
+        let retained_bytes = std::fs::read(&retained).expect("unverified bytes");
+        if replace_temporary {
+            assert_eq!(retained_bytes, HOST_LOGIN);
+        } else {
+            let record: serde_json::Value =
+                serde_json::from_slice(&retained_bytes).expect("record");
+            assert_eq!(record["refreshed_bytes"], serde_json::json!(REFRESHED_SESSION));
+        }
+        assert!(temporary_entries(&profile).is_empty());
+        assert!(settlement_entries(&profile).is_empty());
+        assert!(preserved_entries(&profile).is_empty());
+        assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+    }
+}
+
+#[test]
+fn unreadable_temporary_file_is_reconciled_without_claiming_host_login() {
+    let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
+    let staged_count = std::cell::Cell::new(0);
+    let mut staged_bytes = Vec::new();
+    let outcome = publish(
+        &root,
+        &profile,
+        || {
+            let pending = temporary_entries(&profile);
+            staged_count.set(pending.len());
+            assert_eq!(staged_count.get(), 1);
+            let temporary = profile.join(&pending[0]);
+            staged_bytes = std::fs::read(&temporary).expect("own record");
+            std::fs::set_permissions(
+                &temporary,
+                std::fs::Permissions::from_mode(UNREADABLE_CREDENTIAL_MODE),
+            )
+            .expect("block temporary read");
+            assert_eq!(
+                publish(&root, &profile, || {}, || {}).expect("competing publication"),
+                CredentialPublication::Published
+            );
+        },
+        || {},
+    );
+    let retained = match outcome {
+        Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
+        other => panic!("unexpected publication: {other:?}"),
+    };
+    assert!(staged_count.get() >= 1);
+    assert_eq!(retained.parent(), Some(profile.as_path()));
+    assert!(
+        retained
+            .file_name()
+            .expect("retained name")
+            .to_str()
+            .expect("utf-8 name")
+            .starts_with(SETTLED_CREDENTIAL_PREFIX)
+    );
+    std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
+        .expect("inspect unverified record");
+    assert_eq!(std::fs::read(&retained).expect("retained record"), staged_bytes);
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+    assert!(preserved_entries(&profile).is_empty());
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
 }
 
 #[test]

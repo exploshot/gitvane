@@ -5,7 +5,22 @@ import {
 } from '@/constants/agentRuns'
 import type { AgentRun } from '@/types/generated/bindings'
 
-const EXPECTED_RUN_FAILURES = 45
+const EXPECTED_RUN_FAILURES = 46
+const STAGED_MISMATCH_PATH = '/worktree/.gitvane-conflict-bundle.json'
+const STAGED_MISMATCH_EXPECTED_SHA256 = '1'.repeat(64)
+const STAGED_MISMATCH_ACTUAL_SHA256 = '2'.repeat(64)
+const STAGED_MISMATCH_EXPECTED_BYTES = 17
+const STAGED_MISMATCH_ACTUAL_BYTES = 19
+const STAGED_MISMATCH_FAILURE: NonNullable<AgentRun['failure']> = { stagedBundleMismatch: {
+  path: STAGED_MISMATCH_PATH,
+  expectedSha256: STAGED_MISMATCH_EXPECTED_SHA256,
+  actualSha256: STAGED_MISMATCH_ACTUAL_SHA256,
+  expectedBytes: STAGED_MISMATCH_EXPECTED_BYTES,
+  actualBytes: STAGED_MISMATCH_ACTUAL_BYTES,
+} }
+const STAGED_MISMATCH_TEXT = `${AGENT_RUN_COPY.stagedBundleMismatch}: ${STAGED_MISMATCH_PATH}; `
+  + `expected SHA-256 ${STAGED_MISMATCH_EXPECTED_SHA256} (${STAGED_MISMATCH_EXPECTED_BYTES} bytes), `
+  + `actual SHA-256 ${STAGED_MISMATCH_ACTUAL_SHA256} (${STAGED_MISMATCH_ACTUAL_BYTES} bytes).`
 const EXPECTED_FAILURE_TEXT = {
   admission: ['admission', 'admission'],
   isolationUnavailable: ['preflight', 'isolationUnavailable'],
@@ -29,6 +44,7 @@ const EXPECTED_FAILURE_TEXT = {
   worktreeChanged: ['worktree', 'worktreeChanged'],
   sourceUnavailable: ['preflight', 'runSourceUnavailable'],
   userLayerBaseIncompatible: ['preflight', 'userLayerBaseIncompatible'],
+  stagedBundleMismatch: ['preflight', 'stagedBundleMismatch'],
   modelRejected: ['running', 'modelRejected'],
   toolDenied: ['running', 'toolDenied'],
   toolStaleGrant: ['running', 'toolStaleGrant'],
@@ -140,6 +156,16 @@ function rustRunFailureCodes(source: string): string[] {
     }
     codes.push(variant.charAt(0).toLowerCase() + variant.slice(1))
     cursor += 1
+    if (tokens[cursor] === '{') {
+      let depth = 0
+      do {
+        const token = tokens[cursor]
+        if (token === undefined) throw new Error(`RunFailure variant ${variant} is not closed`)
+        if (token === '{') depth += 1
+        if (token === '}') depth -= 1
+        cursor += 1
+      } while (depth > 0)
+    }
     if (tokens[cursor] === '}') break
     if (tokens[cursor] !== ',') throw new Error(`RunFailure variant ${variant} is not a unit variant`)
     cursor += 1
@@ -162,6 +188,11 @@ describe('agent run failure text', () => {
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
     for (const code of codes) {
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
+      if (code === 'stagedBundleMismatch') {
+        expect(agentRunFailureText(STAGED_MISMATCH_FAILURE, 'failed'), code)
+          .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${STAGED_MISMATCH_TEXT}`)
+        continue
+      }
       expect(agentRunFailureText(code as AgentRun['failure'], 'failed'), code)
         .toBe(`${AGENT_RUN_FAILURE_STAGES[stage]}: ${AGENT_RUN_COPY[cause]}`)
     }

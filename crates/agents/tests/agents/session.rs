@@ -14,6 +14,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 
+use agents::conflict_delivery::STAGED_CONFLICT_BUNDLE_FILE;
 use agents::guest_mcp::{
     GuestMcpRun, GuestMcpVm, effective_configuration_digest, prepare_guest_servers,
 };
@@ -11065,6 +11066,73 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     session.stop(STOP_GRACE).await.expect("live teardown");
     assert_eq!(fs::read_to_string(worktree.join(AGENT_EDIT)).expect("agent edit"), "agent edit");
     assert!(!worktree.join(OUTPUT_FILE).exists());
+}
+
+async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environment_overlay: bool) {
+    const BUNDLE_CONTENT: &str = "verified bundle";
+    const BUNDLE_MODE: u32 = 0o444;
+    const SETUP_STAGE: &str = ".gitvane-setup-conflict-bundle";
+    const SETUP_STAGE_ENVIRONMENT: &str = "GITVANE_SETUP_STAGE";
+    const SHADOW_CONTENT: &str = "shadow bundle";
+    const AGENT_EDIT: &str = "agent-edit.txt";
+    let agent_script = format!("from pathlib import Path; Path('{AGENT_EDIT}').write_text('run')");
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
+    fs::create_dir(worktree.join(SETUP_STAGE)).expect("setup stage");
+    let setup_script = format!(
+        "from pathlib import Path; Path('{STAGED_CONFLICT_BUNDLE_FILE}').write_text('{SHADOW_CONTENT}')"
+    );
+    let setup_profile = WorkerProcessProfile::new(
+        PathBuf::from(MEASURED_IO_PROGRAM),
+        vec![LIVE_PYTHON_COMMAND_OPTION.into(), setup_script.into()],
+        vec![(SETUP_STAGE_ENVIRONMENT.into(), SETUP_STAGE.into())],
+    )
+    .expect("setup profile");
+    let setup = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(setup_profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("setup task")
+    .for_environment_setup();
+    let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
+    assert_eq!(setup_result.exit_code, 0);
+    let staged = worktree.join(STAGED_CONFLICT_BUNDLE_FILE);
+    fs::write(&staged, BUNDLE_CONTENT).expect("staged bundle");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(BUNDLE_MODE))
+        .expect("staged bundle mode");
+    let task =
+        live_acceptance_task(MEASURED_IO_PROGRAM, &[LIVE_PYTHON_COMMAND_OPTION, &agent_script]);
+    let task =
+        if environment_overlay { task.for_environment_agent() } else { task.for_agent_git() };
+    assert!(matches!(
+        session.run_guest_task(&task).await,
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable })
+    ));
+    assert_eq!(fs::read_to_string(&staged).expect("staged bundle"), BUNDLE_CONTENT);
+    assert_eq!(
+        fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777,
+        BUNDLE_MODE
+    );
+    session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(!worktree.join(AGENT_EDIT).exists());
+}
+
+#[tokio::test]
+#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+async fn live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle() {
+    assert_live_guest_agent_cannot_change_staged_conflict_bundle(true).await;
+}
+
+#[tokio::test]
+#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+async fn live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle() {
+    assert_live_guest_agent_cannot_change_staged_conflict_bundle(false).await;
 }
 
 #[tokio::test]

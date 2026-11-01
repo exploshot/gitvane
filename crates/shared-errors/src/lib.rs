@@ -80,9 +80,9 @@ pub enum PreviewSourceUnavailableReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CredentialSettlementCause {
-    #[error("its identity differs from the file GitVane created")]
+    #[error("its identity or bytes differ from the file GitVane created")]
     Replaced,
-    #[error("its identity could not be verified")]
+    #[error("its identity or bytes could not be verified")]
     Unverifiable,
     #[error("it could not be removed")]
     Unremovable,

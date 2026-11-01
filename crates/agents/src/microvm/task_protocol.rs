@@ -6,11 +6,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use shared_errors::{AgentRunError, Error, MicroVmRefusal, MicroVmStage, Result};
+use shared_errors::{
+    AgentRunError, ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage, Result,
+};
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
 
+use crate::conflict_delivery::{self, ConflictBundleFile};
 use crate::{
     GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
     MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
@@ -24,6 +27,13 @@ const WORKSPACE_SETUP: u8 = 2;
 const WORKSPACE_AGENT_OVERLAY: u8 = 3;
 const WORKSPACE_AGENT_GIT: u8 = 4;
 const CLI_REQUEST_MAGIC: &[u8; 4] = b"GVT2";
+const BUNDLE_REQUEST_MAGIC: &[u8; 4] = b"GVT3";
+const BUNDLE_MISMATCH: &[u8; 4] = b"BND1";
+const SHA256_BYTES: usize = 32;
+const HEX_DIGITS_PER_BYTE: usize = 2;
+const BUNDLE_LENGTH_BYTES: usize = 8;
+const BUNDLE_FIELD_BYTES: usize = BUNDLE_LENGTH_BYTES + SHA256_BYTES;
+const BUNDLE_MISMATCH_BYTES: usize = BUNDLE_MISMATCH.len() + BUNDLE_FIELD_BYTES;
 const CLAUDE_PROGRAM: &str = "/bin/claude";
 const CODEX_PROGRAM: &str = "/bin/codex";
 const ACKNOWLEDGEMENT: &[u8; 4] = b"ACK1";
@@ -34,6 +44,7 @@ const TASK_BUSY: &[u8; 4] = b"BUS1";
 const CANCELLATION: &[u8; 8] = b"\0\0\0\x04CAN1";
 const HEADER_BYTES: usize = 20;
 const CLI_HEADER_BYTES: usize = HEADER_BYTES + 2;
+const BUNDLE_HEADER_BYTES: usize = CLI_HEADER_BYTES + BUNDLE_FIELD_BYTES;
 pub const MAX_PROCESS_CAP: u16 = 4096;
 pub const DEFAULT_PROCESS_CAP: u16 = 128;
 const RESUME_ARGUMENTS: usize = 2;
@@ -108,6 +119,7 @@ pub struct GuestTaskProtocol {
     output_bytes: usize,
     output_frames: usize,
     output_frame_limit: usize,
+    bundle_descriptor: Option<ConflictBundleFile>,
 }
 
 impl GuestTaskProtocol {
@@ -117,6 +129,7 @@ impl GuestTaskProtocol {
             output_bytes: 0,
             output_frames: 0,
             output_frame_limit: MAX_WORKER_OUTPUT_UPDATES - RESERVED_OUTPUT_UPDATES,
+            bundle_descriptor: None,
         }
     }
 
@@ -129,41 +142,56 @@ impl GuestTaskProtocol {
             output_bytes: 0,
             output_frames: 0,
             output_frame_limit: updates - RESERVED_OUTPUT_UPDATES,
+            bundle_descriptor: None,
         })
     }
 
+    pub fn with_bundle_descriptor(mut self, descriptor: Option<ConflictBundleFile>) -> Self {
+        self.bundle_descriptor = descriptor;
+        self
+    }
+
     pub fn acknowledge(&mut self, stream: &mut impl Read) -> Result<()> {
-        let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), None)
+        let reply = read_frame(stream, self.ack_limit(), None)
             .map_err(|_| invalid(MicroVmStage::Handshake))?;
-        if reply == UNAVAILABLE {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::GuestLayerUnavailable,
-            });
-        }
-        if reply == OVERLAY_FAILED {
-            return Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable });
-        }
-        if reply == DISPATCH_FAILED {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::GuestTaskLaunchFailed,
-            });
-        }
-        if reply == TASK_BUSY {
-            return Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Handshake,
-                reason: MicroVmRefusal::GuestTaskBusy,
-            });
-        }
-        if reply != ACKNOWLEDGEMENT {
-            return Err(invalid(MicroVmStage::Handshake));
-        }
-        Ok(())
+        self.parse_acknowledgement(&reply)
     }
 
     pub fn acknowledge_until(&mut self, stream: &mut impl Read, deadline: Instant) -> Result<()> {
-        let reply = read_frame(stream, ACKNOWLEDGEMENT.len(), Some(deadline))?;
+        let reply = read_frame(stream, self.ack_limit(), Some(deadline))?;
+        self.parse_acknowledgement(&reply)
+    }
+
+    fn ack_limit(&self) -> usize {
+        if self.bundle_descriptor.is_some() { BUNDLE_MISMATCH_BYTES } else { ACKNOWLEDGEMENT.len() }
+    }
+
+    fn parse_acknowledgement(&self, reply: &[u8]) -> Result<()> {
+        if reply.len() == BUNDLE_MISMATCH_BYTES
+            && reply.starts_with(BUNDLE_MISMATCH)
+            && let Some(descriptor) = &self.bundle_descriptor
+        {
+            let bytes = u64::from_be_bytes(
+                reply[BUNDLE_MISMATCH.len()..BUNDLE_MISMATCH.len() + BUNDLE_LENGTH_BYTES]
+                    .try_into()
+                    .map_err(|_| invalid(MicroVmStage::Handshake))?,
+            );
+            let actual_bytes =
+                usize::try_from(bytes).map_err(|_| invalid(MicroVmStage::Handshake))?;
+            let actual_sha256 = reply[BUNDLE_MISMATCH.len() + BUNDLE_LENGTH_BYTES..]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            return Err(Error::ConflictAgentRefused {
+                reason: ConflictAgentRefusal::StagedBundleMismatch {
+                    path: descriptor.path.clone(),
+                    expected_sha256: descriptor.sha256.clone(),
+                    actual_sha256,
+                    expected_bytes: descriptor.bytes,
+                    actual_bytes,
+                },
+            });
+        }
         if reply == UNAVAILABLE {
             return Err(Error::MicroVmRefused {
                 stage: MicroVmStage::Handshake,
@@ -329,6 +357,7 @@ pub fn encode_request(task: &GuestTask) -> Result<Vec<u8>> {
             WORKSPACE_TASK
         },
         None,
+        None,
     )
 }
 
@@ -361,6 +390,7 @@ pub fn encode_cli_request(
         drain_deadline: DOORBELL_RUNTIME,
         output_updates,
     };
+    let bundle = conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
     encode_fields(
         &profile,
         &command.stdin,
@@ -368,6 +398,7 @@ pub fn encode_cli_request(
         DEFAULT_PROCESS_CAP,
         if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },
         Some(command.resume_session.as_ref()),
+        bundle.as_ref(),
     )
 }
 
@@ -390,6 +421,7 @@ pub fn encode_agent_request(
         &limits,
         DEFAULT_PROCESS_CAP,
         if environment_overlay { WORKSPACE_AGENT_OVERLAY } else { WORKSPACE_AGENT_GIT },
+        None,
         None,
     )
 }
@@ -421,6 +453,7 @@ fn encode_fields(
     max_processes: u16,
     workspace: u8,
     resume: Option<Option<&CliSessionId>>,
+    bundle: Option<&ConflictBundleFile>,
 ) -> Result<Vec<u8>> {
     validate_process_cap(max_processes)?;
     let command = supported_executable(profile.executable())?;
@@ -438,9 +471,20 @@ fn encode_fields(
         return Err(invalid(MicroVmStage::Preflight));
     }
     checked_guest_task_input(input)?;
-    let mut body =
-        Vec::with_capacity(if resume.is_some() { CLI_HEADER_BYTES } else { HEADER_BYTES });
-    body.extend_from_slice(if resume.is_some() { CLI_REQUEST_MAGIC } else { REQUEST_MAGIC });
+    let mut body = Vec::with_capacity(if bundle.is_some() {
+        BUNDLE_HEADER_BYTES
+    } else if resume.is_some() {
+        CLI_HEADER_BYTES
+    } else {
+        HEADER_BYTES
+    });
+    body.extend_from_slice(if bundle.is_some() {
+        BUNDLE_REQUEST_MAGIC
+    } else if resume.is_some() {
+        CLI_REQUEST_MAGIC
+    } else {
+        REQUEST_MAGIC
+    });
     body.push(command);
     body.push(
         u8::try_from(profile.arguments().len()).map_err(|_| invalid(MicroVmStage::Preflight))?,
@@ -464,6 +508,27 @@ fn encode_fields(
         body.extend_from_slice(
             &u16::try_from(length).map_err(|_| invalid(MicroVmStage::Preflight))?.to_be_bytes(),
         );
+    }
+    if let Some(bundle) = bundle {
+        if resume.is_none() {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        body.extend_from_slice(
+            &u64::try_from(bundle.bytes)
+                .map_err(|_| invalid(MicroVmStage::Preflight))?
+                .to_be_bytes(),
+        );
+        let (pairs, remainder) = bundle.sha256.as_bytes().as_chunks::<HEX_DIGITS_PER_BYTE>();
+        if !remainder.is_empty() {
+            return Err(invalid(MicroVmStage::Preflight));
+        }
+        for pair in pairs {
+            let high =
+                char::from(pair[0]).to_digit(16).ok_or_else(|| invalid(MicroVmStage::Preflight))?;
+            let low =
+                char::from(pair[1]).to_digit(16).ok_or_else(|| invalid(MicroVmStage::Preflight))?;
+            body.push(u8::try_from(high * 16 + low).map_err(|_| invalid(MicroVmStage::Preflight))?);
+        }
     }
     for argument in profile.arguments() {
         if resume.is_some() && std::str::from_utf8(argument.as_bytes()).is_err() {

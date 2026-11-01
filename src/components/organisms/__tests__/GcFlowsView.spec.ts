@@ -624,7 +624,7 @@ describe('GcFlowsView', () => {
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId,
       runDetail: { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
-        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
       workspaceReceiptsPhase: 'ready',
       workspaceReceipts: [{
@@ -1249,7 +1249,7 @@ describe('GcFlowsView', () => {
         runState: 'running', kind: 'execution', state: 'succeeded', startedAtMs: 100, finishedAtMs: 150, failure: null }],
       artifacts: [{ id: 'a'.repeat(32), runId: run.runId, stepSequence: 1, kind: 'snapshot',
         sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 150, expiresAtMs: null }],
-      nextStepSequence: 1, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0,
+      nextStepSequence: 1, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0,
     }
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: detail, runHistoryPhase: 'ready', showRun: true,
@@ -1282,7 +1282,7 @@ describe('GcFlowsView', () => {
     }], nextSeq: 1, hasMore: false })
     const wrapper = mount(GcFlowsView, { props: {
       runId: run.runId, runDetail: { run, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
-        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true, busPrincipalId: 'gui',
     } })
     await flushPromises()
@@ -1302,7 +1302,7 @@ describe('GcFlowsView', () => {
       runId: selected.runId, runDetail: { run: stale, repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none',
         steps: [], artifacts: [{ id: 'a'.repeat(32), runId: stale.runId, stepSequence: null,
           kind: 'stale-snapshot', sha256Hex: 'b'.repeat(64), sizeBytes: 12, createdAtMs: 1, expiresAtMs: null }],
-        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0 },
+        nextStepSequence: null, nextArtifactId: null, egressDenials: [], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0 },
       runHistoryPhase: 'ready', showRun: true,
     } })
     await flushPromises()

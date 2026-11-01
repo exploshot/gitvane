@@ -60,6 +60,7 @@ mod advisory;
 #[cfg(feature = "test-support")]
 pub use advisory::AdvisoryPublicationStep;
 mod cli_driver;
+pub mod conflict_delivery;
 pub use cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentCliStream, AgentLaunchRequest, AgentResumeRequest,
     CLAUDE_CODE_CLI_VERSION, CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider,

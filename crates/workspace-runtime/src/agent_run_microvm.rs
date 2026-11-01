@@ -998,7 +998,7 @@ async fn advance_builder_run(
         .ok_or_else(|| artifact_error(MicroVmRefusal::InvalidGuestProtocol))?;
     next.run.state = state;
     next.run.updated_at_ms = builder_now()?.max(next.run.updated_at_ms);
-    next.run.failure = failure;
+    next.run.failure = failure.clone();
     if previous_revision == BUILDER_FIRST_REVISION && state == RunState::Preparing {
         next.run.attempt = RunAttempt::new(BUILDER_ACTIVE_ATTEMPT);
     }

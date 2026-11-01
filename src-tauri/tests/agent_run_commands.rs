@@ -516,7 +516,12 @@ async fn invalid_guest_image_after_startup_keeps_typed_refusal() {
     );
     assert!(matches!(
         fixture.services.select_runner(IsolationClass::MicroVm),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                required,
+                micro_vm_refusal: Some(MicroVmRefusal::InvalidGuestDigest),
+            },
+        }) if required == "MicroVm"
     ));
 }
 
@@ -577,7 +582,12 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
     );
     assert!(matches!(
         fixture.services.select_runner(IsolationClass::MicroVm),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                required,
+                micro_vm_refusal: Some(MicroVmRefusal::InvalidGuestDigest),
+            },
+        }) if required == "MicroVm"
     ));
     install_bundle_fixture(&fixture.resources, &fixture.app_data, true);
     assert_eq!(fs::read(&manifest).expect("unchanged manifest"), manifest_bytes);
@@ -606,7 +616,12 @@ fn image_replaced_during_redetection_keeps_typed_refusal() {
     assert_eq!(fixture.detections.load(Ordering::Relaxed), RACE_DETECTION_COUNT);
     assert!(matches!(
         fixture.services.select_runner(IsolationClass::MicroVm),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestDigest, .. })
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                required,
+                micro_vm_refusal: Some(MicroVmRefusal::InvalidGuestDigest),
+            },
+        }) if required == "MicroVm"
     ));
 }
 

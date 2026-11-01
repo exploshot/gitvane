@@ -9,18 +9,27 @@ import { AGENT_BUS_PAGE_LIMIT } from '@/constants/agentBus'
 import { BACKGROUND_TASK_UNSCHEDULED_PHASE } from '@/constants/backgroundTasks'
 import { FLOW_BUILTIN_ID, FLOW_COPY, FLOW_DUPLICATE_SUFFIX, FLOW_ID_PREFIX, FLOW_MAX_YAML_BYTES,
   FLOW_NOTICE_IDENTITY, FLOW_VALIDATION_COPY, FLOW_WORKSPACE_FAILURE_IDENTITY,
-  FLOW_WORKSPACE_FAILURE_KEY, flowValidationErrorText } from '@/constants/flows'
+  FLOW_WORKSPACE_FAILURE_KEY, flowIpcErrorText } from '@/constants/flows'
 import type { FlowWorkspaceFailureIdentity } from '@/constants/flows'
+import { sandboxFallbackReason } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { useMessagesStore } from '@/stores/messages'
 import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition,
-  FlowExecution, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
+  FlowExecution, FlowExecutionEvent, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
 import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
 
 function flowFailureText(reason: unknown): string {
-  if (reason instanceof FlowApiError) return flowValidationErrorText(reason.ipcError.code)
+  if (reason instanceof FlowApiError) return flowIpcErrorText(reason.ipcError)
   return FLOW_COPY.operationFailed
+}
+
+function flowExecutionFailureText(event: FlowExecutionEvent | undefined, state: 'unavailable' | 'needs_attention'): string {
+  if (event?.refusal?.kind === 'agentRun' && event.refusal.reason === 'isolationUnavailable') {
+    const reason = sandboxFallbackReason(event.refusal.microVmRefusal ?? null)
+    return reason === null ? FLOW_COPY.isolationUnavailable : `${FLOW_COPY.isolationUnavailable} ${reason}`
+  }
+  return event?.outcome ?? FLOW_COPY.executionStates[state]
 }
 
 export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperations', () => {
@@ -47,9 +56,7 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
         continue
       }
       const failed = [...execution.events].reverse().find(event => event.state === 'failed')
-      const outcome = failed?.outcome
-      const reason = outcome?.startsWith(FLOW_COPY.isolationRefusalPrefix)
-        ? FLOW_COPY.isolationUnavailable : outcome ?? FLOW_COPY.executionStates[execution.state]
+      const reason = flowExecutionFailureText(failed, execution.state)
       const version = JSON.stringify([execution.state, failed?.sequence ?? null, reason])
       if (executionFailureVersions.get(identity) === version) continue
       executionFailureVersions.set(identity, version)

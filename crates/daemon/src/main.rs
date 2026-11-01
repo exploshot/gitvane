@@ -59,6 +59,8 @@ const HEX: &[u8; 16] = b"0123456789abcdef";
 const APP_DATA_DIRECTORY: &str = "gitvane-data";
 const APP_DATA_CREATE_FAILED: &str = "create daemon app data directory";
 const APP_DATA_METADATA_FAILED: &str = "inspect daemon app data directory";
+const MICRO_VM_ISOLATION_UNAVAILABLE: &str = "agent run microVM isolation unavailable";
+
 const APPARMOR_CURRENT: &str = "/proc/self/attr/current";
 const APPARMOR_PROFILE: &str = "gitvane";
 
@@ -448,7 +450,14 @@ async fn initialize_agent_runs(
     )?;
     let services = Arc::new(services.as_ref().clone().with_granted_scope());
     services.reconcile().await?;
+    report_micro_vm_refusal(&services);
     Ok((services, store))
+}
+
+fn report_micro_vm_refusal(services: &RunServices) {
+    if let Some(refusal) = services.recorded_micro_vm_refusal() {
+        eprintln!("{MICRO_VM_ISOLATION_UNAVAILABLE}: {refusal}");
+    }
 }
 
 // see NGG-241

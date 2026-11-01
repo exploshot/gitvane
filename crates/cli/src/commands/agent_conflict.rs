@@ -473,7 +473,10 @@ async fn initialize_host_for_local(local: &Local) -> Result<Arc<RunServices>, Fa
 
 fn host_unavailable() -> Failure {
     Error::AgentRun {
-        reason: AgentRunError::IsolationUnavailable { required: HEADLESS_HOST.to_owned() },
+        reason: AgentRunError::IsolationUnavailable {
+            required: HEADLESS_HOST.to_owned(),
+            micro_vm_refusal: None,
+        },
     }
     .into()
 }

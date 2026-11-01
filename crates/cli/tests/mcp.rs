@@ -4231,6 +4231,7 @@ fn mcp_warning_shares_the_result_reply_budget() {
         code: HOST_FAILURE_CODE.to_owned(),
         class: "unavailable",
         message: "\0".repeat(MCP_OUTPUT_BUDGET_BYTES),
+        micro_vm_refusal: None,
         command: "status",
         result: Value::Array(numbers),
         warning: None,

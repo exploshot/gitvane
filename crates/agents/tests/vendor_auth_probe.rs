@@ -743,12 +743,11 @@ fn failed_write_with_settlement_collision_reconciles_temporary_name() {
     };
     assert!(staged_count.get() >= 1);
     let collision = collision.into_inner().expect("collision path");
-    assert_eq!(retained, profile.join(collision.file_name().expect("settled name")));
-    std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .expect("inspect unverified bytes");
-    assert_eq!(std::fs::read(&retained).expect("unverified bytes"), HOST_LOGIN);
+    let preserved = preserved_entries(&profile);
+    assert_eq!(preserved.len(), 1);
+    assert_eq!(retained, profile.join(&preserved[0]));
+    assert_eq!(std::fs::read(&retained).expect("modified temporary bytes"), HOST_LOGIN);
     assert_eq!(std::fs::read(&collision).expect("collision login"), LATER_HOST_LOGIN);
-    assert_eq!(preserved_entries(&profile).len(), 0);
     assert!(temporary_entries(&profile).is_empty());
     assert_eq!(settlement_entries(&profile).len(), 1);
     assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
@@ -890,7 +889,6 @@ fn repeated_metadata_failure_reconciles_without_claiming_host_login() {
 fn unreadable_temporary_file_is_reconciled_without_claiming_host_login() {
     let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
     let staged_count = std::cell::Cell::new(0);
-    let mut staged_bytes = Vec::new();
     let outcome = publish(
         &root,
         &profile,
@@ -899,7 +897,6 @@ fn unreadable_temporary_file_is_reconciled_without_claiming_host_login() {
             staged_count.set(pending.len());
             assert_eq!(staged_count.get(), 1);
             let temporary = profile.join(&pending[0]);
-            staged_bytes = std::fs::read(&temporary).expect("own record");
             std::fs::set_permissions(
                 &temporary,
                 std::fs::Permissions::from_mode(UNREADABLE_CREDENTIAL_MODE),
@@ -912,23 +909,69 @@ fn unreadable_temporary_file_is_reconciled_without_claiming_host_login() {
         },
         || {},
     );
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert!(staged_count.get() >= 1);
+    assert!(temporary_entries(&profile).is_empty());
+    assert!(settlement_entries(&profile).is_empty());
+    assert!(preserved_entries(&profile).is_empty());
+    assert_eq!(
+        profile_entries(&profile),
+        vec![
+            MANAGED_CREDENTIAL_FILE.to_owned(),
+            MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
+            CODEX_CREDENTIAL_FILE.to_owned(),
+        ]
+    );
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+}
+
+#[test]
+fn unreadable_replacement_is_preserved_without_changing_its_permissions() {
+    let PublicationFixture { _temporary, root, profile } = PublicationFixture::new();
+    let staged_count = std::cell::Cell::new(0);
+    let outcome = publish(
+        &root,
+        &profile,
+        || {
+            let pending = temporary_entries(&profile);
+            staged_count.set(pending.len());
+            assert_eq!(staged_count.get(), 1);
+            let host = profile.join(STAGED_LOGIN_FILE);
+            std::fs::write(&host, HOST_LOGIN).expect("staged host login");
+            std::fs::set_permissions(
+                &host,
+                std::fs::Permissions::from_mode(UNREADABLE_CREDENTIAL_MODE),
+            )
+            .expect("block host login read");
+            std::fs::rename(&host, profile.join(&pending[0])).expect("replace temporary inode");
+            assert_eq!(
+                publish(&root, &profile, || {}, || {}).expect("competing publication"),
+                CredentialPublication::Published
+            );
+        },
+        || {},
+    );
     let retained = match outcome {
         Err(shared_errors::Error::CredentialPublicationPreserved { path }) => path,
         other => panic!("unexpected publication: {other:?}"),
     };
     assert!(staged_count.get() >= 1);
-    assert_eq!(retained.parent(), Some(profile.as_path()));
-    assert!(
-        retained
-            .file_name()
-            .expect("retained name")
-            .to_str()
-            .expect("utf-8 name")
-            .starts_with(SETTLED_CREDENTIAL_PREFIX)
+    assert_eq!(
+        std::fs::metadata(&retained).expect("host metadata").permissions().mode() & PERMISSION_BITS,
+        UNREADABLE_CREDENTIAL_MODE
     );
     std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
-        .expect("inspect unverified record");
-    assert_eq!(std::fs::read(&retained).expect("retained record"), staged_bytes);
+        .expect("inspect preserved host login");
+    assert_eq!(std::fs::read(&retained).expect("preserved host login"), HOST_LOGIN);
+    assert_eq!(retained.parent(), Some(profile.as_path()));
+    let mut expected = vec![
+        MANAGED_CREDENTIAL_FILE.to_owned(),
+        MANAGED_CREDENTIAL_LOCK_FILE.to_owned(),
+        CODEX_CREDENTIAL_FILE.to_owned(),
+        retained.file_name().expect("preserved name").to_str().expect("utf-8 name").to_owned(),
+    ];
+    expected.sort();
+    assert_eq!(profile_entries(&profile), expected);
     assert!(temporary_entries(&profile).is_empty());
     assert!(settlement_entries(&profile).is_empty());
     assert!(preserved_entries(&profile).is_empty());
@@ -1080,17 +1123,16 @@ fn post_exchange_concurrent_writes_preserved_removes_temporary_name() {
             read_metadata: std::fs::File::metadata,
             before_write: |_: &Path| Ok(()),
             before_publish: || {},
-            after_publish: || {
+            after_publish: || {},
+            before_cleanup: || {
+                staged_count.set(temporary_entries(&profile).len());
+                assert!(staged_count.get() >= 1);
                 let mut managed = std::fs::OpenOptions::new()
                     .append(true)
                     .open(profile.join(MANAGED_CREDENTIAL_FILE))
                     .expect("published credential");
                 managed.write_all(b"\n").expect("concurrent managed write");
                 managed.sync_all().expect("concurrent managed sync");
-            },
-            before_cleanup: || {
-                staged_count.set(temporary_entries(&profile).len());
-                assert!(staged_count.get() >= 1);
             },
             before_settlement: |_: &Path| {},
         },

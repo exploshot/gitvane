@@ -28,9 +28,9 @@ use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryRes
 #[cfg(unix)]
 const REMOTE_FLOW_GRANT: &str = "flow-fixture";
 #[cfg(unix)]
-const REMOTE_FLOW_GRANT_ID: &str = "flow-grant";
+const REMOTE_FLOW_GRANT_ID: &str = "flow-fixture-grant";
 #[cfg(unix)]
-const REMOTE_FLOW_HOST_GRANT_ID: &str = "flow-host-grant";
+const REMOTE_FLOW_HOST_GRANT_ID: &str = "flow-fixture-host-grant";
 #[cfg(unix)]
 const REMOTE_FLOW_TOKEN: [u8; 32] = [71; 32];
 #[cfg(unix)]

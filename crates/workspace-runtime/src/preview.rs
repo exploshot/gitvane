@@ -38,6 +38,30 @@ pub trait PreviewClock: Send + Sync {
     fn now(&self) -> Instant;
 }
 
+type PreviewLauncherResolver = dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync;
+
+struct ReloadingPreviewLauncher {
+    resolve: Arc<PreviewLauncherResolver>,
+}
+
+impl PreviewGuestLauncher for ReloadingPreviewLauncher {
+    fn managed_image(&self, toolchain: &str) -> Result<Option<String>> {
+        (self.resolve)()?.managed_image(toolchain)
+    }
+
+    fn managed_images(&self) -> Result<BTreeMap<&'static str, String>> {
+        (self.resolve)()?.managed_images()
+    }
+
+    fn launch(
+        &self,
+        request: PreviewLaunchRequest<'_>,
+        record: &dyn Fn(PreviewVmOwnership) -> Result<()>,
+    ) -> Result<Arc<dyn PreviewGuest>> {
+        (self.resolve)()?.launch(request, record)
+    }
+}
+
 pub struct SystemPreviewClock;
 
 impl PreviewClock for SystemPreviewClock {
@@ -316,23 +340,32 @@ impl PreviewService {
         app_data_dir: &Path,
         resource_dir: Option<&Path>,
     ) -> Self {
-        let launcher: Arc<dyn PreviewGuestLauncher> = match resource_dir {
-            Some(resource_dir) => {
-                match crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, app_data_dir) {
-                    Ok(bundle) => Arc::new(bundle.preview_launcher()),
-                    Err(error) => Arc::new(
-                        agents::microvm::preview::MicroVmPreviewLauncher::unavailable(error),
-                    ),
-                }
-            }
-            None => Arc::new(agents::microvm::preview::MicroVmPreviewLauncher::unavailable(
-                Error::MicroVmRefused {
-                    stage: shared_errors::MicroVmStage::Artifact,
-                    reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
-                },
-            )),
-        };
+        let resource_dir = resource_dir.map(Path::to_path_buf);
+        let app_data_dir = app_data_dir.to_path_buf();
+        let resolve: Arc<PreviewLauncherResolver> = Arc::new(move || {
+            let resource_dir = resource_dir.as_deref().ok_or(Error::MicroVmRefused {
+                stage: shared_errors::MicroVmStage::Artifact,
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+            })?;
+            let bundle =
+                crate::agent_run_microvm::MicroVmBundle::locate(resource_dir, &app_data_dir)?;
+            Ok(Arc::new(bundle.replaceable_preview_launcher()))
+        });
+        let launcher: Arc<dyn PreviewGuestLauncher> =
+            Arc::new(ReloadingPreviewLauncher { resolve });
         Self::with_launcher_and_clock(store, launcher, Arc::new(SystemPreviewClock))
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_launcher_resolver_for_test(
+        store: Arc<SqlStore>,
+        resolve: Arc<dyn Fn() -> Result<Arc<dyn PreviewGuestLauncher>> + Send + Sync>,
+    ) -> Self {
+        Self::with_launcher_and_clock(
+            store,
+            Arc::new(ReloadingPreviewLauncher { resolve }),
+            Arc::new(SystemPreviewClock),
+        )
     }
 
     fn drain_recorded_residue_with(
@@ -793,17 +826,25 @@ impl PreviewService {
         identity: &PreviewIdentity,
         context: &ResolutionContext,
         detection_only: bool,
-    ) -> PreviewConfigurationOutcome {
+    ) -> Result<PreviewConfigurationOutcome> {
         if identity.validate().is_err() {
-            return PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision);
+            return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Revision));
         }
-        crate::preview_configuration::preview_configuration(
+        let images = match self.launcher.managed_images() {
+            Ok(images) => images,
+            Err(Error::MicroVmRefused {
+                reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
+                ..
+            }) => return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)),
+            Err(error) => return Err(error),
+        };
+        Ok(crate::preview_configuration::preview_configuration(
             repository_path,
             &identity.revision,
             context,
-            &|toolchain| self.launcher.managed_image(toolchain),
+            &|toolchain| images.get(toolchain).cloned(),
             detection_only,
-        )
+        ))
     }
 
     pub async fn configuration_context(

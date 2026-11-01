@@ -299,7 +299,10 @@ fn staged_agent_worktree_gitdir_resolves_within_guest_root_and_commits() {
         host_pointer
     );
     share.revalidate().expect("host share remains valid");
-    share.clear_mount_identity().expect("clear host mount nonce");
+    assert!(bundle_path.is_file());
+    share.release().expect("release host share");
+    assert!(!bundle_path.exists());
+    assert!(!fixture.identity.canonical_path.join(MOUNT_NONCE_FILE).exists());
     let inspection = git_engine::inspect_agent_worktree(
         fixture.checkout.to_str().expect("checkout path"),
         &fixture.identity,

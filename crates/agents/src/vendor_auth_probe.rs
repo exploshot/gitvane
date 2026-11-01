@@ -1,6 +1,6 @@
 use rustix::fs::{
     AtFlags, FlockOperation, Mode, OFlags, RenameFlags, flock, mkdirat, open, openat,
-    renameat_with, unlinkat,
+    renameat_with, statat, unlinkat,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -254,6 +254,31 @@ fn effective_credential(directory: &File, name: &OsStr) -> Result<Vec<u8>> {
     }
 }
 
+enum RetiredCredential<'a> {
+    Temporary(FileIdentity),
+    Managed(&'a ManagedSnapshot),
+}
+
+impl RetiredCredential<'_> {
+    fn matches(&self, directory: &File, name: &str) -> Result<Option<bool>> {
+        match self {
+            Self::Temporary(own) => match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(metadata) => Ok(Some(
+                    i128::from(own.device) == i128::from(metadata.st_dev)
+                        && i128::from(own.inode) == i128::from(metadata.st_ino),
+                )),
+                Err(rustix::io::Errno::NOENT) => Ok(None),
+                Err(_) => Err(unavailable()),
+            },
+            Self::Managed(previous) => {
+                read_managed_bytes_snapshot_with_mode(directory, name, false).map(|snapshot| {
+                    snapshot.map(|(identity, bytes)| previous.matches(identity, &bytes))
+                })
+            }
+        }
+    }
+}
+
 struct PendingPublication<'a> {
     directory: &'a File,
     settlement: File,
@@ -328,14 +353,13 @@ impl PendingPublication<'_> {
         Err(Error::CredentialPublicationPreserved { path: self.preserved_path() })
     }
 
-    fn discard(&self, own: FileIdentity, bytes: &[u8]) -> Result<()> {
-        self.settle(own, bytes, |_: &Path| {})
+    fn discard(&self, own: FileIdentity) -> Result<()> {
+        self.settle(RetiredCredential::Temporary(own), |_: &Path| {})
     }
 
     fn settle(
         &self,
-        own: FileIdentity,
-        bytes: &[u8],
+        expected: RetiredCredential<'_>,
         before_rename: impl FnOnce(&Path),
     ) -> Result<()> {
         before_rename(&self.settled_path());
@@ -346,23 +370,23 @@ impl PendingPublication<'_> {
             self.settled_name.as_str(),
             RenameFlags::NOREPLACE,
         ) {
-            Ok(()) => self.reconcile(self.settled_name.as_str(), self.settled_path(), own, bytes),
-            Err(_) => self.reconcile(self.name.as_str(), self.temporary_path(), own, bytes),
+            Ok(()) => self.reconcile(self.settled_name.as_str(), self.settled_path(), expected),
+            Err(_) => self.reconcile(self.name.as_str(), self.temporary_path(), expected),
         }
     }
 
-    fn reconcile(&self, name: &str, path: PathBuf, own: FileIdentity, bytes: &[u8]) -> Result<()> {
+    fn reconcile(&self, name: &str, path: PathBuf, expected: RetiredCredential<'_>) -> Result<()> {
         self.settlement
             .set_permissions(std::fs::Permissions::from_mode(PRIVATE_SETTLEMENT_MODE))
             .map_err(|_| Error::CredentialPublicationPreserved { path: path.clone() })?;
-        match read_managed_bytes_snapshot_with_mode(&self.settlement, name, false) {
-            Ok(Some((identity, current))) if own.same_file(identity) && current == bytes => {
+        match expected.matches(&self.settlement, name) {
+            Ok(Some(true)) => {
                 unlinkat(&self.settlement, name, AtFlags::empty())
                     .map_err(|_| Error::CredentialPublicationPreserved { path })?;
                 self.finish_empty()
             }
             Ok(None) => self.finish_empty(),
-            Ok(Some(_)) | Err(_) => self.preserve_named(name, path),
+            Ok(Some(false)) | Err(_) => self.preserve_named(name, path),
         }
     }
 }
@@ -413,6 +437,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
         bytes,
         CredentialPublicationHooks {
             before_write: |_: &Path| Ok(()),
+            read_metadata: File::metadata,
             before_publish: || {},
             after_publish: || {},
             before_cleanup: || {},
@@ -429,6 +454,7 @@ pub struct CredentialPublicationHooks<
     BeforeSettlement,
 > {
     pub before_write: BeforeWrite,
+    pub read_metadata: fn(&File) -> std::io::Result<std::fs::Metadata>,
     pub before_publish: BeforePublish,
     pub after_publish: AfterPublish,
     pub before_cleanup: BeforeCleanup,
@@ -453,6 +479,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         bytes,
         CredentialPublicationHooks {
             before_write: |_: &Path| Ok(()),
+            read_metadata: File::metadata,
             before_publish,
             after_publish,
             before_cleanup: || {},
@@ -572,36 +599,20 @@ fn replace_selected_cli_credential_with_interleaving(
                 return Err(unavailable());
             }
         };
-    let created = match pending.metadata() {
-        Ok(metadata) => FileIdentity::of(&metadata),
-        Err(_) => {
-            publication.preserve()?;
-            return Err(unavailable());
-        }
-    };
     let written = (hooks.before_write)(&publication.settled_path())
         .and_then(|()| {
             pending.set_permissions(std::fs::Permissions::from_mode(PRIVATE_CREDENTIAL_MODE))
         })
         .and_then(|()| pending.write_all(&record_bytes))
         .and_then(|()| pending.sync_all())
-        .and_then(|()| pending.metadata());
+        .and_then(|()| (hooks.read_metadata)(&pending));
     let published = match written {
         Ok(metadata) => FileIdentity::of(&metadata),
         Err(_) => {
-            match read_managed_bytes_snapshot_with_mode(
-                &publication.settlement,
-                publication.name.as_str(),
-                false,
-            ) {
-                Ok(Some((identity, current)))
-                    if created.same_file(identity) && record_bytes.starts_with(&current) =>
-                {
-                    publication.discard(created, &current)?;
-                }
-                Ok(None) => publication.finish_empty()?,
-                Ok(Some(_)) | Err(_) => publication.preserve()?,
-            }
+            let metadata = pending.metadata().map_err(|_| {
+                Error::CredentialPublicationPreserved { path: publication.temporary_path() }
+            })?;
+            publication.discard(FileIdentity::of(&metadata))?;
             return Err(unavailable());
         }
     };
@@ -610,26 +621,26 @@ fn replace_selected_cli_credential_with_interleaving(
             snapshot.is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
         }
         Err(error) => {
-            publication.discard(published, &record_bytes)?;
+            publication.discard(published)?;
             return Err(error);
         }
     };
     if !unchanged {
-        publication.discard(published, &record_bytes)?;
+        publication.discard(published)?;
         return Ok(CredentialPublication::ConcurrentLoginRestored);
     }
     (hooks.before_publish)();
     let _lock = match lock_managed(&directory) {
         Ok(lock) => lock,
         Err(error) => {
-            publication.discard(published, &record_bytes)?;
+            publication.discard(published)?;
             return Err(error);
         }
     };
     let current_managed = match read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            publication.discard(published, &record_bytes)?;
+            publication.discard(published)?;
             return Err(error);
         }
     };
@@ -639,7 +650,7 @@ fn replace_selected_cli_credential_with_interleaving(
         _ => false,
     };
     if !managed_unchanged {
-        publication.discard(published, &record_bytes)?;
+        publication.discard(published)?;
         return Ok(CredentialPublication::ConcurrentWritesPreserved);
     }
     match previous {
@@ -647,11 +658,11 @@ fn replace_selected_cli_credential_with_interleaving(
             if exchange_managed(&publication.settlement, publication.name.as_str(), &directory)
                 .is_err()
             {
-                publication.discard(published, &record_bytes)?;
+                publication.discard(published)?;
                 return Err(unavailable());
             }
             (hooks.before_cleanup)();
-            publication.settle(previous.identity, &previous.bytes, hooks.before_settlement)?;
+            publication.settle(RetiredCredential::Managed(&previous), hooks.before_settlement)?;
         }
         None => {
             match renameat_with(
@@ -666,11 +677,11 @@ fn replace_selected_cli_credential_with_interleaving(
                     publication.finish_empty()?;
                 }
                 Err(rustix::io::Errno::EXIST) => {
-                    publication.discard(published, &record_bytes)?;
+                    publication.discard(published)?;
                     return Ok(CredentialPublication::ConcurrentWritesPreserved);
                 }
                 Err(_) => {
-                    publication.discard(published, &record_bytes)?;
+                    publication.discard(published)?;
                     return Err(unavailable());
                 }
             }

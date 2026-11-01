@@ -47,7 +47,7 @@ pub enum RunnerControlFrame {
     OutputTruncated { dropped_bytes: u64 },
     OutputFrameLimitExceeded,
     EgressDenied { host: EgressHost, reason: EgressDenyReason },
-    EgressAllowed { host: EgressHost },
+    EgressAllowed { host: EgressHost, status: u16, elapsed_ms: u64 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,8 +191,12 @@ fn map_vm_output(event: SessionEvent, last_sequence: &mut u64) -> Result<RunnerO
         SessionEvent::EgressDenied { host, reason, .. } => {
             RunnerOutputFrame::Control(RunnerControlFrame::EgressDenied { host, reason })
         }
-        SessionEvent::EgressAllowed { host, .. } => {
-            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed { host })
+        SessionEvent::EgressAllowed { host, status, elapsed_ms, .. } => {
+            RunnerOutputFrame::Control(RunnerControlFrame::EgressAllowed {
+                host,
+                status,
+                elapsed_ms,
+            })
         }
         SessionEvent::Exited { outcome, .. } => {
             if let GuestExit::Refused { reason } = outcome {

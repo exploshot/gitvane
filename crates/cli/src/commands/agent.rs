@@ -114,6 +114,10 @@ const RETENTION_SET_ABOUT: &str = "Set model pool history retention from JSON";
 const START_COMMAND: &str = "agent.run.start";
 const SHOW_COMMAND: &str = "agent.run.show";
 const REPOSITORY_CONFLICT_LABEL: &str = "repository-conflict";
+const EGRESS_DENIED_OVERFLOW_LABEL: &str = "egress-denied-overflow";
+const EGRESS_ALLOWED_OVERFLOW_LABEL: &str = "egress-allowed-overflow";
+const EGRESS_ALLOWED_LABEL: &str = "egress-allowed";
+const EGRESS_DENIED_LABEL: &str = "egress-denied";
 const OUTPUT_COMMAND: &str = "agent.run.output";
 const DETAIL_COMMAND: &str = "agent.run.detail";
 const LIST_COMMAND: &str = "agent.run.list";
@@ -1478,19 +1482,31 @@ fn run_detail_line(detail: &AgentRunDetail) -> String {
 fn detail_text(detail: &AgentRunDetail) -> String {
     let mut lines = vec![run_detail_line(detail)];
     if detail.egress_denial_overflow > 0 {
-        lines.push(format!("egress-denied-overflow\t{}", detail.egress_denial_overflow));
+        lines.push(format!("{EGRESS_DENIED_OVERFLOW_LABEL}\t{}", detail.egress_denial_overflow));
     }
+    if detail.egress_allowed_overflow > 0 {
+        lines.push(format!("{EGRESS_ALLOWED_OVERFLOW_LABEL}\t{}", detail.egress_allowed_overflow));
+    }
+    let mut allowed_lines = detail.egress_allowed.iter().take(MAX_HUMAN_ROWS).map(|allowed| {
+        format!(
+            "{EGRESS_ALLOWED_LABEL}\t{}\t{}\t{}\t{}",
+            field(&allowed.host),
+            allowed.status,
+            allowed.elapsed_ms,
+            allowed.observed_at_ms
+        )
+    });
     let mut denials: Vec<_> = detail.egress_denials.iter().collect();
     denials.sort_by(|left, right| {
         right.count.cmp(&left.count).then_with(|| left.host.cmp(&right.host))
     });
-    lines.extend(denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
+    let mut denial_lines = denials.into_iter().take(MAX_HUMAN_ROWS).map(|denial| {
         let port = match denial.port {
             Some(port) => port.to_string(),
             None => "unknown".to_owned(),
         };
         format!(
-            "egress-denied\t{}\t{}\t{:?}\t{}\t{}\t{}",
+            "{EGRESS_DENIED_LABEL}\t{}\t{}\t{:?}\t{}\t{}\t{}",
             field(&denial.host),
             port,
             denial.reason,
@@ -1498,7 +1514,15 @@ fn detail_text(detail: &AgentRunDetail) -> String {
             denial.first_seen_at_ms,
             denial.last_seen_at_ms
         )
-    }));
+    });
+    if let Some(first_denial) = denial_lines.next() {
+        lines.push(first_denial);
+    }
+    if let Some(first_allowed) = allowed_lines.next() {
+        lines.push(first_allowed);
+    }
+    lines.extend(denial_lines);
+    lines.extend(allowed_lines);
     lines.extend(detail.steps.iter().take(MAX_HUMAN_ROWS).map(|step| {
         format!("{}\t{:?}\t{:?}\t{}", step.sequence, step.kind, step.state, step.revision)
     }));

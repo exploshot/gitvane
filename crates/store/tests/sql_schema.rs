@@ -1,22 +1,22 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_artifacts, agent_egress_denial_overflow, agent_egress_denials,
-    agent_egress_host_approvals, agent_run_inbox_wakes, agent_run_process_identity,
-    agent_run_provenance, agent_run_steps, agent_run_unread_output, agent_run_usage,
-    agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state, bus_deliveries,
-    bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor, bus_threads,
-    conditional_request_validator, conflict_agent_drafts, dependency_analysis_provenance,
-    draft_comment, dropped_entity_change, durable_account_registry, durable_app_settings,
-    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
-    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
-    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    flow_definitions, flow_execution_agent_runs, flow_executions, flow_simulations, flow_versions,
-    local_agent_review_reports, local_agent_review_suggestions, local_check_definitions,
-    local_check_runs, local_pull_request_projection, local_task_launch_profile,
-    mcp_approval_boundaries, mcp_approval_policy_digests, mcp_approval_scope,
-    mcp_server_activations, mcp_tool_approvals, microvm_residue, microvm_sessions,
-    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    advisory_corpus_pointer, agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
+    agent_egress_denial_overflow, agent_egress_denials, agent_egress_host_approvals,
+    agent_run_inbox_wakes, agent_run_process_identity, agent_run_provenance, agent_run_steps,
+    agent_run_unread_output, agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls,
+    bus_clock_state, bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals,
+    bus_retention_cursor, bus_threads, conditional_request_validator, conflict_agent_drafts,
+    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
+    durable_app_settings, durable_authorized_repositories, durable_import_completion,
+    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
+    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
+    durable_worktree_view_state, flow_definitions, flow_execution_agent_runs, flow_executions,
+    flow_simulations, flow_versions, local_agent_review_reports, local_agent_review_suggestions,
+    local_check_definitions, local_check_runs, local_pull_request_projection,
+    local_task_launch_profile, mcp_approval_boundaries, mcp_approval_policy_digests,
+    mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
+    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
     pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
     preview_settings, preview_vm_ownership, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
@@ -1510,6 +1510,27 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64)>(&mut connection)
         .expect("microVM residue projection");
     assert!(microvm_residue_rows.is_empty());
+    covered += 1;
+
+    agent_egress_allowed::table
+        .select((
+            agent_egress_allowed::run_id,
+            agent_egress_allowed::sequence,
+            agent_egress_allowed::host,
+            agent_egress_allowed::status,
+            agent_egress_allowed::elapsed_ms,
+            agent_egress_allowed::observed_at_ms,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, String, i32, i64, i64)>(&mut connection)
+        .expect("egress allowed projection");
+    covered += 1;
+
+    agent_egress_allowed_overflow::table
+        .select((agent_egress_allowed_overflow::run_id, agent_egress_allowed_overflow::count))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64)>(&mut connection)
+        .expect("egress allowed overflow projection");
     covered += 1;
 
     agent_egress_denials::table

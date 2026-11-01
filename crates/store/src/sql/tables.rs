@@ -6,6 +6,8 @@ pub const AGENT_RUN_USAGE_TABLE: &str = "agent_run_usage";
 pub const AGENT_ARTIFACTS_TABLE: &str = "agent_artifacts";
 pub const AGENT_EGRESS_DENIALS_TABLE: &str = "agent_egress_denials";
 pub const AGENT_EGRESS_DENIAL_OVERFLOW_TABLE: &str = "agent_egress_denial_overflow";
+pub const AGENT_EGRESS_ALLOWED_TABLE: &str = "agent_egress_allowed";
+pub const AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE: &str = "agent_egress_allowed_overflow";
 pub const AGENT_EGRESS_HOST_APPROVALS_TABLE: &str = "agent_egress_host_approvals";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
@@ -110,7 +112,7 @@ pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
 pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
 pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
 pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const SQL_TABLE_NAMES: [&str; 109] = [
+pub const SQL_TABLE_NAMES: [&str; 111] = [
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
     PREVIEW_SETTINGS_TABLE,
@@ -128,6 +130,8 @@ pub const SQL_TABLE_NAMES: [&str; 109] = [
     AGENT_ARTIFACTS_TABLE,
     AGENT_EGRESS_DENIALS_TABLE,
     AGENT_EGRESS_DENIAL_OVERFLOW_TABLE,
+    AGENT_EGRESS_ALLOWED_TABLE,
+    AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE,
     AGENT_EGRESS_HOST_APPROVALS_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,

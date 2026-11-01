@@ -150,7 +150,7 @@ fn assert_denied(outcome: GatewayEgressOutcome, reason: EgressDenyReason) {
 fn assert_allowed(outcome: GatewayEgressOutcome) {
     assert!(matches!(
         outcome.decisions.as_slice(),
-        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed)
+        [decision] if matches!(&decision.verdict, GatewayEgressVerdict::Allowed { .. })
     ));
     assert_eq!(outcome.response.expect("upstream response").status, UPSTREAM_OK);
 }

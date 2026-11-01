@@ -94,7 +94,7 @@ pub enum AgentRunOperation {
 #[serde(tag = "kind", content = "result", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentRunResult {
     Run(AgentRun),
-    Detail(AgentRunDetail),
+    Detail(Box<AgentRunDetail>),
     Output(AgentRunOutput),
     List(AgentRunPage),
     Stats(RepositoryAgentRunStatsOutcome),
@@ -185,7 +185,7 @@ pub async fn execute(
             if Path::new(&detail.run.repository_id) != admission.common() {
                 return Err(refused());
             }
-            Ok(AgentRunResult::Detail(detail))
+            Ok(AgentRunResult::Detail(Box::new(detail)))
         }
         AgentRunOperation::ReadOutput { run_id } => {
             admitted_run(services, admission, run_id).await?;

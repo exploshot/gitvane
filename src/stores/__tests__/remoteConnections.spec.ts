@@ -252,6 +252,33 @@ describe('useRemoteConnectionsStore connect', () => {
     expect(store.recordFor(ENDPOINT)).toBeNull()
   })
 
+  it.each(['cloud-hypervisor', 'virtiofsd', 'manifest.json'])('names missing packaged %s in the message centre', async (name) => {
+    const path = `/usr/lib/GitVane/sidecars/${name}`
+    const message = `remote packaged resource ${path} is missing or untrusted`
+    commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
+    commands.connect.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'remote_connect', message,
+        remoteConnect: {
+          schemaVersion: 2, code: 'resourceDirectoryUnavailable', phase: 'launch',
+          exitCode: null, cleanupCode: null, stagingPath: null,
+        },
+      },
+    })
+    const store = useRemoteConnectionsStore()
+    expect(await store.connect(DRAFT)).toBeNull()
+    expect(store.connectFailure?.code).toBe('resourceDirectoryUnavailable')
+    const messages = useMessagesStore().items
+    expect(messages).toHaveLength(1)
+    expect(messages[0]?.text).toBe(message)
+    expect(store.failureMessage).toBe(message)
+    expect(messages[0]?.text).toContain(path)
+    expect(messages[0]?.text).toContain('/usr/lib/GitVane')
+    expect(messages[0]?.text).toContain('/usr/lib/GitVane/sidecars')
+    expect(store.recordFor(ENDPOINT)).toBeNull()
+  })
+
   it('names both protocol versions in the dialog and message centre', async () => {
     commands.registerWindow.mockResolvedValue({ status: 'ok', data: null })
     commands.connect.mockResolvedValue({

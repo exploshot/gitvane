@@ -334,6 +334,30 @@ pub fn settle_guest_codex_refresh(
     serde_json::to_vec(&guest_response).map_err(|_| refresh_failed())
 }
 
+pub async fn settle_guest_codex_refresh_stream(
+    profile_root: &Path,
+    directory: &Path,
+    pending: GuestCodexRefresh,
+    status: u16,
+    mut receiver: tokio::sync::mpsc::Receiver<Result<Option<Vec<u8>>>>,
+) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    loop {
+        match receiver.recv().await {
+            Some(Ok(Some(chunk))) => {
+                let length = body.len().checked_add(chunk.len()).ok_or_else(refresh_failed)?;
+                if length > MAX_REFRESH_RESPONSE_BYTES {
+                    return Err(refresh_failed());
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Some(Ok(None)) => break,
+            Some(Err(_)) | None => return Err(refresh_failed()),
+        }
+    }
+    settle_guest_codex_refresh(profile_root, directory, pending, status, &body)
+}
+
 pub async fn prepare_guest_subscription_credential(
     tool: AccountToolKind,
     profile_root: &Path,

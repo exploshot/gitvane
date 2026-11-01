@@ -197,7 +197,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             IpcErrorCode::AgentRunLimitAttemptsExhausted,
         ),
         (
-            AgentRunError::IsolationUnavailable { required: "microVm".into() },
+            AgentRunError::IsolationUnavailable {
+                required: "microVm".into(),
+                micro_vm_refusal: None,
+            },
             IpcErrorCode::AgentRunIsolationUnavailable,
         ),
         (

@@ -2866,6 +2866,7 @@ impl ReadHandler for DaemonReadBinding {
                 let host = self.agent_run_host.as_ref().ok_or_else(|| Error::AgentRun {
                     reason: AgentRunError::IsolationUnavailable {
                         required: PERSISTENT_AGENT_RUN_HOST.to_owned(),
+                        micro_vm_refusal: None,
                     },
                 })?;
                 let (runs, store) = host.current()?;

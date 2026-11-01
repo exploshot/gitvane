@@ -11,7 +11,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use workspace_runtime::hunk_id::list_hunks;
+use workspace_runtime::hunk_id::{list_hunks, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::MutationResult;
 
 const OUTSIDE_REPO_PATH: &str = "../outside.txt";
@@ -623,6 +623,51 @@ fn stale_hunk_digest_refuses_without_changing_index() {
 }
 
 #[test]
+fn stage_hunk_refreshes_after_an_edit_before_the_command_starts() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let initial = String::from_utf8(index_blob(&fixture.repo)).unwrap();
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines >= 2);
+    assert_eq!(ids.len(), changed_lines);
+    let path = fixture.path.join(TRACKED);
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("changed 2\n", "changed 2\nindependent insertion\n");
+    fs::write(&path, &edited).unwrap();
+    let refreshed_ids = hunk_ids(&fixture.path, false);
+    assert_eq!(refreshed_ids.len(), ids.len());
+    assert_ne!(refreshed_ids[1], ids[1]);
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--hunk", &ids[1]]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), initial.replace("line 25\n", "changed 25\n").as_bytes());
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+}
+
+#[test]
+fn unstage_hunk_refreshes_after_an_index_edit_before_the_command_starts() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    assert_eq!(json_in(&fixture.path, ["stage", TRACKED]).0, 0);
+    let ids = hunk_ids(&fixture.path, true);
+    assert!(changed_lines >= 2);
+    assert_eq!(ids.len(), changed_lines);
+    let path = fixture.path.join(TRACKED);
+    let edited = fs::read_to_string(&path)
+        .unwrap()
+        .replace("changed 2\n", "changed 2\nindependent insertion\n");
+    fs::write(&path, &edited).unwrap();
+    assert_eq!(json_in(&fixture.path, ["stage", TRACKED]).0, 0);
+    let refreshed_ids = hunk_ids(&fixture.path, true);
+    assert_eq!(refreshed_ids.len(), ids.len());
+    assert_ne!(refreshed_ids[1], ids[1]);
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "--hunk", &ids[1]]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_stage_success(&reply, "unstage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), edited.replace("changed 25\n", "line 25\n").as_bytes());
+    assert_eq!(fs::read_to_string(path).unwrap(), edited);
+}
+
+#[test]
 fn malformed_hunk_id_is_invalid_input() {
     let fixture = repository();
     let before = index_blob(&fixture.repo);
@@ -630,7 +675,12 @@ fn malformed_hunk_id_is_invalid_input() {
         ("missing", "hunk_id_invalid"),
         ("tracked.txt:0:XYZ", "hunk_id_invalid"),
         ("tracked.txt:00:1234567890abcdef", "hunk_id_invalid"),
-        ("../outside:0:1234567890abcdef", "validation"),
+        ("tracked.txt:0:1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:00:1234567890abcdef.1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:1234567890abcdef.X234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:X234567890abcdef.1234567890abcdef", "hunk_id_invalid"),
+        ("tracked.txt:0:1234567890abcdef.1234567890abcdef.extra", "hunk_id_invalid"),
+        ("../outside:0:1234567890abcdef.1234567890abcdef", "validation"),
     ] {
         for command in ["stage", "unstage"] {
             let (exit, reply) = json_in(&fixture.path, [command, "--hunk", id]);
@@ -1378,6 +1428,134 @@ async fn stale_selection_retries_with_the_refreshed_hunk_selection() {
     assert!(result.is_ok());
     assert_eq!(reads, 2);
     assert_eq!(applied, ["old-selection", "fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_refreshes_when_the_first_read_is_already_fresh() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    assert!(matches!(resolve_selection(&id, &refreshed), Err(Error::HunkIdStale { .. })));
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Ok(()) }
+        },
+    )
+    .await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_does_not_refresh_again_after_the_recovered_selection_is_stale() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1,1 +1,1 @@", "after\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = Vec::new();
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |selection| {
+            applied.push(selection.id);
+            async { Err(Error::StaleHunkSelection.into()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), "stale_hunk_selection");
+    assert_eq!(reads, 2);
+    assert_eq!(applied, ["fresh-selection"]);
+}
+
+#[tokio::test]
+async fn stale_id_rejects_changed_content_without_applying_when_the_first_read_is_fresh() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let refreshed = hunk_snapshot("fresh-selection", "@@ -1 +1 @@", "edited\n");
+    let id = snapshot_id(&previous);
+    let mut reads = 0_usize;
+    let mut applied = 0_usize;
+    let result = retry_stale_selection(
+        &id,
+        || {
+            reads += 1;
+            let file = refreshed.clone();
+            async move { Ok(file) }
+        },
+        |_| {
+            applied += 1;
+            async { Ok(()) }
+        },
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code(), Error::HunkIdStale { id }.code());
+    assert_eq!(reads, 2);
+    assert_eq!(applied, 0);
+}
+
+#[test]
+fn refreshed_hunk_identity_rejects_moved_ambiguous_binary_and_unselectable_changes() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    assert_eq!(previous.hunks.len(), 1);
+    assert_eq!(previous.hunks[0].lines.len(), 2);
+    let id = snapshot_id(&previous);
+    let mut moved = previous.clone();
+    moved.hunks[0].lines[0].old_lineno = Some(2);
+    let mut ambiguous = previous.clone();
+    ambiguous.hunks.push(previous.hunks[0].clone());
+    let mut binary = previous.clone();
+    binary.binary = true;
+    let mut unselectable = previous.clone();
+    unselectable.hunks[0].selection = None;
+    let mut replaced = previous.clone();
+    replaced.hunks[0].lines.insert(
+        1,
+        DiffLine {
+            content: "replacement\n".to_owned(),
+            raw_content: b"replacement\n".to_vec(),
+            ..previous.hunks[0].lines[1].clone()
+        },
+    );
+    for (name, file) in [
+        ("moved", moved),
+        ("ambiguous", ambiguous),
+        ("binary", binary),
+        ("unselectable", unselectable),
+        ("replaced", replaced),
+    ] {
+        assert!(
+            matches!(resolve_refreshed_selection(&id, &file), Err(Error::HunkIdStale { .. })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn refreshed_hunk_identity_survives_a_changed_hunk_index() {
+    let previous = hunk_snapshot("old-selection", "@@ -1 +1 @@", "after\n");
+    let mut listing = previous.clone();
+    let mut unrelated = previous.hunks[0].clone();
+    unrelated.old_start = 10;
+    unrelated.lines[0].old_lineno = Some(10);
+    listing.hunks.insert(0, unrelated);
+    let entries = list_hunks(&[listing]).unwrap();
+    assert_eq!(entries.len(), 2);
+    let id = &entries[1].id;
+    assert!(matches!(resolve_selection(id, &previous), Err(Error::HunkIdStale { .. })));
+    assert_eq!(resolve_refreshed_selection(id, &previous).unwrap().id, "old-selection");
 }
 
 #[tokio::test]

@@ -30,7 +30,19 @@ function oldAnchor(hunk: DiffHunk, index: number): number {
 }
 
 function changedKeys(hunk: DiffHunk): string[] {
-  return changedIndices(hunk).map(index => lineKey(hunk.lines[index]!))
+  return changedIndices(hunk).map(index => anchoredKey(hunk, index))
+}
+
+function anchoredKey(hunk: DiffHunk, index: number): string {
+  return JSON.stringify([oldAnchor(hunk, index), lineKey(hunk.lines[index]!)])
+}
+
+function changeBlockKeys(hunk: DiffHunk, index: number): string[] {
+  let start = index
+  let end = index + 1
+  while (start > 0 && hunk.lines[start - 1]!.origin !== 'context') start -= 1
+  while (end < hunk.lines.length && hunk.lines[end]!.origin !== 'context') end += 1
+  return hunk.lines.slice(start, end).map((_, offset) => anchoredKey(hunk, start + offset))
 }
 
 function sameKeys(left: string[], right: string[]): boolean {
@@ -59,6 +71,7 @@ function remapLines(lines: HunkLineSelection, previous: DiffHunk, next: DiffHunk
     if (originalMatches.length !== 1 || refreshedMatches.length !== 1) return { kind: 'ambiguous' }
     const nextIndex = refreshedMatches[0]
     if (nextIndex === undefined) return { kind: 'missing' }
+    if (!sameKeys(changeBlockKeys(previous, index), changeBlockKeys(next, nextIndex))) return { kind: 'missing' }
     lineIndices.push(nextIndex)
   }
   return new Set(lineIndices).size === lineIndices.length

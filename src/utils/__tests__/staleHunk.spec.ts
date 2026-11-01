@@ -44,12 +44,46 @@ describe('resolveRefreshedHunk', () => {
     })
   })
 
-  it('preserves a selected line when an unselected line is added to the hunk', () => {
+  it('refuses a selected line when its change block gains another line', () => {
     const added = { ...mixedHunk.lines[2]!, content: 'another change\n', rawContent: [110] }
     const next = hunkWith('new-id', { lines: [...mixedHunk.lines.slice(0, 2), added, ...mixedHunk.lines.slice(2)] })
     const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
     expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
-      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'lines', lineIndices: [3] } },
+      kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged,
+    })
+  })
+
+  it('preserves a selected line when a separate change block is added', () => {
+    const added = { ...mixedHunk.lines[2]!, content: 'another change\n', rawContent: [110] }
+    const next = hunkWith('new-id', { lines: [...mixedHunk.lines, added] })
+    const lineSource: StaleHunkSource = { ...source, selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    expect(resolveRefreshedHunk([fileWith(next)], lineSource)).toEqual({
+      kind: 'resolved', selection: { id: 'new-id', lines: { kind: 'lines', lineIndices: [2] } },
+    })
+  })
+
+  it('refuses an edited selected addition replaced by equal text at the same anchor', async () => {
+    const selected = { ...mixedHunk.lines[2]!, content: 'A\n', rawContent: [65, 10] }
+    const rewritten = { ...selected, content: 'C\n', rawContent: [67, 10] }
+    const previous = hunkWith('old-id', { lines: [...mixedHunk.lines.slice(0, 2), selected, mixedHunk.lines[3]!] })
+    const next = hunkWith('new-id', { lines: [...previous.lines.slice(0, 2), rewritten,
+      { ...selected, newLineno: 10 }, previous.lines[3]!] })
+    const lineSource: StaleHunkSource = { ...source, hunk: previous,
+      selection: { id: 'old-id', lines: { kind: 'lines', lineIndices: [2] } } }
+    const refreshed = resolveRefreshedHunk([fileWith(next)], lineSource)
+    expect(refreshed).toEqual({ kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged })
+    const apply = vi.fn().mockResolvedValue({ status: 'error', error: { code: STALE_HUNK_ERROR_CODE, message: 'stale' } })
+    const result = await applyWithStaleRefresh(lineSource, apply, async () => refreshed)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ status: 'error', error: { code: STALE_HUNK_ERROR_CODE,
+      message: STALE_HUNK_COPY[STALE_HUNK_REASON.hunkChanged](PATH) } })
+  })
+
+  it('refuses a whole hunk whose changes move to another old-file anchor', () => {
+    const next = hunkWith('new-id', { lines: [mixedHunk.lines[0]!, mixedHunk.lines[3]!,
+      { ...mixedHunk.lines[1]!, oldLineno: 11 }, { ...mixedHunk.lines[2]!, newLineno: 11 }] })
+    expect(resolveRefreshedHunk([fileWith(next)], source)).toEqual({
+      kind: 'unresolved', reason: STALE_HUNK_REASON.hunkChanged,
     })
   })
 

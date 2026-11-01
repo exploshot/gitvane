@@ -5,9 +5,9 @@ use crate::views;
 use clap::Args;
 use git_engine::{StagePathspecOutcome, StagePathspecWarning};
 use shared_errors::Error;
-use shared_types::{DiffFile, DiffHunk, DiffLineOrigin, DiffTarget, HunkSelection};
+use shared_types::{DiffFile, DiffTarget, HunkSelection};
 use std::future::Future;
-use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
+use workspace_runtime::hunk_id::{parse_hunk_id, resolve_refreshed_selection, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -170,40 +170,6 @@ async fn apply_hunk_selection(
     validate_hunk_result(&result, staged)
 }
 
-fn same_changed_lines(left: &DiffHunk, right: &DiffHunk) -> bool {
-    left.lines
-        .iter()
-        .filter(|line| line.origin != DiffLineOrigin::Context)
-        .map(|line| (line.origin, line.raw_content.as_slice()))
-        .eq(right
-            .lines
-            .iter()
-            .filter(|line| line.origin != DiffLineOrigin::Context)
-            .map(|line| (line.origin, line.raw_content.as_slice())))
-}
-
-fn refreshed_selection(
-    id: &str,
-    previous: &DiffFile,
-    next: &DiffFile,
-) -> Result<HunkSelection, Failure> {
-    let parsed = parse_hunk_id(id)?;
-    if next.new_path.as_deref().or(next.old_path.as_deref()) != Some(parsed.path) {
-        return Err(Error::HunkIdStale { id: id.to_owned() }.into());
-    }
-    let original =
-        previous.hunks.get(parsed.index).ok_or_else(|| Error::HunkIdStale { id: id.to_owned() })?;
-    let mut matches = next
-        .hunks
-        .iter()
-        .filter(|hunk| hunk.old_start == original.old_start && same_changed_lines(original, hunk));
-    let matched = matches.next().ok_or_else(|| Error::HunkIdStale { id: id.to_owned() })?;
-    if matches.next().is_some() {
-        return Err(Error::HunkIdStale { id: id.to_owned() }.into());
-    }
-    matched.selection.clone().ok_or_else(|| Error::HunkIdStale { id: id.to_owned() }.into())
-}
-
 pub async fn retry_stale_selection<Read, ReadPending, Apply, ApplyPending>(
     id: &str,
     mut read: Read,
@@ -215,12 +181,20 @@ where
     Apply: FnMut(HunkSelection) -> ApplyPending,
     ApplyPending: Future<Output = Result<(), Failure>>,
 {
+    parse_hunk_id(id)?;
     let previous = read().await?;
-    let selection = resolve_selection(id, &previous)?;
+    let selection = match resolve_selection(id, &previous) {
+        Ok(selection) => selection,
+        Err(Error::HunkIdStale { .. }) => {
+            let next = read().await?;
+            return apply(resolve_refreshed_selection(id, &next)?).await;
+        }
+        Err(error) => return Err(error.into()),
+    };
     match apply(selection).await {
         Err(failure) if failure.code() == STALE_SELECTION_CODE => {
             let next = read().await?;
-            let selection = refreshed_selection(id, &previous, &next)?;
+            let selection = resolve_refreshed_selection(id, &next)?;
             apply(selection).await
         }
         outcome => outcome,

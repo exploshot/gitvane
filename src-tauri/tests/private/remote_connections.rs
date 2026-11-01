@@ -1915,6 +1915,7 @@ fn connect_error_variant(error: &ConnectError) -> &'static str {
         ConnectError::InvalidIntent { .. } => "InvalidIntent",
         ConnectError::InputTooLarge => "InputTooLarge",
         ConnectError::UnsupportedHost => "UnsupportedHost",
+        ConnectError::AppArmorProfileUnavailable { .. } => "AppArmorProfileUnavailable",
         ConnectError::ConsentMissing => "ConsentMissing",
         ConnectError::ConsentArtifactUnapproved => "ConsentArtifactUnapproved",
         ConnectError::ConsentUnreadable => "ConsentUnreadable",
@@ -1957,6 +1958,11 @@ fn ipc_error_maps_every_connect_error_variant_to_a_code_and_a_structured_payload
         ),
         (ConnectError::InputTooLarge, IpcErrorCode::RemoteConnect, FailureCode::InputTooLarge),
         (ConnectError::UnsupportedHost, IpcErrorCode::RemoteConnect, FailureCode::UnsupportedHost),
+        (
+            ConnectError::AppArmorProfileUnavailable { profile: "gitvane" },
+            IpcErrorCode::RemoteConnect,
+            FailureCode::AppArmorProfileUnavailable,
+        ),
         (ConnectError::ConsentMissing, IpcErrorCode::RemoteConnect, FailureCode::ConsentMissing),
         (
             ConnectError::ConsentArtifactUnapproved,

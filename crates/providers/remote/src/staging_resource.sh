@@ -3,6 +3,11 @@ nonce_hex_bytes=32
 private_file_mode=384
 private_executable_mode=448
 app_data_directory=gitvane-data
+system_sidecar_root=/usr/lib/GitVane
+apparmor_enabled=/sys/module/apparmor/parameters/enabled
+root_uid=0
+non_root_write_mode=18
+single_link=1
 [ "$#" = 9 ] || fail
 [ "$1" = "$arch" ] && [ "$2" = "$uid" ] && [ "$3" = "$home" ] && [ "$4" = "$runtime" ] || fail
 [ "${#5}" = "$digest_hex_bytes" ] || fail
@@ -32,7 +37,34 @@ case "$kind" in
         private_directory "$data"
         parent="$data"
         ;;
-    sidecars) parent="$installed" ;;
+    sidecars)
+        if [ "$os" = linux ] && [ -e "$apparmor_enabled" ]; then
+            enabled=$(cat "$apparmor_enabled") || fail
+            case "$enabled" in
+                Y)
+                    cat > /dev/null || fail
+                    for directory in "$system_sidecar_root" "$system_sidecar_root/sidecars"; do
+                        [ -d "$directory" ] && [ ! -L "$directory" ] || fail
+                        metadata "$directory"
+                        [ "$owner" = "$root_uid" ] && [ "$((mode & non_root_write_mode))" -eq 0 ] || fail
+                    done
+                    destination="$system_sidecar_root/$6"
+                    [ -f "$destination" ] && [ ! -L "$destination" ] || fail
+                    metadata "$destination"
+                    [ "$owner" = "$root_uid" ] && [ "$links" = "$single_link" ] && [ "$((mode & non_root_write_mode))" -eq 0 ] || fail
+                    case "$6" in sidecars/cloud-hypervisor|sidecars/virtiofsd) [ -x "$destination" ] || fail ;; esac
+                    size=$(wc -c < "$destination")
+                    [ "$size" -eq "$7" ] || fail
+                    checksum=$(sha256sum < "$destination")
+                    [ "$checksum" = "$8  -" ] || fail
+                    exit 0
+                    ;;
+                N) ;;
+                *) fail ;;
+            esac
+        fi
+        parent="$installed"
+        ;;
 esac
 directory="$parent/$kind"
 if [ ! -e "$directory" ] && [ ! -L "$directory" ]; then

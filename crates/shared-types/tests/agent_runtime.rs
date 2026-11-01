@@ -662,14 +662,14 @@ fn invalid_request_failure_keeps_its_site_and_legacy_rows_still_decode() {
     assert_eq!(decoded.failure, Some(RunFailure::InvalidRequestAt(site)));
     let legacy: RunFailure = serde_json::from_value(json!("invalidRequest")).expect("legacy row");
     assert_eq!(legacy, RunFailure::InvalidRequest);
-    let every_site = shared_errors::InvalidRequestSite::ALL
-        .iter()
-        .map(|site| {
-            serde_json::to_value(RunFailure::InvalidRequestAt(*site)).expect("site encodes")
-        })
-        .filter(|value| serde_json::from_value::<RunFailure>(value.clone()).is_ok())
-        .count();
-    assert_eq!(every_site, shared_errors::InvalidRequestSite::ALL.len());
+    let sites = shared_errors::InvalidRequestSite::ALL;
+    assert!(!sites.is_empty());
+    for site in sites {
+        let encoded =
+            serde_json::to_value(RunFailure::InvalidRequestAt(*site)).expect("site encodes");
+        let decoded: RunFailure = serde_json::from_value(encoded).expect("site decodes");
+        assert_eq!(decoded, RunFailure::InvalidRequestAt(*site));
+    }
 }
 
 #[test]

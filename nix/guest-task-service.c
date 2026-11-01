@@ -1222,22 +1222,25 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
         close(file);
         return -1;
     }
-    if (metadata.st_size < 0
-        || (uint64_t)metadata.st_size > MAX_STAGED_CONFLICT_BUNDLE_BYTES) {
+    if (metadata.st_size < 0) {
         close(file); return -1;
     }
     int snapshot = memfd_create("gitvane-conflict-bundle", MFD_CLOEXEC | MFD_ALLOW_SEALING);
     if (snapshot < 0) { close(file); return -1; }
+    struct mount_sha256_state hash;
+    mount_sha256_init(&hash);
     uint8_t buffer[BUNDLE_COPY_BYTES];
     for (;;) {
         ssize_t read_bytes = read(file, buffer, sizeof(buffer));
         if (read_bytes < 0 && errno == EINTR) { continue; }
         if (read_bytes < 0 || (uint64_t)read_bytes
-            > MAX_STAGED_CONFLICT_BUNDLE_BYTES - *actual_bytes) {
+            > UINT64_MAX - *actual_bytes) {
             close(file); close(snapshot); return -1;
         }
         if (read_bytes == 0) { break; }
+        mount_sha256_update(&hash, buffer, (size_t)read_bytes);
         *actual_bytes += (uint64_t)read_bytes;
+        if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES) { continue; }
         size_t offset = 0;
         while (offset < (size_t)read_bytes) {
             ssize_t written = write(snapshot, buffer + offset, (size_t)read_bytes - offset);
@@ -1246,28 +1249,19 @@ static int protect_staged_conflict_bundle(const struct task *task, int file,
             offset += (size_t)written;
         }
     }
-    size_t mapped_bytes = (size_t)*actual_bytes;
-    if (close(file) != 0 || (uint64_t)mapped_bytes != *actual_bytes) {
+    if (close(file) != 0) {
         close(snapshot); return -1;
     }
-    void *mapped = NULL;
-    if (mapped_bytes > 0) {
-        mapped = mmap(NULL, mapped_bytes, PROT_READ, MAP_SHARED, snapshot, 0);
-        if (mapped == MAP_FAILED) { close(snapshot); return -1; }
-    }
-    mount_sha256(mapped, mapped_bytes, actual_sha256);
-    if (mapped != NULL && munmap(mapped, mapped_bytes) != 0) {
-        close(snapshot); return -1;
+    mount_sha256_finish(&hash, actual_sha256);
+    if (*actual_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES
+        || task->bundle_expected_bytes != *actual_bytes
+        || memcmp(task->bundle_expected_sha256, actual_sha256,
+            MOUNT_SHA256_BYTES) != 0) {
+        close(snapshot); return STAGED_BUNDLE_MISMATCH;
     }
     if (fcntl(snapshot, F_ADD_SEALS,
             F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) != 0) {
         close(snapshot); return -1;
-    }
-    if (task->bundle_present
-        && (task->bundle_expected_bytes != *actual_bytes
-            || memcmp(task->bundle_expected_sha256, actual_sha256,
-                MOUNT_SHA256_BYTES) != 0)) {
-        close(snapshot); return STAGED_BUNDLE_MISMATCH;
     }
     char source[SETUP_STAGE_PATH_BYTES];
     int length = snprintf(source, sizeof(source), "/proc/self/fd/%d", snapshot);

@@ -365,7 +365,25 @@ fn native_launcher_accepts_relative_and_nested_current_targets() {
             fs::remove_file(&current).unwrap();
         }
         std::os::unix::fs::symlink(target, &current).unwrap();
-        let output = Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output().unwrap();
+        let writer =
+            fs::OpenOptions::new().write(true).open(release.join(EXECUTABLE_NAME)).unwrap();
+        let mut running = Command::new(releases.join(LAUNCHER_NAME))
+            .arg("--help")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        if cfg!(target_os = "linux") {
+            let deadline = Instant::now() + STARTUP_TIMEOUT;
+            while try_exclusive(&release) {
+                assert!(Instant::now() < deadline, "native gv did not acquire its release lease");
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            std::thread::sleep(ROLLBACK_LOCK_WINDOW);
+            assert!(running.try_wait().unwrap().is_none());
+        }
+        drop(writer);
+        let output = running.wait_with_output().unwrap();
         assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));
     }
 }

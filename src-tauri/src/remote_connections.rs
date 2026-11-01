@@ -1683,6 +1683,12 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
             Ok(IpcErrorCode::AgentRunFilteredWorktreeUnavailable)
         }
         "agent_run_session_unavailable" => Ok(IpcErrorCode::AgentRunSessionUnavailable),
+        "agent_run_subscription_refresh_failed" => {
+            Ok(IpcErrorCode::AgentRunSubscriptionRefreshFailed)
+        }
+        "agent_run_host_busy" => Ok(IpcErrorCode::AgentRunHostBusy),
+        "agent_run_host_starting" => Ok(IpcErrorCode::AgentRunHostStarting),
+        "agent_run_host_unavailable" => Ok(IpcErrorCode::AgentRunHostUnavailable),
         "agent_run_lease_occupied" => Ok(IpcErrorCode::AgentRunLeaseOccupied),
         "agent_run_lease_fenced" => Ok(IpcErrorCode::AgentRunLeaseFenced),
         "agent_run_worktree_changed" => Ok(IpcErrorCode::AgentRunWorktreeChanged),
@@ -1759,6 +1765,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "hunk_id_stale" => Ok(IpcErrorCode::Conflict),
         "rate_limited" => Ok(IpcErrorCode::Provider),
         "provider_response" => Ok(IpcErrorCode::Provider),
+        "provider_issue_is_pull_request" => Ok(IpcErrorCode::Provider),
         "provider_refused" => Ok(IpcErrorCode::Provider),
         "provider_not_found" => Ok(IpcErrorCode::Provider),
         "provider_version_below_minimum" => Ok(IpcErrorCode::Provider),
@@ -1789,6 +1796,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         | "remote_connect_input_too_large"
         | "remote_connect_unsupported_host"
         | "remote_connect_apparmor_profile_unavailable"
+        | "remote_connect_resource_directory_unavailable"
         | "remote_connect_consent_missing"
         | "remote_connect_consent_artifact_unapproved"
         | "remote_connect_consent_unreadable"
@@ -1854,6 +1862,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "worktree" => Ok(IpcErrorCode::Worktree),
         "worktree_locked_by_agent" => Ok(IpcErrorCode::WorktreeLockedByAgent),
         "store" => Ok(IpcErrorCode::Store),
+        "store_busy" => Ok(IpcErrorCode::StoreBusy),
         "record_not_found" => Ok(IpcErrorCode::NotFound),
         "migration" => Ok(IpcErrorCode::Migration),
         "peer_database_newer" => Ok(IpcErrorCode::Migration),

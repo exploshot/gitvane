@@ -9,23 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SERVICE = ROOT / 'nix/guest-task-service.c'
 IMAGE = ROOT / 'nix/agent-guest-image.nix'
-PROFILE_CONTROL = ROOT / 'nix/guest-profile-control.h'
 
 
 def setup_harness_source():
     service = SERVICE.read_text()
-    profile_control = PROFILE_CONTROL.read_text()
     start = service.index('static int prepare_setup_output_directory(')
     end = service.index('static int task_memory_ceiling(', start)
-    setup = service[start:end]
-    defines = '\n'.join(line for line in (profile_control + '\n' + service).splitlines()
+    bundle_start = service.index('static int conflict_bundle_path(', start, end)
+    overlay_start = service.index('static int remove_overlay_entry(', bundle_start, end)
+    setup = service[start:bundle_start] + service[overlay_start:end]
+    defines = '\n'.join(line for line in service.splitlines()
                         if line.startswith(('#define TASK_ROOT ', '#define SETUP_STAGE_NAME ',
-                                            '#define PROFILE_NONCE_BYTES ',
-                                            '#define CONFLICT_BUNDLE_ENV ',
-                                            '#define CONFLICT_BUNDLE_PREFIX ',
-                                            '#define CONFLICT_BUNDLE_SUFFIX ',
-                                            '#define CONFLICT_BUNDLE_NONCE_HEX_BYTES ',
-                                            '#define CAPABILITY_WORD_BITS ',
                                             '#define SETUP_STAGE_PREFIX ',
                                             '#define SETUP_COPY_STAGE_PREFIX ',
                                             '#define SETUP_MERGE_STAGE_PREFIX ',
@@ -84,22 +78,6 @@ def setup_harness_source():
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-#ifndef __APPLE__
-#include <linux/capability.h>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
-#else
-#define PR_CAPBSET_DROP 1
-#define PR_SET_NO_NEW_PRIVS 2
-#define CAP_SYS_ADMIN 21
-#define CAP_SYS_PTRACE 19
-#define _LINUX_CAPABILITY_VERSION_3 0x20080522
-#define _LINUX_CAPABILITY_U32S_3 2
-#define SYS_capget 1
-#define SYS_capset 2
-struct __user_cap_header_struct { unsigned version; int pid; };
-struct __user_cap_data_struct { unsigned effective; unsigned permitted; unsigned inheritable; };
-#endif
 #define CLONE_NEWNS 1
 #define MS_REC 2
 #define MS_PRIVATE 4
@@ -108,7 +86,6 @@ struct __user_cap_data_struct { unsigned effective; unsigned permitted; unsigned
 #define MS_RDONLY 32
 #define MS_NODEV 64
 #define MS_NOSUID 128
-#define MS_NOEXEC 256
 #define PREVIEW_UID getuid()
 #define PREVIEW_GID getgid()
 struct task { char *environment[2]; uint8_t agent_setup_overlay; };
@@ -121,13 +98,6 @@ static int saw_stage_bind;
 static int saw_readonly;
 static int saw_tmp_bind;
 static int saw_overlay;
-static int bundle_descriptor = -1;
-static int saw_bundle_bind;
-static int saw_bundle_readonly;
-static int saw_capability_drop;
-static int fail_bundle_bind;
-static int fail_bundle_remount;
-static int fail_bundle_capability;
 static int fail_overlay_read;
 static int fail_overlay_write;
 static int fail_overlay_symlink;
@@ -149,39 +119,6 @@ static pid_t background_writer = -1;
 static int kill_requested;
 static int events_reads_after_kill;
 static int mapped_path(const char *guest, char *host, size_t size);
-static int fake_prctl(int option, ...)
-{
-    if (fail_bundle_capability) { errno = EPERM; return -1; }
-    if (option == PR_CAPBSET_DROP || option == PR_SET_NO_NEW_PRIVS) {
-        saw_capability_drop++;
-        return 0;
-    }
-    return -1;
-}
-static long fake_syscall(long number, ...)
-{
-    va_list arguments;
-    va_start(arguments, number);
-    struct __user_cap_header_struct *header = va_arg(arguments,
-        struct __user_cap_header_struct *);
-    struct __user_cap_data_struct *capabilities = va_arg(arguments,
-        struct __user_cap_data_struct *);
-    va_end(arguments);
-    if (header == NULL || capabilities == NULL) { return -1; }
-    if (number == SYS_capget) {
-        memset(capabilities, 0xff,
-            sizeof(*capabilities) * _LINUX_CAPABILITY_U32S_3);
-        return 0;
-    }
-    if (number == SYS_capset) {
-        unsigned admin = 1U << (CAP_SYS_ADMIN % CAPABILITY_WORD_BITS);
-        unsigned ptrace = 1U << (CAP_SYS_PTRACE % CAPABILITY_WORD_BITS);
-        unsigned index = CAP_SYS_ADMIN / CAPABILITY_WORD_BITS;
-        return (capabilities[index].effective | capabilities[index].permitted
-            | capabilities[index].inheritable) & (admin | ptrace) ? -1 : 0;
-    }
-    return -1;
-}
 static int monotonic_ms(uint64_t *millis)
 {
     struct timespec now;
@@ -301,10 +238,6 @@ static int fake_open(const char *path, int flags)
         if (length < 0 || (size_t)length >= sizeof(host)) { return -1; }
     } else if (mapped_path(path, host, sizeof(host)) != 0) { return -1; }
     int descriptor = open(host, flags);
-    if (descriptor >= 0 && strncmp(path, CONFLICT_BUNDLE_PREFIX,
-            sizeof(CONFLICT_BUNDLE_PREFIX) - 1) == 0) {
-        bundle_descriptor = descriptor;
-    }
     if (descriptor >= 0 && strstr(path, "/cgroup.kill") != NULL) {
         kill_descriptor = descriptor;
     }
@@ -390,30 +323,6 @@ static ssize_t fake_fgetxattr(int descriptor, const char *name, void *value, siz
 static int fake_mount(const char *source, const char *target,
     const char *filesystem, unsigned long flags, const void *data)
 {
-    if (strncmp(target, CONFLICT_BUNDLE_PREFIX,
-            sizeof(CONFLICT_BUNDLE_PREFIX) - 1) == 0) {
-        if (source != NULL && flags == MS_BIND) {
-            int descriptor = -1;
-            char host[4096];
-            struct stat held;
-            struct stat named;
-            if (sscanf(source, "/proc/self/fd/%d", &descriptor) != 1
-                || descriptor != bundle_descriptor
-                || mapped_path(target, host, sizeof(host)) != 0
-                || fstat(descriptor, &held) != 0 || stat(host, &named) != 0
-                || held.st_dev != named.st_dev || held.st_ino != named.st_ino) {
-                return -1;
-            }
-            saw_bundle_bind++;
-            return fail_bundle_bind ? -1 : 0;
-        }
-        if (source == NULL && flags == (MS_BIND | MS_REMOUNT | MS_RDONLY
-                | MS_NOSUID | MS_NODEV | MS_NOEXEC) && saw_bundle_bind == 1) {
-            saw_bundle_readonly++;
-            return fail_bundle_remount ? -1 : 0;
-        }
-        return -1;
-    }
     if (source == NULL && strcmp(target, "/") == 0
         && flags == (MS_REC | MS_PRIVATE)) { return 0; }
     if (source != NULL && strcmp(target, TASK_ROOT) == 0
@@ -504,8 +413,6 @@ static int fake_mount(const char *source, const char *target,
 #define openat fake_openat
 #define renameat fake_renameat
 #define unlinkat fake_unlinkat
-#define prctl fake_prctl
-#define syscall fake_syscall
 ''', setup, r'''
 #undef open
 #undef fopen
@@ -521,8 +428,6 @@ static int fake_mount(const char *source, const char *target,
 #undef openat
 #undef renameat
 #undef unlinkat
-#undef prctl
-#undef syscall
 static int guest_path(const char *name, char *host, size_t size)
 {
     if (overlay_namespace != mount_namespace) { return -1; }
@@ -588,42 +493,13 @@ int main(int argc, char **argv)
 {
     if (argc != 2 && argc != 3 && argc != 4) { return 2; }
     host_root = argv[1];
-    if (argc == 3 && strcmp(argv[2], "bundle-absent") == 0) {
-        struct task agent = { .environment = { NULL }, .agent_setup_overlay = 1 };
-        return prepare_agent_workspace(&agent) == 0 && saw_overlay == 1
-            && saw_bundle_bind == 0 && saw_bundle_readonly == 0
-            && saw_capability_drop == 0 ? 0 : 82;
-    }
-    if (argc == 3 && strncmp(argv[2], "bundle", sizeof("bundle") - 1) == 0) {
-        char environment[sizeof(CONFLICT_BUNDLE_ENV "=" CONFLICT_BUNDLE_PREFIX)
-            + CONFLICT_BUNDLE_NONCE_HEX_BYTES + sizeof(CONFLICT_BUNDLE_SUFFIX)];
-        char nonce[CONFLICT_BUNDLE_NONCE_HEX_BYTES + 1];
-        memset(nonce, 'a', CONFLICT_BUNDLE_NONCE_HEX_BYTES);
-        nonce[CONFLICT_BUNDLE_NONCE_HEX_BYTES] = 0;
-        if (snprintf(environment, sizeof(environment), CONFLICT_BUNDLE_ENV "="
-                CONFLICT_BUNDLE_PREFIX "%s" CONFLICT_BUNDLE_SUFFIX, nonce)
-                >= (int)sizeof(environment)) { return 80; }
-        struct task agent = { .environment = { environment, NULL },
-            .agent_setup_overlay = 1 };
-        fail_bundle_bind = strcmp(argv[2], "bundle-bind-failure") == 0;
-        fail_bundle_remount = strcmp(argv[2], "bundle-remount-failure") == 0;
-        fail_bundle_capability = strcmp(argv[2], "bundle-capability-failure") == 0;
-        int result = prepare_agent_workspace(&agent);
-        int success = strcmp(argv[2], "bundle") == 0;
-        if ((result == 0) != success || saw_overlay != 1
-            || saw_bundle_bind != 1
-            || saw_bundle_readonly != (fail_bundle_bind ? 0 : 1)
-            || saw_capability_drop != (success ? 3 : 0)) { return 81; }
-        return 0;
-    }
     if (argc == 3 && strcmp(argv[2], "recover") == 0) {
         return recover_agent_overlays() == 0 ? 0 : 70;
     }
     if (argc >= 3 && strcmp(argv[2], "restore") == 0) {
         struct task agent = { .agent_setup_overlay = 1 };
         if (prepare_agent_workspace(&agent) != 0) { return 61; }
-        if (mount_namespace != 1 || saw_overlay != 1 || saw_bundle_bind != 0
-            || saw_bundle_readonly != 0 || saw_capability_drop != 0) { return 62; }
+        if (mount_namespace != 1 || saw_overlay != 1) { return 62; }
         if (guest_read(TASK_ROOT "/installed.txt", "setup dependency") != 0) { return 63; }
         if (argc == 4) {
             if (strcmp(argv[3], "background-writer") == 0) {
@@ -823,41 +699,6 @@ int main(int argc, char **argv)
 
 
 class GuestSetupOverlayTests(unittest.TestCase):
-    def test_conflict_bundle_is_descriptor_bound_readonly_and_fail_closed(self):
-        compiler = shutil.which('cc')
-        self.assertIsNotNone(compiler)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'worktree').mkdir()
-            (root / 'run/gitvane').mkdir(parents=True)
-            upper = root / 'scratch/agent-setup-output/upper'
-            upper.mkdir(parents=True, mode=0o700)
-            upper.parent.chmod(0o700)
-            (upper.parent / 'complete').write_text('1')
-            program = root / 'overlay-harness'
-            built = subprocess.run(
-                [compiler, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                 '-x', 'c', '-', '-o', str(program)],
-                input=setup_harness_source(), text=True, capture_output=True,
-                check=False,
-            )
-            self.assertEqual(built.returncode, 0, built.stderr)
-            bundle = root / 'worktree' / ('.gitvane-conflict-bundle-'
-                                           + 'a' * 64 + '.json')
-            bundle.write_text('{"conflicts":[]}')
-            cases = ('bundle', 'bundle-bind-failure', 'bundle-remount-failure',
-                     'bundle-capability-failure', 'bundle-absent')
-            executed = []
-            for case in cases:
-                with self.subTest(case=case):
-                    result = subprocess.run([str(program), str(root), case],
-                                            capture_output=True, text=True,
-                                            check=False)
-                    executed.append(result)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(executed), 5)
-            self.assertEqual(bundle.read_text(), '{"conflicts":[]}')
-
     def test_replaced_file_keeps_existing_owner(self):
         compiler = shutil.which('cc')
         self.assertIsNotNone(compiler)

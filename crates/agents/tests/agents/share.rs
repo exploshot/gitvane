@@ -1,10 +1,11 @@
 use agents::RepositoryLeaseFence;
 use agents::conflict_delivery::{
     ConflictBundleFile, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
-    guest_stdin_bytes, stage_conflict_bundle, stage_for_launch,
+    guest_stdin_bytes, stage_conflict_bundle, stage_for_launch, verify_staged_for_launch,
 };
 use agents::microvm::share::{MAX_ANCHORED_FILE_BYTES, WorktreeShare};
-use agents::microvm::task_protocol::MAX_INPUT_BYTES;
+use agents::microvm::task_protocol::{GuestTaskProtocol, MAX_INPUT_BYTES, encode_cli_request};
+use agents::{GuestCommandSpec, GuestStdinMode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use git_engine::{AgentWorktreeIdentity, MICROVM_WORKTREE_GIT_DIRECTORY};
@@ -12,9 +13,8 @@ use git2::{Index, IndexAddOption, Repository, Signature};
 use rustix::fs::{Mode, OFlags, RawMode, mkdirat, open, openat, renameat};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, MicroVmRefusal, MicroVmStage};
+use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
-use shared_types::conflict_agent::MAX_CONFLICT_AGENT_METADATA_BYTES;
 use shared_types::{
     AgentRunId, ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath,
     ConflictAgentStages, ConflictBlob, StackId, StackOperationId, WorktreeId,
@@ -22,7 +22,7 @@ use shared_types::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
-use std::io::{self, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
@@ -1511,6 +1511,9 @@ const TEST_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-test";
 const SECOND_STAGED_BUNDLE_FILE: &str = ".gitvane-staged-bundle-second";
 const TEMPORARY_STAGED_FILE_PREFIX: &str = ".gitvane-staged-";
 const DISPLACED_STAGED_FILE: &str = "displaced-staged-bundle";
+const ALTERED_BUNDLE_MODE: u32 = 0o644;
+const ALTERED_BYTE: u8 = b'A';
+const ALTERED_REPLACEMENT_BYTE: u8 = b'B';
 
 fn staged_reference(stdin: &[u8]) -> ConflictBundleFile {
     let parsed: serde_json::Value = serde_json::from_slice(stdin).expect("stdin json");
@@ -1521,6 +1524,38 @@ fn staged_path(root: &Path, reference: &ConflictBundleFile) -> PathBuf {
     let name = Path::new(&reference.path).file_name().expect("bundle name");
     assert!(name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX));
     root.join(name)
+}
+
+fn assert_staged_mismatch(
+    result: shared_errors::Result<()>,
+    reference: &ConflictBundleFile,
+    actual: &str,
+    actual_len: usize,
+) {
+    let error = result.expect_err("staged bundle mismatch refused");
+    let message = error.to_string();
+    let Error::ConflictAgentRefused {
+        reason:
+            ConflictAgentRefusal::StagedBundleMismatch {
+                path,
+                expected_sha256,
+                actual_sha256,
+                expected_bytes,
+                actual_bytes,
+            },
+    } = &error
+    else {
+        panic!("expected a staged bundle mismatch, got {error:?}");
+    };
+    assert_eq!(path, &reference.path);
+    assert_eq!(expected_sha256, &reference.sha256);
+    assert_eq!(actual_sha256, actual);
+    assert_eq!(*expected_bytes, reference.bytes);
+    assert_eq!(*actual_bytes, actual_len);
+    assert_ne!(expected_sha256, actual_sha256);
+    assert!(message.contains(&reference.path));
+    assert!(message.contains(&reference.sha256));
+    assert!(message.contains(actual));
 }
 
 fn staged_blob() -> Vec<u8> {
@@ -1591,34 +1626,144 @@ fn staged_conflict_bundle_with_a_tampered_digest_is_refused_and_removed() {
     let mut reference: ConflictBundleFile = describe_conflict_bundle(bundle).expect("reference");
     let tampered = if reference.sha256.starts_with(TAMPERED_DIGEST_CHARACTER) { "1" } else { "0" };
     reference.sha256.replace_range(..1, tampered);
-    assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
+    let produced = describe_conflict_bundle(bundle).expect("produced");
+    assert_staged_mismatch(
+        stage_conflict_bundle(&mut share, bundle, &reference),
+        &reference,
+        &produced.sha256,
+        produced.bytes,
+    );
     assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
 }
 
 #[test]
-fn direct_staging_delivers_escaped_metadata_at_the_shared_limit() {
+fn staged_conflict_bundle_altered_after_staging_is_refused_naming_path_and_both_digests() {
     let fixture = Fixture::new();
     let mut share = fixture.share();
     let input = staged_input();
-    let bundle = input.conflict_bundle().expect("bundle");
-    let mut node = bundle.node().clone();
-    let entry = &bundle.paths()[0];
-    let other_bytes = node.operation_id.as_str().len()
-        + node.branch_name.len()
-        + entry.path.len()
-        + entry.stages.ancestor.as_ref().expect("ancestor").oid.len();
-    node.stack_id = StackId::new("\0".repeat(MAX_CONFLICT_AGENT_METADATA_BYTES - other_bytes));
-    let bundle =
-        ConflictAgentBundle::seal(node, bundle.paths().to_vec()).expect("shared metadata limit");
-    let reference = describe_conflict_bundle(&bundle).expect("expanded metadata reference");
-    assert!(reference.bytes > MAX_CONFLICT_AGENT_METADATA_BYTES);
-    stage_conflict_bundle(&mut share, &bundle, &reference).expect("stage maximum escaped metadata");
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("unaltered bundle verifies");
+    let reference = staged_reference(&stdin);
     let staged = staged_path(&fixture.identity.canonical_path, &reference);
-    let bytes = fs::read(&staged).expect("staged bytes");
-    assert_eq!(bytes.len(), reference.bytes);
-    assert_eq!(format!("{:x}", Sha256::digest(&bytes)), reference.sha256);
-    drop(share);
+    let mut altered = fs::read(&staged).expect("staged bytes");
+    let middle = altered.len() / 2;
+    altered[middle] =
+        if altered[middle] == ALTERED_BYTE { ALTERED_REPLACEMENT_BYTE } else { ALTERED_BYTE };
+    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
+        .expect("writable staged bundle");
+    fs::write(&staged, &altered).expect("altered staged bundle");
+    let altered_sha256 = format!("{:x}", Sha256::digest(&altered));
+    assert_eq!(altered.len(), reference.bytes);
+    assert_staged_mismatch(
+        verify_staged_for_launch(&mut share, &input, &stdin),
+        &reference,
+        &altered_sha256,
+        altered.len(),
+    );
     assert!(!staged.exists());
+}
+
+#[test]
+fn staged_conflict_bundle_removed_after_staging_is_refused_naming_path_and_both_digests() {
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("unaltered bundle verifies");
+    let reference = staged_reference(&stdin);
+    let staged = staged_path(&fixture.identity.canonical_path, &reference);
+    fs::remove_file(&staged).expect("removed staged bundle");
+    assert_staged_mismatch(
+        verify_staged_for_launch(&mut share, &input, &stdin),
+        &reference,
+        &format!("{:x}", Sha256::digest(b"")),
+        0,
+    );
+    assert!(!staged.exists());
+    stage_for_launch(&mut share, &input, &stdin).expect("restaged bundle");
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("restaged bundle verifies");
+}
+
+#[test]
+fn staged_bundle_request_and_guest_refusal_preserve_the_altered_digest() {
+    const PREFIX_BYTES: usize = 4;
+    const CLI_HEADER_BYTES: usize = 22;
+    const LENGTH_BYTES: usize = 8;
+    const DIGEST_BYTES: usize = 32;
+    const OUTPUT_UPDATES: usize = 3;
+    const RUNTIME: Duration = Duration::from_secs(1);
+    const BUNDLE_REQUEST_MAGIC: &[u8] = b"GVT3";
+    const MISMATCH_FRAME: &[u8] = b"BND1";
+    let fixture = Fixture::new();
+    let mut share = fixture.share();
+    let input = staged_input();
+    let stdin = guest_stdin_bytes(&input).expect("guest stdin");
+    stage_for_launch(&mut share, &input, &stdin).expect("staged bundle");
+    let reference = staged_reference(&stdin);
+    let command = GuestCommandSpec {
+        program: "/bin/codex",
+        arguments: vec!["exec".to_owned(), "-".to_owned()],
+        environment: Vec::new(),
+        stdin: stdin.clone(),
+        stdin_mode: GuestStdinMode::ClosedAfterPayload,
+        input: input.clone(),
+        resume_session: None,
+    };
+    let request =
+        encode_cli_request(&command, RUNTIME, OUTPUT_UPDATES, false).expect("bundle request");
+    assert_eq!(
+        &request[PREFIX_BYTES..PREFIX_BYTES + BUNDLE_REQUEST_MAGIC.len()],
+        BUNDLE_REQUEST_MAGIC
+    );
+    let length_offset = PREFIX_BYTES + CLI_HEADER_BYTES;
+    assert_eq!(
+        &request[length_offset..length_offset + LENGTH_BYTES],
+        &u64::try_from(reference.bytes).expect("bundle size").to_be_bytes(),
+    );
+    let staged = staged_path(&fixture.identity.canonical_path, &reference);
+    let staged_digest = Sha256::digest(fs::read(&staged).expect("staged bytes"));
+    assert_eq!(
+        &request[length_offset + LENGTH_BYTES..length_offset + LENGTH_BYTES + DIGEST_BYTES],
+        &staged_digest[..],
+    );
+    let mut altered = fs::read(&staged).expect("staged bytes");
+    let middle = altered.len() / 2;
+    altered[middle] =
+        if altered[middle] == ALTERED_BYTE { ALTERED_REPLACEMENT_BYTE } else { ALTERED_BYTE };
+    fs::set_permissions(&staged, fs::Permissions::from_mode(ALTERED_BUNDLE_MODE))
+        .expect("writable staged bundle");
+    fs::write(&staged, &altered).expect("altered staged bundle");
+    let digest = Sha256::digest(&altered);
+    let actual_sha256 = format!("{digest:x}");
+    assert_eq!(digest.len(), DIGEST_BYTES);
+    let mut payload = MISMATCH_FRAME.to_vec();
+    payload.extend_from_slice(&u64::try_from(altered.len()).expect("altered size").to_be_bytes());
+    payload.extend_from_slice(&digest);
+    let mut frame = u32::try_from(payload.len()).expect("frame size").to_be_bytes().to_vec();
+    frame.extend_from_slice(&payload);
+    let refusal = GuestTaskProtocol::with_output_updates(OUTPUT_UPDATES)
+        .expect("protocol")
+        .with_bundle_descriptor(Some(reference.clone()))
+        .acknowledge(&mut Cursor::new(frame));
+    assert_staged_mismatch(refusal, &reference, &actual_sha256, altered.len());
+}
+
+#[test]
+fn cli_launch_verifies_the_staged_bundle_before_guest_handoff() {
+    const SESSION_SOURCE: &str = include_str!("../../src/microvm/session.rs");
+    let launch = SESSION_SOURCE
+        .split_once("async fn launch_cli(")
+        .expect("CLI launch entry point")
+        .1
+        .split_once("async fn launch_guest_request(")
+        .expect("guest handoff entry point")
+        .0;
+    let stage = launch.find("stage_for_launch(").expect("stage call");
+    let verify = launch.find("verify_staged_for_launch(").expect("verify call");
+    let handoff = launch.find("launch_guest_request(").expect("handoff call");
+    assert!(stage < verify && verify < handoff);
 }
 
 #[test]
@@ -1629,7 +1774,12 @@ fn direct_staging_refuses_an_incorrect_byte_count_before_creating_a_file() {
     let bundle = input.conflict_bundle().expect("bundle");
     let mut reference = describe_conflict_bundle(bundle).expect("reference");
     reference.bytes += 1;
-    assert_unsafe(stage_conflict_bundle(&mut share, bundle, &reference), MicroVmStage::Mount);
+    assert!(matches!(
+        stage_conflict_bundle(&mut share, bundle, &reference),
+        Err(Error::ConflictAgentRefused {
+            reason: ConflictAgentRefusal::StagedBundleMismatch { expected_bytes, actual_bytes, .. },
+        }) if expected_bytes == reference.bytes && actual_bytes + 1 == expected_bytes
+    ));
     assert!(!staged_path(&fixture.identity.canonical_path, &reference).exists());
 }
 
@@ -1896,6 +2046,7 @@ fn launch_without_a_conflict_bundle_stages_nothing() {
             .iter()
             .any(|name| name.to_string_lossy().starts_with(STAGED_CONFLICT_BUNDLE_FILE_PREFIX))
     );
+    verify_staged_for_launch(&mut share, &input, &stdin).expect("nothing to verify");
 }
 
 #[test]

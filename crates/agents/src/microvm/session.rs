@@ -36,7 +36,7 @@ use crate::cli_driver::{
     ANTHROPIC_BASE_URL_KEY, AgentCliDriver, AgentLaunchRequest, CODEX_STDIN_ARGUMENT,
     ClaudeCodeDriver, CodexDriver, GUEST_EGRESS_ACCOUNT_KEY, GuestStdinMode,
 };
-use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, staged_bundle_reference};
+use crate::conflict_delivery::{STAGED_CONFLICT_BUNDLE_PATH_ENV, launch_descriptor};
 use crate::guest_mcp::{GuestMcpLaunch, GuestMcpRun, GuestMcpVm, prepare_guest_servers};
 use crate::{
     AgentEnvironmentCommand, AgentRunFuture, AgentRunner, GuestCommandSpec, LaneLaunch,
@@ -2954,30 +2954,31 @@ impl MicroVmSession {
     async fn launch_cli(&self, command: GuestCommandSpec, environment_overlay: bool) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let stdin_mode = command.stdin_mode;
-        let request = if command.input.conflict_bundle().is_some() {
+        let bundle_descriptor =
+            crate::conflict_delivery::launch_descriptor(&command.input, &command.stdin)?;
+        let request = if bundle_descriptor.is_some() {
             let inner = Arc::clone(&self.inner);
             tokio::task::spawn_blocking(move || {
-                {
-                    let _scan_guard = inner.worktree_scan_lock.blocking_write();
-                    let mut share = lock(&inner.share, &inner.description.session_id)?;
-                    let share = share.as_mut().ok_or_else(|| {
-                        refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree)
-                    })?;
-                    let share = Arc::get_mut(share).ok_or_else(|| {
-                        failed(MicroVmStage::Mount, &inner.description.session_id)
-                    })?;
-                    crate::conflict_delivery::stage_for_launch(
-                        share,
-                        &command.input,
-                        &command.stdin,
-                    )?;
-                }
-                task_protocol::encode_cli_request(
+                let _scan_guard = inner.worktree_scan_lock.blocking_write();
+                let mut share = lock(&inner.share, &inner.description.session_id)?;
+                let share = share
+                    .as_mut()
+                    .ok_or_else(|| refused(MicroVmStage::Mount, MicroVmRefusal::UnsafeWorktree))?;
+                let share = Arc::get_mut(share)
+                    .ok_or_else(|| failed(MicroVmStage::Mount, &inner.description.session_id))?;
+                crate::conflict_delivery::stage_for_launch(share, &command.input, &command.stdin)?;
+                let request = task_protocol::encode_cli_request(
                     &command,
                     runtime,
                     crate::MAX_WORKER_OUTPUT_UPDATES,
                     environment_overlay,
-                )
+                )?;
+                crate::conflict_delivery::verify_staged_for_launch(
+                    share,
+                    &command.input,
+                    &command.stdin,
+                )?;
+                Ok::<_, Error>(request)
             })
             .await
             .map_err(|_| failed(MicroVmStage::Mount, &self.inner.description.session_id))??
@@ -2989,13 +2990,14 @@ impl MicroVmSession {
                 environment_overlay,
             )?
         };
-        self.launch_guest_request(request, stdin_mode).await
+        self.launch_guest_request(request, stdin_mode, bundle_descriptor).await
     }
 
     async fn launch_guest_request(
         &self,
         request: Vec<u8>,
         stdin_mode: GuestStdinMode,
+        bundle_descriptor: Option<crate::conflict_delivery::ConflictBundleFile>,
     ) -> Result<()> {
         let runtime = self.inner.limits.runtime;
         let backend = Arc::clone(&self.inner.backend);
@@ -3006,7 +3008,8 @@ impl MicroVmSession {
                 let mut stream = backend.connect_vsock(RELAY_PORT)?;
                 stream.write_all(&request).map_err(|_| failed(MicroVmStage::Stream, &id))?;
                 let mut protocol =
-                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?;
+                    GuestTaskProtocol::with_output_updates(crate::MAX_WORKER_OUTPUT_UPDATES)?
+                        .with_bundle_descriptor(bundle_descriptor);
                 protocol.acknowledge_until(
                     &mut stream,
                     Instant::now() + runtime.min(CLI_ACK_DEADLINE),
@@ -4529,13 +4532,7 @@ pub fn guest_subscription_command(
             ));
         }
     };
-    let reference = if command.input.conflict_bundle().is_some() {
-        Some(staged_bundle_reference(&command.stdin)?.ok_or_else(|| {
-            refused(MicroVmStage::Preflight, MicroVmRefusal::InvalidGuestLaunchEnvironment)
-        })?)
-    } else {
-        None
-    };
+    let reference = launch_descriptor(&command.input, &command.stdin)?;
     let actual = command.environment.iter().map(|(name, _)| name.as_str()).collect::<BTreeSet<_>>();
     let mut expected = allowed.iter().copied().collect::<BTreeSet<_>>();
     if let Some(reference) = &reference {

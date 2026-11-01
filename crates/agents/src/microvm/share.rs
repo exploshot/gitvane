@@ -387,19 +387,20 @@ impl WorktreeShare {
         Ok(())
     }
 
-    pub fn staged_file_digest(&self, name: &str) -> Result<(String, usize)> {
+    pub fn staged_file_digest(&self, name: &str) -> Result<Option<(String, usize)>> {
         self.revalidate()?;
         let staged = self
             .staged_files
             .iter()
             .find(|staged| staged.name == name)
             .ok_or_else(|| unsafe_worktree(MicroVmStage::Mount))?;
-        let mut file = File::from(
-            openat(&self.directory, name, FILE_FLAGS, Mode::empty())
-                .map_err(|_| unsafe_worktree(MicroVmStage::Mount))?,
-        );
+        let mut file = match openat(&self.directory, name, FILE_FLAGS, Mode::empty()) {
+            Ok(file) => File::from(file),
+            Err(rustix::io::Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(unsafe_worktree(MicroVmStage::Mount)),
+        };
         staged.verify(&file)?;
-        Self::file_digest(&mut file)
+        Self::file_digest(&mut file).map(Some)
     }
 
     fn file_digest(file: &mut File) -> Result<(String, usize)> {

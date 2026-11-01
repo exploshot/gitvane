@@ -1,16 +1,15 @@
 use agents::conflict_delivery::{
-    MAX_STAGED_CONFLICT_BUNDLE_BYTES, MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES,
-    STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle, guest_stdin_bytes,
+    MAX_STAGED_CONFLICT_BUNDLE_BYTES, STAGED_CONFLICT_BUNDLE_FILE_PREFIX, describe_conflict_bundle,
+    describe_conflict_bundle_within, guest_stdin_bytes,
 };
 use agents::microvm::task_protocol::MAX_INPUT_BYTES;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
-use shared_errors::{ConflictAgentRefusal, Error};
+use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::conflict_agent::{
-    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
-    MAX_CONFLICT_AGENT_METADATA_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
+    MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_METADATA_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -25,7 +24,6 @@ const SHA256_HEX_BYTES: usize = 64;
 const TIGHT_LIMIT_BYTES: usize = 1024;
 const IDENTIFIER_COUNT: usize = 3;
 const BRANCH_NAME: &str = "feature/conflict";
-const JSON_CONTROL_ESCAPE_BYTES: usize = 6;
 
 fn bundle_result(content: Vec<u8>) -> shared_errors::Result<ConflictAgentBundle> {
     bundle_with_identifiers(
@@ -164,32 +162,6 @@ fn blob_content_is_base64_text_not_a_number_array() {
 }
 
 #[test]
-fn largest_shared_type_blob_is_described_without_a_staging_refusal() {
-    let overhead = describe_conflict_bundle(&bundle(Vec::new())).expect("empty content").bytes;
-    let content = vec![BLOB_FILL; MAX_CONFLICT_AGENT_BLOB_BYTES];
-    let bundle = bundle(content);
-    let described = describe_conflict_bundle(&bundle).expect("described bundle");
-    assert_eq!(described.bytes, MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3) * 4 + overhead);
-    assert!(described.bytes > MAX_CONFLICT_AGENT_BLOB_BYTES);
-}
-
-#[test]
-fn staged_limit_includes_padding_for_every_allowed_blob() {
-    const {
-        let blob_count = MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH;
-        let per_blob_encoded_bytes = MAX_CONFLICT_AGENT_BLOB_BYTES.div_ceil(3) * 4;
-        assert!(
-            MAX_STAGED_CONFLICT_BUNDLE_BYTES
-                == blob_count * per_blob_encoded_bytes + MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES
-        );
-        assert!(
-            MAX_STAGED_CONFLICT_BUNDLE_BYTES - MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES
-                > (blob_count * MAX_CONFLICT_AGENT_BLOB_BYTES).div_ceil(3) * 4
-        );
-    }
-}
-
-#[test]
 fn blob_seal_refusal_names_the_limit_and_actual_size() {
     let limit = MAX_CONFLICT_AGENT_BLOB_BYTES;
     let size = limit + 1;
@@ -236,7 +208,7 @@ fn metadata_seal_refusal_names_the_limit_and_actual_size() {
 }
 
 #[test]
-fn escaped_identifiers_at_the_shared_metadata_limit_are_deliverable() {
+fn escaped_identifiers_at_the_shared_metadata_limit_are_refused_before_staging() {
     let operation = "operation";
     let oid = "oid";
     let stack_bytes = MAX_CONFLICT_AGENT_METADATA_BYTES
@@ -251,67 +223,16 @@ fn escaped_identifiers_at_the_shared_metadata_limit_are_deliverable() {
         oid.to_owned(),
     )
     .expect("sealed escaped identifier at shared limit");
-    let expected = reference_serialization(&bundle);
-    let described = describe_conflict_bundle(&bundle).expect("escaped metadata delivered");
-    assert!(described.bytes > MAX_CONFLICT_AGENT_METADATA_BYTES);
-    assert_eq!(described.bytes, expected.len());
-    assert_eq!(described.sha256, format!("{:x}", Sha256::digest(&expected)));
-    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
-}
-
-#[test]
-fn staged_metadata_ceiling_covers_every_path_and_stage_frame() {
-    let paths: Vec<_> = (0..MAX_CONFLICT_AGENT_PATHS)
-        .map(|index| ConflictAgentPath {
-            path: format!("path-{index}"),
-            stages: ConflictAgentStages {
-                ancestor: Some(ConflictBlob {
-                    oid: String::new(),
-                    mode: u32::MAX,
-                    content: Vec::new(),
-                }),
-                ours: Some(ConflictBlob {
-                    oid: String::new(),
-                    mode: u32::MAX,
-                    content: Vec::new(),
-                }),
-                theirs: Some(ConflictBlob {
-                    oid: String::new(),
-                    mode: u32::MAX,
-                    content: Vec::new(),
-                }),
-            },
-        })
-        .collect();
-    let path_bytes: usize = paths.iter().map(|entry| entry.path.len()).sum();
-    let stack_bytes = MAX_CONFLICT_AGENT_METADATA_BYTES - BRANCH_NAME.len() - path_bytes;
-    let bundle = ConflictAgentBundle::seal(
-        ConflictAgentNodeIdentity {
-            stack_id: StackId::new("\0".repeat(stack_bytes)),
-            operation_id: StackOperationId::new(String::new()),
-            branch_name: BRANCH_NAME.to_owned(),
-        },
-        paths,
-    )
-    .expect("maximum populated metadata");
-    assert_eq!(bundle.paths().len(), MAX_CONFLICT_AGENT_PATHS);
-    let populated_stages = bundle
-        .paths()
-        .iter()
-        .flat_map(|entry| [&entry.stages.ancestor, &entry.stages.ours, &entry.stages.theirs])
-        .flatten()
-        .count();
-    assert_eq!(populated_stages, MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH);
-    let expected = reference_serialization(&bundle);
-    let frame_bytes =
-        expected.len() - stack_bytes * JSON_CONTROL_ESCAPE_BYTES - BRANCH_NAME.len() - path_bytes;
-    assert_eq!(
-        MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES,
-        MAX_CONFLICT_AGENT_METADATA_BYTES * JSON_CONTROL_ESCAPE_BYTES + frame_bytes,
-    );
-    let described = describe_conflict_bundle(&bundle).expect("maximum frames delivered");
-    assert_eq!(described.bytes, expected.len());
-    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_METADATA_BYTES);
+    let expected_bytes = reference_serialization(&bundle).len();
+    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+    let error = describe_conflict_bundle(&bundle).expect_err("escaped metadata above the cap");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    ));
 }
 
 #[test]
@@ -346,4 +267,48 @@ fn sealed_identifiers_above_the_old_aggregate_cap_are_deliverable() {
     assert!(identifier_bytes > MAX_CONFLICT_AGENT_PATH_BYTES);
     assert_eq!(described.bytes, reference_serialization(&bundle).len());
     assert!(described.bytes > MAX_INPUT_BYTES);
+}
+
+#[test]
+fn bundle_above_the_limit_is_refused_with_limit_and_size() {
+    let bundle = bundle(vec![BLOB_FILL; MAX_INPUT_BYTES]);
+    let size = describe_conflict_bundle(&bundle).expect("described bundle").bytes;
+    let limit = size - 1;
+    let error = describe_conflict_bundle_within(&bundle, limit).expect_err("refused bundle");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes == size && limit_bytes == limit
+    ));
+    let message = error.to_string();
+    assert!(message.contains(&size.to_string()));
+    assert!(message.contains(&limit.to_string()));
+    assert!(describe_conflict_bundle_within(&bundle, size).is_ok());
+}
+
+#[test]
+fn staged_bundle_limit_fits_below_the_guest_memory_floor() {
+    const {
+        assert!(
+            MAX_STAGED_CONFLICT_BUNDLE_BYTES < agents::microvm::backend::MIN_MEMORY_BYTES as usize
+        );
+        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
+    }
+}
+
+#[test]
+fn bundle_above_the_guest_snapshot_limit_is_refused() {
+    let bundle = bundle(vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3 / 4]);
+    let expected_bytes = reference_serialization(&bundle).len();
+    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+    let error = describe_conflict_bundle(&bundle).expect_err("guest snapshot limit");
+    assert!(matches!(
+        error,
+        Error::MicroVmRefused {
+            stage: MicroVmStage::Preflight,
+            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
+        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
+    ));
 }

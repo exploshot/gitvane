@@ -11122,6 +11122,95 @@ async fn live_guest_agent_reads_file_written_by_setup_overlay() {
     assert!(!worktree.join(OUTPUT_FILE).exists());
 }
 
+async fn assert_live_guest_agent_cannot_change_staged_conflict_bundle(environment_overlay: bool) {
+    const BUNDLE_CONTENT: &str = "verified bundle";
+    const BUNDLE_MODE: u32 = 0o444;
+    const SETUP_STAGE: &str = ".gitvane-setup-conflict-bundle";
+    const SETUP_STAGE_ENVIRONMENT: &str = "GITVANE_SETUP_STAGE";
+    const SHADOW_CONTENT: &str = "shadow bundle";
+    const AGENT_EDIT: &str = "agent-edit.txt";
+    const BUNDLE_NONCE: &str = "ab";
+    const BUNDLE_NONCE_REPEAT: usize = 32;
+    const BUNDLE_SUFFIX: &str = ".json";
+    let staged_name = format!(
+        "{STAGED_CONFLICT_BUNDLE_FILE_PREFIX}{}{BUNDLE_SUFFIX}",
+        BUNDLE_NONCE.repeat(BUNDLE_NONCE_REPEAT)
+    );
+    let guest_bundle_path = format!("{SHARE_MOUNT_POINT}/{staged_name}");
+    let agent_script = format!("from pathlib import Path; Path('{AGENT_EDIT}').write_text('run')");
+    let (_root, session, _events, _armed, _delayed, _console, worktree, _sql) =
+        start_live_acceptance_session(None).await;
+    fs::create_dir(worktree.join(SETUP_STAGE)).expect("setup stage");
+    let setup_script =
+        format!("from pathlib import Path; Path('{staged_name}').write_text('{SHADOW_CONTENT}')");
+    let setup_profile = WorkerProcessProfile::new(
+        PathBuf::from(MEASURED_IO_PROGRAM),
+        vec![LIVE_PYTHON_COMMAND_OPTION.into(), setup_script.into()],
+        vec![(SETUP_STAGE_ENVIRONMENT.into(), SETUP_STAGE.into())],
+    )
+    .expect("setup profile");
+    let setup = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(setup_profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("setup task")
+    .for_environment_setup();
+    let setup_result = session.run_guest_task(&setup).await.expect("setup execution");
+    assert_eq!(setup_result.exit_code, 0);
+    let staged = worktree.join(&staged_name);
+    fs::write(&staged, BUNDLE_CONTENT).expect("staged bundle");
+    fs::set_permissions(&staged, fs::Permissions::from_mode(BUNDLE_MODE))
+        .expect("staged bundle mode");
+    let agent_profile = WorkerProcessProfile::new(
+        PathBuf::from(MEASURED_IO_PROGRAM),
+        vec![LIVE_PYTHON_COMMAND_OPTION.into(), agent_script.into()],
+        vec![(STAGED_CONFLICT_BUNDLE_PATH_ENV.into(), guest_bundle_path.into())],
+    )
+    .expect("agent profile");
+    let task = GuestTask::new(WorkerProcessLaunch {
+        profile: Arc::new(agent_profile),
+        input: None,
+        limits: WorkerProcessLimits {
+            max_runtime: LIVE_TASK_RUNTIME,
+            termination_grace: STOP_GRACE,
+            drain_deadline: LIVE_TASK_RUNTIME,
+            output_updates: agents::MAX_WORKER_OUTPUT_UPDATES,
+        },
+    })
+    .expect("agent task");
+    let task =
+        if environment_overlay { task.for_environment_agent() } else { task.for_agent_git() };
+    assert!(matches!(
+        session.run_guest_task(&task).await,
+        Err(Error::AgentRun { reason: AgentRunError::EnvironmentOverlayUnavailable })
+    ));
+    assert_eq!(fs::read_to_string(&staged).expect("staged bundle"), BUNDLE_CONTENT);
+    assert_eq!(
+        fs::metadata(&staged).expect("staged metadata").permissions().mode() & 0o777,
+        BUNDLE_MODE
+    );
+    session.stop(STOP_GRACE).await.expect("live teardown");
+    assert!(!worktree.join(AGENT_EDIT).exists());
+}
+
+#[tokio::test]
+#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+async fn live_guest_agent_with_environment_overlay_cannot_change_staged_conflict_bundle() {
+    assert_live_guest_agent_cannot_change_staged_conflict_bundle(true).await;
+}
+
+#[tokio::test]
+#[ignore = "NGG-2106 live acceptance requires a rebuilt guest image"]
+async fn live_guest_agent_with_git_overlay_cannot_change_staged_conflict_bundle() {
+    assert_live_guest_agent_cannot_change_staged_conflict_bundle(false).await;
+}
+
 #[tokio::test]
 #[ignore]
 async fn live_guest_allocation_past_memory_ceiling_is_refused_and_vm_survives() {

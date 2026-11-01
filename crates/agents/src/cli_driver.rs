@@ -1,6 +1,6 @@
 use crate::AgentRunFuture;
 use crate::conflict_delivery::{
-    STAGED_CONFLICT_BUNDLE_PATH_ENV, guest_stdin_bytes, staged_bundle_reference,
+    STAGED_CONFLICT_BUNDLE_PATH_ENV, guest_stdin_bytes, launch_descriptor,
 };
 use crate::microvm::task_protocol::checked_guest_task_input;
 use crate::{AccountLeaseGuard, PoolAdmission, PoolPackage};
@@ -612,7 +612,7 @@ impl ClaudeCodeDriver {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CLAUDE_ENV_KEY)?;
         let stdin = guest_stdin(&request.input)?;
-        let staged_bundle = staged_bundle_reference(&stdin)?;
+        let staged_bundle = launch_descriptor(&request.input, &stdin)?;
         let mut arguments = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
@@ -732,7 +732,7 @@ impl CodexDriver {
         checked_model(&self.model_id, request)?;
         let egress_account = checked_environment(request, CODEX_ENV_KEY)?;
         let stdin = guest_stdin(&request.input)?;
-        let staged_bundle = staged_bundle_reference(&stdin)?;
+        let staged_bundle = launch_descriptor(&request.input, &stdin)?;
         let mut arguments = vec![
             "-c".to_owned(),
             "approval_policy=\"never\"".to_owned(),

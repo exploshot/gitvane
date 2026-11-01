@@ -379,7 +379,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         if (generation !== this.windowRegistrationGeneration || !this.windowRegistered) return null
         if (result.status === 'error') {
           this.connectFailure = result.error.remoteConnect ?? null
-          const message = this.connectFailure === null
+          const message = this.connectFailure === null || this.connectFailure.code === 'resourceDirectoryUnavailable'
             ? result.error.message : remoteConnectFailureDetails(this.connectFailure)
           this.failureMessage = message
           if (!captureDraftFailure(this, draft, message, this.connectFailure?.code ?? result.error.code)) {

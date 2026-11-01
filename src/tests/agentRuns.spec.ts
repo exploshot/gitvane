@@ -65,7 +65,7 @@ describe('agent history IPC validation', () => {
       artifacts: [{ id: 'a'.repeat(32), runId: AGENT_TEST_RUN_ID, stepSequence: null,
         kind: 'log', sha256Hex: 'invalid', sizeBytes: 1, createdAtMs: 1, expiresAtMs: null }],
       nextStepSequence: null, nextArtifactId: null,
-      egressDenials: [], egressDenialOverflow: 0,
+      egressDenials: [], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0,
     } })
     await expect(getAgentRunDetail(AGENT_TEST_RUN_ID)).rejects.toThrow(RangeError)
   })
@@ -75,7 +75,7 @@ describe('agent history IPC validation', () => {
       run: agentRun(), repositoryConflictRunId: null, userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
       nextStepSequence: null, nextArtifactId: null,
       egressDenials: [{ host: 'api.example.test', port: 443, reason: 'hostNotAllowed',
-        count: -1, firstSeenAtMs: 1, lastSeenAtMs: 2 }], egressDenialOverflow: 0,
+        count: -1, firstSeenAtMs: 1, lastSeenAtMs: 2 }], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0,
     } })
     await expect(getAgentRunDetail(AGENT_TEST_RUN_ID)).rejects.toThrow(RangeError)
   })
@@ -84,7 +84,7 @@ describe('agent history IPC validation', () => {
     vi.mocked(commands.getAgentRunDetail).mockResolvedValue({ status: 'ok', data: {
       run: agentRun(), userLayer: null, worktreeAvailability: 'none', steps: [], artifacts: [],
       nextStepSequence: null, nextArtifactId: null,
-      egressDenials: [null], egressDenialOverflow: 0,
+      egressDenials: [null], egressDenialOverflow: 0, egressAllowed: [], egressAllowedOverflow: 0,
     } as never })
     await expect(getAgentRunDetail(AGENT_TEST_RUN_ID)).rejects.toThrow(RangeError)
   })

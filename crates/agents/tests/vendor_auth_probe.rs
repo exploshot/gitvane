@@ -464,6 +464,9 @@ fn removed_credential_before_publish_is_not_recreated() {
 #[test]
 fn concurrent_writes_preserved_publication_leaves_no_temporary_credential() {
     let (_temporary, root, profile, _path) = published_profile();
+    let mut displaced_bytes =
+        std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("displaced credential");
+    displaced_bytes.extend_from_slice(CONCURRENT_MANAGED_APPEND_BYTES);
     let mut pending_population = 0;
     let outcome = replace_selected_cli_credential_with_interleaving_for_test(
         AccountToolKind::Codex,
@@ -473,24 +476,30 @@ fn concurrent_writes_preserved_publication_leaves_no_temporary_credential() {
         LATER_REFRESH,
         || {},
         || {
-            pending_population = temporary_credentials(&profile).len();
-            let mut managed = std::fs::OpenOptions::new()
+            let pending = temporary_credentials(&profile);
+            pending_population = pending.len();
+            assert_eq!(pending_population, 1);
+            let mut displaced = std::fs::OpenOptions::new()
                 .append(true)
-                .open(profile.join(MANAGED_CREDENTIAL_FILE))
-                .expect("published managed credential");
-            managed.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent managed write");
-            managed.sync_all().expect("concurrent managed sync");
+                .open(profile.join(&pending[0]))
+                .expect("displaced managed credential");
+            displaced.write_all(CONCURRENT_MANAGED_APPEND_BYTES).expect("concurrent write");
+            displaced.sync_all().expect("concurrent sync");
         },
     );
     assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
     assert!(pending_population >= 1);
     assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
-    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+    assert_eq!(
+        std::fs::read(profile.join(MANAGED_CREDENTIAL_FILE)).expect("managed"),
+        displaced_bytes
+    );
+    assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
 }
 
 #[test]
-fn in_place_temporary_change_is_removed_after_competing_refresh() {
+fn in_place_temporary_change_is_preserved_after_competing_refresh() {
     let (_temporary, root, profile, _path) = published_profile();
     let mut changed = Vec::new();
     let outcome = replace_selected_cli_credential_with_interleaving_for_test(
@@ -512,8 +521,15 @@ fn in_place_temporary_change_is_removed_after_competing_refresh() {
         || {},
     );
     assert_eq!(changed.len(), 1);
-    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
-    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    assert!(matches!(
+        outcome,
+        Err(Error::CredentialPublicationPreserved {
+            ref path,
+            cause: CredentialSettlementCause::Replaced,
+        }) if *path == profile.join(&changed[0])
+    ));
+    assert_eq!(std::fs::read(profile.join(&changed[0])).expect("host login"), HOST_LOGIN);
+    assert_eq!(temporary_credentials(&profile), changed);
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
 }
@@ -522,6 +538,7 @@ fn in_place_temporary_change_is_removed_after_competing_refresh() {
 fn in_place_pending_change_is_not_published() {
     let (_temporary, root, profile, _path) = original_profile();
     let mut pending_population = 0;
+    let mut changed = Vec::new();
     let outcome = replace_selected_cli_credential_with_interleaving_for_test(
         AccountToolKind::Codex,
         &root,
@@ -529,16 +546,23 @@ fn in_place_pending_change_is_not_published() {
         ORIGINAL_SESSION,
         LATER_REFRESH,
         || {
-            let pending = temporary_credentials(&profile);
-            pending_population = pending.len();
+            changed = temporary_credentials(&profile);
+            pending_population = changed.len();
             assert_eq!(pending_population, 1);
-            std::fs::write(profile.join(&pending[0]), HOST_LOGIN).expect("in-place change");
+            std::fs::write(profile.join(&changed[0]), HOST_LOGIN).expect("in-place change");
         },
         || {},
     );
-    assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert!(matches!(
+        outcome,
+        Err(Error::CredentialPublicationPreserved {
+            ref path,
+            cause: CredentialSettlementCause::Replaced,
+        }) if *path == profile.join(&changed[0])
+    ));
     assert_eq!(pending_population, 1);
-    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    assert_eq!(std::fs::read(profile.join(&changed[0])).expect("host login"), HOST_LOGIN);
+    assert_eq!(temporary_credentials(&profile), changed);
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
 }

@@ -286,8 +286,8 @@ impl Settlement<'_> {
         Ok(Settlement { directory, profile, name, quarantine_name, quarantine, read_metadata })
     }
 
-    fn retire(&self, expected: FileIdentity) -> Result<()> {
-        self.retire_inner(expected, None, None)
+    fn retire(&self, expected: FileIdentity, expected_bytes: &[u8]) -> Result<()> {
+        self.retire_inner(expected, expected_bytes, None).map(|_| ())
     }
 
     fn retire_displaced(
@@ -296,16 +296,16 @@ impl Settlement<'_> {
         expected_bytes: &[u8],
         published: FileIdentity,
         published_bytes: &[u8],
-    ) -> Result<()> {
-        self.retire_inner(expected, Some(expected_bytes), Some((published, published_bytes)))
+    ) -> Result<CredentialPublication> {
+        self.retire_inner(expected, expected_bytes, Some((published, published_bytes)))
     }
 
     fn retire_inner(
         &self,
         expected: FileIdentity,
-        expected_bytes: Option<&[u8]>,
+        expected_bytes: &[u8],
         rollback: Option<(FileIdentity, &[u8])>,
-    ) -> Result<()> {
+    ) -> Result<CredentialPublication> {
         match renameat_with(
             self.directory,
             self.name,
@@ -314,7 +314,9 @@ impl Settlement<'_> {
             RenameFlags::NOREPLACE,
         ) {
             Ok(()) => {}
-            Err(rustix::io::Errno::NOENT) => return self.remove_quarantine(),
+            Err(rustix::io::Errno::NOENT) => {
+                return self.remove_quarantine().map(|()| CredentialPublication::Published);
+            }
             Err(_) => {
                 let cause = match self.remove_quarantine() {
                     Ok(()) => CredentialSettlementCause::Unverifiable,
@@ -330,27 +332,23 @@ impl Settlement<'_> {
                 {
                     return self.restore(CredentialSettlementCause::Unremovable);
                 }
-                self.remove_quarantine()
+                self.remove_quarantine().map(|()| CredentialPublication::Published)
             }
-            (Err(CredentialSettlementCause::Unverifiable), Some((published, published_bytes))) => {
-                self.rollback_unverifiable(
-                    expected,
-                    expected_bytes.ok_or_else(unavailable)?,
-                    published,
-                    published_bytes,
-                )
+            (Err(cause), Some((published, published_bytes))) => {
+                self.rollback_displaced(expected, expected_bytes, published, published_bytes, cause)
             }
             (Err(cause), _) => self.restore(cause),
         }
     }
 
-    fn rollback_unverifiable(
+    fn rollback_displaced(
         &self,
         displaced: FileIdentity,
         displaced_bytes: &[u8],
         published: FileIdentity,
         published_bytes: &[u8],
-    ) -> Result<()> {
+        cause: CredentialSettlementCause,
+    ) -> Result<CredentialPublication> {
         let current = match read_managed_bytes_snapshot(self.directory, MANAGED_CREDENTIAL_FILE) {
             Ok(current) => current,
             Err(_) => {
@@ -385,7 +383,7 @@ impl Settlement<'_> {
                 CredentialSettlementCause::Unverifiable,
             );
         }
-        if let Err(cause) = self.verify(published, Some(published_bytes), File::metadata) {
+        if let Err(cause) = self.verify(published, published_bytes, File::metadata) {
             if renameat_with(
                 &self.quarantine,
                 QUARANTINED_CREDENTIAL_NAME,
@@ -402,16 +400,14 @@ impl Settlement<'_> {
         if unlinkat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::empty()).is_err() {
             return self.restore(CredentialSettlementCause::Unremovable);
         }
-        self.remove_quarantine().map_err(|_| {
-            preserved(
-                self.profile.join(MANAGED_CREDENTIAL_FILE),
-                CredentialSettlementCause::Unverifiable,
-            )
-        })?;
-        Err(preserved(
-            self.profile.join(MANAGED_CREDENTIAL_FILE),
-            CredentialSettlementCause::Unverifiable,
-        ))
+        self.remove_quarantine()
+            .map_err(|_| preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))?;
+        match cause {
+            CredentialSettlementCause::Replaced => {
+                Ok(CredentialPublication::ConcurrentWritesPreserved)
+            }
+            _ => Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause)),
+        }
     }
 
     fn discard_displaced(
@@ -419,8 +415,8 @@ impl Settlement<'_> {
         displaced: FileIdentity,
         displaced_bytes: &[u8],
         cause: CredentialSettlementCause,
-    ) -> Result<()> {
-        if let Err(failure) = self.verify(displaced, Some(displaced_bytes), File::metadata) {
+    ) -> Result<CredentialPublication> {
+        if let Err(failure) = self.verify(displaced, displaced_bytes, File::metadata) {
             return self.restore(failure);
         }
         if unlinkat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::empty()).is_err() {
@@ -468,7 +464,7 @@ impl Settlement<'_> {
     fn verify(
         &self,
         expected: FileIdentity,
-        expected_bytes: Option<&[u8]>,
+        expected_bytes: &[u8],
         read_metadata: MetadataReader,
     ) -> std::result::Result<(), CredentialSettlementCause> {
         let mut entry = File::from(
@@ -480,20 +476,18 @@ impl Settlement<'_> {
         if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
             return Err(CredentialSettlementCause::Replaced);
         }
-        if let Some(expected_bytes) = expected_bytes {
-            let mut bytes = Vec::new();
-            Read::by_ref(&mut entry)
-                .take(expected_bytes.len() as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| CredentialSettlementCause::Unverifiable)?;
-            if bytes != expected_bytes {
-                return Err(CredentialSettlementCause::Replaced);
-            }
+        let mut bytes = Vec::new();
+        Read::by_ref(&mut entry)
+            .take(expected_bytes.len() as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| CredentialSettlementCause::Unverifiable)?;
+        if bytes != expected_bytes {
+            return Err(CredentialSettlementCause::Replaced);
         }
         Ok(())
     }
 
-    fn restore(&self, cause: CredentialSettlementCause) -> Result<()> {
+    fn restore<T>(&self, cause: CredentialSettlementCause) -> Result<T> {
         match renameat_with(
             &self.quarantine,
             QUARANTINED_CREDENTIAL_NAME,
@@ -724,7 +718,7 @@ fn replace_selected_cli_credential_with_interleaving(
                     return Err(unavailable());
                 }
             };
-            settlement.retire(FileIdentity::of(&metadata))?;
+            settlement.retire(FileIdentity::of(&metadata), &[])?;
             return Err(unavailable());
         }
     };
@@ -743,7 +737,7 @@ fn replace_selected_cli_credential_with_interleaving(
         })
         .and_then(|()| pending.sync_all());
     if written.is_err() {
-        settlement.retire(published)?;
+        settlement.retire(published, &record_bytes[..written_len])?;
         return Err(unavailable());
     }
     let unchanged = match read_credential_snapshot(&directory, credential) {
@@ -751,26 +745,26 @@ fn replace_selected_cli_credential_with_interleaving(
             snapshot.is_some_and(|(identity, bytes)| identity == source && bytes == source_bytes)
         }
         Err(error) => {
-            settlement.retire(published)?;
+            settlement.retire(published, &record_bytes)?;
             return Err(error);
         }
     };
     if !unchanged {
-        settlement.retire(published)?;
+        settlement.retire(published, &record_bytes)?;
         return Ok(CredentialPublication::ConcurrentLoginRestored);
     }
     (hooks.before_publish)();
     let _lock = match lock_managed(&directory) {
         Ok(lock) => lock,
         Err(error) => {
-            settlement.retire(published)?;
+            settlement.retire(published, &record_bytes)?;
             return Err(error);
         }
     };
     let current_managed = match read_managed_bytes_snapshot(&directory, MANAGED_CREDENTIAL_FILE) {
         Ok(snapshot) => snapshot,
         Err(error) => {
-            settlement.retire(published)?;
+            settlement.retire(published, &record_bytes)?;
             return Err(error);
         }
     };
@@ -780,18 +774,18 @@ fn replace_selected_cli_credential_with_interleaving(
         _ => false,
     };
     if !managed_unchanged {
-        settlement.retire(published)?;
+        settlement.retire(published, &record_bytes)?;
         return Ok(CredentialPublication::ConcurrentWritesPreserved);
     }
     let pending_unchanged = pending_matches(&directory, name.as_str(), published, record_digest);
     if !pending_unchanged.is_ok_and(|unchanged| unchanged) {
-        settlement.retire(published)?;
+        settlement.retire(published, &record_bytes)?;
         return Err(unavailable());
     }
     match previous {
         Some(previous) => {
             if exchange_managed(&directory, name.as_str()).is_err() {
-                settlement.retire(published)?;
+                settlement.retire(published, &record_bytes)?;
                 return Err(unavailable());
             }
             if !pending_matches(&directory, MANAGED_CREDENTIAL_FILE, published, record_digest)
@@ -803,16 +797,19 @@ fn replace_selected_cli_credential_with_interleaving(
                         CredentialSettlementCause::Unverifiable,
                     ));
                 }
-                settlement.retire(published)?;
+                settlement.retire(published, &record_bytes)?;
                 return Err(unavailable());
             }
             (hooks.after_publish)();
-            settlement.retire_displaced(
+            let disposition = settlement.retire_displaced(
                 previous.identity,
                 &previous.bytes,
                 published,
                 &record_bytes,
             )?;
+            if disposition == CredentialPublication::ConcurrentWritesPreserved {
+                return Ok(disposition);
+            }
         }
         None => {
             match renameat_with(
@@ -824,11 +821,11 @@ fn replace_selected_cli_credential_with_interleaving(
             ) {
                 Ok(()) => {}
                 Err(rustix::io::Errno::EXIST) => {
-                    settlement.retire(published)?;
+                    settlement.retire(published, &record_bytes)?;
                     return Ok(CredentialPublication::ConcurrentWritesPreserved);
                 }
                 Err(_) => {
-                    settlement.retire(published)?;
+                    settlement.retire(published, &record_bytes)?;
                     return Err(unavailable());
                 }
             }
@@ -849,7 +846,7 @@ fn replace_selected_cli_credential_with_interleaving(
                         CredentialSettlementCause::Unverifiable,
                     ));
                 }
-                settlement.retire(published)?;
+                settlement.retire(published, &record_bytes)?;
                 return Err(unavailable());
             }
             settlement.remove_quarantine()?;

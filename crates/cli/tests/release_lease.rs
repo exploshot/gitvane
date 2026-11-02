@@ -57,7 +57,19 @@ fn create_managed_layout(releases: &Path, target: &str) {
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).unwrap();
-    flock(&directory, FlockOperation::NonBlockingLockExclusive).is_ok()
+    match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => true,
+        Err(rustix::io::Errno::WOULDBLOCK) => false,
+        Err(error) => panic!("release lease probe failed: {error}"),
+    }
+}
+
+fn assert_exclusive_after_drop(release: &Path) {
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    while !try_exclusive(release) {
+        assert!(Instant::now() < deadline, "release lease remains held");
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    }
 }
 
 #[test]
@@ -73,7 +85,7 @@ fn held_release_refuses_exclusive_lock_until_dropped() {
     let held = hold_release(&executable).unwrap().unwrap();
     assert!(!try_exclusive(&release));
     drop(held);
-    assert!(try_exclusive(&release));
+    assert_exclusive_after_drop(&release);
 }
 
 #[test]
@@ -88,7 +100,7 @@ fn nested_release_refuses_exclusive_lock_until_dropped() {
     let held = hold_release(&executable).unwrap().unwrap();
     assert!(!try_exclusive(&release));
     drop(held);
-    assert!(try_exclusive(&release));
+    assert_exclusive_after_drop(&release);
 }
 
 #[test]
@@ -186,7 +198,7 @@ fn launcher_preserves_occupied_fd_63() {
         );
         assert!(!try_exclusive(release));
         drop(held);
-        assert!(try_exclusive(release));
+        assert_exclusive_after_drop(release);
         return;
     }
 

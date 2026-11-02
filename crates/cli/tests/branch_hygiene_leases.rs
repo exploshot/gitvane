@@ -237,11 +237,12 @@ fn gui_host_disappearing_after_discovery_is_stale() {
     let listener = std::os::unix::net::UnixListener::bind(data_dir.join(SOCKET_BASENAME)).unwrap();
     let serving = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        drop(listener);
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
-        assert!(!request.is_empty());
+        let request: Value = serde_json::from_slice(&request).unwrap();
+        assert_eq!(request["method"], "ping");
         stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
+        drop(listener);
     });
 
     let (exit, reply) = run(hygiene_command(&landed.fixture.path, &data_dir, &missing_base, None));

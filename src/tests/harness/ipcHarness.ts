@@ -70,6 +70,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   unsubscribeBusChanges: notFixtured('unsubscribeBusChanges'),
   getModelProviderSnapshot: notFixtured('getModelProviderSnapshot'),
   getAgentSettingsStatus: notFixtured('getAgentSettingsStatus'),
+  setLocalTaskLaunchOverride: notFixtured('setLocalTaskLaunchOverride'),
   getUserLayerStatus: notFixtured('getUserLayerStatus'),
   buildUserLayer: notFixtured('buildUserLayer'),
   activateUserLayer: notFixtured('activateUserLayer'),

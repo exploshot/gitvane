@@ -21,6 +21,8 @@ use shared_errors::{
     AgentRunError, AgentToolingRejection, ConflictAgentRefusal, Error, GuestImageProbeFailure,
     MicroVmRefusal, MicroVmStage, Result,
 };
+#[cfg(unix)]
+use shared_types::AgentCli;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
 };
@@ -41,6 +43,9 @@ use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
+#[cfg(unix)]
+#[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
+mod installed_guest_image;
 
 const RUN_ID_BYTES: [u8; 16] = [7; 16];
 const TASK_REF: &str = "NGG-1536";
@@ -52,6 +57,10 @@ const ACCOUNT_CONCURRENCY: usize = 1;
 const ACCOUNT_TIMESTAMP: i64 = 1;
 const VALID_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
 const EXPIRED_ACCESS_TOKEN: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
+#[cfg(unix)]
+const FRESH_LOCAL_TASK_CHILD: &str = "GITVANE_FRESH_LOCAL_TASK_CHILD";
+#[cfg(unix)]
+const FRESH_LOCAL_TASK_DIGEST: &str = "GITVANE_FRESH_LOCAL_TASK_DIGEST";
 
 struct SelectionRefreshTransport {
     status: StatusCode,
@@ -559,6 +568,26 @@ struct TestIsolationProbe;
 
 struct AvailableIsolationProbe;
 
+#[cfg(unix)]
+struct InstalledFixtureProbe {
+    digest: String,
+}
+
+#[cfg(unix)]
+impl RunServiceIsolationProbe for InstalledFixtureProbe {
+    fn virtualization_available(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn locate_bundle(
+        &self,
+        resource_dir: &std::path::Path,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Option<MicroVmBundle>> {
+        Ok(Some(installed_guest_image::locate(resource_dir, app_data_dir, &self.digest)))
+    }
+}
+
 impl RunServiceIsolationProbe for AvailableIsolationProbe {
     fn virtualization_available(&self) -> Result<()> {
         Ok(())
@@ -616,6 +645,40 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
         services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("missing image"),
         Some(MicroVmRefusal::MissingGuestImage)
     );
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("missing image status"),
+        (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                micro_vm_refusal: Some(MicroVmRefusal::MissingGuestImage),
+                ..
+            }
+        })
+    ));
+    store::put_local_task_launch_override(
+        store.as_ref(),
+        &store::LocalTaskLaunchOverride {
+            program: directory.path().join("missing-program"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("invalid override stored");
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("invalid override status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
+    store::clear_local_task_launch_override(store.as_ref()).expect("clear invalid override");
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
@@ -632,8 +695,121 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
     );
 }
 
-struct VirtualizationRefusedProbe(MicroVmRefusal);
+#[cfg(unix)]
+#[test]
+fn fresh_run_services_resolve_default_local_task_profile_without_override() {
+    if let Some(directory) = std::env::var_os(FRESH_LOCAL_TASK_CHILD) {
+        let directory = std::path::PathBuf::from(directory);
+        let digest = std::env::var(FRESH_LOCAL_TASK_DIGEST).expect("fixture digest");
+        let store = Arc::new(open_app_sql_store(&directory).expect("sql store"));
+        assert!(
+            store::load_local_task_launch_override(store.as_ref())
+                .expect("local task override")
+                .is_none()
+        );
+        let start = || {
+            initialize_run_services(
+                Arc::clone(&store),
+                &directory,
+                Ok(Some(directory.join("resources"))),
+                Arc::new(RepositoryScope::default()),
+                GitScheduler::new(Default::default()).expect("scheduler"),
+                Arc::new(
+                    LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
+                        .expect("leases"),
+                ),
+                RunServiceIntegrations {
+                    mcp_host: Arc::new(TestMcpHost),
+                    bus: None,
+                    isolation_probe: Some(Arc::new(InstalledFixtureProbe {
+                        digest: digest.clone(),
+                    })),
+                },
+            )
+            .expect("fresh run services")
+            .0
+        };
+        let ready = start();
+        let profile =
+            ready.resolved_guest_run_launch(AgentCli::Codex).expect("default local task profile");
+        assert_eq!(profile.profile.program, "codex");
+        assert!(profile.profile.arguments.is_empty());
+        assert!(profile.profile.environment_names.is_empty());
+        assert_eq!(
+            ready.isolation_status_for(RunKind::LocalTask, None).expect("default status"),
+            (Some(IsolationClass::MicroVm), None)
+        );
 
+        let configured_profile = store::LocalTaskLaunchOverride {
+            program: std::env::current_exe().expect("host executable"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: Some("codex".to_owned()),
+            guest_arguments: vec!["--review".to_owned()],
+            guest_environment_names: Vec::new(),
+        };
+        store::put_local_task_launch_override(store.as_ref(), &configured_profile)
+            .expect("external override write");
+        assert_eq!(
+            ready
+                .resolved_guest_run_launch(AgentCli::Codex)
+                .expect("live override")
+                .profile
+                .arguments,
+            vec!["--review"]
+        );
+        store::clear_local_task_launch_override(store.as_ref()).expect("external override clear");
+        assert!(
+            ready
+                .resolved_guest_run_launch(AgentCli::Codex)
+                .expect("restored default")
+                .profile
+                .arguments
+                .is_empty()
+        );
+
+        let invalid_profile = store::LocalTaskLaunchOverride {
+            program: directory.join("missing-program"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        };
+        store::put_local_task_launch_override(store.as_ref(), &invalid_profile)
+            .expect("invalid profile");
+        let invalid = start();
+        assert_eq!(
+            invalid.isolation_status_for(RunKind::LocalTask, None).expect("invalid status"),
+            (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+        );
+        std::fs::write(directory.join("completed"), b"verified").expect("completion marker");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir(&resources).expect("resources directory");
+    let digest = installed_guest_image::install(&resources, directory.path());
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", "fresh_run_services_resolve_default_local_task_profile_without_override"])
+        .env(FRESH_LOCAL_TASK_CHILD, directory.path())
+        .env(FRESH_LOCAL_TASK_DIGEST, digest)
+        .env("HOME", directory.path())
+        .env_remove("GITVANE_AGENT_RUNNER_PROFILES")
+        .env_remove("GITVANE_AGENT_LOCAL_TASK_REFS")
+        .output()
+        .expect("fresh run services child");
+    assert!(
+        output.status.success(),
+        "child stdout: {}\nchild stderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(directory.path().join("completed").exists());
+}
+
+struct VirtualizationRefusedProbe(MicroVmRefusal);
 impl RunServiceIsolationProbe for VirtualizationRefusedProbe {
     fn virtualization_available(&self) -> Result<()> {
         Err(Error::MicroVmRefused { stage: MicroVmStage::Preflight, reason: self.0 })
@@ -647,7 +823,6 @@ impl RunServiceIsolationProbe for VirtualizationRefusedProbe {
         locate_installed_bundle(resource_dir, app_data_dir)
     }
 }
-
 fn refusing_run_services(
     directory: &std::path::Path,
     probe: Arc<dyn RunServiceIsolationProbe>,
@@ -674,7 +849,6 @@ fn refusing_run_services(
     assert!(runner.is_none());
     services
 }
-
 fn assert_micro_vm_refusal_surfaces(services: &RunServices, expected: MicroVmRefusal) {
     assert_eq!(services.recorded_micro_vm_refusal(), Some(expected));
     let refused = services.select_runner(IsolationClass::MicroVm).err().expect("isolation refusal");
@@ -687,14 +861,12 @@ fn assert_micro_vm_refusal_surfaces(services: &RunServices, expected: MicroVmRef
     assert!(refused.to_string().ends_with(&expected.to_string()));
     assert_eq!(refused.code(), "agent_run_isolation_unavailable");
 }
-
 #[test]
 fn missing_guest_image_refusal_carries_its_reason() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let services = refusing_run_services(directory.path(), Arc::new(AvailableIsolationProbe));
     assert_micro_vm_refusal_surfaces(&services, MicroVmRefusal::MissingGuestImage);
 }
-
 #[test]
 fn stale_guest_image_refusal_carries_its_reason() {
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -711,7 +883,6 @@ fn stale_guest_image_refusal_carries_its_reason() {
     let services = refusing_run_services(directory.path(), Arc::new(AvailableIsolationProbe));
     assert_micro_vm_refusal_surfaces(&services, MicroVmRefusal::InvalidGuestDigest);
 }
-
 #[test]
 fn virtualization_unavailable_refusal_carries_its_reason() {
     let reasons = [MicroVmRefusal::MissingKvm, MicroVmRefusal::MissingEntitlement];
@@ -858,10 +1029,6 @@ async fn unusable_packaged_resources_do_not_advertise_worker() {
         let effective = match services.effective_isolation() {
             Ok(backend) => Some(backend),
             Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } }) => None,
-            Err(Error::MicroVmRefused {
-                reason: shared_errors::MicroVmRefusal::MissingLaunchProfile,
-                ..
-            }) => None,
             Err(error) => panic!("unexpected isolation error: {error}"),
         };
         outcomes.push((

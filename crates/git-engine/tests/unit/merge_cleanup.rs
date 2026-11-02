@@ -2190,46 +2190,58 @@ fn forged_current_cleanup_scope_never_releases_the_real_checkout() {
 
 #[cfg(unix)]
 #[test]
-fn detached_stale_cleanup_allows_unrelated_checkout_removal_but_reserves_branch_deletion() {
-    let fixture = detached_replay_fixture();
-    let mut journal: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal")).expect("JSON");
-    journal["version"] = serde_json::json!(u8::MAX);
-    std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("stale JSON"))
-        .expect("stale journal");
-    let head = fixture.repo.head().expect("HEAD");
-    fixture
-        .repo
-        .config()
-        .expect("config")
-        .set_str("gitvane.integrationBase", head.name().expect("base name"))
-        .expect("base");
-    let commit = head.peel_to_commit().expect("commit");
-    let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
-    let unrelated = fixture._checkout_root.path().canonicalize().expect("root").join("unrelated");
-    let mut options = git2::WorktreeAddOptions::new();
-    options.reference(Some(branch.get()));
-    fixture.repo.worktree("unrelated", &unrelated, Some(&options)).expect("unrelated checkout");
-    let population = fixture.repo.worktrees().expect("registrations").len();
-    assert_eq!(population, 2);
-    let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
-    let request = shared_types::WorktreeRemoveWithBranchRequest {
-        worktree_path: unrelated.to_str().expect("path").to_owned(),
-        branch_name: "unrelated".to_owned(),
-    };
-    let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-        .expect_err("detached cleanup cannot independently identify its branch");
-    assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
-    assert_eq!(fixture.repo.worktrees().expect("retained registrations").len(), population);
-    assert!(unrelated.join("tracked").is_file());
-    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_ok());
-    let result = git_engine::remove_worktree(repo_path, unrelated.to_str().expect("path"), 0)
-        .expect("plain unrelated removal preserves all branches");
-    assert_eq!(result.cleanup_recovery.len(), 1);
-    assert!(!unrelated.exists());
-    assert_eq!(fixture.repo.worktrees().expect("reserved registration").len(), population - 1);
-    assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_ok());
-    assert!(fixture.staged.join("tracked").is_file());
+fn detached_stale_cleanup_allows_unrelated_removal_modes_and_reserves_claimed_branch() {
+    let mut checked = 0;
+    for with_branch in [false, true] {
+        let fixture = detached_replay_fixture();
+        let mut journal: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&fixture.record).expect("journal"))
+                .expect("JSON");
+        journal["version"] = serde_json::json!(u8::MAX);
+        std::fs::write(&fixture.record, serde_json::to_vec(&journal).expect("stale JSON"))
+            .expect("stale journal");
+        let head = fixture.repo.head().expect("HEAD");
+        fixture
+            .repo
+            .config()
+            .expect("config")
+            .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().expect("base name"))
+            .expect("base");
+        let commit = head.peel_to_commit().expect("commit");
+        let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");
+        let unrelated =
+            fixture._checkout_root.path().canonicalize().expect("root").join("unrelated");
+        let mut options = git2::WorktreeAddOptions::new();
+        options.reference(Some(branch.get()));
+        fixture.repo.worktree("unrelated", &unrelated, Some(&options)).expect("unrelated checkout");
+        let population = fixture.repo.worktrees().expect("registrations").len();
+        assert_eq!(population, 2);
+        let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
+        let result = if with_branch {
+            let request = shared_types::WorktreeRemoveWithBranchRequest {
+                worktree_path: unrelated.to_str().expect("path").to_owned(),
+                branch_name: "unrelated".to_owned(),
+            };
+            git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+                .expect("unrelated branch removal")
+                .cleanup_recovery
+        } else {
+            git_engine::remove_worktree(repo_path, unrelated.to_str().expect("path"), 0)
+                .expect("unrelated checkout removal")
+                .cleanup_recovery
+        };
+        assert_eq!(result.len(), 1);
+        assert!(!unrelated.exists());
+        assert_eq!(fixture.repo.worktrees().expect("reserved registration").len(), population - 1);
+        assert_eq!(
+            fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_ok(),
+            !with_branch
+        );
+        assert!(fixture.repo.find_branch("feature", git2::BranchType::Local).is_ok());
+        assert!(fixture.staged.join("tracked").is_file());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
 }
 
 #[cfg(unix)]
@@ -2245,7 +2257,7 @@ fn attached_cleanup_removal_fixture()
         .repo
         .config()
         .expect("config")
-        .set_str("gitvane.integrationBase", head.name().expect("integration branch"))
+        .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().expect("integration branch"))
         .expect("configured integration base");
     let commit = head.peel_to_commit().expect("integration commit");
     let branch = fixture.repo.branch("unrelated", &commit, false).expect("unrelated branch");

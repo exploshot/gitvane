@@ -295,6 +295,16 @@ fn delete_branch_internal(
                 {
                     continue;
                 }
+                #[cfg(unix)]
+                if *reason == shared_types::WorktreeUnavailableReason::Missing
+                    && let Some(recovery) = recovery
+                    && recovery.permits_unrelated_missing_detached_checkout(
+                        Path::new(&worktree.path),
+                        &request.branch_name,
+                    )
+                {
+                    continue;
+                }
                 return Err(Error::Git {
                     operation: DELETE,
                     detail: format!("{WORKTREE_STATE_UNVERIFIED}: {reason:?}"),

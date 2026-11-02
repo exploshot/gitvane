@@ -210,7 +210,7 @@ async fn worktree_handlers_keep_lock_and_independent_grant_boundaries() {
         .unwrap()
         .config()
         .unwrap()
-        .set_str("gitvane.integrationBase", "refs/heads/main")
+        .set_str(git_engine::INTEGRATION_BASE_CONFIG, "refs/heads/main")
         .unwrap();
     macro_rules! mutate {
         ($op:expr) => {

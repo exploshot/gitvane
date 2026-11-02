@@ -19,7 +19,6 @@ const SECOND_LANDED_BRANCH: &str = "landed-second";
 const LAGGING_BRANCH: &str = "lagging-caller";
 const CONFIGURED_BASE: &str = "integration-base";
 const PHASE4_BASE: &str = "phase4";
-const BASE_CONFIG_KEY: &str = "gitvane.integrationBase";
 const AFFECTED_BRANCH: &str = "a-affected-topic";
 const UNRELATED_BRANCH: &str = "z-unrelated-topic";
 const JOURNAL_POINTER_PREFIX: &str = "gitvane-merge-cleanup-journal-";
@@ -65,7 +64,12 @@ fn add_worktree(fixture: &common::Fixture, branch: &str) -> PathBuf {
 
 fn configure_integration_base(fixture: &common::Fixture) {
     let head = fixture.repo.head().unwrap();
-    fixture.repo.config().unwrap().set_str(BASE_CONFIG_KEY, head.name().unwrap()).unwrap();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str(git_engine::INTEGRATION_BASE_CONFIG, head.name().unwrap())
+        .unwrap();
 }
 
 fn stale_pointer(fixture: &common::Fixture) -> PathBuf {
@@ -127,7 +131,7 @@ fn unknown_scope_pointer(fixture: &common::Fixture) -> PathBuf {
     path
 }
 
-fn assert_recovery_error(result: &Value, pointer: &Path, repository: &Path, cause: &str) {
+fn assert_recovery_error(result: &Value, pointer: &Path, cause: &str) {
     let recoveries = result["cleanupRecovery"].as_array().unwrap();
     assert!(!recoveries.is_empty());
     let matching: Vec<_> = recoveries
@@ -142,21 +146,11 @@ fn assert_recovery_error(result: &Value, pointer: &Path, repository: &Path, caus
     assert!(detail.contains(pointer.to_str().unwrap()), "{detail}");
     assert!(detail.contains(cause), "{detail}");
     let command = recovery["recoveryCommand"].as_array().unwrap();
-    assert!(!command.is_empty());
-    let [executable, repository_flag, repository_path, worktree_command, prune_command] =
-        command.as_slice()
-    else {
-        panic!("unexpected recovery command: {command:?}");
-    };
-    assert_eq!(executable, "gv");
-    assert_eq!(repository_flag, "--repo");
-    assert_eq!(Path::new(repository_path.as_str().unwrap()), repository);
-    assert_eq!(worktree_command, "worktree");
-    assert_eq!(prune_command, "prune");
+    assert!(command.is_empty());
 }
 
-fn assert_recovery(result: &Value, pointer: &Path, repository: &Path) {
-    assert_recovery_error(result, pointer, repository, JSON_DECODE_CHECK);
+fn assert_recovery(result: &Value, pointer: &Path) {
+    assert_recovery_error(result, pointer, JSON_DECODE_CHECK);
     assert!(result["cleanupRecovery"][0]["detail"].as_str().unwrap().contains("EOF while parsing"));
     assert_eq!(std::fs::read_to_string(pointer).unwrap(), INVALID_POINTER);
 }
@@ -169,8 +163,7 @@ fn assert_human_recovery(output: Output, pointer: &Path) {
     assert!(text.contains(RECOVERY_CODE), "{text}");
     assert!(text.contains("EOF while parsing"), "{text}");
     assert!(text.contains(JSON_DECODE_CHECK), "{text}");
-    assert!(text.contains("Recovery command: 'gv' '--repo'"), "{text}");
-    assert!(text.contains("'worktree' 'prune'"), "{text}");
+    assert!(!text.contains("Recovery command:"), "{text}");
 }
 
 #[test]
@@ -191,7 +184,7 @@ fn worktree_remove_reports_stale_cleanup_without_blocking_either_removal_mode() 
         let reply = json(&fixture, &fixture.path, &arguments);
         let operation = if with_branch { "removeWorktreeWithBranch" } else { "removeWorktree" };
         assert_success(&reply, "worktree.remove", operation);
-        assert_recovery(&reply["result"]["data"], &pointer, &fixture.path);
+        assert_recovery(&reply["result"]["data"], &pointer);
         assert!(!worktree.exists());
         assert_eq!(fixture.repo.worktrees().unwrap().len(), population - 1);
         assert_eq!(
@@ -242,7 +235,7 @@ fn branch_hygiene_cleanup_deduplicates_stale_outcomes_and_removes_unrelated_work
     assert_eq!(reply["status"], "success");
     assert_eq!(reply["command"], "branch.hygiene");
     let result = &reply["result"];
-    assert_recovery(result, &pointer, &fixture.path);
+    assert_recovery(result, &pointer);
     let removed = result["removed"].as_array().unwrap();
     assert!(removed.len() >= unrelated_population);
     assert_eq!(removed.len(), unrelated_population * 2);
@@ -284,7 +277,7 @@ fn worktree_prune_surfaces_stale_cleanup_as_an_independent_outcome() {
     let pointer = stale_pointer(&fixture);
     let reply = json(&fixture, &fixture.path, &["worktree", "prune"]);
     assert_success(&reply, "worktree.prune", "pruneWorktrees");
-    assert_recovery(&reply["result"]["data"], &pointer, &fixture.path);
+    assert_recovery(&reply["result"]["data"], &pointer);
     assert_human_recovery(run(&fixture, &fixture.path, &["worktree", "prune"]), &pointer);
     assert_stale_checkout_reserved(&fixture, &pointer);
 }
@@ -298,7 +291,7 @@ fn remove_against_integration_base(base: &str, configured: bool) {
     let integrated = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.branch(base, &integrated, false).unwrap();
     if configured {
-        fixture.repo.config().unwrap().set_str(BASE_CONFIG_KEY, base).unwrap();
+        fixture.repo.config().unwrap().set_str(git_engine::INTEGRATION_BASE_CONFIG, base).unwrap();
         fixture.repo.branch(PHASE4_BASE, &initial, false).unwrap();
     }
     let worktree = add_worktree(&fixture, LANDED_BRANCH);
@@ -355,12 +348,13 @@ fn recovery_output_sanitizes_details_and_quotes_command_arguments() {
     assert!(text.contains("'/tmp/repo'\"'\"'s checkout'"));
 }
 
-fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
+fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool, detached: bool) {
     let fixture = common::repository();
     create_contained_branch(&fixture, AFFECTED_BRANCH);
     let affected = add_worktree(&fixture, AFFECTED_BRANCH);
     create_contained_branch(&fixture, UNRELATED_BRANCH);
     let unrelated = add_worktree(&fixture, UNRELATED_BRANCH);
+    create_contained_branch(&fixture, SECOND_LANDED_BRANCH);
     let base = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     fixture.repo.branch(STALE_CHECKOUT, &base, false).unwrap();
     let missing = add_worktree(&fixture, STALE_CHECKOUT);
@@ -378,6 +372,9 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     assert_eq!(stale["verdict"]["kind"], "fresh");
     assert_eq!(entries[affected_position]["verdict"]["kind"], "landed");
     assert_eq!(entries[unrelated_position]["verdict"]["kind"], "landed");
+    assert!(entries.iter().any(|entry| {
+        entry["branchName"] == SECOND_LANDED_BRANCH && entry["verdict"]["kind"] == "landed"
+    }));
     assert!(affected_position < unrelated_position);
     let tracked_content = std::fs::read(affected.join(common::TRACKED)).unwrap();
     let staged = git_engine::stage_merge_cleanup_worktree_with(
@@ -396,6 +393,11 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     ));
     assert!(pointer.is_file());
     std::fs::rename(&staged, &affected).unwrap();
+    if detached {
+        let linked = git2::Repository::open(&affected).unwrap();
+        let tip = linked.head().unwrap().peel_to_commit().unwrap().id();
+        linked.set_head_detached(tip).unwrap();
+    }
     let mut record: Value = serde_json::from_slice(&std::fs::read(&journal).unwrap()).unwrap();
     assert_eq!(record["checkout"], affected.to_str().unwrap());
     assert_eq!(record["branch_ref"], format!("refs/heads/{AFFECTED_BRANCH}"));
@@ -415,7 +417,7 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
 
     assert_eq!(reply["status"], "success");
     let result = &reply["result"];
-    assert_recovery_error(result, &pointer, &fixture.path, expected_check);
+    assert_recovery_error(result, &pointer, expected_check);
     let skipped = result["skipped"].as_array().unwrap();
     assert!(!skipped.is_empty());
     let affected_skip = skipped.iter().find(|skip| skip["branchName"] == AFFECTED_BRANCH).unwrap();
@@ -423,7 +425,7 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     assert!(affected_skip["reason"].as_str().unwrap().contains(failure_path.to_str().unwrap()));
     let removed = result["removed"].as_array().unwrap();
     assert!(!removed.is_empty());
-    assert_eq!(removed.len(), 2);
+    assert_eq!(removed.len(), 3);
     assert!(
         removed.iter().any(|change| {
             change["kind"] == "branch" && change["branchName"] == UNRELATED_BRANCH
@@ -432,12 +434,16 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     assert!(removed.iter().any(|change| {
         change["kind"] == "worktree" && change["worktreePath"] == unrelated.to_str().unwrap()
     }));
+    assert!(removed.iter().any(|change| {
+        change["kind"] == "branch" && change["branchName"] == SECOND_LANDED_BRANCH
+    }));
     assert_eq!(std::fs::read(affected.join(common::TRACKED)).unwrap(), tracked_content);
     assert_eq!(std::fs::read(&journal).unwrap(), journal_bytes);
     assert_eq!(std::fs::read(&pointer).unwrap(), pointer_bytes);
     assert!(pointer.is_file());
     assert!(fixture.repo.find_branch(AFFECTED_BRANCH, BranchType::Local).is_ok());
     assert!(fixture.repo.find_branch(UNRELATED_BRANCH, BranchType::Local).is_err());
+    assert!(fixture.repo.find_branch(SECOND_LANDED_BRANCH, BranchType::Local).is_err());
     assert!(fixture.repo.find_branch(STALE_CHECKOUT, BranchType::Local).is_ok());
     assert!(!unrelated.exists());
     assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population - 1);
@@ -446,12 +452,17 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
 
 #[test]
 fn branch_hygiene_cleanup_skips_affected_first_candidate_and_removes_unrelated_candidate() {
-    hygiene_cleanup_skips_affected_first_candidate(false);
+    hygiene_cleanup_skips_affected_first_candidate(false, false);
 }
 
 #[test]
 fn branch_hygiene_cleanup_protects_corrupt_pointer_checkout_and_removes_unrelated_candidate() {
-    hygiene_cleanup_skips_affected_first_candidate(true);
+    hygiene_cleanup_skips_affected_first_candidate(true, false);
+}
+
+#[test]
+fn branch_hygiene_cleanup_removes_unrelated_branch_only_candidate_with_detached_pending_cleanup() {
+    hygiene_cleanup_skips_affected_first_candidate(false, true);
 }
 
 #[test]
@@ -475,7 +486,7 @@ fn unknown_cleanup_scope_reports_recovery_and_allows_both_worktree_removal_modes
         let reply = json(&fixture, &fixture.path, &arguments);
         let operation = if with_branch { "removeWorktreeWithBranch" } else { "removeWorktree" };
         assert_success(&reply, "worktree.remove", operation);
-        assert_recovery(&reply["result"]["data"], &pointer, &fixture.path);
+        assert_recovery(&reply["result"]["data"], &pointer);
         assert!(!worktree.exists());
         assert_eq!(fixture.repo.worktrees().unwrap().len(), registrations - 1);
         assert_eq!(
@@ -520,7 +531,7 @@ fn unknown_cleanup_scope_reports_recovery_and_removes_checkout_and_branch_only_c
 
     assert_eq!(reply["status"], "success");
     let result = &reply["result"];
-    assert_recovery(result, &pointer, &fixture.path);
+    assert_recovery(result, &pointer);
     let removed = result["removed"].as_array().unwrap();
     assert_eq!(removed.len(), branches.len() + 1);
     for branch in branches {

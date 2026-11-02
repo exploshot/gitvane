@@ -1598,6 +1598,7 @@ fn validate_merge_cleanup_scope(
         validated: true,
         checkout: Some(record.checkout.clone()),
         branch_ref: Some(record.branch_ref.clone()),
+        claimed_branch_ref: None,
     })
 }
 
@@ -1930,6 +1931,7 @@ struct PendingMergeCleanupScope {
     validated: bool,
     checkout: Option<std::path::PathBuf>,
     branch_ref: Option<String>,
+    claimed_branch_ref: Option<String>,
 }
 
 #[cfg(unix)]
@@ -1949,6 +1951,34 @@ impl MergeCleanupRecovery {
             .any(|(scope, _)| !scope.validated || scope.checkout.as_deref() == Some(checkout))
     }
 
+    pub(crate) fn permits_unrelated_missing_detached_checkout(
+        &self,
+        checkout: &std::path::Path,
+        branch_name: &str,
+    ) -> bool {
+        let mut matched = false;
+        for (scope, _) in &self.pending {
+            if !scope.validated {
+                return false;
+            }
+            if scope.checkout.as_deref() != Some(checkout) {
+                continue;
+            }
+            let Some(claimed) = scope
+                .claimed_branch_ref
+                .as_deref()
+                .and_then(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX))
+            else {
+                return false;
+            };
+            if claimed == branch_name {
+                return false;
+            }
+            matched = true;
+        }
+        matched
+    }
+
     pub(crate) fn check_target(
         &self,
         repo: &Repository,
@@ -1959,15 +1989,12 @@ impl MergeCleanupRecovery {
             let same_checkout =
                 checkout.is_some_and(|path| scope.checkout.as_deref() == Some(path));
             let same_branch = branch_name.is_some_and(|name| {
-                scope.branch_ref.as_deref().is_some_and(|reference| {
-                    reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name)
-                })
+                [scope.branch_ref.as_deref(), scope.claimed_branch_ref.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|reference| reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) == Some(name))
             });
-            let unknown_branch = scope.validated
-                && checkout.is_none()
-                && branch_name.is_some()
-                && scope.branch_ref.is_none();
-            if same_checkout || same_branch || unknown_branch {
+            if same_checkout || same_branch {
                 return Err(error.clone());
             }
             if !scope.validated
@@ -2035,6 +2062,7 @@ impl MergeCleanupRecovery {
             Ok(false) => return,
             Ok(true) => (StagedPathStatus::Completed, None, None, Vec::new()),
             Err(source) => {
+                let retryable = source.kind() == std::io::ErrorKind::Interrupted;
                 let error = cleanup_recovery_error(path, source);
                 let code = error.code().to_owned();
                 let detail = error.to_string();
@@ -2043,18 +2071,18 @@ impl MergeCleanupRecovery {
                     Some(path) => path,
                     None => repo.commondir(),
                 };
-                (
-                    StagedPathStatus::RequiresAttention,
-                    Some(code),
-                    Some(detail),
+                let recovery_command = if retryable {
                     vec![
                         RECOVERY_EXECUTABLE.to_owned(),
                         RECOVERY_REPOSITORY_FLAG.to_owned(),
                         repository_path.to_string_lossy().into_owned(),
                         RECOVERY_WORKTREE_COMMAND.to_owned(),
                         RECOVERY_PRUNE_COMMAND.to_owned(),
-                    ],
-                )
+                    ]
+                } else {
+                    Vec::new()
+                };
+                (StagedPathStatus::RequiresAttention, Some(code), Some(detail), recovery_command)
             }
         };
         self.outcomes.push(MergeCleanupRecoveryOutcome {
@@ -2284,6 +2312,7 @@ fn bind_merge_cleanup_scope(
             validate_cleanup(branch == record.branch_ref, &admin, cleanup_check::BRANCH_IDENTITY)?;
             Some(branch.to_owned())
         } else {
+            scope.claimed_branch_ref = Some(record.branch_ref.clone());
             None
         };
         return Ok(());

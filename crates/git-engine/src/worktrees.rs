@@ -52,7 +52,7 @@ const LOCKED_WORKTREE_BLOCKER: &str = "the worktree is locked";
 const DIRTY_WORKTREE_BLOCKER: &str =
     "the worktree has uncommitted changes or contains a nested repository";
 const BRANCH_OPERATION: &str = "branch";
-const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
+pub const INTEGRATION_BASE_CONFIG: &str = "gitvane.integrationBase";
 const DEFAULT_INTEGRATION_BASE: &str = "phase4";
 const INTEGRATION_BASE_REQUIRED: &str =
     "integration base must name a local or remote branch; configure gitvane.integrationBase";

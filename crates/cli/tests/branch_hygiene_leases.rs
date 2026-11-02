@@ -242,7 +242,8 @@ fn gui_host_disappearing_after_discovery_is_stale() {
         std::fs::remove_file(&socket).unwrap();
         let mut request = Vec::new();
         stream.read_to_end(&mut request).unwrap();
-        assert!(!request.is_empty());
+        let request: Value = serde_json::from_slice(&request).unwrap();
+        assert_eq!(request["method"], "ping");
         stream.write_all(HOST_ALIVE_RESPONSE).unwrap();
         stream.shutdown(std::net::Shutdown::Write).unwrap();
     });

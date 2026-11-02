@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-test-support = []
+test-support = ["workspace-runtime/test-support"]
 musl-cross = ["dep:openssl"]
 
 [dependencies]

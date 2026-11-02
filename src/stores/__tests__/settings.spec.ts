@@ -148,6 +148,27 @@ describe('settings store', () => {
     expect(settings.agentStatus?.effectiveBackend).toBe('microVm')
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(2)
   })
+  it('publishes typed local-task launch refusals in the message centre', async () => {
+    const settings = useSettingsStore()
+    const cases = [
+      ['missingLaunchProfile', 'The selected agent CLI launch profile is unavailable.'],
+      ['invalidGuestProtocol', 'The guest launch profile does not match the selected agent CLI.'],
+      [{ launchPathDiscoveryFailed: 'timedOut' }, 'The selected agent CLI path could not be discovered.'],
+      [{ launchExecutableUnreadable: 'notADirectory' }, 'The selected agent CLI cannot be read.'],
+      ['missingGuestImage', 'The packaged guest image is unavailable.'],
+    ] as const
+    expect(cases).toHaveLength(5)
+    for (const [reason, message] of cases) {
+      commands.getAgentSettingsStatus.mockResolvedValueOnce({ status: 'ok', data: {
+        codexInstalled: null, claudeCodeInstalled: null, effectiveBackend: null,
+        fallbackReason: reason, mcpEndpointEnabled: false, mcpEndpointAddress: null,
+      } })
+      await settings.loadAgentStatus()
+      expect(settings.agentStatus?.fallbackReason).toStrictEqual(reason)
+      expect(useMessagesStore().items.filter(item => item.ownerKey === SETTINGS_TOAST_KEYS.agentStatus))
+        .toMatchObject([{ key: SETTINGS_TOAST_KEYS.agentStatus, text: message, count: 1 }])
+    }
+  })
   it('uses the Rust default when a persisted font size is omitted', async () => {
     commands.getAppSettings.mockResolvedValueOnce({
       status: 'ok',

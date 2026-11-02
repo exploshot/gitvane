@@ -335,7 +335,12 @@ pub fn set_local_task_launch_override(
     let mut config = RunLaunchConfig::from_host_environment();
     match profile {
         Some(profile) => {
-            config.apply_persisted_override(profile.clone())?;
+            config.apply_persisted_override(profile.clone()).map_err(|error| match error {
+                Error::AgentRun { reason: AgentRunError::InvalidRequest } => {
+                    local_task_error(MicroVmRefusal::InvalidGuestProtocol)
+                }
+                error => error,
+            })?;
             store::put_local_task_launch_override(store, &profile)?;
         }
         None => store::clear_local_task_launch_override(store)?,

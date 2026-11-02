@@ -216,7 +216,7 @@ pub enum AgentCommand {
 pub enum LocalTaskLaunchCommand {
     #[command(about = LAUNCH_PROFILE_SET_ABOUT)]
     Set {
-        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text)]
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = "JSON local-task launch override")]
         profile: String,
     },
     #[command(about = LAUNCH_PROFILE_CLEAR_ABOUT)]

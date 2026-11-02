@@ -3417,6 +3417,8 @@ fn agent_interaction_tools_advertise_only_approved_operations() {
     );
     assert_eq!(owner_field["inputSchema"]["properties"]["offset"]["type"], "integer");
     for name in [
+        "agent.launch-profile.set",
+        "agent.launch-profile.clear",
         "agent.env.status",
         "agent.env.rebuild",
         "agent.env.prune",

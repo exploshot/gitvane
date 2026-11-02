@@ -3868,18 +3868,20 @@ impl RunServices {
                                 await_on_interruption: true,
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
-                            Some(slot.stderr_tail.as_ref()),
-                            Some(&diagnostic_signal),
-                            #[cfg(feature = "test-support")]
-                            output_after_diagnostic.as_deref(),
+                            OutputCapture {
+                                stderr_tail: Some(slot.stderr_tail.as_ref()),
+                                diagnostic_signal: Some(&diagnostic_signal),
+                                #[cfg(feature = "test-support")]
+                                diagnostic_gate: output_after_diagnostic.as_deref(),
+                            },
                         )
                         .await
                     }
                     .await;
-                    if let Ok((Ok(output), _, _, _)) = &result {
-                        if let Some(diagnostic) = last_turn_failed_message(output.text().as_str()) {
-                            *diagnostic_signal.diagnostic.lock().await = Some(diagnostic);
-                        }
+                    if let Ok((Ok(output), _, _, _)) = &result
+                        && let Some(diagnostic) = last_turn_failed_message(output.text().as_str())
+                    {
+                        *diagnostic_signal.diagnostic.lock().await = Some(diagnostic);
                     }
                     diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
                     diagnostic_signal.diagnostic_notify.notify_waiters();
@@ -7205,10 +7207,12 @@ pub async fn validate_runner_output_with_limit(
         strict_cli_records,
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
-        None,
-        None,
-        #[cfg(feature = "test-support")]
-        None,
+        OutputCapture {
+            stderr_tail: None,
+            diagnostic_signal: None,
+            #[cfg(feature = "test-support")]
+            diagnostic_gate: None,
+        },
     )
     .await
 }
@@ -7231,10 +7235,7 @@ pub async fn validate_runner_output_with_stop_for_test(
             await_on_interruption: false,
             pending_inbox_failure: None,
         },
-        None,
-        None,
-        #[cfg(feature = "test-support")]
-        None,
+        OutputCapture { stderr_tail: None, diagnostic_signal: None, diagnostic_gate: None },
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -7246,6 +7247,13 @@ struct OutputStopSignals<'a> {
     pending_inbox_failure: Option<&'a AtomicBool>,
 }
 
+struct OutputCapture<'a> {
+    stderr_tail: Option<&'a AsyncMutex<Vec<u8>>>,
+    diagnostic_signal: Option<&'a McpHostExitSignal>,
+    #[cfg(feature = "test-support")]
+    diagnostic_gate: Option<&'a RunGate>,
+}
+
 async fn validate_runner_output_until_stop(
     run_id: AgentRunId,
     stream: &mut RunnerOutputStream,
@@ -7253,9 +7261,7 @@ async fn validate_runner_output_until_stop(
     strict_cli_records: bool,
     egress: Option<Arc<SqlStore>>,
     stop_signals: OutputStopSignals<'_>,
-    stderr_tail: Option<&AsyncMutex<Vec<u8>>>,
-    diagnostic_signal: Option<&McpHostExitSignal>,
-    #[cfg(feature = "test-support")] diagnostic_gate: Option<&RunGate>,
+    capture: OutputCapture<'_>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let OutputStopSignals {
         stop: stop_output,
@@ -7326,7 +7332,7 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stdout.extend_from_slice(chunk.as_slice());
-                    if let Some(signal) = diagnostic_signal
+                    if let Some(signal) = capture.diagnostic_signal
                         && let Some(last_line_end) =
                             stdout[diagnostic_scanned..].iter().rposition(|byte| *byte == b'\n')
                     {
@@ -7337,7 +7343,7 @@ async fn validate_runner_output_until_stop(
                             *signal.diagnostic.lock().await = Some(diagnostic);
                             signal.diagnostic_notify.notify_waiters();
                             #[cfg(feature = "test-support")]
-                            if let Some(gate) = diagnostic_gate {
+                            if let Some(gate) = capture.diagnostic_gate {
                                 gate.reached.notify_one();
                                 gate.release.notified().await;
                             }
@@ -7355,7 +7361,7 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stderr.extend_from_slice(chunk.as_slice());
-                    if let Some(tail) = stderr_tail {
+                    if let Some(tail) = capture.stderr_tail {
                         tail.lock().await.extend_from_slice(chunk.as_slice());
                     }
                 } else {

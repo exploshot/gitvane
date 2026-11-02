@@ -1118,6 +1118,34 @@ class GuestEgressTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
 
+    def test_client_close_after_completed_stream_is_not_a_refusal(self):
+        account = '11111111-1111-1111-1111-111111111111'
+        completed = b'event: response.created\ndata: {}\n\nevent: response.completed\r\ndata: {}\r\n\r\n'
+        midstream = b'event: response.completed\ndata: {}\nevent: response.output_text.delta\n'
+        cases = [
+            (completed, module.ClientDisconnected, 0),
+            (midstream, module.ClientDisconnected, 1),
+            (b'', module.ClientDisconnected, 1),
+            (completed, ValueError, 1),
+        ]
+        self.assertEqual(len(cases), 4)
+        for body, error, refusals in cases:
+            handler = module.ModelHttpHandler.__new__(module.ModelHttpHandler)
+            handler.path = f'/chatgpt/{account}/backend-api/codex/responses'
+            handler.headers = {}
+
+            def forward(_method, handler=handler, body=body, error=error):
+                handler.response_started = True
+                for index in range(len(body)):
+                    handler.completion.feed(body[index:index + 1])
+                raise error('egress client disconnected')
+
+            handler.forward = forward
+            with mock.patch.object(module, 'log_refusal') as log:
+                handler.handle_model('POST')
+            self.assertEqual(log.call_count, refusals, (body, error))
+            self.assertTrue(handler.close_connection)
+
     def test_model_http_bridge_reports_unavailable_host_channel(self):
         account = '11111111-1111-1111-1111-111111111111'
         with tempfile.TemporaryDirectory() as directory, \

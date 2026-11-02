@@ -5,10 +5,11 @@ use agents::microvm::task_protocol::{
 use agents::{
     AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CodexDriver, CodexLocalProvider, GuestCommandSpec,
-    MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS, ModelAccount,
-    PoolAdmission, PoolPackage, PoolSwitchOutcome, limited_session_from_cli_output,
-    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
+    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CodexDriver, CodexLocalProvider,
+    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
+    ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome, cli_record_retention,
+    final_agent_reply, limited_session_from_cli_output, reported_usage_from_cli_output,
+    terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -1104,4 +1105,104 @@ fn malformed_terminal_json_is_a_typed_stream_error() {
         terminal_limit_signal_from_cli_output(MALFORMED_TERMINAL_JSON),
         Err(Error::AgentTooling { reason: AgentToolingRejection::StreamRejected })
     ));
+}
+
+const CODEX_FINAL_REPLY: &str = "{\"steps\":[\"plan\"]}";
+const CLAUDE_FINAL_REPLY: &str = "Checking.";
+const CODEX_AGENT_REPLY_PREFIX: &str =
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_9\",\"type\":\"agent_message\",\"text\":";
+const CODEX_AGENT_REPLY_SUFFIX: &str = "}}";
+const CODEX_TURN_COMPLETED: &str = "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"cached_input_tokens\":0,\"output_tokens\":1}}";
+const CODEX_THREAD_STARTED: &str =
+    "{\"type\":\"thread.started\",\"thread_id\":\"550e8400-e29b-41d4-a716-446655440001\"}";
+const CLI_STDERR_LINE: &str = "ERROR codex_api: websocket upgrade refused 426";
+const PLAIN_REPLY: &str = "plain reviewer reply";
+const CLAUDE_TEXT_RECORD: &str = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Checking.\"}]}}";
+const CODEX_USAGE_LIMIT_RECORD: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
+const CODEX_UNKNOWN_ITEM: &[u8] =
+    b"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"future_item\"}}";
+
+fn codex_agent_reply(text: &str) -> String {
+    let encoded = serde_json::Value::String(text.to_owned());
+    format!("{CODEX_AGENT_REPLY_PREFIX}{encoded}{CODEX_AGENT_REPLY_SUFFIX}")
+}
+
+#[test]
+fn cli_record_retention_keeps_only_records_the_host_consumes() -> Result<()> {
+    let reply = codex_agent_reply(CODEX_FINAL_REPLY);
+    let records = CODEX_FIXTURE
+        .lines()
+        .chain(CLAUDE_FIXTURE.lines())
+        .chain([reply.as_str(), CODEX_USAGE_LIMIT_RECORD])
+        .map(|line| Ok((line, cli_record_retention(line.as_bytes())?)))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(records.len(), 13);
+    let kept = |retention: CliRecordRetention| {
+        records.iter().filter(move |(_, kind)| *kind == retention).map(|(line, _)| *line)
+    };
+    let discardable = kept(CliRecordRetention::Discardable).collect::<Vec<_>>();
+    let final_messages = kept(CliRecordRetention::FinalMessage).collect::<Vec<_>>();
+    let required = kept(CliRecordRetention::Required).collect::<Vec<_>>();
+    assert_eq!(discardable.len(), 4);
+    assert!(discardable.iter().all(|line| line.contains("\"item.")
+        || line.contains("\"type\":\"user\"")
+        || line.contains("tool_use")));
+    assert_eq!(final_messages, vec![CLAUDE_TEXT_RECORD, reply.as_str()]);
+    assert_eq!(required.len(), 7);
+    assert!(required.iter().any(|line| line.contains("thread.started")));
+    assert!(required.iter().any(|line| line.contains("turn.completed")));
+    assert!(required.iter().any(|line| line.contains("\"result\"")));
+    assert!(required.iter().any(|line| line.contains("api_retry")));
+    assert!(required.contains(&CODEX_USAGE_LIMIT_RECORD));
+    Ok(())
+}
+
+#[test]
+fn cli_record_retention_validates_discarded_records() {
+    assert!(cli_record_retention(CODEX_UNKNOWN_ITEM).is_err());
+    assert!(cli_record_retention(b"{\"type\":\"item.completed\"}").is_err());
+    assert!(cli_record_retention(b"{\"type\":\"assistant\"}").is_err());
+    assert!(cli_record_retention(b"not json").is_err());
+}
+
+#[test]
+fn final_agent_reply_returns_the_last_codex_agent_message() -> Result<()> {
+    let output = [
+        CODEX_THREAD_STARTED.to_owned(),
+        CODEX_TURN_STARTED.to_owned(),
+        codex_agent_reply(PLAIN_REPLY),
+        codex_agent_reply(CODEX_FINAL_REPLY),
+        CODEX_TURN_COMPLETED.to_owned(),
+        CLI_STDERR_LINE.to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(final_agent_reply(&output)?, CODEX_FINAL_REPLY);
+    Ok(())
+}
+
+#[test]
+fn final_agent_reply_returns_the_last_claude_text_block() -> Result<()> {
+    assert_eq!(final_agent_reply(CLAUDE_FIXTURE)?, CLAUDE_FINAL_REPLY);
+    Ok(())
+}
+
+#[test]
+fn final_agent_reply_passes_non_cli_output_through() -> Result<()> {
+    assert_eq!(final_agent_reply(PLAIN_REPLY)?, PLAIN_REPLY);
+    Ok(())
+}
+
+#[test]
+fn final_agent_reply_refuses_failed_or_replyless_turns() {
+    let failed = [
+        CODEX_THREAD_STARTED.to_owned(),
+        codex_agent_reply(CODEX_FINAL_REPLY),
+        CODEX_USAGE_LIMIT_RECORD.to_owned(),
+    ]
+    .join("\n");
+    let refusals =
+        [failed.as_str(), CODEX_FIXTURE].into_iter().map(final_agent_reply).collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 2);
+    assert!(refusals.iter().all(Result::is_err));
 }

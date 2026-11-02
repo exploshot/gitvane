@@ -3803,7 +3803,7 @@ impl RunServices {
                                         stage: MicroVmStage::Egress,
                                         reason: MicroVmRefusal::EgressSocketStalled,
                                     },
-                                    _ => persistence(),
+                                    cause => cause.clone(),
                                 })?;
                             let bytes = raw_cli_output.as_deref().ok_or_else(persistence)?;
                             if terminal_limit {
@@ -7005,6 +7005,101 @@ pub async fn record_egress_allowed(
         .await
 }
 
+fn append_within_text_budget(
+    run_id: AgentRunId,
+    stdout: &mut Vec<u8>,
+    reserved: usize,
+    bytes: &[u8],
+) -> Result<()> {
+    let length =
+        stdout.len().checked_add(reserved).and_then(|length| length.checked_add(bytes.len()));
+    if !length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
+        return Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() }));
+    }
+    stdout.extend_from_slice(bytes);
+    Ok(())
+}
+
+fn retain_cli_record(
+    run_id: AgentRunId,
+    stdout: &mut Vec<u8>,
+    final_message: &mut Option<std::ops::Range<usize>>,
+    reserved: usize,
+    record: &[u8],
+) -> Result<()> {
+    let line = record.trim_ascii();
+    if line.is_empty() {
+        return Ok(());
+    }
+    match agents::cli_record_retention(line)? {
+        agents::CliRecordRetention::Discardable => Ok(()),
+        agents::CliRecordRetention::Required => {
+            append_within_text_budget(run_id, stdout, reserved, record)
+        }
+        agents::CliRecordRetention::FinalMessage => {
+            if let Some(superseded) = final_message.take() {
+                stdout.drain(superseded);
+            }
+            let start = stdout.len();
+            append_within_text_budget(run_id, stdout, reserved, record)?;
+            *final_message = Some(start..stdout.len());
+            Ok(())
+        }
+    }
+}
+
+struct CliRecordBuffer {
+    run_id: AgentRunId,
+    pending: Vec<u8>,
+    final_message: Option<std::ops::Range<usize>>,
+    compacted: bool,
+}
+
+impl CliRecordBuffer {
+    fn new(run_id: AgentRunId) -> Self {
+        Self { run_id, pending: Vec::new(), final_message: None, compacted: false }
+    }
+
+    fn push(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> Result<()> {
+        if !self.compacted {
+            if append_within_text_budget(self.run_id, stdout, reserved, chunk).is_ok() {
+                return Ok(());
+            }
+            self.compacted = true;
+            self.pending = std::mem::take(stdout);
+        }
+        self.pending.extend_from_slice(chunk);
+        let mut consumed = 0;
+        while let Some(end) = self.pending[consumed..].iter().position(|byte| *byte == b'\n') {
+            let next = consumed + end + 1;
+            retain_cli_record(
+                self.run_id,
+                stdout,
+                &mut self.final_message,
+                reserved,
+                &self.pending[consumed..next],
+            )?;
+            consumed = next;
+        }
+        self.pending.drain(..consumed);
+        if self.pending.len() > agents::MAX_CLI_STREAM_EVENT_BYTES {
+            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, stdout: &mut Vec<u8>, reserved: usize, interrupted: bool) -> Result<()> {
+        let record = std::mem::take(&mut self.pending);
+        if record.is_empty() {
+            return Ok(());
+        }
+        if interrupted {
+            return append_within_text_budget(self.run_id, stdout, reserved, &record);
+        }
+        retain_cli_record(self.run_id, stdout, &mut self.final_message, reserved, &record)
+    }
+}
+
 fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
@@ -7101,6 +7196,7 @@ async fn validate_runner_output_until_stop(
     } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    let mut cli_records = CliRecordBuffer::new(run_id);
     let mut invalid = false;
     let mut interrupted = false;
     let terminal = loop {
@@ -7156,15 +7252,12 @@ async fn validate_runner_output_until_stop(
         };
         match frame {
             RunnerOutputFrame::Stdout(chunk) => {
-                let length = stdout
-                    .len()
-                    .checked_add(stderr.len())
-                    .and_then(|length| length.checked_add(chunk.as_slice().len()));
-                if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
-                    stdout.extend_from_slice(chunk.as_slice());
+                let retained = if strict_cli_records {
+                    cli_records.push(&mut stdout, stderr.len(), chunk.as_slice())
                 } else {
-                    invalid = true;
-                }
+                    append_within_text_budget(run_id, &mut stdout, stderr.len(), chunk.as_slice())
+                };
+                invalid |= retained.is_err();
             }
             RunnerOutputFrame::Stderr(chunk) => {
                 let length = stdout
@@ -7231,6 +7324,7 @@ async fn validate_runner_output_until_stop(
             }
         }
     };
+    invalid |= cli_records.finish(&mut stdout, stderr.len(), interrupted).is_err();
     if invalid {
         return Ok((
             Err(run_error(AgentRunError::OutputInvalid { run_id: run_id.to_hex() })),

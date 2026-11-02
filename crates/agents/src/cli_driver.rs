@@ -34,6 +34,10 @@ const CODEX_BUILTIN_SERVER: &str = "codex";
 const RATE_LIMIT_STATUS: u64 = 429;
 const USD_MICROS: f64 = 1_000_000.0;
 const CLAUDE_API_RETRY_MARKER: &[u8] = b"\"api_retry\"";
+const CLAUDE_TEXT_BLOCK: &str = "text";
+const CODEX_AGENT_MESSAGE: &str = "agent_message";
+const CLI_START_RECORDS: [&str; 2] = ["thread.started", "system"];
+const JSON_OBJECT_START: char = '{';
 const CLAUDE_ENV_KEY: &str = "ANTHROPIC_API_KEY";
 const CODEX_ENV_KEY: &str = "OPENAI_API_KEY";
 pub const GUEST_EGRESS_ACCOUNT_KEY: &str = "GITVANE_EGRESS_ACCOUNT_ID";
@@ -295,6 +299,98 @@ pub fn completed_session_from_cli_output(
     }
     stream.finish()?;
     stream.expected_session.ok_or_else(stream_rejected)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliRecordRetention {
+    Required,
+    FinalMessage,
+    Discardable,
+}
+
+fn claude_reply_text(value: &Value) -> Result<Option<&str>> {
+    let content = value
+        .get("message")
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_array)
+        .ok_or_else(stream_rejected)?;
+    let mut reply = None;
+    for block in content {
+        if field(block, "type")? == CLAUDE_TEXT_BLOCK {
+            reply = Some(field(block, "text")?);
+        }
+    }
+    Ok(reply)
+}
+
+pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
+    let value = event_value(bytes)?;
+    let unused_model = ModelField::new(CODEX_SOURCE.to_owned())?;
+    match field(&value, "type")? {
+        phase @ ("item.started" | "item.updated" | "item.completed") => {
+            codex_record(&unused_model, bytes)?;
+            let item = value.get("item").ok_or_else(stream_rejected)?;
+            Ok(match (phase, field(item, "type")?) {
+                ("item.completed", CODEX_AGENT_MESSAGE) => CliRecordRetention::FinalMessage,
+                ("item.completed", "error") => CliRecordRetention::Required,
+                _ => CliRecordRetention::Discardable,
+            })
+        }
+        "assistant" => {
+            claude_record(&unused_model, bytes)?;
+            Ok(match claude_reply_text(&value)? {
+                Some(_) => CliRecordRetention::FinalMessage,
+                None => CliRecordRetention::Discardable,
+            })
+        }
+        "user" => {
+            claude_record(&unused_model, bytes)?;
+            Ok(CliRecordRetention::Discardable)
+        }
+        _ => Ok(CliRecordRetention::Required),
+    }
+}
+
+fn cli_start_record(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|value| {
+        value
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| CLI_START_RECORDS.contains(&kind))
+    })
+}
+
+pub fn final_agent_reply(output: &str) -> Result<String> {
+    let mut lines = output.lines().map(str::trim).filter(|line| !line.is_empty()).peekable();
+    if !lines.peek().is_some_and(|line| cli_start_record(line)) {
+        return Ok(output.to_owned());
+    }
+    let mut reply = None;
+    let mut completed = false;
+    for line in lines.filter(|line| line.starts_with(JSON_OBJECT_START)) {
+        let value = event_value(line.as_bytes())?;
+        match field(&value, "type")? {
+            "item.completed" => {
+                let item = value.get("item").ok_or_else(stream_rejected)?;
+                if field(item, "type")? == CODEX_AGENT_MESSAGE {
+                    reply = Some(field(item, "text")?.to_owned());
+                }
+            }
+            "assistant" => {
+                if let Some(text) = claude_reply_text(&value)? {
+                    reply = Some(text.to_owned());
+                }
+            }
+            "turn.completed" => completed = true,
+            "turn.failed" | "error" => completed = false,
+            "result" => completed = value.get("is_error").and_then(Value::as_bool) == Some(false),
+            _ => {}
+        }
+    }
+    if !completed {
+        return Err(stream_rejected());
+    }
+    reply.ok_or_else(stream_rejected)
 }
 
 fn claude_result(value: &Value, bytes: &[u8]) -> Result<(bool, CliSessionId)> {

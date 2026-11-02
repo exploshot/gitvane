@@ -93,6 +93,7 @@ const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
 const FLOW_FAILURE_CODE: i32 = 1;
+const RUNNER_FAILED_CODE: &str = "runnerFailed";
 const FLOW_FAILURE_AUTHOR_COUNT: usize = 3;
 const FIRST_FLOW_AUTHOR_ORDINAL: usize = 1;
 const SECOND_FLOW_AUTHOR_ORDINAL: usize = 2;
@@ -2041,8 +2042,9 @@ async fn failed_author_cancels_concurrent_authors_inner(
     };
     assert!(
         matches!(
-            outcome,
-            Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable })
+            &outcome,
+            Err(Error::AgentRun { reason: AgentRunError::RunFailed { failure, .. } })
+                if failure == RUNNER_FAILED_CODE
         ),
         "unexpected author flow outcome: {outcome_detail}"
     );

@@ -1681,6 +1681,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "agent_run_lease_fenced" => Ok(IpcErrorCode::AgentRunLeaseFenced),
         "agent_run_worktree_changed" => Ok(IpcErrorCode::AgentRunWorktreeChanged),
         "agent_run_runner_lost" => Ok(IpcErrorCode::AgentRunRunnerLost),
+        "agent_run_failed" => Ok(IpcErrorCode::AgentRunFailed),
         "agent_run_input_unavailable" => Ok(IpcErrorCode::AgentRunInputUnavailable),
         "agent_run_artifact_reference_required" => {
             Ok(IpcErrorCode::AgentRunArtifactReferenceRequired)

@@ -34,7 +34,7 @@ fn user_layer_base_mismatch_maps_to_typed_ipc_conflict() {
 }
 
 const FILTERED_PATH_COUNT: usize = 1;
-const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 31;
+const EXPECTED_AGENT_RUN_ERROR_CODE_COUNT: usize = 32;
 const EXPECTED_AGENT_HISTORY_ERROR_CODE_COUNT: usize = 6;
 const LIMIT_ATTEMPTS: u64 = 3;
 
@@ -227,6 +227,10 @@ fn agent_run_errors_keep_distinct_ipc_codes_and_refusals() {
             IpcErrorCode::AgentRunWorktreeChanged,
         ),
         (AgentRunError::RunnerLost { run_id: "run".into() }, IpcErrorCode::AgentRunRunnerLost),
+        (
+            AgentRunError::RunFailed { run_id: "run".into(), failure: "runnerFailed".into() },
+            IpcErrorCode::AgentRunFailed,
+        ),
         (
             AgentRunError::InputUnavailable { run_id: "run".into() },
             IpcErrorCode::AgentRunInputUnavailable,

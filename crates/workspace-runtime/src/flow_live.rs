@@ -9,8 +9,8 @@ use futures_util::stream::{self, StreamExt};
 use git_engine::{AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest};
 use shared_errors::{AgentRunError, Error, FlowRejection, Result};
 use shared_types::agent_runtime::{
-    AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES, RunKind,
-    RunState, WorktreeDisposition,
+    AgentRun, AgentRunId, AgentRunInput, AgentRunRequest, BoundedText, MAX_AGENT_RUN_TEXT_BYTES,
+    RunFailure, RunKind, RunState, WorktreeDisposition,
 };
 use shared_types::agent_tooling::ModelField;
 use shared_types::flow::{FlowExecution, FlowNode, FlowNodeType};
@@ -83,6 +83,26 @@ fn unavailable() -> Error {
 
 fn cancelled() -> Error {
     Error::Flow { reason: FlowRejection::ExecutionChanged }
+}
+
+fn run_failure_code(failure: &RunFailure) -> Result<String> {
+    match serde_json::to_value(failure).map_err(|_| unavailable())? {
+        serde_json::Value::String(code) => Ok(code),
+        serde_json::Value::Object(fields) => {
+            fields.into_iter().next().map(|(code, _)| code).ok_or_else(unavailable)
+        }
+        _ => Err(unavailable()),
+    }
+}
+
+pub fn failed_run_error(run: &AgentRun) -> Result<Error> {
+    let failure = run.failure.as_ref().ok_or_else(unavailable)?;
+    Ok(Error::AgentRun {
+        reason: AgentRunError::RunFailed {
+            run_id: run.run_id.to_hex(),
+            failure: run_failure_code(failure)?,
+        },
+    })
 }
 
 enum LiveCancellation {
@@ -404,9 +424,10 @@ impl LiveFlowRunner {
                     RunState::Completed if run.disposition != WorktreeDisposition::Active => {
                         return Err(unavailable());
                     }
-                    RunState::Failed | RunState::Cancelled | RunState::RecoveryBlocked => {
-                        return Err(unavailable());
+                    RunState::Failed | RunState::RecoveryBlocked => {
+                        return Err(failed_run_error(&run)?);
                     }
+                    RunState::Cancelled => return Err(unavailable()),
                     _ => tokio::time::sleep(RUN_POLL).await,
                 }
             }
@@ -417,6 +438,14 @@ impl LiveFlowRunner {
             LiveCancellation::Author(run_id),
         )
         .await
+    }
+
+    async fn unreviewed_run_error(&self, run_id: AgentRunId) -> Result<Error> {
+        let run = self.runs.get(run_id).await?;
+        match run.state {
+            RunState::Failed | RunState::RecoveryBlocked => failed_run_error(&run),
+            _ => Ok(unavailable()),
+        }
     }
 
     fn run_request(
@@ -470,8 +499,10 @@ impl LiveFlowRunner {
                 LocalReviewer::review(self.runs.as_ref(), request),
                 LiveCancellation::Agent(run_id),
             )
-            .await?
-            .ok_or_else(unavailable)?;
+            .await?;
+        let Some(output) = output else {
+            return Err(self.unreviewed_run_error(run_id).await?);
+        };
         let plan = output
             .lines()
             .map(|line| line.trim().trim_start_matches(['-', '*']).trim().to_owned())

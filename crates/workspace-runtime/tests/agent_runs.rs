@@ -3935,7 +3935,7 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
     assert_eq!(services.get(running.run_id).await.expect("held run").state, RunState::Running);
     gate.release.notify_one();
     let failed = wait_for_state(&services, running.run_id, RunState::Failed).await;
-    assert_eq!(failed.failure, Some(RunFailure::RunnerLost));
+    assert_eq!(failed.failure, Some(RunFailure::RunnerFailed));
     let history =
         AgentHistoryService::new(Arc::clone(&fixture.store), fixture._scratch.path().to_path_buf());
     let detail = history

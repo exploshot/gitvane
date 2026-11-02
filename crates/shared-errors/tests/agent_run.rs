@@ -2,7 +2,7 @@ use shared_errors::{
     AgentRunError, AgentRunRequestField, ERROR_CODES, Error, ErrorClass, RunHostUnavailableReason,
 };
 
-const EXPECTED_RUN_ERRORS: usize = 45;
+const EXPECTED_RUN_ERRORS: usize = 46;
 const LIMIT_ATTEMPTS: u64 = 3;
 
 #[test]
@@ -153,6 +153,11 @@ fn agent_run_errors_have_distinct_codes_and_classes() {
             AgentRunError::RunnerLost { run_id: "run".into() },
             "agent_run_runner_lost",
             ErrorClass::Conflict,
+        ),
+        (
+            AgentRunError::RunFailed { run_id: "run".into(), failure: "runnerFailed".into() },
+            "agent_run_failed",
+            ErrorClass::Unavailable,
         ),
         (
             AgentRunError::InputUnavailable { run_id: "run".into() },

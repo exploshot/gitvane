@@ -48,6 +48,8 @@ mod file_hotspots;
 mod file_inspection;
 #[path = "../flow_prompt.rs"]
 mod flow_prompt;
+#[path = "../flow_run_failure.rs"]
+mod flow_run_failure;
 #[path = "../flows.rs"]
 mod flows;
 #[path = "../graph_cache.rs"]

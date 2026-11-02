@@ -761,6 +761,7 @@ fn replaced_pending_path_is_not_published_without_existing_managed_credential() 
 #[test]
 fn unreadable_created_metadata_removes_the_temporary_file() {
     let (_temporary, root, profile, _path) = published_profile();
+    let mut pending_population = 0;
     let outcome = replace_selected_cli_credential_with_created_metadata_for_test(
         AccountToolKind::Codex,
         &root,
@@ -768,8 +769,13 @@ fn unreadable_created_metadata_removes_the_temporary_file() {
         REFRESHED_SESSION,
         LATER_REFRESH,
         unreadable_metadata,
+        || {
+            pending_population = temporary_credentials(&profile).len();
+            assert_eq!(pending_population, 1);
+        },
     );
     assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert!(pending_population >= 1);
     assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);

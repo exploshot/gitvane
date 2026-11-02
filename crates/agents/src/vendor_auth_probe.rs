@@ -287,7 +287,11 @@ impl Settlement<'_> {
     }
 
     fn retire(&self, expected: FileIdentity, expected_bytes: &[u8]) -> Result<()> {
-        self.retire_inner(expected, expected_bytes, None).map(|_| ())
+        self.retire_inner(Some(expected), expected_bytes, None).map(|_| ())
+    }
+
+    fn retire_empty(&self) -> Result<()> {
+        self.retire_inner(None, &[], None).map(|_| ())
     }
 
     fn retire_displaced(
@@ -297,12 +301,12 @@ impl Settlement<'_> {
         published: FileIdentity,
         published_bytes: &[u8],
     ) -> Result<CredentialPublication> {
-        self.retire_inner(expected, expected_bytes, Some((published, published_bytes)))
+        self.retire_inner(Some(expected), expected_bytes, Some((published, published_bytes)))
     }
 
     fn retire_inner(
         &self,
-        expected: FileIdentity,
+        expected: Option<FileIdentity>,
         expected_bytes: &[u8],
         rollback: Option<(FileIdentity, &[u8])>,
     ) -> Result<CredentialPublication> {
@@ -325,16 +329,20 @@ impl Settlement<'_> {
                 }
                 self.remove_quarantine().map(|()| CredentialPublication::Published)
             }
-            (Err(cause), Some((published, published_bytes))) => {
-                self.rollback_displaced(expected, expected_bytes, published, published_bytes, cause)
-            }
+            (Err(cause), Some((published, published_bytes))) => self.rollback_displaced(
+                expected.ok_or_else(unavailable)?,
+                expected_bytes,
+                published,
+                published_bytes,
+                cause,
+            ),
             (Err(cause), _) => self.restore(cause),
         }
     }
 
     fn retire_unmoved(
         &self,
-        expected: FileIdentity,
+        expected: Option<FileIdentity>,
         expected_bytes: &[u8],
     ) -> Result<CredentialPublication> {
         let entry = match openat(self.directory, self.name, CREDENTIAL_FLAGS, Mode::empty()) {
@@ -405,7 +413,7 @@ impl Settlement<'_> {
                 CredentialSettlementCause::Unverifiable,
             );
         }
-        if let Err(cause) = self.verify(published, published_bytes, File::metadata) {
+        if let Err(cause) = self.verify(Some(published), published_bytes, File::metadata) {
             if renameat_with(
                 &self.quarantine,
                 QUARANTINED_CREDENTIAL_NAME,
@@ -438,7 +446,7 @@ impl Settlement<'_> {
         displaced_bytes: &[u8],
         cause: CredentialSettlementCause,
     ) -> Result<CredentialPublication> {
-        if let Err(failure) = self.verify(displaced, displaced_bytes, File::metadata) {
+        if let Err(failure) = self.verify(Some(displaced), displaced_bytes, File::metadata) {
             return self.restore(failure);
         }
         if unlinkat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, AtFlags::empty()).is_err() {
@@ -447,19 +455,6 @@ impl Settlement<'_> {
         self.remove_quarantine()
             .map_err(|_| preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))?;
         Err(preserved(self.profile.join(MANAGED_CREDENTIAL_FILE), cause))
-    }
-
-    fn preserve_unverifiable(&self) -> Result<()> {
-        match renameat_with(
-            self.directory,
-            self.name,
-            &self.quarantine,
-            QUARANTINED_CREDENTIAL_NAME,
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => self.restore(CredentialSettlementCause::Unverifiable),
-            Err(_) => self.preserve_unmoved(CredentialSettlementCause::Unverifiable),
-        }
     }
 
     fn open_quarantine(directory: &File, quarantine_name: &str) -> Result<File> {
@@ -475,7 +470,7 @@ impl Settlement<'_> {
 
     fn verify(
         &self,
-        expected: FileIdentity,
+        expected: Option<FileIdentity>,
         expected_bytes: &[u8],
         read_metadata: MetadataReader,
     ) -> std::result::Result<(), CredentialSettlementCause> {
@@ -488,14 +483,16 @@ impl Settlement<'_> {
 
     fn verify_file(
         mut entry: File,
-        expected: FileIdentity,
+        expected: Option<FileIdentity>,
         expected_bytes: &[u8],
         read_metadata: MetadataReader,
     ) -> std::result::Result<(), CredentialSettlementCause> {
-        let metadata =
-            read_metadata(&entry).map_err(|_| CredentialSettlementCause::Unverifiable)?;
-        if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
-            return Err(CredentialSettlementCause::Replaced);
+        if let Some(expected) = expected {
+            let metadata =
+                read_metadata(&entry).map_err(|_| CredentialSettlementCause::Unverifiable)?;
+            if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
+                return Err(CredentialSettlementCause::Replaced);
+            }
         }
         let mut bytes = Vec::new();
         Read::by_ref(&mut entry)
@@ -596,6 +593,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
         expected,
         bytes,
         PublicationHooks {
+            after_create: || {},
             before_publish: || {},
             after_exchange: || {},
             after_publish: || {},
@@ -605,7 +603,8 @@ pub fn replace_selected_cli_credential_if_unchanged(
     )
 }
 
-struct PublicationHooks<BeforePublish, AfterExchange, AfterPublish> {
+struct PublicationHooks<AfterCreate, BeforePublish, AfterExchange, AfterPublish> {
+    after_create: AfterCreate,
     before_publish: BeforePublish,
     after_exchange: AfterExchange,
     after_publish: AfterPublish,
@@ -630,6 +629,7 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         expected,
         bytes,
         PublicationHooks {
+            after_create: || {},
             before_publish,
             after_exchange: || {},
             after_publish,
@@ -655,6 +655,7 @@ pub fn replace_selected_cli_credential_with_exchange_interleaving_for_test(
         expected,
         bytes,
         PublicationHooks {
+            after_create: || {},
             before_publish: || {},
             after_exchange,
             after_publish: || {},
@@ -681,6 +682,7 @@ pub fn replace_selected_cli_credential_with_settlement_metadata_for_test(
         expected,
         bytes,
         PublicationHooks {
+            after_create: || {},
             before_publish: || {},
             after_exchange: || {},
             after_publish,
@@ -698,6 +700,7 @@ pub fn replace_selected_cli_credential_with_created_metadata_for_test(
     expected: &[u8],
     bytes: &[u8],
     created_metadata: MetadataReader,
+    after_create: impl FnOnce(),
 ) -> Result<CredentialPublication> {
     replace_selected_cli_credential_with_interleaving(
         tool,
@@ -706,6 +709,7 @@ pub fn replace_selected_cli_credential_with_created_metadata_for_test(
         expected,
         bytes,
         PublicationHooks {
+            after_create,
             before_publish: || {},
             after_exchange: || {},
             after_publish: || {},
@@ -721,7 +725,7 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    hooks: PublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
+    hooks: PublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
@@ -761,13 +765,14 @@ fn replace_selected_cli_credential_with_interleaving(
             return Err(unavailable());
         }
     };
+    (hooks.after_create)();
     let published = match (hooks.created_metadata)(&pending) {
         Ok(metadata) => FileIdentity::of(&metadata),
         Err(_) => {
-            let metadata = match pending.metadata() {
+            let metadata = match (hooks.created_metadata)(&pending) {
                 Ok(metadata) => metadata,
                 Err(_) => {
-                    settlement.preserve_unverifiable()?;
+                    settlement.retire_empty()?;
                     return Err(unavailable());
                 }
             };

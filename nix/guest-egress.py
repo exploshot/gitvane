@@ -107,6 +107,15 @@ WEBSOCKET_PROTOCOL = "websocket"
 HTTP_CHUNKED = "chunked"
 HTTP_CHUNK_END = b"0\r\n\r\n"
 HTTP_CRLF = b"\r\n"
+REFUSAL_LOG_PREFIX = "gitvane-egress: refused"
+MAX_REFUSAL_DETAIL_CHARS = 160
+REFUSAL_REPLACEMENT = "?"
+REFUSAL_ROUTE_INVALID = "invalid"
+REFUSAL_ROUTE_BRIDGE = "bridge"
+REFUSAL_ROUTE_PACKAGE = "package"
+REFUSAL_ROUTE_CHATGPT_ROUTING = "chatgpt-routing"
+REFUSAL_ROUTE_CHATGPT_BUNDLE = "chatgpt-bundle"
+REFUSAL_ROUTE_CHATGPT_MODEL = "chatgpt-model"
 
 
 def exact(stream, length, deadline=None):
@@ -183,6 +192,35 @@ def write_message(stream, payload, deadline=None):
         if written == 0:
             raise ConnectionError("egress channel closed")
         pending = pending[written:]
+
+
+def refusal_route(path):
+    parts = urlsplit(path).path.split("/", 3)
+    if len(parts) != 4 or parts[0]:
+        return REFUSAL_ROUTE_INVALID
+    if parts[1] == REFUSAL_ROUTE_PACKAGE:
+        return REFUSAL_ROUTE_PACKAGE
+    if parts[1] != CHATGPT_ROUTE:
+        return parts[1] if parts[1] in MODEL_ORIGINS else REFUSAL_ROUTE_INVALID
+    if parts[3] == CHATGPT_ROUTING_PATH:
+        return REFUSAL_ROUTE_CHATGPT_ROUTING
+    if parts[3] == CHATGPT_BUNDLE_PATH:
+        return REFUSAL_ROUTE_CHATGPT_BUNDLE
+    if parts[3].startswith(CHATGPT_MODEL_PATH):
+        return REFUSAL_ROUTE_CHATGPT_MODEL
+    return REFUSAL_ROUTE_INVALID
+
+
+def refusal_detail(error):
+    return "".join(character if character.isascii() and character.isprintable()
+                   else REFUSAL_REPLACEMENT
+                   for character in str(error)[:MAX_REFUSAL_DETAIL_CHARS])
+
+
+def log_refusal(route, error):
+    sys.stderr.write(f"{REFUSAL_LOG_PREFIX} route={route} "
+                     f"error={type(error).__name__}: {refusal_detail(error)}\n")
+    sys.stderr.flush()
 
 
 def is_stream_request(body):
@@ -542,7 +580,8 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
             return
         try:
             self.forward(method)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as error:
+            log_refusal(refusal_route(self.path), error)
             if self.response_started:
                 self.close_connection = True
             else:
@@ -737,8 +776,8 @@ def serve_local_client(client, bridge, slots):
     with client:
         try:
             serve_client(client, bridge)
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as error:
+            log_refusal(REFUSAL_ROUTE_BRIDGE, error)
         finally:
             slots.release()
 

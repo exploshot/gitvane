@@ -54,6 +54,7 @@ pub use vendor_auth_probe::{
     replace_selected_cli_credential_with_created_metadata_for_test,
     replace_selected_cli_credential_with_exchange_interleaving_for_test,
     replace_selected_cli_credential_with_interleaving_for_test,
+    replace_selected_cli_credential_with_removal_interleaving_for_test,
     replace_selected_cli_credential_with_settlement_metadata_for_test,
 };
 

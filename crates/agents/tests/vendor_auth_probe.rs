@@ -3,10 +3,12 @@ use agents::{
     replace_selected_cli_credential_with_created_metadata_for_test,
     replace_selected_cli_credential_with_exchange_interleaving_for_test,
     replace_selected_cli_credential_with_interleaving_for_test,
+    replace_selected_cli_credential_with_removal_interleaving_for_test,
     replace_selected_cli_credential_with_settlement_metadata_for_test, vendor_auth_probe,
 };
 use shared_errors::{CredentialSettlementCause, Error};
 use shared_types::account_registry::AccountToolKind;
+use std::cell::RefCell;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -622,7 +624,7 @@ fn occupied_quarantine_retires_displaced_credential() {
 }
 
 #[test]
-fn in_place_temporary_change_is_preserved_after_competing_refresh() {
+fn in_place_temporary_change_is_removed_after_competing_refresh() {
     let (_temporary, root, profile, _path) = published_profile();
     let mut changed = Vec::new();
     let outcome = replace_selected_cli_credential_with_interleaving_for_test(
@@ -644,21 +646,15 @@ fn in_place_temporary_change_is_preserved_after_competing_refresh() {
         || {},
     );
     assert_eq!(changed.len(), 1);
-    assert!(matches!(
-        outcome,
-        Err(Error::CredentialPublicationPreserved {
-            ref path,
-            cause: CredentialSettlementCause::Replaced,
-        }) if *path == profile.join(&changed[0])
-    ));
-    assert_eq!(std::fs::read(profile.join(&changed[0])).expect("host login"), HOST_LOGIN);
-    assert_eq!(temporary_credentials(&profile), changed);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::ConcurrentWritesPreserved);
+    assert!(!profile.join(&changed[0]).exists());
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
     assert_eq!(quarantines(&profile), Vec::<String>::new());
     assert_eq!(effective(&root, &profile), COMPETING_REFRESH);
 }
 
 #[test]
-fn in_place_pending_change_is_not_published() {
+fn in_place_pending_change_is_removed_not_published() {
     let (_temporary, root, profile, _path) = original_profile();
     let mut pending_population = 0;
     let mut changed = Vec::new();
@@ -676,18 +672,52 @@ fn in_place_pending_change_is_not_published() {
         },
         || {},
     );
+    assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert_eq!(pending_population, 1);
+    assert!(!profile.join(&changed[0]).exists());
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    assert_eq!(quarantines(&profile), Vec::<String>::new());
+    assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+}
+
+#[test]
+fn unmoved_retirement_keeps_a_path_replaced_after_verification() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let staged = profile.join(STAGED_LOGIN_FILE);
+    let replaced = RefCell::new(Vec::new());
+    let outcome = replace_selected_cli_credential_with_removal_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {
+            let quarantine = quarantines(&profile);
+            assert_eq!(quarantine.len(), 1);
+            std::fs::remove_dir(profile.join(&quarantine[0])).expect("remove quarantine");
+        },
+        || {
+            let pending = temporary_credentials(&profile);
+            assert_eq!(pending.len(), 1);
+            std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+            std::fs::rename(&staged, profile.join(&pending[0])).expect("replace verified path");
+            replaced.borrow_mut().extend(pending);
+        },
+    );
+    let replaced = replaced.into_inner();
+    assert_eq!(replaced.len(), 1);
+    let path = profile.join(&replaced[0]);
     assert!(matches!(
         outcome,
         Err(Error::CredentialPublicationPreserved {
-            ref path,
+            path: ref surviving,
             cause: CredentialSettlementCause::Replaced,
-        }) if *path == profile.join(&changed[0])
+        }) if *surviving == path
     ));
-    assert_eq!(pending_population, 1);
-    assert_eq!(std::fs::read(profile.join(&changed[0])).expect("host login"), HOST_LOGIN);
-    assert_eq!(temporary_credentials(&profile), changed);
+    assert_eq!(std::fs::read(&path).expect("host login"), HOST_LOGIN);
+    assert_eq!(temporary_credentials(&profile), replaced);
     assert_eq!(quarantines(&profile), Vec::<String>::new());
-    assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
 }
 
 #[test]

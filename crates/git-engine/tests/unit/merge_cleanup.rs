@@ -433,6 +433,7 @@ fn merge_cleanup_replay_refuses_unbound_detached_branch_until_reattached() {
     let head_path = linked.path().join("HEAD");
     let head = std::fs::read(&head_path).expect("detached HEAD");
     let commit = linked.head().expect("HEAD").peel_to_commit().expect("commit");
+    let commit = fixture.repo.find_commit(commit.id()).expect("repository-owned commit");
     fixture.repo.branch("same-tip", &commit, false).expect("same-tip branch");
     let population = fixture.repo.worktrees().expect("registered worktrees").len();
     assert_eq!(population, 1);
@@ -2585,6 +2586,7 @@ fn assert_valid_journal_scope_forgery_is_refused(
     let head = std::fs::read(&head_path).expect("registered HEAD");
     let gitlink = std::fs::read(source.join(".git")).expect("gitlink");
     let commit = linked.head().expect("HEAD").peel_to_commit().expect("commit");
+    let commit = repo.find_commit(commit.id()).expect("repository-owned commit");
     repo.branch("unrelated", &commit, false).expect("other local branch at same tip");
     let population = repo.worktrees().expect("registered worktrees").len();
     assert_eq!(population, 1);

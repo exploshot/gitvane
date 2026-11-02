@@ -716,7 +716,6 @@ impl FlowService {
                     return Err(rejected(FlowRejection::ExecutionChanged));
                 }
                 driver.cancellation.send_replace(true);
-                self.publish_admission(&execution)?;
             }
             let acknowledged = loop {
                 let outcome = *finished.borrow_and_update();
@@ -741,7 +740,6 @@ impl FlowService {
                 .store
                 .try_lock_flow_execution_driver(&execution.id)?
                 .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
-            self.publish_admission(&execution)?;
             (true, lock)
         };
         let current_revision = execution.revision;

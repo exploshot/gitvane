@@ -1652,6 +1652,21 @@ async fn missing_repository_during_stop_becomes_unavailable_execution() {
     assert_eq!(store.get_flow_execution(id).await.expect("stored stop state"), unavailable);
 }
 
+#[tokio::test]
+async fn remote_stop_cleanup_failure_returns_persisted_unavailable_execution() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    ensure_builtin(store.as_ref()).await.expect("seed flow");
+    let id = shared_types::agent_runtime::AgentRunId::generate().expect("execution id").to_hex();
+    let running = flow_execution::start(id.clone(), 1, built_in_definition(), package(), 10)
+        .expect("start execution");
+    store.create_flow_execution(running).await.expect("save running execution");
+    let service = FlowService::new(Arc::clone(&store), Arc::new(UnavailableFlowRunner));
+    let unavailable = service.stop_remote(id.clone(), 0).await.expect("remote stop result");
+    assert_eq!(unavailable.state, FlowExecutionState::Unavailable);
+    assert_eq!(store.get_flow_execution(id).await.expect("stored stop state"), unavailable);
+}
+
 const DRIVER_TEST_DEADLINE: Duration = Duration::from_secs(5);
 const PHASE_ENTRY_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -2672,7 +2687,7 @@ fn simulation_honors_the_step_limit() {
 }
 
 #[tokio::test]
-async fn remote_stop_returns_before_cancellation_and_cleanup_finish() {
+async fn remote_stop_returns_after_cancellation_and_cleanup_are_persisted() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
     let runner = Arc::new(BlockedFlowRunner {
@@ -2692,36 +2707,26 @@ async fn remote_stop_returns_before_cancellation_and_cleanup_finish() {
         .await
         .expect("driver reached blocked work");
     let active = service.get(admitted.id.clone()).await.expect("read active flow");
-    let acknowledged = tokio::time::timeout(
-        DRIVER_TEST_DEADLINE,
-        service.stop_remote(active.id.clone(), active.revision),
-    )
-    .await
-    .expect("stop RPC returned within client timeout")
-    .expect("stop accepted");
-    assert_eq!(acknowledged.id, active.id);
-    assert_eq!(acknowledged.state, FlowExecutionState::Running);
+    let stop_id = active.id.clone();
+    let stop_revision = active.revision;
+    let stopped = tokio::spawn(async move { service.stop_remote(stop_id, stop_revision).await });
     tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.cancelled.notified())
         .await
         .expect("driver observed cancellation");
+    assert!(!stopped.is_finished());
     assert_eq!(runner.cleanups.load(Ordering::SeqCst), 0);
     assert_eq!(
         store.get_flow_execution(active.id.clone()).await.expect("pending cancellation").state,
         FlowExecutionState::Running
     );
     runner.cancellation_release.as_ref().expect("cancellation gate").notify_one();
-    let stopped = tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
-        loop {
-            let current = store.get_flow_execution(active.id.clone()).await.expect("stop status");
-            if current.state == FlowExecutionState::Stopped {
-                break current;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("asynchronous stop settled");
+    let stopped = tokio::time::timeout(DRIVER_TEST_DEADLINE, stopped)
+        .await
+        .expect("stop RPC returned within client timeout")
+        .expect("stop task completed")
+        .expect("stop accepted");
     assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert_eq!(store.get_flow_execution(stopped.id.clone()).await.expect("stored stop"), stopped);
     assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
     assert_eq!(runner.side_effects.load(Ordering::SeqCst), 0);
 }

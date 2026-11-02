@@ -888,7 +888,7 @@ impl workspace_runtime::flow_execution::FlowNodeRunner for PendingFlowCancellati
 }
 
 #[tokio::test]
-async fn flow_stop_rpc_acknowledges_cancellation_before_driver_cleanup() {
+async fn flow_stop_rpc_returns_after_driver_cleanup_is_persisted() {
     let (root, scope, scheduler, binding) = fixture();
     let session = welcome("session-flow-stop-0001");
     binding.session_opened(&session).unwrap();
@@ -946,35 +946,26 @@ async fn flow_stop_rpc_acknowledges_cancellation_before_driver_cleanup() {
             expected_revision: active.revision,
         }),
     };
-    let response = tokio::time::timeout(
-        FLOW_STOP_RPC_DEADLINE,
-        binding.execute(stop, Cancellation::default()),
-    )
-    .await
-    .expect("stop RPC returned before client timeout")
-    .expect("stop RPC accepted");
-    let RepositoryResult::Flow(FlowResult::Execution(acknowledged)) = response else {
-        panic!("daemon flow stop result");
-    };
-    assert_eq!(acknowledged.id, active.id);
-    assert_eq!(acknowledged.state, shared_types::flow::FlowExecutionState::Running);
+    let response =
+        tokio::spawn(async move { binding.execute(stop, Cancellation::default()).await });
     tokio::time::timeout(DEADLINE, runner.cancellation_started.notified()).await.unwrap();
+    assert!(!response.is_finished());
     assert_eq!(
         store.get_flow_execution(active.id.clone()).await.unwrap().state,
         shared_types::flow::FlowExecutionState::Running
     );
     runner.release.notify_one();
-    tokio::time::timeout(DEADLINE, async {
-        loop {
-            let current = store.get_flow_execution(active.id.clone()).await.unwrap();
-            if current.state == shared_types::flow::FlowExecutionState::Stopped {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("stop completed after release");
+    let response = tokio::time::timeout(FLOW_STOP_RPC_DEADLINE, response)
+        .await
+        .expect("stop RPC returned before client timeout")
+        .expect("stop task completed")
+        .expect("stop RPC accepted");
+    let RepositoryResult::Flow(FlowResult::Execution(acknowledged)) = response else {
+        panic!("daemon flow stop result");
+    };
+    assert_eq!(acknowledged.id, active.id);
+    assert_eq!(acknowledged.state, shared_types::flow::FlowExecutionState::Stopped);
+    assert_eq!(store.get_flow_execution(active.id).await.unwrap(), acknowledged);
 }
 
 #[tokio::test]

@@ -1,5 +1,16 @@
 pub(crate) const MAX_ERROR_CHARS: usize = 4096;
 
+pub(crate) fn full_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
+    let mut detail = String::from_utf8_lossy(stderr).into_owned();
+    if !stdout.is_empty() {
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(&String::from_utf8_lossy(stdout));
+    }
+    detail
+}
+
 fn bounded_text(text: &str, budget: usize) -> String {
     let length = text.chars().count();
     if length <= budget {

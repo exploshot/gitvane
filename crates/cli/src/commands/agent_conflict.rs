@@ -504,13 +504,14 @@ fn isolated_services(local: &Local, store: Arc<SqlStore>) -> Result<RunServices,
         Arc::new(agents::SystemLeaseClock::default()),
     )
     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     Ok(RunServices::new_isolated_no_accounts(
         local.scope(),
         store,
         GitScheduler::new(Default::default())?,
         Arc::new(leases),
         DEFAULT_RUN_CAPACITY,
-        RunLaunchConfig::from_host_environment(),
+        launch,
     )?)
 }
 

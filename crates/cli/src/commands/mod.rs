@@ -139,6 +139,7 @@ const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";
+const AGENT_LAUNCH_PROFILE_LOCAL_ONLY: &str = "local-task launch profile requires a local session";
 const MCP_CONFLICT_AUTHORIZATION_HELP: &str =
     "Advertise conflict dispatch and accept tools to this MCP session";
 const MCP_PATH_INSPECTION_HELP: &str = "Allow this MCP session to inspect host filesystem paths";
@@ -699,6 +700,15 @@ where
     }
     if let Command::Agent { command: agent::AgentCommand::Model { command } } = &command {
         return agent::model(command.clone(), global).await;
+    }
+    if let Command::Agent { command: agent::AgentCommand::LaunchProfile { command } } = &command {
+        if global.remote.is_some() || global.daemon.is_some() {
+            return Err(shared_errors::Error::Validation {
+                reason: AGENT_LAUNCH_PROFILE_LOCAL_ONLY.to_owned(),
+            }
+            .into());
+        }
+        return agent::local_task_launch(command.clone());
     }
     let agent_run = matches!(
         &command,

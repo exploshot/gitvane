@@ -275,7 +275,20 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
-    let output = Command::new(alias.join(LAUNCHER_NAME)).output().unwrap();
+    let mut command = Command::new(alias.join(LAUNCHER_NAME));
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let output = loop {
+        match command.output() {
+            Ok(output) => break Ok(output),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            Err(error) => break Err(error),
+        }
+    }
+    .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }

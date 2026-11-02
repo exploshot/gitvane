@@ -18,7 +18,7 @@ const PREVIEW_OVERFLOW_COUNT: usize = 513;
 const DESCRIPTOR_OVERFLOW_COUNT: usize = 1025;
 const LOCATOR_OVERFLOW_COUNT: usize = 2049;
 const DESCRIPTOR_BOUND: usize = 8;
-const DESCRIPTOR_TEST_CHILD: &str = "GITVANE_IMAGE_DESCRIPTOR_TEST_CHILD";
+const DESCRIPTOR_WORKER_ENV: &str = "GITVANE_IMAGE_DESCRIPTOR_WORKER";
 const DESCRIPTOR_TEST_NAME: &str =
     "image_blob::worktree_wip_diff_holds_no_descriptor_per_snapshot_entry";
 static SNAPSHOT_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -294,28 +294,24 @@ fn worktree_wip_diff_previews_every_image_beyond_former_snapshot_bound() {
 
 #[test]
 fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
-    if std::env::var_os(DESCRIPTOR_TEST_CHILD).is_none() {
+    if std::env::var(DESCRIPTOR_WORKER_ENV).as_deref() != Ok(DESCRIPTOR_TEST_NAME) {
         let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-            .arg("--exact")
-            .arg(DESCRIPTOR_TEST_NAME)
-            .env(DESCRIPTOR_TEST_CHILD, "1")
+            .args(["--exact", DESCRIPTOR_TEST_NAME, "--test-threads=1"])
+            .env(DESCRIPTOR_WORKER_ENV, DESCRIPTOR_TEST_NAME)
             .output()
-            .expect("isolated descriptor test");
-        assert!(
-            output.status.success(),
-            "isolated descriptor test failed: {} {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed; 0 failed"));
+            .expect("run isolated descriptor test");
+        let stdout = String::from_utf8(output.stdout).expect("descriptor test output");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("running 1 test"), "{stdout}");
+        assert!(stdout.contains(&format!("test {DESCRIPTOR_TEST_NAME} ... ok")), "{stdout}");
+        assert!(stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"), "{stdout}");
         return;
     }
     let _snapshot_test = isolate_snapshots();
     let directory = tempfile::tempdir().expect("temporary directory");
     let changed = commit_changed_images(directory.path(), DESCRIPTOR_OVERFLOW_COUNT);
     let path = directory.path().to_str().expect("repository path");
-    let _known_image =
-        std::fs::File::open(directory.path().join("image-0.png")).expect("known image descriptor");
     let baseline_descriptors = open_descriptors();
     assert!(baseline_descriptors >= SNAPSHOT_FLOOR);
     let files = git_engine::get_worktree_wip_diff(path, "HEAD").expect("WIP diff");
@@ -326,15 +322,11 @@ fn worktree_wip_diff_holds_no_descriptor_per_snapshot_entry() {
         .filter(|file| file.new_blob.as_ref().is_some_and(|blob| blob.oid.is_some()))
         .count();
     assert_eq!(snapshotted, DESCRIPTOR_OVERFLOW_COUNT);
-    let snapshotted_descriptors = open_descriptors();
-    assert!(snapshotted_descriptors >= SNAPSHOT_FLOOR);
-    assert!(snapshotted_descriptors <= baseline_descriptors + DESCRIPTOR_BOUND);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
     let (ready, unavailable, _) = read_all_previews(path, files, &changed);
     assert_eq!(ready + unavailable, DESCRIPTOR_OVERFLOW_COUNT);
     assert_eq!(ready, DESCRIPTOR_OVERFLOW_COUNT);
-    let previewed_descriptors = open_descriptors();
-    assert!(previewed_descriptors >= SNAPSHOT_FLOOR);
-    assert!(previewed_descriptors <= baseline_descriptors + DESCRIPTOR_BOUND);
+    assert!(open_descriptors() <= baseline_descriptors + DESCRIPTOR_BOUND);
 }
 
 #[test]

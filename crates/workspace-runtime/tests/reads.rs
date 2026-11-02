@@ -389,6 +389,14 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
+        ReadOperation::PrepareBranchCleanup {
+            base_ref: "HEAD".into(),
+            stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+            include_ignored: false,
+            fresh_grace: std::time::Duration::ZERO,
+            leased_paths: Default::default(),
+            dry_run: true,
+        },
         ReadOperation::BranchHygiene {
             base_ref: "HEAD".into(),
             stale_after_days: workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
@@ -532,6 +540,12 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
             ReadResult::BranchHygiene(report) => assert_eq!(report.base_ref, "HEAD"),
+            ReadResult::PrepareBranchCleanup(preparation) => {
+                assert_eq!(preparation.report.base_ref, "HEAD");
+                assert_eq!(preparation.decisions.len(), 1);
+                assert!(preparation.measurement_errors.is_empty());
+                assert!(preparation.worktree_logical_bytes.is_empty());
+            }
             ReadResult::Tags(tags) => assert!(tags.is_empty()),
             ReadResult::ResolveRevision(oid) => {
                 assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())

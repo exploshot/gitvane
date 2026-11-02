@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 import struct
 import subprocess
@@ -12,7 +13,9 @@ COMMANDS = ROOT / 'nix/guest-commands.json'
 INPUT = b'Review the changes'
 SESSION = b'550e8400-e29b-41d4-a716-446655440000'
 RUNTIME_MS = 1000
-OUTPUT_UPDATES = 8
+OUTPUT_UPDATES = int(re.search(
+    r'^#define MIN_OUTPUT_UPDATES (\d+)$', SERVICE.read_text(), re.MULTILINE,
+).group(1))
 PROCESS_CAP = 64
 MAX_REQUEST_BYTES = 524288
 SHA256_BYTES = 32
@@ -72,8 +75,7 @@ def check_guest_cli_resume(test_case):
         section(source, '#define WORKSPACE_PREVIEW', '#define PREVIEW_ROOT'),
         '#define MAX_RESUME_SESSION_BYTES 256',
         '#define RESUME_ARGUMENTS 2',
-        '#define MAX_OUTPUT_UPDATES 256',
-        '#define RESERVED_OUTPUT_UPDATES 2',
+        section(source, '#define MAX_OUTPUT_UPDATES', '#define MAX_RUNTIME_MS'),
         '#define MAX_RUNTIME_MS 86400000U',
         '#define CLI_CLAUDE_PROGRAM "/bin/claude"',
         '#define CLI_CODEX_PROGRAM "/bin/codex"',

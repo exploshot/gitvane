@@ -889,7 +889,11 @@ fn contained_task_with_runtime(max_runtime: Duration) -> GuestTask {
 }
 
 fn contained_task_with_drain(max_runtime: Duration, drain_deadline: Duration) -> GuestTask {
-    contained_task_with_output_updates(max_runtime, drain_deadline, CONTAINED_OUTPUT_CAPACITY)
+    contained_task_with_output_updates(
+        max_runtime,
+        drain_deadline,
+        agents::microvm::task_protocol::MIN_GUEST_OUTPUT_UPDATES,
+    )
 }
 
 fn contained_task_with_output_updates(

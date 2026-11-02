@@ -514,13 +514,21 @@ async fn guest_exit_failure(
     if *code == SUCCESS_GUEST_EXIT_CODE {
         return Ok(None);
     }
-    let notified = signal.diagnostic_notify.notified();
-    tokio::pin!(notified);
-    notified.as_mut().enable();
-    if signal.diagnostic.lock().await.is_none() && !signal.diagnostic_ready.load(Ordering::Acquire)
-    {
-        let _ = tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, &mut notified).await;
-    }
+    tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, async {
+        loop {
+            let notified = signal.diagnostic_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if signal.diagnostic_ready.load(Ordering::Acquire) {
+                break;
+            }
+            notified.await;
+        }
+    })
+    .await
+    .map_err(|_| {
+        run_error(AgentRunError::OutputTerminalMissing { run_id: handle.run_id().to_hex() })
+    })?;
     let output_diagnostic = signal.diagnostic.lock().await.clone();
     let diagnostic = match output_diagnostic {
         Some(diagnostic) => Some(diagnostic),

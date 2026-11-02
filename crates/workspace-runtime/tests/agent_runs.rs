@@ -131,7 +131,11 @@ const GUEST_STDERR_OUTPUT: &str = "guest CLI stderr diagnostic\n";
 const GUEST_TURN_FAILED_OUTPUT: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"message\":\"workspace routing discovery failed\"}}\n";
 const GUEST_TURN_FAILED_MESSAGE: &str = "workspace routing discovery failed";
+const GUEST_LAST_TURN_FAILED_OUTPUT: &str =
+    "{\"type\":\"turn.failed\",\"error\":{\"message\":\"guest session closed\"}}\n";
+const GUEST_LAST_TURN_FAILED_MESSAGE: &str = "guest session closed";
 const GUEST_FAILURE_STDERR_SEQUENCE: u64 = CORRUPT_OUTPUT_SEQUENCE + 1;
+const GUEST_LAST_FAILURE_STDERR_SEQUENCE: u64 = GUEST_FAILURE_STDERR_SEQUENCE + 1;
 const CLI_STDERR_SESSION_SECRET: &str = "secret";
 const CLI_DIAGNOSTIC_REDACTED_FIELD: &str = "[redacted]";
 const CLI_DIAGNOSTIC_SENSITIVE_FIELDS: [&str; 2] = ["session_id", "thread_id"];
@@ -1021,6 +1025,10 @@ impl MicroVmBackendHandle for DoorbellGuest {
         );
         let malformed_stderr_diagnostic =
             matches!(failure.as_ref(), Some(DoorbellFailure::MalformedStderrDiagnostic(_)));
+        let later_diagnostic = matches!(
+            failure.as_ref(),
+            Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+        );
         Box::pin(async move {
             if !accepted {
                 return Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant });
@@ -1121,9 +1129,25 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         })
                         .await
                         .expect("send guest turn failure");
+                    let stderr_sequence = if later_diagnostic {
+                        events
+                            .send(SessionEvent::Stdout {
+                                sequence: GUEST_FAILURE_STDERR_SEQUENCE,
+                                bytes: GUEST_LAST_TURN_FAILED_OUTPUT
+                                    .as_bytes()
+                                    .to_vec()
+                                    .try_into()
+                                    .expect("last guest turn failure"),
+                            })
+                            .await
+                            .expect("send last guest turn failure");
+                        GUEST_LAST_FAILURE_STDERR_SEQUENCE
+                    } else {
+                        GUEST_FAILURE_STDERR_SEQUENCE
+                    };
                     events
                         .send(SessionEvent::Stderr {
-                            sequence: GUEST_FAILURE_STDERR_SEQUENCE,
+                            sequence: stderr_sequence,
                             bytes: GUEST_STDERR_OUTPUT
                                 .as_bytes()
                                 .to_vec()
@@ -1132,7 +1156,6 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         })
                         .await
                         .expect("send guest stderr");
-                    tokio::time::sleep(QUEUED_RETRY_WAIT).await;
                     status.send_replace(RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(
                         GuestExit::Code { code: GUEST_CLI_EXIT_CODE },
                     )));
@@ -5715,7 +5738,7 @@ async fn guest_exit_diagnostic_precedes_output_artifact_persistence() {
 }
 
 #[tokio::test]
-async fn guest_exit_diagnostic_precedes_output_terminal_after_relay_eof() {
+async fn guest_exit_waits_for_last_diagnostic_before_recovery_blocked() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let output_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
     queued_guest_mail_reaches_guest_with_cleanup(
@@ -6320,19 +6343,30 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
-        Some(
-            DoorbellFailure::RelayClosesWithVmError(_, _, _)
-            | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _),
-        ) => Some(RunFailure::AgentCliExited {
-            code: GUEST_CLI_EXIT_CODE,
-            diagnostic: Some(
-                shared_types::agent_runtime::CliExitDiagnostic::try_from(
-                    GUEST_TURN_FAILED_MESSAGE.to_owned(),
-                )
-                .expect("bounded stderr diagnostic"),
-            ),
-            relay_reason: Some(RelayEndReason::Eof),
-        }),
+        Some(DoorbellFailure::RelayClosesWithVmError(_, _, _)) => {
+            Some(RunFailure::AgentCliExited {
+                code: GUEST_CLI_EXIT_CODE,
+                diagnostic: Some(
+                    shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                        GUEST_TURN_FAILED_MESSAGE.to_owned(),
+                    )
+                    .expect("bounded stderr diagnostic"),
+                ),
+                relay_reason: Some(RelayEndReason::Eof),
+            })
+        }
+        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)) => {
+            Some(RunFailure::AgentCliExited {
+                code: GUEST_CLI_EXIT_CODE,
+                diagnostic: Some(
+                    shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                        GUEST_LAST_TURN_FAILED_MESSAGE.to_owned(),
+                    )
+                    .expect("bounded last guest diagnostic"),
+                ),
+                relay_reason: Some(RelayEndReason::Eof),
+            })
+        }
         Some(DoorbellFailure::RelayTerminalBeforeClose(_, _, _)) => {
             Some(RunFailure::AgentCliExited {
                 code: GUEST_CLI_EXIT_CODE,
@@ -6722,8 +6756,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
             .await
             .expect("diagnostic before output terminal");
-        let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
-        assert_eq!(blocked.failure, expected_failure.clone());
+        assert!(
+            tokio::time::timeout(
+                QUEUED_RETRY_WAIT,
+                wait_for_state(&services, running.run_id, RunState::RecoveryBlocked),
+            )
+            .await
+            .is_err()
+        );
         gate.release.notify_one();
     }
     if let Some(gate) = before_stop {
@@ -6841,10 +6881,17 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     )
                 ) {
                     let output = result.expect("failed guest CLI output");
-                    assert_eq!(
-                        output.text().as_str(),
+                    let expected_output = if matches!(
+                        send_failure.as_ref(),
+                        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(..))
+                    ) {
+                        format!(
+                            "{GUEST_TURN_FAILED_OUTPUT}{GUEST_LAST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}"
+                        )
+                    } else {
                         format!("{GUEST_TURN_FAILED_OUTPUT}{GUEST_STDERR_OUTPUT}")
-                    );
+                    };
+                    assert_eq!(output.text().as_str(), expected_output.as_str());
                     assert_eq!(output.terminal(), shared_types::agent_runtime::RunTerminal::Failed);
                 } else {
                     assert!(matches!(

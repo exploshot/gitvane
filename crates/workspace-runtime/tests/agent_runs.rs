@@ -3974,7 +3974,10 @@ async fn nonzero_guest_exit_records_stderr_and_serial_with_failure() {
             .expect("CLI stdout text")
             .starts_with(GUEST_PARTIAL_OUTPUT)
     );
-    let failure_step = detail.steps.iter().find(|step| step.kind == RunStepKind::GuestExit);
+    let failure_step = detail
+        .steps
+        .iter()
+        .find(|step| step.kind == shared_types::agent_runtime::RunStepKind::GuestExit);
     assert!(failure_step.is_some());
     assert_eq!(failure_step.expect("guest exit step").failure.as_ref(), failed.failure.as_ref());
     let stderr_chunk = history

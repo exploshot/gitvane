@@ -23,6 +23,14 @@ const FRESH_IGNORED_CONTENT: &str = "ignored build output";
 const FRESH_ADVANCED_MESSAGE: &str = "advance fresh branch after classification";
 const HYGIENE_DATA_DIRECTORY: &str = "hygiene-data";
 #[cfg(unix)]
+const CLEANUP_HOOK_CAUSE: &str = "full branch deletion cause from hook";
+#[cfg(unix)]
+const CLEANUP_HOOK_STDOUT: &str = "full branch deletion stdout from hook";
+#[cfg(unix)]
+const CLEANUP_HOOK_PADDING_CHARS: usize = 8192;
+#[cfg(unix)]
+const CLEANUP_HOOK_SCRIPT: &str = "#!/bin/sh\nif [ \"$1\" = prepared ]; then\n  while read -r old new ref; do\n    if [ \"$ref\" = refs/heads/landed-first ]; then\n      echo \"full branch deletion cause from hook\" >&2\n      echo \"full branch deletion stdout from hook\"\n      exit 1\n    fi\n  done\nfi\nexit 0\n";
+#[cfg(unix)]
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 
 fn hygiene_command(repository: &Path) -> Command {
@@ -474,6 +482,147 @@ fn branch_hygiene_parses_cleanup_opt_in_and_removal_subcommand() {
 }
 
 #[test]
+fn branch_hygiene_cleanup_defaults_to_head() {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "landed-without-base");
+    let (exit, report) =
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    assert_eq!(exit, 0, "{report}");
+    assert_eq!(report["result"]["report"]["baseRef"], "HEAD");
+    let planned = report["result"]["planned"].as_array().unwrap();
+    assert!(!planned.is_empty());
+    assert!(planned.iter().any(|change| change["branchName"] == "landed-without-base"));
+    assert!(fixture.repo.find_branch("landed-without-base", BranchType::Local).is_ok());
+}
+
+#[test]
+fn branch_hygiene_cleanup_keeps_a_configured_worktree_base() {
+    for worktree_config in [false, true] {
+        assert_branch_hygiene_cleanup_protects_configured_base(worktree_config);
+    }
+}
+
+fn assert_branch_hygiene_cleanup_protects_configured_base(worktree_config: bool) {
+    let fixture = common::repository();
+    create_contained_branch(&fixture, "integration");
+    let child = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture.repo.branch("dependent", &child, false).unwrap();
+    if !worktree_config {
+        fixture
+            .repo
+            .config()
+            .unwrap()
+            .set_str("branch.dependent.merge", "refs/heads/integration")
+            .unwrap();
+    }
+    let integration_worktree = fixture.temp.path().join("integration-worktree");
+    let dependent_worktree = fixture.temp.path().join("dependent-worktree");
+    for (path, branch) in
+        [(&integration_worktree, "integration"), (&dependent_worktree, "dependent")]
+    {
+        let (add_exit, add_reply) =
+            json_in(&fixture.path, ["worktree", "add", path.to_str().unwrap(), "--branch", branch]);
+        assert_eq!(add_exit, 0, "{add_reply}");
+    }
+    if worktree_config {
+        fixture.repo.config().unwrap().set_bool("extensions.worktreeConfig", true).unwrap();
+        let dependent_repo = git2::Repository::open(&dependent_worktree).unwrap();
+        let config_path = dependent_repo.path().join("config.worktree");
+        std::fs::write(&config_path, "").unwrap();
+        git2::Config::open(&config_path)
+            .unwrap()
+            .set_str("branch.dependent.merge", "refs/heads/integration")
+            .unwrap();
+    }
+    let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(branch_population >= 3);
+    let invoking_worktree = if worktree_config { &fixture.path } else { &dependent_worktree };
+    let (exit, report) = hygiene_json_in(invoking_worktree, ["branch", "hygiene"]);
+    assert_eq!(exit, 0, "{report}");
+    let entries = report["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), branch_population - 1);
+    let integration = entries.iter().find(|entry| entry["branchName"] == "integration").unwrap();
+    assert_eq!(integration["verdict"]["kind"], "landed");
+    let worktree_population = fixture.repo.worktrees().unwrap().len();
+    assert_eq!(worktree_population, 2);
+    for arguments in [
+        vec!["branch", "hygiene", "--cleanup", "--dry-run", "--fresh-grace", "0s"],
+        vec!["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"],
+    ] {
+        let output = hygiene_gv_in(invoking_worktree, arguments);
+        assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Skipped branch integration: skipped: base of another worktree"));
+        assert!(fixture.repo.find_branch("integration", BranchType::Local).is_ok());
+        assert!(integration_worktree.is_dir());
+        assert_eq!(fixture.repo.worktrees().unwrap().len(), worktree_population);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_hygiene_cleanup_reports_failure_state_and_continues() {
+    for json in [false, true] {
+        assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json);
+    }
+}
+
+#[cfg(unix)]
+fn assert_branch_hygiene_cleanup_reports_failure_state_and_continues(json: bool) {
+    let fixture = common::repository();
+    for name in ["landed-first", "landed-second", "landed-third"] {
+        create_contained_branch(&fixture, name);
+    }
+    let population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(population >= 4);
+    let hook = fixture.repo.path().join("hooks/reference-transaction");
+    let padding = "x".repeat(CLEANUP_HOOK_PADDING_CHARS);
+    let cause = format!("{padding}{CLEANUP_HOOK_CAUSE}{padding}");
+    let hook_stdout = format!("{padding}{CLEANUP_HOOK_STDOUT}{padding}");
+    let script = CLEANUP_HOOK_SCRIPT
+        .replace(CLEANUP_HOOK_CAUSE, &cause)
+        .replace(CLEANUP_HOOK_STDOUT, &hook_stdout);
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(PRIVATE_DIRECTORY_MODE))
+        .unwrap();
+    let mut command = hygiene_command(&fixture.path);
+    if json {
+        command.arg("--json");
+    }
+    let output =
+        command.args(["branch", "hygiene", "--cleanup", "--base", "HEAD"]).output().unwrap();
+    assert_ne!(output.status.code(), Some(0));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    if json {
+        let reply: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        let failures = reply["result"]["failures"].as_array().unwrap();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["branchName"], "landed-first");
+        assert_eq!(failures[0]["branchPresent"], true);
+        let detail = failures[0]["cause"].as_str().unwrap();
+        assert!(detail.contains(&cause), "{detail}");
+        assert!(detail.contains(&hook_stdout), "{detail}");
+        let removed = reply["result"]["removed"].as_array().unwrap();
+        assert_eq!(removed.len(), 2);
+        assert_eq!(removed[0]["kind"], "branch");
+        assert_eq!(removed[0]["branchName"], "landed-second");
+        assert_eq!(removed[1]["kind"], "branch");
+        assert_eq!(removed[1]["branchName"], "landed-third");
+    } else {
+        assert!(stdout.contains("Failed branch landed-first: branch present"), "{stdout}");
+        assert!(stdout.contains("cause:"), "{stdout}");
+        assert!(stdout.contains(&cause), "{stdout}");
+        assert!(stdout.contains(&hook_stdout), "{stdout}");
+        assert!(stdout.contains("Removed branch landed-second"), "{stdout}");
+        assert!(stdout.contains("Removed branch landed-third"), "{stdout}");
+        assert_eq!(stdout.lines().filter(|line| line.contains("branch landed-")).count(), 3);
+    }
+    assert!(fixture.repo.find_branch("landed-first", BranchType::Local).is_ok());
+    assert!(fixture.repo.find_branch("landed-second", BranchType::Local).is_err());
+    assert!(fixture.repo.find_branch("landed-third", BranchType::Local).is_err());
+}
+
+#[test]
 fn branch_hygiene_plain_lists_each_json_entry_with_its_verdict_and_newline() {
     let fixture = common::repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -560,8 +709,8 @@ fn branch_hygiene_cleanup_skips_new_worktree_at_base_with_typed_reason() {
     assert!(branch_population >= 2);
 
     for args in [
-        vec!["branch", "hygiene", "--cleanup", "--dry-run", "--include-ignored"],
-        vec!["branch", "hygiene", "--cleanup", "--include-ignored"],
+        vec!["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run", "--include-ignored"],
+        vec!["branch", "hygiene", "--cleanup", "--base", "HEAD", "--include-ignored"],
     ] {
         let (exit, reply) = hygiene_json_in(&fixture.path, args);
         assert_eq!(exit, 0, "{reply}");
@@ -575,7 +724,10 @@ fn branch_hygiene_cleanup_skips_new_worktree_at_base_with_typed_reason() {
         assert!(path.exists());
         assert!(fixture.repo.find_branch("fresh-at-base", BranchType::Local).is_ok());
     }
-    let text = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let text = hygiene_gv_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run"],
+    );
     assert!(String::from_utf8(text.stdout).unwrap().contains("skipped: fresh"));
 }
 
@@ -652,8 +804,10 @@ fn branch_hygiene_grace_skips_recent_contained_worktree_and_zero_grace_removes_i
     let worktree_population = fixture.repo.worktrees().unwrap().len();
     assert!(worktree_population >= 1);
 
-    let (skip_exit, skip_reply) =
-        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--fresh-grace", "10m"]);
+    let (skip_exit, skip_reply) = hygiene_json_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--fresh-grace", "10m"],
+    );
     assert_eq!(skip_exit, 0, "{skip_reply}");
     let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
     assert!(!skipped.is_empty());
@@ -664,8 +818,10 @@ fn branch_hygiene_grace_skips_recent_contained_worktree_and_zero_grace_removes_i
     );
     assert!(path.exists());
 
-    let (remove_exit, remove_reply) =
-        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--fresh-grace", "0s"]);
+    let (remove_exit, remove_reply) = hygiene_json_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--fresh-grace", "0s"],
+    );
     assert_eq!(remove_exit, 0, "{remove_reply}");
     let removed = remove_reply["result"]["removed"].as_array().unwrap();
     assert!(removed.len() >= 2);
@@ -695,7 +851,7 @@ fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estim
     assert!(worktree_population >= 1);
 
     let (skip_exit, skip_reply) =
-        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
     assert_eq!(skip_exit, 0, "{skip_reply}");
     let skipped = skip_reply["result"]["skipped"].as_array().unwrap();
     assert!(!skipped.is_empty());
@@ -707,7 +863,16 @@ fn branch_hygiene_cleanup_requires_ignored_opt_in_and_reports_logical_byte_estim
 
     let (exit, reply) = hygiene_json_in(
         &fixture.path,
-        ["branch", "hygiene", "--cleanup", "--include-ignored", "--fresh-grace", "0s"],
+        [
+            "branch",
+            "hygiene",
+            "--cleanup",
+            "--base",
+            "HEAD",
+            "--include-ignored",
+            "--fresh-grace",
+            "0s",
+        ],
     );
     assert_eq!(exit, 0, "{reply}");
     let removed = reply["result"]["removed"].as_array().unwrap();
@@ -737,7 +902,8 @@ fn branch_hygiene_cleanup_reports_unavailable_bytes_for_missing_worktree() {
     std::fs::remove_dir_all(&worktree).unwrap();
     assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
 
-    let (exit, reply) = hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    let (exit, reply) =
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
 
     assert_eq!(exit, 0, "{reply}");
     let removed = reply["result"]["removed"].as_array().unwrap();
@@ -765,7 +931,7 @@ fn branch_hygiene_cleanup_plain_text_reports_unavailable_bytes_for_missing_workt
     std::fs::remove_dir_all(&worktree).unwrap();
     assert_eq!(fixture.repo.worktrees().unwrap().len(), 1);
 
-    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
 
     assert_eq!(output.status.code(), Some(0));
     let human = String::from_utf8(output.stdout).unwrap();
@@ -789,8 +955,10 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
     let branch_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
     assert!(branch_population >= 3);
 
-    let (dry_exit, dry_reply) =
-        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let (dry_exit, dry_reply) = hygiene_json_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run"],
+    );
     assert_eq!(dry_exit, 0, "{dry_reply}");
     let dry = &dry_reply["result"];
     let planned = dry["planned"].as_array().unwrap();
@@ -809,7 +977,8 @@ fn branch_hygiene_cleanup_json_reports_planned_removed_skipped_and_current_state
             .any(|entry| entry["branchName"] == "landed-clean")
     );
 
-    let (exit, reply) = hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    let (exit, reply) =
+        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
     assert_eq!(exit, 0, "{reply}");
     let result = &reply["result"];
     let removed = result["removed"].as_array().unwrap();
@@ -855,15 +1024,20 @@ fn branch_hygiene_cleanup_reports_dirty_and_locked_worktrees_as_skipped() {
     let worktree_population =
         git2::Repository::open(&fixture.path).unwrap().worktrees().unwrap().len();
     assert!(worktree_population >= 2);
-    let (dry_exit, dry_reply) =
-        hygiene_json_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let (dry_exit, dry_reply) = hygiene_json_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run"],
+    );
     assert_eq!(dry_exit, 0, "{dry_reply}");
-    let dry_text = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--dry-run"]);
+    let dry_text = hygiene_gv_in(
+        &fixture.path,
+        ["branch", "hygiene", "--cleanup", "--base", "HEAD", "--dry-run"],
+    );
     let dry_text = String::from_utf8(dry_text.stdout).unwrap();
     assert!(dry_text.contains("Skipped branch dirty-topic: skipped: dirty"));
     assert!(dry_text.contains("Skipped branch locked-topic: skipped: locked"));
 
-    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup"]);
+    let output = hygiene_gv_in(&fixture.path, ["branch", "hygiene", "--cleanup", "--base", "HEAD"]);
     assert_eq!(output.status.code(), Some(0));
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("Skipped branch dirty-topic: skipped: dirty"));

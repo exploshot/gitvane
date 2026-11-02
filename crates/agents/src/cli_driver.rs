@@ -19,6 +19,7 @@ pub const CODEX_CLI_VERSION: &str = "0.114.0";
 pub const MAX_CLI_STREAM_EVENT_BYTES: usize = 1_048_576;
 pub const MAX_CLI_STREAM_RECORDS: usize = 10_000;
 pub const MAX_CLI_STREAM_BYTES: usize = 16_777_216;
+const UNKNOWN_CLI_EVENT_REASON: &str = "unknown agent CLI event sha256:";
 pub const MAX_GUEST_ENVIRONMENT_ENTRIES: usize = 8;
 pub const MAX_GUEST_ENVIRONMENT_VALUE_BYTES: usize = 4096;
 pub const MAX_AVAILABLE_MODELS: usize = 8;
@@ -75,10 +76,22 @@ fn stream_rejected() -> Error {
     rejected(AgentToolingRejection::StreamRejected)
 }
 
+fn cli_event_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn unknown_event(bytes: &[u8]) -> Error {
-    let digest = Sha256::digest(bytes);
-    let sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    Error::Validation { reason: format!("unknown agent CLI event sha256:{sha256}") }
+    Error::Validation { reason: format!("{UNKNOWN_CLI_EVENT_REASON}{}", cli_event_sha256(bytes)) }
+}
+
+pub fn unknown_cli_event_sha256(error: &Error, bytes: &[u8]) -> Option<String> {
+    let sha256 = cli_event_sha256(bytes);
+    matches!(
+        error,
+        Error::Validation { reason }
+            if reason.strip_prefix(UNKNOWN_CLI_EVENT_REASON) == Some(sha256.as_str())
+    )
+    .then_some(sha256)
 }
 
 fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {

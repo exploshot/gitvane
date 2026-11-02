@@ -473,7 +473,10 @@ fn agent_run_refusals_preserve_code() {
         AgentRunError::ArtifactReferenceRequired { run_id: RUN_HEX.into() },
         AgentRunError::OutputTerminalMissing { run_id: RUN_HEX.into() },
         AgentRunError::NoOutput { run_id: RUN_HEX.into() },
-        AgentRunError::OutputInvalid { run_id: RUN_HEX.into() },
+        AgentRunError::OutputInvalid {
+            run_id: RUN_HEX.into(),
+            cause: Box::new(shared_errors::AgentRunOutputInvalidCause::TextBudget),
+        },
         AgentRunError::OutputUnread { run_id: RUN_HEX.into() },
         AgentRunError::OutputRetentionCapacity,
         AgentRunError::StopUnconfirmed { run_id: RUN_HEX.into() },

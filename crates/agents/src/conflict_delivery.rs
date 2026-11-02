@@ -21,7 +21,7 @@ const STAGED_CONFLICT_BUNDLE_FILE_SUFFIX: &str = ".json";
 const STAGED_CONFLICT_BUNDLE_MODE: RawMode = 0o444;
 const STAGE_WRITE_BUFFER_BYTES: usize = 64 * 1024;
 const SHA256_HEX_BYTES: usize = 64;
-pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_STAGED_CONFLICT_BUNDLE_BYTES: usize = 65 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

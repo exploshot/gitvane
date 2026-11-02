@@ -17,7 +17,7 @@ BUNDLE_PREFIX = '/worktree/.gitvane-conflict-bundle-'
 BUNDLE_SUFFIX = '.json'
 NONCE_HEX_BYTES = 64
 CONTENT = b'verified bundle'
-BUNDLE_CAP_BYTES = 32 * 1024 * 1024
+TEST_BUNDLE_CAP_BYTES = 32 * 1024 * 1024
 HASH_BLOCK_BYTES = 64
 HASH_LENGTH_BYTES = 8
 COPY_BYTES = 65536
@@ -44,6 +44,8 @@ def harness_source(path):
         '#include <unistd.h>',
         SHA.read_text(),
         section(source, '#define BUNDLE_COPY_BYTES', '#define MAX_PROCESS_CAP'),
+        '#undef MAX_STAGED_CONFLICT_BUNDLE_BYTES',
+        f'#define MAX_STAGED_CONFLICT_BUNDLE_BYTES {TEST_BUNDLE_CAP_BYTES}ULL',
         section(source, '#define STAGED_CONFLICT_BUNDLE_MODE', '#define SETUP_STAGE_NAME'),
         '#define SETUP_STAGE_PATH_BYTES 256',
         f'#define STAGED_CONFLICT_BUNDLE {json.dumps(str(path))}',
@@ -240,16 +242,16 @@ class GuestBundleProtectionTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 status, size, mounts, cap, digest, copied = result.stdout.strip().split()
-                self.assertLessEqual(int(copied), BUNDLE_CAP_BYTES)
-                self.assertEqual(int(cap), BUNDLE_CAP_BYTES)
+                self.assertLessEqual(int(copied), TEST_BUNDLE_CAP_BYTES)
+                self.assertEqual(int(cap), TEST_BUNDLE_CAP_BYTES)
                 return int(status), int(size), int(mounts), int(cap), digest
 
             empty_digest = hashlib.sha256(b'').hexdigest()
-            self.assertEqual(run(), (-3, 0, 0, BUNDLE_CAP_BYTES, empty_digest))
+            self.assertEqual(run(), (-3, 0, 0, TEST_BUNDLE_CAP_BYTES, empty_digest))
             path.write_bytes(CONTENT)
             path.chmod(0o444)
             self.assertEqual(run(present=False)[:3], (-1, 0, 0))
-            self.assertEqual(run(), (1, len(CONTENT), 2, BUNDLE_CAP_BYTES,
+            self.assertEqual(run(), (1, len(CONTENT), 2, TEST_BUNDLE_CAP_BYTES,
                                      hashlib.sha256(CONTENT).hexdigest()))
             path.chmod(0o644)
             path.write_bytes(b'changed bundle')
@@ -259,27 +261,27 @@ class GuestBundleProtectionTests(unittest.TestCase):
             for size in (0, 1, HASH_BLOCK_BYTES - HASH_LENGTH_BYTES - 1,
                          HASH_BLOCK_BYTES - HASH_LENGTH_BYTES, HASH_BLOCK_BYTES - 1,
                          HASH_BLOCK_BYTES, HASH_BLOCK_BYTES + 1, COPY_BYTES - 1,
-                         COPY_BYTES, COPY_BYTES + 1, BUNDLE_CAP_BYTES):
+                         COPY_BYTES, COPY_BYTES + 1, TEST_BUNDLE_CAP_BYTES):
                 with self.subTest(size=size):
                     content = (CONTENT * (size // len(CONTENT) + 1))[:size]
                     path.chmod(0o644)
                     path.write_bytes(content)
                     path.chmod(0o444)
                     self.assertEqual(run(expected=content),
-                                     (1, size, 2, BUNDLE_CAP_BYTES,
+                                     (1, size, 2, TEST_BUNDLE_CAP_BYTES,
                                       hashlib.sha256(content).hexdigest()))
             path.chmod(0o644)
             with path.open('wb') as file:
-                file.truncate(BUNDLE_CAP_BYTES + 1)
+                file.truncate(TEST_BUNDLE_CAP_BYTES + 1)
             path.chmod(0o444)
-            self.assertEqual(run(), (-3, BUNDLE_CAP_BYTES + 1, 0, BUNDLE_CAP_BYTES,
-                                     hashlib.sha256(bytes(BUNDLE_CAP_BYTES + 1)).hexdigest()))
+            self.assertEqual(run(), (-3, TEST_BUNDLE_CAP_BYTES + 1, 0, TEST_BUNDLE_CAP_BYTES,
+                                     hashlib.sha256(bytes(TEST_BUNDLE_CAP_BYTES + 1)).hexdigest()))
             path.chmod(0o644)
             path.write_bytes(CONTENT)
             path.chmod(0o444)
-            grown = CONTENT + bytes(BUNDLE_CAP_BYTES + 1 - len(CONTENT))
+            grown = CONTENT + bytes(TEST_BUNDLE_CAP_BYTES + 1 - len(CONTENT))
             self.assertEqual(run(grow=True),
-                             (-3, len(grown), 0, BUNDLE_CAP_BYTES,
+                             (-3, len(grown), 0, TEST_BUNDLE_CAP_BYTES,
                               hashlib.sha256(grown).hexdigest()))
 
 

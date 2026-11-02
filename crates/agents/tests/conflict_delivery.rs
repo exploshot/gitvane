@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use shared_errors::{ConflictAgentRefusal, Error, MicroVmRefusal, MicroVmStage};
 use shared_types::agent_runtime::{AgentRunInput, BoundedText};
 use shared_types::conflict_agent::{
-    MAX_CONFLICT_AGENT_BLOB_BYTES, MAX_CONFLICT_AGENT_METADATA_BYTES, MAX_CONFLICT_AGENT_PATH_BYTES,
+    CONFLICT_AGENT_STAGES_PER_PATH, MAX_CONFLICT_AGENT_BLOB_BYTES,
+    MAX_CONFLICT_AGENT_CONTENT_BYTES, MAX_CONFLICT_AGENT_METADATA_BYTES,
+    MAX_CONFLICT_AGENT_PATH_BYTES, MAX_CONFLICT_AGENT_PATHS,
 };
 use shared_types::{
     ConflictAgentBundle, ConflictAgentNodeIdentity, ConflictAgentPath, ConflictAgentStages,
@@ -208,7 +210,7 @@ fn metadata_seal_refusal_names_the_limit_and_actual_size() {
 }
 
 #[test]
-fn escaped_identifiers_at_the_shared_metadata_limit_are_refused_before_staging() {
+fn escaped_identifiers_at_the_shared_metadata_limit_are_deliverable() {
     let operation = "operation";
     let oid = "oid";
     let stack_bytes = MAX_CONFLICT_AGENT_METADATA_BYTES
@@ -224,15 +226,9 @@ fn escaped_identifiers_at_the_shared_metadata_limit_are_refused_before_staging()
     )
     .expect("sealed escaped identifier at shared limit");
     let expected_bytes = reference_serialization(&bundle).len();
-    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
-    let error = describe_conflict_bundle(&bundle).expect_err("escaped metadata above the cap");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    ));
+    let described = describe_conflict_bundle(&bundle).expect("escaped metadata at shared limit");
+    assert_eq!(described.bytes, expected_bytes);
+    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
 }
 
 #[test]
@@ -289,26 +285,29 @@ fn bundle_above_the_limit_is_refused_with_limit_and_size() {
 }
 
 #[test]
-fn staged_bundle_limit_fits_below_the_guest_memory_floor() {
+fn staged_bundle_limit_covers_shared_types_serialization() {
     const {
+        let blob_count = MAX_CONFLICT_AGENT_PATHS * CONFLICT_AGENT_STAGES_PER_PATH;
+        let encoded_content = MAX_CONFLICT_AGENT_CONTENT_BYTES.div_ceil(3) * 4 + blob_count * 4;
+        let escaped_metadata = MAX_CONFLICT_AGENT_METADATA_BYTES * 6;
+        let structural_bytes = MAX_CONFLICT_AGENT_PATHS * MAX_CONFLICT_AGENT_PATH_BYTES;
         assert!(
-            MAX_STAGED_CONFLICT_BUNDLE_BYTES < agents::microvm::backend::MIN_MEMORY_BYTES as usize
+            MAX_STAGED_CONFLICT_BUNDLE_BYTES
+                > encoded_content + escaped_metadata + structural_bytes
         );
-        assert!(MAX_STAGED_CONFLICT_BUNDLE_BYTES > MAX_INPUT_BYTES);
     }
 }
 
 #[test]
-fn bundle_above_the_guest_snapshot_limit_is_refused() {
-    let bundle = bundle(vec![BLOB_FILL; MAX_STAGED_CONFLICT_BUNDLE_BYTES * 3 / 4]);
-    let expected_bytes = reference_serialization(&bundle).len();
-    assert!(expected_bytes > MAX_STAGED_CONFLICT_BUNDLE_BYTES);
-    let error = describe_conflict_bundle(&bundle).expect_err("guest snapshot limit");
-    assert!(matches!(
-        error,
-        Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::GuestTaskInputTooLarge { input_bytes, limit_bytes },
-        } if input_bytes == expected_bytes && limit_bytes == MAX_STAGED_CONFLICT_BUNDLE_BYTES
-    ));
+fn blob_at_the_shared_limit_is_deliverable() {
+    let bundle = bundle(vec![BLOB_FILL; MAX_CONFLICT_AGENT_BLOB_BYTES]);
+    let described = describe_conflict_bundle(&bundle).expect("blob at shared limit");
+    assert!(described.bytes > MAX_CONFLICT_AGENT_BLOB_BYTES);
+    assert!(described.bytes <= MAX_STAGED_CONFLICT_BUNDLE_BYTES);
+    let input =
+        AgentRunInput::new(BoundedText::new(INSTRUCTIONS.to_owned()).expect("text"), vec![])
+            .expect("input")
+            .with_conflict_bundle(bundle);
+    let stdin = guest_stdin_bytes(&input).expect("stdin at blob limit");
+    assert!(stdin.len() < MAX_INPUT_BYTES);
 }

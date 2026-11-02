@@ -685,6 +685,7 @@ const EXPECTED_SCAN_EGRESS_REPLIES: usize = 1;
 const MIN_DRAINED_SCAN_FRAMES: usize = 1;
 const SCAN_EGRESS_CREDIT: u32 = 1;
 const STOP_SCAN_RUN_ATTEMPT: u64 = 1;
+const INSPECTION_MONITOR_EXIT_DEADLINE: Duration = Duration::from_secs(5);
 const FAILED_STATE_LOG: &str = "failed";
 const EXPECTED_STOP_SCAN_COUNT: usize = 1;
 const SCAN_OUTPUT: &[u8] = b"scan-progress";
@@ -2136,6 +2137,7 @@ struct FakeBackend {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     launch_gate: Arc<(Mutex<bool>, Condvar)>,
     worktree_path: PathBuf,
@@ -2246,6 +2248,7 @@ impl SessionBackend for FakeBackend {
             console_fails: Arc::clone(&self.console_fails),
             in_process_vm_active: Arc::clone(&self.in_process_vm_active),
             early_exit: Arc::clone(&self.early_exit),
+            defer_exit_monitor: Arc::clone(&self.defer_exit_monitor),
             exit_notify: Arc::clone(&self.exit_notify),
             doorbell_requests: Arc::clone(&self.doorbell_requests),
             doorbell_reply: Arc::clone(&self.doorbell_reply),
@@ -2304,6 +2307,7 @@ struct FakeDriver {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     doorbell_requests: Arc<Mutex<Vec<Vec<u8>>>>,
     doorbell_reply: Arc<Mutex<Vec<u8>>>,
@@ -2359,7 +2363,9 @@ impl BackendDriver for FakeDriver {
 
     fn wait(&self) -> GuestExitFuture<'_> {
         Box::pin(async move {
-            while !self.early_exit.load(Ordering::Acquire) {
+            while !self.early_exit.load(Ordering::Acquire)
+                || self.defer_exit_monitor.load(Ordering::Acquire)
+            {
                 self.exit_notify.notified().await;
             }
             Ok(GuestExit::Code { code: 0 })
@@ -3617,6 +3623,7 @@ struct Fixture {
     console_fails: Arc<AtomicBool>,
     in_process_vm_active: Arc<AtomicBool>,
     early_exit: Arc<AtomicBool>,
+    defer_exit_monitor: Arc<AtomicBool>,
     exit_notify: Arc<Notify>,
     exchange_active: Arc<AtomicBool>,
     stdin_closes: Arc<Mutex<Vec<usize>>>,
@@ -3860,6 +3867,7 @@ impl Fixture {
         let console_fails = Arc::new(AtomicBool::new(false));
         let in_process_vm_active = Arc::new(AtomicBool::new(false));
         let early_exit = Arc::new(AtomicBool::new(false));
+        let defer_exit_monitor = Arc::new(AtomicBool::new(false));
         let exit_notify = Arc::new(Notify::new());
         let exchange_active = Arc::new(AtomicBool::new(false));
         let mounted_root = Arc::new(Mutex::new(None));
@@ -3874,6 +3882,7 @@ impl Fixture {
             console_fails: Arc::clone(&console_fails),
             in_process_vm_active: Arc::clone(&in_process_vm_active),
             early_exit: Arc::clone(&early_exit),
+            defer_exit_monitor: Arc::clone(&defer_exit_monitor),
             exit_notify: Arc::clone(&exit_notify),
             launch_gate: Arc::clone(&launch_gate),
             worktree_path: worktree.canonical_path.clone(),
@@ -3963,6 +3972,7 @@ impl Fixture {
             console_fails,
             in_process_vm_active,
             early_exit,
+            defer_exit_monitor,
             exit_notify,
             exchange_active,
             stdin_closes,
@@ -7219,6 +7229,9 @@ async fn host_mcp_write_completes_while_guest_read_is_pending() {
 async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() {
     let fixture = Fixture::new(None);
     let early_exit = Arc::clone(&fixture.early_exit);
+    let defer_exit_monitor = Arc::clone(&fixture.defer_exit_monitor);
+    let exit_notify = Arc::clone(&fixture.exit_notify);
+    defer_exit_monitor.store(true, Ordering::Release);
     let (session, events) =
         MicroVmSession::start(fixture.spec, fixture.services).await.expect("start");
     let handle = session
@@ -7229,6 +7242,20 @@ async fn micro_vm_inspection_probes_exit_before_monitor_changes_cached_status() 
     assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
     assert_eq!(handle.inspect_micro_vm().await.expect("exit probe"), RunnerLiveness::Unknown);
     assert_eq!(handle.cached_liveness_for_test(), RunnerLiveness::Alive);
+    defer_exit_monitor.store(false, Ordering::Release);
+    exit_notify.notify_one();
+    tokio::time::timeout(INSPECTION_MONITOR_EXIT_DEADLINE, async {
+        loop {
+            if handle.cached_liveness_for_test()
+                == RunnerLiveness::Exited(RunnerExitEvidence::MicroVm(GuestExit::Lost))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("monitor exit deadline");
     handle.stop_micro_vm().await.expect("stop");
 }
 

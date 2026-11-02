@@ -65,6 +65,7 @@ const SUMMARY: &str = "fixture commit";
 const REMOTE_NAME: &str = "origin";
 const REMOTE_URL: &str = "https://example.test/repository.git";
 const WORKTREE_PATH: &str = "/fixture/repository";
+const OTHER_FLOW_REPOSITORY_PATH: &str = "/other/repository";
 const CHANGED_FILE: &str = "tracked.txt";
 const COUPLING_SOURCE: &str = "src/a.ts";
 const COUPLING_COMPANION: &str = "src/b.ts";
@@ -169,6 +170,7 @@ struct Script {
     cancelled: AtomicUsize,
     swapped: AtomicBool,
     poison_sample: AtomicBool,
+    flow_repository_override: Mutex<Option<String>>,
 }
 impl Script {
     fn record(&self, command: &'static str) {
@@ -218,6 +220,9 @@ impl Script {
                 self.record(FLOW_COMMAND);
                 let mut package = package;
                 package.repository_path = WORKTREE_PATH.to_owned();
+                if let Some(path) = self.flow_repository_override.lock().unwrap().as_ref() {
+                    package.repository_path.clone_from(path);
+                }
                 let definition = definition.ok_or(Error::RemoteTransport { reason: UNSCRIPTED })?;
                 let execution = workspace_runtime::flow_execution::start(
                     LEASE_ID.to_owned(),
@@ -835,10 +840,10 @@ async fn desktop_flow_start_uses_saved_builtin_version_two_and_preserves_endpoin
     let execution = crate::flow_commands::start_flow_execution_with_window(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
         FLOW_SECOND_VERSION,
-        package,
+        package.clone(),
         app.state::<Arc<store::SqlStore>>(),
         app.state::<Arc<workspace_runtime::agent_runs::RunServices>>(),
-        window,
+        window.clone(),
     )
     .await
     .unwrap();
@@ -847,6 +852,20 @@ async fn desktop_flow_start_uses_saved_builtin_version_two_and_preserves_endpoin
     assert_eq!(execution.definition, saved.definition);
     assert_eq!(harness.observed(0).len(), 1);
     assert_eq!(harness.observed(0), vec![FLOW_COMMAND]);
+    *harness.scripts[0].0.flow_repository_override.lock().unwrap() =
+        Some(OTHER_FLOW_REPOSITORY_PATH.to_owned());
+    let mismatch = crate::flow_commands::start_flow_execution_with_window(
+        workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        FLOW_SECOND_VERSION,
+        package,
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<Arc<workspace_runtime::agent_runs::RunServices>>(),
+        window,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(mismatch, transport_error(RESULT_MISMATCH));
+    assert_eq!(harness.observed(0).len(), 2);
     harness.finish().await;
 }
 

@@ -262,6 +262,7 @@ fn flow_remote_result_must_match_requested_operation() {
     const EXECUTION_ID: &str = "flow-execution";
     const OTHER_EXECUTION_ID: &str = "other-execution";
     const OTHER_FLOW_ID: &str = "other-flow";
+    const OTHER_REPOSITORY_PATH: &str = "/other/repository";
     const LINKED_RUN_ID: &str = "linked-run";
     const OTHER_RUN_ID: &str = "other-run";
     const FLOW_VERSION: u32 = 1;
@@ -298,38 +299,72 @@ fn flow_remote_result_must_match_requested_operation() {
     let list = FlowOperation::List { flow_id: flow_id.clone() };
     let for_run = FlowOperation::ForRun { run_id: LINKED_RUN_ID.to_owned() };
     let result = FlowResult::Execution(execution.clone());
+    let repository_path = execution.package.repository_path.clone();
 
-    assert!(result.matches(&get));
-    assert!(result.matches(&start));
-    assert!(!result.matches(&FlowOperation::Get { id: OTHER_EXECUTION_ID.to_owned() }));
-    assert!(!result.matches(&FlowOperation::Start {
+    assert!(result.matches(&get, &repository_path));
+    assert!(!result.matches(&start, &repository_path));
+    let start = FlowOperation::Start {
         flow_id: flow_id.clone(),
-        version: FLOW_VERSION + 1,
-        package: package.clone(),
-        definition: None,
-    }));
-    assert!(!result.matches(&FlowOperation::Start {
-        flow_id: OTHER_FLOW_ID.to_owned(),
         version: FLOW_VERSION,
-        package,
-        definition: None,
-    }));
-    assert!(!result.matches(&FlowOperation::Stop {
-        id: OTHER_EXECUTION_ID.to_owned(),
-        expected_revision: INITIAL_REVISION,
-    }));
-    assert!(!result.matches(&list));
+        package: package.clone(),
+        definition: Some(Box::new(execution.definition.clone())),
+    };
+    assert!(result.matches(&start, &repository_path));
+    assert!(!result.matches(&start, OTHER_REPOSITORY_PATH));
+    let mut wrong_definition = execution.definition.clone();
+    wrong_definition.name = OTHER_FLOW_ID.to_owned();
+    assert!(!result.matches(
+        &FlowOperation::Start {
+            flow_id: flow_id.clone(),
+            version: FLOW_VERSION,
+            package: package.clone(),
+            definition: Some(Box::new(wrong_definition)),
+        },
+        &repository_path,
+    ));
+    assert!(
+        !result
+            .matches(&FlowOperation::Get { id: OTHER_EXECUTION_ID.to_owned() }, &repository_path)
+    );
+    assert!(!result.matches(
+        &FlowOperation::Start {
+            flow_id: flow_id.clone(),
+            version: FLOW_VERSION + 1,
+            package: package.clone(),
+            definition: Some(Box::new(execution.definition.clone())),
+        },
+        &repository_path
+    ));
+    assert!(!result.matches(
+        &FlowOperation::Start {
+            flow_id: OTHER_FLOW_ID.to_owned(),
+            version: FLOW_VERSION,
+            package,
+            definition: Some(Box::new(execution.definition.clone())),
+        },
+        &repository_path
+    ));
+    assert!(!result.matches(
+        &FlowOperation::Stop {
+            id: OTHER_EXECUTION_ID.to_owned(),
+            expected_revision: INITIAL_REVISION,
+        },
+        &repository_path
+    ));
+    assert!(!result.matches(&list, &repository_path));
     assert!(
         !FlowResult::List(vec![execution.clone()])
-            .matches(&FlowOperation::List { flow_id: OTHER_FLOW_ID.to_owned() })
+            .matches(&FlowOperation::List { flow_id: OTHER_FLOW_ID.to_owned() }, &repository_path)
     );
-    assert!(FlowResult::List(vec![execution.clone()]).matches(&list));
+    assert!(FlowResult::List(vec![execution.clone()]).matches(&list, &repository_path));
+    assert!(!FlowResult::List(vec![execution.clone()]).matches(&list, OTHER_REPOSITORY_PATH));
     assert!(
         !FlowResult::ForRun(Some(execution.clone()))
-            .matches(&FlowOperation::ForRun { run_id: OTHER_RUN_ID.to_owned() })
+            .matches(&FlowOperation::ForRun { run_id: OTHER_RUN_ID.to_owned() }, &repository_path)
     );
-    assert!(FlowResult::ForRun(Some(execution)).matches(&for_run));
-    assert!(FlowResult::ForRun(None).matches(&for_run));
+    assert!(FlowResult::ForRun(Some(execution.clone())).matches(&for_run, &repository_path));
+    assert!(!FlowResult::ForRun(Some(execution)).matches(&for_run, OTHER_REPOSITORY_PATH));
+    assert!(FlowResult::ForRun(None).matches(&for_run, &repository_path));
 }
 
 #[cfg(unix)]

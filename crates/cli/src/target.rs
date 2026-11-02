@@ -661,7 +661,11 @@ impl Target {
             Self::Local(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
             Self::Remote(remote) => {
                 match remote.request(RepositoryOperation::Flow(operation.clone())).await? {
-                    RepositoryResult::Flow(result) if result.matches(&operation) => Ok(result),
+                    RepositoryResult::Flow(result)
+                        if result.matches(&operation, &remote.repository_path) =>
+                    {
+                        Ok(result)
+                    }
                     _ => Err(result_mismatch(FLOW_COMMAND)),
                 }
             }

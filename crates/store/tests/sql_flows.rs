@@ -192,6 +192,21 @@ fn execution_history_paginates_beyond_one_hundred_rows() {
 }
 
 #[test]
+fn execution_history_rejects_unknown_flow() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let missing = definition().id;
+    assert!(matches!(
+        list_flow_executions(&mut connection, &missing),
+        Err(Error::Flow { reason: FlowRejection::NotFound })
+    ));
+    assert!(matches!(
+        list_flow_executions_page(&mut connection, &missing, 0),
+        Err(Error::Flow { reason: FlowRejection::NotFound })
+    ));
+}
+
+#[test]
 fn running_execution_recovery_scans_all_pages_and_archived_flows() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

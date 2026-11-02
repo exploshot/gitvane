@@ -64,10 +64,16 @@ pub enum FlowResult {
 }
 
 impl FlowResult {
-    pub fn matches(&self, operation: &FlowOperation) -> bool {
+    pub fn matches(&self, operation: &FlowOperation, repository_path: &str) -> bool {
         match (self, operation) {
-            (Self::Execution(execution), FlowOperation::Start { flow_id, version, .. }) => {
-                execution.flow_id == *flow_id && execution.version == *version
+            (
+                Self::Execution(execution),
+                FlowOperation::Start { flow_id, version, definition, .. },
+            ) => {
+                execution.package.repository_path == repository_path
+                    && execution.flow_id == *flow_id
+                    && execution.version == *version
+                    && definition.as_deref() == Some(&execution.definition)
             }
             (
                 Self::Execution(execution),
@@ -76,14 +82,20 @@ impl FlowResult {
                 | FlowOperation::Reject { id, .. }
                 | FlowOperation::Resume { id, .. }
                 | FlowOperation::Stop { id, .. },
-            ) => execution.id == *id,
+            ) => execution.package.repository_path == repository_path && execution.id == *id,
             (Self::List(executions), FlowOperation::List { flow_id }) => {
-                executions.iter().all(|execution| execution.flow_id == *flow_id)
+                executions.iter().all(|execution| {
+                    execution.package.repository_path == repository_path
+                        && execution.flow_id == *flow_id
+                })
             }
-            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => execution
-                .nodes
-                .iter()
-                .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id)),
+            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => {
+                execution.package.repository_path == repository_path
+                    && execution
+                        .nodes
+                        .iter()
+                        .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id))
+            }
             (Self::ForRun(None), FlowOperation::ForRun { .. }) => true,
             _ => false,
         }

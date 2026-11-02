@@ -77,9 +77,18 @@ fn flow_for_run_result_requires_the_requested_run_link() {
     .unwrap();
     assert!(!execution.nodes.is_empty());
     execution.nodes[0].agent_run_ids.push("linked-run".to_owned());
+    let repository_path = execution.package.repository_path.clone();
     let result = FlowResult::ForRun(Some(execution));
-    assert!(result.matches(&FlowOperation::ForRun { run_id: "linked-run".to_owned() }));
-    assert!(!result.matches(&FlowOperation::ForRun { run_id: "different-run".to_owned() }));
+    assert!(
+        result
+            .matches(&FlowOperation::ForRun { run_id: "linked-run".to_owned() }, &repository_path)
+    );
+    assert!(
+        !result.matches(
+            &FlowOperation::ForRun { run_id: "different-run".to_owned() },
+            &repository_path
+        )
+    );
 }
 fn fetch() -> Value {
     json!({"remoteName":"origin","refspecs":["+refs/heads/*:refs/remotes/origin/*"],"prune":true,"downloadTags":false})

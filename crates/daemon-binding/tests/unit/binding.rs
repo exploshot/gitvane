@@ -683,12 +683,10 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
         method: RpcMethod::RepositoryRead,
         params: RepositoryOperation::Flow(FlowOperation::List { flow_id }),
     };
-    let RepositoryResult::Flow(FlowResult::List(executions)) =
-        binding.execute(list, Cancellation::default()).await.unwrap()
-    else {
-        panic!("daemon flow history result");
-    };
-    assert_eq!(executions.len(), 0);
+    assert!(matches!(
+        binding.execute(list, Cancellation::default()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+    ));
     let source_directory = tempfile::tempdir().unwrap();
     let source = store::open_peer_sql_store(source_directory.path()).unwrap();
     workspace_runtime::flows::ensure_builtin(&source).await.unwrap();

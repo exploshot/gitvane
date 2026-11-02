@@ -192,6 +192,35 @@ describe('agent runs store', () => {
       expect(useMessagesStore().items).toHaveLength(1)
       expect(useMessagesStore().items[0].text).toContain(AGENT_RUN_COPY.runnerFailed)
     })
+
+    it.each([
+      [
+        'agent CLI diagnostic',
+        { agentCliExited: { code: 1, diagnostic: 'first diagnostic', relayReason: 'eof' } },
+        { agentCliExited: { code: 1, diagnostic: 'later diagnostic', relayReason: 'eof' } },
+      ],
+      [
+        'inbox relay cause',
+        { inboxRelayExited: { reason: 'eof' } },
+        { inboxRelayExited: { reason: 'writeError' } },
+      ],
+    ])('republishes a changed %s in the same state', async (_, initial, changed) => {
+      const store = useAgentRunsStore()
+      await store.open(AGENT_TEST_REPOSITORY)
+      const messages = useMessagesStore()
+      const add = vi.spyOn(messages, 'add')
+      const receive = receiveEvent()
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 5,
+        failure: initial as unknown as AgentRun['failure'] }))
+      receive(agentEvent({ sequence: 1, state: 'failed', revision: 5 }))
+      await flushPromises()
+      mocks.getAgentRun.mockResolvedValueOnce(agentRun({ state: 'failed', revision: 6,
+        failure: changed as unknown as AgentRun['failure'] }))
+      receive(agentEvent({ sequence: 2, state: 'failed', revision: 6 }))
+      await flushPromises()
+      expect(messages.items).toHaveLength(1)
+      expect(add).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('publishes a live environment refusal to Messages', async () => {

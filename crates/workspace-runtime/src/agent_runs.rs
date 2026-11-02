@@ -517,10 +517,11 @@ async fn guest_exit_failure(
     let notified = signal.diagnostic_notify.notified();
     tokio::pin!(notified);
     notified.as_mut().enable();
-    let diagnostic_ready = signal.diagnostic_ready.load(Ordering::Acquire)
-        || tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, &mut notified).await.is_ok();
-    let output_diagnostic =
-        if diagnostic_ready { signal.diagnostic.lock().await.clone() } else { None };
+    if signal.diagnostic.lock().await.is_none() && !signal.diagnostic_ready.load(Ordering::Acquire)
+    {
+        let _ = tokio::time::timeout(INBOX_OUTPUT_SETTLEMENT_TIMEOUT, &mut notified).await;
+    }
+    let output_diagnostic = signal.diagnostic.lock().await.clone();
     let diagnostic = match output_diagnostic {
         Some(diagnostic) => Some(diagnostic),
         None => {
@@ -763,9 +764,9 @@ fn bounded_cli_diagnostic(text: &str) -> Option<CliExitDiagnostic> {
     CliExitDiagnostic::try_from(bounded).ok()
 }
 
-fn last_turn_failed_message(output: &AgentRunOutput) -> Option<CliExitDiagnostic> {
+fn last_turn_failed_message(output: &str) -> Option<CliExitDiagnostic> {
     let mut last = None;
-    for line in output.text().as_str().lines() {
+    for line in output.lines() {
         if !line.trim_start().starts_with('{') || !line.contains(TURN_FAILED_EVENT_MARKER) {
             continue;
         }
@@ -985,6 +986,8 @@ pub struct RunServices {
     #[cfg(feature = "test-support")]
     output_before_finish: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
+    output_after_diagnostic: Option<Arc<RunGate>>,
+    #[cfg(feature = "test-support")]
     idle_wake_after_resume: Option<Arc<RunGate>>,
     #[cfg(feature = "test-support")]
     idle_wake_before_resume: Option<Arc<AsyncMutex<Option<Arc<RunGate>>>>>,
@@ -1192,6 +1195,8 @@ impl RunServices {
             read_after_selection: None,
             #[cfg(feature = "test-support")]
             output_before_finish: None,
+            #[cfg(feature = "test-support")]
+            output_after_diagnostic: None,
             #[cfg(feature = "test-support")]
             idle_wake_after_resume: None,
             #[cfg(feature = "test-support")]
@@ -1997,6 +2002,12 @@ impl RunServices {
     #[cfg(feature = "test-support")]
     pub fn with_output_before_finish_for_test(mut self, gate: Arc<RunGate>) -> Self {
         self.output_before_finish = Some(gate);
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn with_output_after_diagnostic_for_test(mut self, gate: Arc<RunGate>) -> Self {
+        self.output_after_diagnostic = Some(gate);
         self
     }
 
@@ -3841,6 +3852,8 @@ impl RunServices {
                 let diagnostic_signal = Arc::clone(&mcp_host_exit);
                 #[cfg(feature = "test-support")]
                 let output_before_finish = self.output_before_finish.clone();
+                #[cfg(feature = "test-support")]
+                let output_after_diagnostic = self.output_after_diagnostic.clone();
                 tokio::spawn(async move {
                     let result = async {
                         let mut stream = output_handle.take_output().await?;
@@ -3856,13 +3869,17 @@ impl RunServices {
                                 pending_inbox_failure: Some(&slot.pending_inbox_failure_stop),
                             },
                             Some(slot.stderr_tail.as_ref()),
+                            Some(&diagnostic_signal),
+                            #[cfg(feature = "test-support")]
+                            output_after_diagnostic.as_deref(),
                         )
                         .await
                     }
                     .await;
                     if let Ok((Ok(output), _, _, _)) = &result {
-                        *diagnostic_signal.diagnostic.lock().await =
-                            last_turn_failed_message(output);
+                        if let Some(diagnostic) = last_turn_failed_message(output.text().as_str()) {
+                            *diagnostic_signal.diagnostic.lock().await = Some(diagnostic);
+                        }
                     }
                     diagnostic_signal.diagnostic_ready.store(true, Ordering::Release);
                     diagnostic_signal.diagnostic_notify.notify_waiters();
@@ -7189,6 +7206,9 @@ pub async fn validate_runner_output_with_limit(
         egress,
         OutputStopSignals { stop: None, await_on_interruption: false, pending_inbox_failure: None },
         None,
+        None,
+        #[cfg(feature = "test-support")]
+        None,
     )
     .await
 }
@@ -7212,6 +7232,9 @@ pub async fn validate_runner_output_with_stop_for_test(
             pending_inbox_failure: None,
         },
         None,
+        None,
+        #[cfg(feature = "test-support")]
+        None,
     )
     .await
     .and_then(|(output, _, _, _)| output)
@@ -7231,6 +7254,8 @@ async fn validate_runner_output_until_stop(
     egress: Option<Arc<SqlStore>>,
     stop_signals: OutputStopSignals<'_>,
     stderr_tail: Option<&AsyncMutex<Vec<u8>>>,
+    diagnostic_signal: Option<&McpHostExitSignal>,
+    #[cfg(feature = "test-support")] diagnostic_gate: Option<&RunGate>,
 ) -> Result<(Result<AgentRunOutput>, Option<LimitSignal>, Option<LimitSignal>, Option<Vec<u8>>)> {
     let OutputStopSignals {
         stop: stop_output,
@@ -7239,6 +7264,7 @@ async fn validate_runner_output_until_stop(
     } = stop_signals;
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    let mut diagnostic_scanned = 0;
     let mut invalid = false;
     let mut interrupted = false;
     let terminal = loop {
@@ -7300,6 +7326,24 @@ async fn validate_runner_output_until_stop(
                     .and_then(|length| length.checked_add(chunk.as_slice().len()));
                 if length.is_some_and(|length| length <= MAX_AGENT_RUN_TEXT_BYTES) {
                     stdout.extend_from_slice(chunk.as_slice());
+                    if let Some(signal) = diagnostic_signal
+                        && let Some(last_line_end) =
+                            stdout[diagnostic_scanned..].iter().rposition(|byte| *byte == b'\n')
+                    {
+                        let end = diagnostic_scanned + last_line_end + 1;
+                        if let Ok(lines) = std::str::from_utf8(&stdout[diagnostic_scanned..end])
+                            && let Some(diagnostic) = last_turn_failed_message(lines)
+                        {
+                            *signal.diagnostic.lock().await = Some(diagnostic);
+                            signal.diagnostic_notify.notify_waiters();
+                            #[cfg(feature = "test-support")]
+                            if let Some(gate) = diagnostic_gate {
+                                gate.reached.notify_one();
+                                gate.release.notified().await;
+                            }
+                        }
+                        diagnostic_scanned = end;
+                    }
                 } else {
                     invalid = true;
                 }

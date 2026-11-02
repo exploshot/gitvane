@@ -711,6 +711,7 @@ enum DoorbellFailure {
     RelayExitsAfterDelivery(Arc<AtomicUsize>, Arc<Notify>),
     RelayClosesCleanly(Arc<Notify>, Arc<Notify>),
     RelayClosesWithVmError(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
+    RelayClosesWithVmErrorBeforeOutputTerminal(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayTerminalBeforeClose(Arc<AtomicUsize>, Arc<Notify>, Arc<Notify>),
     RelayClosesWhileGuestRemainsAlive(Arc<Notify>),
     RelayWriteFailsWhileGuestRemainsAlive(Arc<Notify>),
@@ -976,6 +977,7 @@ impl MicroVmBackendHandle for DoorbellGuest {
                     | DoorbellFailure::RelayExitsAfterDelivery(_, ready)
                     | DoorbellFailure::RelayClosesCleanly(ready, _)
                     | DoorbellFailure::RelayClosesWithVmError(_, ready, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, ready, _)
                     | DoorbellFailure::RelayClosesWhileGuestRemainsAlive(ready)
                     | DoorbellFailure::RelayWriteFailsWhileGuestRemainsAlive(ready)
                     | DoorbellFailure::RelayClosesNearDeadline(_, _, ready, _, _)
@@ -1097,7 +1099,14 @@ impl MicroVmBackendHandle for DoorbellGuest {
                         },
                     });
                 }
-                Some(DoorbellFailure::RelayClosesWithVmError(attempts, ready, closed)) => {
+                Some(
+                    DoorbellFailure::RelayClosesWithVmError(attempts, ready, closed)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(
+                        attempts,
+                        ready,
+                        closed,
+                    ),
+                ) => {
                     attempts.fetch_add(1, Ordering::AcqRel);
                     ready.notify_one();
                     closed.notified().await;
@@ -5575,6 +5584,7 @@ async fn queued_guest_mail_refusal_retries_subscription_cleanup() {
         None,
         true,
         None,
+        None,
         false,
     )
     .await;
@@ -5649,6 +5659,28 @@ async fn guest_exit_diagnostic_precedes_output_artifact_persistence() {
         None,
         None,
         false,
+        Some(output_gate),
+        None,
+        false,
+    )
+    .await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test]
+async fn guest_exit_diagnostic_precedes_output_terminal_after_relay_eof() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let output_gate = Arc::new(RunGate { reached: Notify::new(), release: Notify::new() });
+    queued_guest_mail_reaches_guest_with_cleanup(
+        Some(DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(
+            Arc::clone(&attempts),
+            Arc::new(Notify::new()),
+            Arc::new(Notify::new()),
+        )),
+        None,
+        None,
+        false,
+        None,
         Some(output_gate),
         false,
     )
@@ -5831,6 +5863,7 @@ async fn failed_run_waits_for_bounded_output_collection() {
         None,
         false,
         Some(gate),
+        None,
         false,
     )
     .await;
@@ -5847,6 +5880,7 @@ async fn failed_guest_maps_no_output_for_reader_started_while_running() {
         None,
         false,
         Some(gate),
+        None,
         true,
     )
     .await;
@@ -5933,6 +5967,7 @@ async fn output_selected_before_failed_transition_returns_bounded_output() {
         None,
         None,
         false,
+        None,
         None,
         true,
     )
@@ -6168,6 +6203,7 @@ async fn queued_guest_mail_reaches_guest(
         before_stop,
         false,
         None,
+        None,
         false,
     )
     .await;
@@ -6179,6 +6215,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     before_stop: Option<Arc<RunGate>>,
     fail_subscription_finish_once: bool,
     output_before_finish: Option<Arc<RunGate>>,
+    output_after_diagnostic: Option<Arc<RunGate>>,
     read_while_running: bool,
 ) {
     assert_ne!(DOORBELL_FAILURE_EXIT_CODE, DOORBELL_RELAY_NOT_BOUND_EXIT_CODE);
@@ -6236,18 +6273,19 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             | DoorbellFailure::PermanentAndExit(_)
             | DoorbellFailure::PermanentStopOnce(_, _),
         ) => Some(RunFailure::InboxDeliveryFailed),
-        Some(DoorbellFailure::RelayClosesWithVmError(_, _, _)) => {
-            Some(RunFailure::AgentCliExited {
-                code: GUEST_CLI_EXIT_CODE,
-                diagnostic: Some(
-                    shared_types::agent_runtime::CliExitDiagnostic::try_from(
-                        GUEST_TURN_FAILED_MESSAGE.to_owned(),
-                    )
-                    .expect("bounded stderr diagnostic"),
-                ),
-                relay_reason: Some(RelayEndReason::Eof),
-            })
-        }
+        Some(
+            DoorbellFailure::RelayClosesWithVmError(_, _, _)
+            | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _),
+        ) => Some(RunFailure::AgentCliExited {
+            code: GUEST_CLI_EXIT_CODE,
+            diagnostic: Some(
+                shared_types::agent_runtime::CliExitDiagnostic::try_from(
+                    GUEST_TURN_FAILED_MESSAGE.to_owned(),
+                )
+                .expect("bounded stderr diagnostic"),
+            ),
+            relay_reason: Some(RelayEndReason::Eof),
+        }),
         Some(DoorbellFailure::RelayTerminalBeforeClose(_, _, _)) => {
             Some(RunFailure::AgentCliExited {
                 code: GUEST_CLI_EXIT_CODE,
@@ -6325,8 +6363,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), true))
     } else if let Some(DoorbellFailure::RelayClosesCleanly(_, closed)) = send_failure.as_ref() {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
-    } else if let Some(DoorbellFailure::RelayClosesWithVmError(_, _, closed)) =
-        send_failure.as_ref()
+    } else if let Some(
+        DoorbellFailure::RelayClosesWithVmError(_, _, closed)
+        | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, closed),
+    ) = send_failure.as_ref()
     {
         Arc::new(CleanClosingMcpHost(Some(Arc::clone(closed)), false))
     } else if let Some(DoorbellFailure::RelayTerminalBeforeClose(_, ready, close)) =
@@ -6388,6 +6428,11 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     };
     let services = if let Some(gate) = &output_before_finish {
         services.with_output_before_finish_for_test(Arc::clone(gate))
+    } else {
+        services
+    };
+    let services = if let Some(gate) = &output_after_diagnostic {
+        services.with_output_after_diagnostic_for_test(Arc::clone(gate))
     } else {
         services
     };
@@ -6626,6 +6671,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         std::fs::remove_file(fixture._scratch.path().join("agent-artifacts"))
             .expect("unblock artifact directory");
     }
+    if let Some(gate) = &output_after_diagnostic {
+        tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
+            .await
+            .expect("diagnostic before output terminal");
+        let blocked = wait_for_state(&services, running.run_id, RunState::RecoveryBlocked).await;
+        assert_eq!(blocked.failure, expected_failure.clone());
+        gate.release.notify_one();
+    }
     if let Some(gate) = before_stop {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())
             .await
@@ -6633,7 +6686,13 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         let blocked = services.get(running.run_id).await.expect("durable inbox failure");
         assert_eq!(blocked.state, RunState::RecoveryBlocked);
         assert_eq!(blocked.failure, expected_failure.clone());
-        if matches!(send_failure.as_ref(), Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))) {
+        if matches!(
+            send_failure.as_ref(),
+            Some(
+                DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
+            )
+        ) {
             let history = AgentHistoryService::new(
                 Arc::clone(&fixture.store),
                 fixture._scratch.path().to_path_buf(),
@@ -6729,7 +6788,10 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     .expect("failed output deadline");
                 if matches!(
                     send_failure.as_ref(),
-                    Some(DoorbellFailure::RelayClosesWithVmError(_, _, _))
+                    Some(
+                        DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                            | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
+                    )
                 ) {
                     let output = result.expect("failed guest CLI output");
                     assert_eq!(
@@ -6930,6 +6992,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
             send_failure.as_ref(),
             Some(
                 DoorbellFailure::RelayClosesWithVmError(_, _, _)
+                    | DoorbellFailure::RelayClosesWithVmErrorBeforeOutputTerminal(_, _, _)
                     | DoorbellFailure::StderrDuringStop(_)
             )
         ) {

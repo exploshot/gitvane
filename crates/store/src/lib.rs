@@ -189,6 +189,10 @@ pub use schema::{
     WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key,
     durable_table_registry, worktree_view_state_key,
 };
+pub use sql::{
+    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
+    put_local_task_launch_override,
+};
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
     WorktreeViewStateRead, get_worktree_view_state, load_worktree_view_states,

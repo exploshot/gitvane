@@ -163,6 +163,55 @@ class GateExportTests(unittest.TestCase):
             self.assertEqual(artifact.stat().st_size, CHUNK_COUNT * CHUNK_BYTES)
             self.assertEqual(list(root.iterdir()), [destination])
 
+    def test_symlinked_working_directory_stages_dist_root_export(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            destination = root / 'dist'
+            artifact = destination / 'base/rootfs.squashfs'
+            artifact.parent.mkdir(parents=True)
+            artifact.write_bytes(b'old')
+            alias = root / 'worktree-link'
+            alias.symlink_to(root, target_is_directory=True)
+            args, produce = self.staged_export(root, destination)
+
+            def checked_produce(command_args):
+                export_path = Path(command_args.command[-1].partition('=')[2])
+                self.assertNotEqual(export_path, destination)
+                self.assertEqual(artifact.read_bytes(), b'old')
+                return produce(command_args)
+
+            with mock.patch.object(gate.Path, 'cwd', return_value=alias):
+                with mock.patch.object(gate, 'run', side_effect=checked_produce):
+                    self.assertEqual(gate.lane(args), 0)
+            self.assertEqual(artifact.read_bytes(), b'new')
+            siblings = list(root.iterdir())
+            self.assertEqual(len(siblings), 2)
+            self.assertCountEqual(siblings, [destination, alias])
+
+    def test_symlinked_dist_root_stages_export(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            published = root / 'published'
+            old_artifact = published / 'base/rootfs.squashfs'
+            old_artifact.parent.mkdir(parents=True)
+            old_artifact.write_bytes(b'old')
+            destination = root / 'dist'
+            destination.symlink_to(published, target_is_directory=True)
+            args, produce = self.staged_export(root, destination)
+
+            def checked_produce(command_args):
+                export_path = Path(command_args.command[-1].partition('=')[2])
+                self.assertNotEqual(export_path, destination)
+                self.assertEqual(old_artifact.read_bytes(), b'old')
+                return produce(command_args)
+
+            with mock.patch.object(gate.Path, 'cwd', return_value=root):
+                with mock.patch.object(gate, 'run', side_effect=checked_produce):
+                    self.assertEqual(gate.lane(args), 0)
+            self.assertEqual((destination / 'base/rootfs.squashfs').read_bytes(), b'new')
+            self.assertEqual(old_artifact.read_bytes(), b'old')
+            self.assertFalse(destination.is_symlink())
+
     def test_existing_destination_stays_present_during_exchange(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -106,6 +106,21 @@ def bounded_seconds():
     return seconds
 
 
+def bounded_probe_seconds():
+    seconds = probe_seconds()
+    deadline = SILENCE_DEADLINE.get()
+    if deadline is None:
+        return seconds, False
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise GateSilenceTimeout('Gate silence bound expired during preflight')
+    if remaining < seconds:
+        timeout = (max(0, remaining - KILL_WAIT_SECONDS)
+                   if remaining < 2 * KILL_WAIT_SECONDS else remaining)
+        return timeout, True
+    return seconds, False
+
+
 @contextmanager
 def preparation_deadline():
     deadline = SILENCE_DEADLINE.get()
@@ -169,6 +184,7 @@ def start_child(command, **options):
 def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
     process = None
+    outer_limited = False
     try:
         previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
         try:
@@ -176,7 +192,8 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                                   env=environment, cwd=cwd, text=text)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, previous)
-        stdout, stderr = process.communicate(timeout=bounded_seconds())
+        timeout, outer_limited = bounded_probe_seconds()
+        stdout, stderr = process.communicate(timeout=timeout)
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
         if check:
             result.check_returncode()
@@ -184,14 +201,23 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
     except BaseException as error:
         if process is not None:
             try:
-                stop(process)
+                if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+                    log = SILENCE_LOG.get()
+                    if log is not None:
+                        verdict(log, RED, 'Gate silence bound expired during preflight')
+                    stop(process, deadline=time.monotonic())
+                elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
+                    stop(process, deadline=time.monotonic() + STOP_SECONDS)
+                else:
+                    stop(process)
             finally:
                 if process.stdout is not None:
                     process.stdout.close()
                 if process.stderr is not None:
                     process.stderr.close()
-        if isinstance(error, subprocess.TimeoutExpired) and (SILENCE_DEADLINE.get() is not None
-                and time.monotonic() >= SILENCE_DEADLINE.get()):
+        if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
+                (SILENCE_DEADLINE.get() is not None
+                 and time.monotonic() >= SILENCE_DEADLINE.get())):
             raise GateSilenceTimeout('Gate silence bound expired during preflight') from error
         raise
 
@@ -1070,9 +1096,10 @@ def lane(args):
         destination = Path(os.path.abspath(option.partition('=')[2]))
         dist_path = Path.cwd() / 'dist'
         dist_root = dist_path.resolve()
+        dist_destination = dist_path.parent.resolve() / dist_path.name
         destination_parent = destination.parent.resolve()
         destination = destination_parent / destination.name
-        if destination != dist_path and not destination_parent.is_relative_to(dist_root):
+        if destination != dist_destination and not destination_parent.is_relative_to(dist_root):
             return run(args)
         staging = None
         try:

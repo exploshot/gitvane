@@ -832,6 +832,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   poll_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
   cancel_model_provider_login: (): ModelProviderLoginStatus => MODEL_PROVIDER_LOGIN_UNAVAILABLE,
   get_agent_settings_status: (): AgentSettingsStatus => AGENT_SETTINGS_STATUS,
+  set_local_task_launch_override: unavailableQaCommand,
   get_user_layer_status: unavailableQaCommand,
   build_user_layer: unavailableQaCommand,
   activate_user_layer: unavailableQaCommand,

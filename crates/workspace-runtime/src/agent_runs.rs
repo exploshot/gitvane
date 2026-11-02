@@ -233,7 +233,7 @@ async fn mcp_host_resolution(
     ) {
         return Ok(Some(DoorbellOutcome::RunEnded));
     }
-    if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+    if let Some(failure) = guest_exit_failure(handle, signal, &liveness).await? {
         return Ok(Some(DoorbellOutcome::Failed(failure)));
     }
     Ok(Some(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness))))
@@ -294,7 +294,7 @@ async fn expired_doorbell_outcome(
             ) {
                 return Ok(DoorbellOutcome::RunEnded);
             }
-            if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+            if let Some(failure) = guest_exit_failure(handle, signal, &liveness).await? {
                 return Ok(DoorbellOutcome::Failed(failure));
             }
             Ok(DoorbellOutcome::Failed(relay_failure_for_liveness(signal, &liveness)))
@@ -434,7 +434,7 @@ async fn terminal_doorbell_outcome(
     ) {
         return Ok(DoorbellOutcome::RunEnded);
     }
-    if let Some(failure) = guest_exit_failure(signal, &liveness).await? {
+    if let Some(failure) = guest_exit_failure(handle, signal, &liveness).await? {
         return Ok(DoorbellOutcome::Failed(failure));
     }
     if relay_end_evidence(signal) || signal.setup_failed.load(Ordering::Acquire) {
@@ -504,6 +504,7 @@ fn relay_failure_for_liveness(signal: &McpHostExitSignal, liveness: &RunnerLiven
 }
 
 async fn guest_exit_failure(
+    handle: &RunHandle,
     signal: &McpHostExitSignal,
     liveness: &RunnerLiveness,
 ) -> Result<Option<RunFailure>> {

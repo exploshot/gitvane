@@ -609,7 +609,9 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
         try:
             self.forward(method)
         except (OSError, ValueError) as error:
-            if not (isinstance(error, ClientDisconnected) and self.completion.completed):
+            if not (isinstance(error, (ClientDisconnected, BrokenPipeError,
+                                       ConnectionResetError, ConnectionAbortedError))
+                    and self.completion.completed):
                 log_refusal(refusal_route(self.path), error)
             if self.response_started:
                 self.close_connection = True
@@ -764,10 +766,10 @@ class ModelHttpHandler(BaseHTTPRequestHandler):
                     streamed += len(chunk) - 1
                     if streamed > MAX_RESPONSE_BODY:
                         raise ValueError("egress response too large")
-                    self.completion.feed(chunk[1:])
                     size = f"{len(chunk) - 1:X}".encode()
                     self.wfile.write(size + HTTP_CRLF + chunk[1:] + HTTP_CRLF)
                     self.wfile.flush()
+                    self.completion.feed(chunk[1:])
             self.wfile.write(content)
             remaining -= len(content)
             while remaining > 0:

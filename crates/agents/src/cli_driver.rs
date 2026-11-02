@@ -351,6 +351,47 @@ pub fn cli_record_retention(bytes: &[u8]) -> Result<CliRecordRetention> {
     }
 }
 
+#[derive(Default)]
+pub struct CliRecordSequence {
+    started: bool,
+    terminal: bool,
+    record_count: usize,
+    byte_count: usize,
+}
+
+impl CliRecordSequence {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) -> Result<CliRecordRetention> {
+        if self.terminal {
+            return Err(stream_rejected());
+        }
+        let record_count = self.record_count.checked_add(1).ok_or_else(stream_rejected)?;
+        let byte_count = self.byte_count.checked_add(bytes.len()).ok_or_else(stream_rejected)?;
+        if record_count > MAX_CLI_STREAM_RECORDS || byte_count > MAX_CLI_STREAM_BYTES {
+            return Err(rejected(AgentToolingRejection::LimitExceeded));
+        }
+        let value = event_value(bytes)?;
+        let kind = field(&value, "type")?;
+        let start = kind == "thread.started"
+            || (kind == "system" && value.get("subtype").and_then(Value::as_str) == Some("init"));
+        if self.started == start {
+            return Err(stream_rejected());
+        }
+        let retention = cli_record_retention(bytes)?;
+        self.started = true;
+        self.terminal = matches!(kind, "turn.completed" | "turn.failed" | "error" | "result")
+            || (kind == "item.completed"
+                && value.get("item").and_then(|item| item.get("type")).and_then(Value::as_str)
+                    == Some("error"));
+        self.record_count = record_count;
+        self.byte_count = byte_count;
+        Ok(retention)
+    }
+}
+
 fn cli_start_record(line: &str) -> bool {
     serde_json::from_str::<Value>(line).is_ok_and(|value| {
         value
@@ -381,9 +422,15 @@ pub fn final_agent_reply(output: &str) -> Result<String> {
                     reply = Some(text.to_owned());
                 }
             }
-            "turn.completed" => completed = true,
-            "turn.failed" | "error" => completed = false,
-            "result" => completed = value.get("is_error").and_then(Value::as_bool) == Some(false),
+            "turn.completed" => {
+                completed = true;
+                break;
+            }
+            "turn.failed" | "error" => break,
+            "result" => {
+                completed = value.get("is_error").and_then(Value::as_bool) == Some(false);
+                break;
+            }
             _ => {}
         }
     }

@@ -1125,11 +1125,13 @@ class GuestEgressTests(unittest.TestCase):
         midstream = b'event: response.completed\ndata: {}\nevent: response.output_text.delta\n'
         cases = [
             (completed, module.ClientDisconnected, 0),
+            (completed, BrokenPipeError, 0),
+            (completed, ConnectionResetError, 0),
             (midstream, module.ClientDisconnected, 1),
+            (midstream, BrokenPipeError, 1),
             (b'', module.ClientDisconnected, 1),
             (completed, ValueError, 1),
         ]
-        self.assertEqual(len(cases), 4)
         for body, error, refusals in cases:
             handler = module.ModelHttpHandler.__new__(module.ModelHttpHandler)
             handler.path = f'/chatgpt/{account}/backend-api/codex/responses'

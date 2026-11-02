@@ -5,11 +5,11 @@ use agents::microvm::task_protocol::{
 use agents::{
     AccountLeaseGuard, AccountPool, AccountPoolClock, AgentCliDriver, AgentCliStream,
     AgentLaunchRequest, AgentResumeRequest, AgentRunFuture, CLAUDE_CODE_CLI_VERSION,
-    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CodexDriver, CodexLocalProvider,
-    GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES, MAX_CLI_STREAM_RECORDS,
-    ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome, cli_record_retention,
-    final_agent_reply, limited_session_from_cli_output, reported_usage_from_cli_output,
-    terminal_limit_signal_from_cli_output,
+    CODEX_CLI_VERSION, ClaudeCodeDriver, CliRecordRetention, CliRecordSequence, CodexDriver,
+    CodexLocalProvider, GuestCommandSpec, MAX_CLI_STREAM_BYTES, MAX_CLI_STREAM_EVENT_BYTES,
+    MAX_CLI_STREAM_RECORDS, ModelAccount, PoolAdmission, PoolPackage, PoolSwitchOutcome,
+    cli_record_retention, final_agent_reply, limited_session_from_cli_output,
+    reported_usage_from_cli_output, terminal_limit_signal_from_cli_output,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{
@@ -1122,6 +1122,9 @@ const CODEX_USAGE_LIMIT_RECORD: &str =
     "{\"type\":\"turn.failed\",\"error\":{\"code\":\"usage_limit_exceeded\"}}";
 const CODEX_UNKNOWN_ITEM: &[u8] =
     b"{\"type\":\"item.completed\",\"item\":{\"id\":\"item_1\",\"type\":\"future_item\"}}";
+const CODEX_DISCARDABLE_ITEM: &str =
+    "{\"type\":\"item.started\",\"item\":{\"id\":\"item_1\",\"type\":\"command_execution\"}}";
+const JSON_STDERR_LINE: &str = "{\"message\":\"connection reset\"}";
 
 fn codex_agent_reply(text: &str) -> String {
     let encoded = serde_json::Value::String(text.to_owned());
@@ -1167,6 +1170,30 @@ fn cli_record_retention_validates_discarded_records() {
 }
 
 #[test]
+fn compacted_cli_sequence_rejects_discarded_records_after_terminal() -> Result<()> {
+    let mut sequence = CliRecordSequence::new();
+    sequence.push(CODEX_THREAD_STARTED.as_bytes())?;
+    sequence.push(CODEX_TURN_STARTED.as_bytes())?;
+    sequence.push(CODEX_TURN_COMPLETED.as_bytes())?;
+    assert!(sequence.push(CODEX_DISCARDABLE_ITEM.as_bytes()).is_err());
+    Ok(())
+}
+
+#[test]
+fn compacted_cli_sequence_counts_discarded_records() -> Result<()> {
+    let mut sequence = CliRecordSequence::new();
+    sequence.push(CODEX_THREAD_STARTED.as_bytes())?;
+    for _ in 1..MAX_CLI_STREAM_RECORDS {
+        sequence.push(CODEX_DISCARDABLE_ITEM.as_bytes())?;
+    }
+    assert!(matches!(
+        sequence.push(CODEX_DISCARDABLE_ITEM.as_bytes()),
+        Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded })
+    ));
+    Ok(())
+}
+
+#[test]
 fn final_agent_reply_returns_the_last_codex_agent_message() -> Result<()> {
     let output = [
         CODEX_THREAD_STARTED.to_owned(),
@@ -1175,6 +1202,7 @@ fn final_agent_reply_returns_the_last_codex_agent_message() -> Result<()> {
         codex_agent_reply(CODEX_FINAL_REPLY),
         CODEX_TURN_COMPLETED.to_owned(),
         CLI_STDERR_LINE.to_owned(),
+        JSON_STDERR_LINE.to_owned(),
     ]
     .join("\n");
     assert_eq!(final_agent_reply(&output)?, CODEX_FINAL_REPLY);

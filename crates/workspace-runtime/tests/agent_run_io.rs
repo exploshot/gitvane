@@ -1422,6 +1422,9 @@ const CODEX_PLAN_INPUT_TOKENS: u64 = 9_000;
 const CODEX_PLAN_OUTPUT_TOKENS: u64 = 700;
 const CODEX_REQUIRED_RECORDS: usize = 3_000;
 const CODEX_STDERR_LINE: &[u8] = b"ERROR codex_api::endpoint: websocket upgrade refused: 426\n";
+const CODEX_JSON_STDERR_LINE: &[u8] = b"{\"message\":\"connection reset\"}\n";
+const CODEX_INTERLEAVED_STDERR_LINES: usize = 40;
+const CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS: usize = 16;
 const COMMAND_OUTPUT_BYTE: char = 'x';
 
 fn codex_plan_stdout() -> Vec<u8> {
@@ -1454,10 +1457,20 @@ fn codex_plan_stdout() -> Vec<u8> {
 }
 
 fn send_strict_stream(seed: u8, stdout: Vec<u8>) -> RunHandle {
+    send_strict_stream_with_stderr(seed, stdout, CODEX_STDERR_LINE.to_vec(), usize::MAX)
+}
+
+fn send_strict_stream_with_stderr(
+    seed: u8,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stderr_after_chunks: usize,
+) -> RunHandle {
     let (handle, sender) = fake_handle(seed);
     tokio::spawn(async move {
         let mut sequence = FIRST_SEQUENCE;
-        for chunk in stdout.chunks(CODEX_PLAN_CHUNK_BYTES) {
+        let mut stderr_sent = false;
+        for (index, chunk) in stdout.chunks(CODEX_PLAN_CHUNK_BYTES).enumerate() {
             sender
                 .send(SessionEvent::Stdout {
                     sequence,
@@ -1466,23 +1479,82 @@ fn send_strict_stream(seed: u8, stdout: Vec<u8>) -> RunHandle {
                 .await
                 .expect("send stdout chunk");
             sequence += 1;
+            if index + 1 == stderr_after_chunks {
+                sender
+                    .send(SessionEvent::Stderr {
+                        sequence,
+                        bytes: EventBytes::try_from(stderr.clone()).expect("stderr chunk"),
+                    })
+                    .await
+                    .expect("send stderr chunk");
+                sequence += 1;
+                stderr_sent = true;
+            }
+        }
+        if !stderr_sent {
+            sender
+                .send(SessionEvent::Stderr {
+                    sequence,
+                    bytes: EventBytes::try_from(stderr).expect("stderr chunk"),
+                })
+                .await
+                .expect("send stderr chunk");
+            sequence += 1;
         }
         sender
-            .send(SessionEvent::Stderr {
-                sequence,
-                bytes: EventBytes::try_from(CODEX_STDERR_LINE.to_vec()).expect("stderr line"),
-            })
-            .await
-            .expect("send stderr line");
-        sender
-            .send(SessionEvent::Exited {
-                sequence: sequence + 1,
-                outcome: GuestExit::Code { code: EXIT_CODE },
-            })
+            .send(SessionEvent::Exited { sequence, outcome: GuestExit::Code { code: EXIT_CODE } })
             .await
             .expect("send terminal frame");
     });
     handle
+}
+
+#[tokio::test]
+async fn interleaved_stderr_compacts_discardable_stdout_before_budget_check() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let stdout = codex_plan_stdout();
+        let mut stderr = CODEX_STDERR_LINE.repeat(CODEX_INTERLEAVED_STDERR_LINES);
+        stderr.extend_from_slice(CODEX_JSON_STDERR_LINE);
+        assert!(
+            CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS * CODEX_PLAN_CHUNK_BYTES + stderr.len()
+                > MAX_AGENT_RUN_TEXT_BYTES
+        );
+        let handle = send_strict_stream_with_stderr(
+            THIRD_RUN_BYTE,
+            stdout,
+            stderr,
+            CODEX_INTERLEAVED_STDERR_AFTER_CHUNKS,
+        );
+        let (output, raw) = validate_strict(&handle).await;
+        let output = output.expect("interleaved stderr stays within compacted budget");
+        assert_eq!(output.terminal(), RunTerminal::Completed);
+        assert!(raw.is_some());
+        assert_eq!(
+            agents::final_agent_reply(output.text().as_str()).expect("final reply"),
+            CODEX_PLAN_REPLY
+        );
+    })
+    .await
+    .expect("test operation deadline");
+}
+
+#[tokio::test]
+async fn compacted_output_refuses_discardable_record_after_terminal() {
+    tokio::time::timeout(TEST_OPERATION_DEADLINE, async {
+        let mut stdout = codex_plan_stdout();
+        stdout.extend_from_slice(
+            b"{\"type\":\"item.started\",\"item\":{\"id\":\"late\",\"type\":\"command_execution\"}}\n",
+        );
+        let handle = send_strict_stream(THIRD_RUN_BYTE, stdout);
+        let (output, raw) = validate_strict(&handle).await;
+        assert!(matches!(
+            output,
+            Err(Error::AgentRun { reason: AgentRunError::OutputInvalid { .. } })
+        ));
+        assert!(raw.is_none());
+    })
+    .await
+    .expect("test operation deadline");
 }
 
 async fn validate_strict(

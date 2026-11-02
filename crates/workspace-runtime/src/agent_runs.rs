@@ -7025,6 +7025,7 @@ fn retain_cli_record(
     run_id: AgentRunId,
     stdout: &mut Vec<u8>,
     final_message: &mut Option<std::ops::Range<usize>>,
+    sequence: &mut agents::CliRecordSequence,
     reserved: usize,
     record: &[u8],
 ) -> Result<()> {
@@ -7032,7 +7033,7 @@ fn retain_cli_record(
     if line.is_empty() {
         return Ok(());
     }
-    match agents::cli_record_retention(line)? {
+    match sequence.push(line)? {
         agents::CliRecordRetention::Discardable => Ok(()),
         agents::CliRecordRetention::Required => {
             append_within_text_budget(run_id, stdout, reserved, record)
@@ -7053,15 +7054,44 @@ struct CliRecordBuffer {
     run_id: AgentRunId,
     pending: Vec<u8>,
     final_message: Option<std::ops::Range<usize>>,
+    sequence: agents::CliRecordSequence,
     compacted: bool,
+    failed: bool,
 }
 
 impl CliRecordBuffer {
     fn new(run_id: AgentRunId) -> Self {
-        Self { run_id, pending: Vec::new(), final_message: None, compacted: false }
+        Self {
+            run_id,
+            pending: Vec::new(),
+            final_message: None,
+            sequence: agents::CliRecordSequence::new(),
+            compacted: false,
+            failed: false,
+        }
     }
 
     fn push(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> Result<()> {
+        if self.failed {
+            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+        }
+        let result = self.push_inner(stdout, reserved, chunk);
+        if result.is_err() {
+            self.pending.clear();
+            self.failed = true;
+        }
+        result
+    }
+
+    fn compact(&mut self, stdout: &mut Vec<u8>, reserved: usize) -> Result<()> {
+        if !self.compacted {
+            self.compacted = true;
+            self.pending = std::mem::take(stdout);
+        }
+        self.push(stdout, reserved, &[])
+    }
+
+    fn push_inner(&mut self, stdout: &mut Vec<u8>, reserved: usize, chunk: &[u8]) -> Result<()> {
         if !self.compacted {
             if append_within_text_budget(self.run_id, stdout, reserved, chunk).is_ok() {
                 return Ok(());
@@ -7077,6 +7107,7 @@ impl CliRecordBuffer {
                 self.run_id,
                 stdout,
                 &mut self.final_message,
+                &mut self.sequence,
                 reserved,
                 &self.pending[consumed..next],
             )?;
@@ -7090,6 +7121,9 @@ impl CliRecordBuffer {
     }
 
     fn finish(&mut self, stdout: &mut Vec<u8>, reserved: usize, interrupted: bool) -> Result<()> {
+        if self.failed {
+            return Err(run_error(AgentRunError::OutputInvalid { run_id: self.run_id.to_hex() }));
+        }
         let record = std::mem::take(&mut self.pending);
         if record.is_empty() {
             return Ok(());
@@ -7097,7 +7131,14 @@ impl CliRecordBuffer {
         if interrupted {
             return append_within_text_budget(self.run_id, stdout, reserved, &record);
         }
-        retain_cli_record(self.run_id, stdout, &mut self.final_message, reserved, &record)
+        retain_cli_record(
+            self.run_id,
+            stdout,
+            &mut self.final_message,
+            &mut self.sequence,
+            reserved,
+            &record,
+        )
     }
 }
 
@@ -7266,6 +7307,15 @@ async fn validate_runner_output_until_stop(
                 invalid |= retained.is_err();
             }
             RunnerOutputFrame::Stderr(chunk) => {
+                if strict_cli_records
+                    && stdout
+                        .len()
+                        .checked_add(stderr.len())
+                        .and_then(|length| length.checked_add(chunk.as_slice().len()))
+                        .is_none_or(|length| length > MAX_AGENT_RUN_TEXT_BYTES)
+                {
+                    invalid |= cli_records.compact(&mut stdout, stderr.len()).is_err();
+                }
                 let length = stdout
                     .len()
                     .checked_add(stderr.len())

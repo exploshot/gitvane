@@ -730,6 +730,8 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
         "app.agents.featureCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.conflictCli" => ("claudeCode", json!("claudeCode")),
         "app.agents.maxConcurrentAgents" => ("2", json!(2)),
+        "app.agents.codexModel" => ("gpt-test-model", json!("gpt-test-model")),
+        "app.agents.claudeCodeModel" => ("claude-test-model", json!("claude-test-model")),
         "app.sandboxing.isolationBackend" => ("microVm", json!("microVm")),
         "app.sandboxing.networkPolicy" => ("off", json!("off")),
         "app.sandboxing.cpuCount" => ("2", json!(2)),

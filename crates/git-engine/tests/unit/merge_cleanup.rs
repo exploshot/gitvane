@@ -2398,7 +2398,7 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         MissingCommonLink,
         SymlinkAdmin,
     }
-    let mut refused = 0;
+    let mut checked = 0;
     for evidence in [
         InvalidEvidence::MissingIntent,
         InvalidEvidence::MalformedJournal,
@@ -2415,30 +2415,36 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
         let population =
             std::fs::read_dir(&admin_root).expect("administrative registrations").count();
         assert_eq!(population, 2);
-        match evidence {
+        let ambiguous = match evidence {
             InvalidEvidence::MissingIntent => {
                 let intent = fixture.repo.commondir().join(format!(
                     "{TEST_STAGING_INTENT_PREFIX}{}.json",
                     fixture.staging.file_name().expect("staging name").to_str().expect("UTF-8")
                 ));
                 std::fs::remove_file(intent).expect("missing companion intent");
+                false
             }
             InvalidEvidence::MalformedJournal => {
                 std::fs::write(&fixture.record, b"{").expect("malformed journal");
+                false
             }
             InvalidEvidence::MalformedHead => {
                 std::fs::write(linked.path().join("HEAD"), b"not a reference")
                     .expect("malformed HEAD");
+                true
             }
             InvalidEvidence::DetachedHead => {
                 let tip = linked.head().expect("HEAD").target().expect("tip");
                 linked.set_head_detached(tip).expect("detached staged HEAD");
+                true
             }
             InvalidEvidence::MissingAdminLink => {
                 std::fs::remove_file(linked.path().join("gitdir")).expect("missing admin link");
+                true
             }
             InvalidEvidence::MissingCommonLink => {
                 std::fs::remove_file(linked.path().join("commondir")).expect("missing common link");
+                false
             }
             InvalidEvidence::SymlinkAdmin => {
                 let saved = fixture._checkout_root.path().join("displaced-admin");
@@ -2446,8 +2452,9 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
                 std::fs::rename(&admin, &saved).expect("displaced admin directory");
                 std::fs::remove_file(saved.join("gitdir")).expect("missing admin link");
                 std::os::unix::fs::symlink(saved, &admin).expect("symlink admin directory");
+                true
             }
-        }
+        };
         let tip = fixture
             .repo
             .find_branch("unrelated", git2::BranchType::Local)
@@ -2456,32 +2463,62 @@ fn remove_with_branch_refuses_unbound_cleanup_reservations() {
             .target();
         let repo_path = fixture.repo.workdir().expect("workdir").to_str().expect("path");
 
-        let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
-            .expect_err("unbound cleanup evidence protects checkout and branch");
-
-        assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
-        assert!(unrelated.join("tracked").is_file());
+        git_engine::remove_worktree(repo_path, fixture.checkout.to_str().expect("path"), 0)
+            .expect_err("unbound cleanup evidence protects its missing checkout");
+        if ambiguous {
+            let error = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+                .expect_err("unidentified branch reservation refuses branch deletion");
+            assert!(matches!(error, shared_errors::Error::MergeCleanupRecovery { .. }));
+            assert!(unrelated.join("tracked").is_file());
+            assert_eq!(
+                fixture
+                    .repo
+                    .find_branch("unrelated", git2::BranchType::Local)
+                    .expect("preserved unrelated branch")
+                    .get()
+                    .target(),
+                tip
+            );
+            assert_eq!(
+                std::fs::read_dir(&admin_root).expect("retained registrations").count(),
+                population
+            );
+        } else {
+            let result = git_engine::remove_worktree_with_branch(repo_path, &request, 0)
+                .expect("independently bound unrelated checkout is removable");
+            assert!(!result.cleanup_recovery.is_empty());
+            let pending = result
+                .cleanup_recovery
+                .iter()
+                .find(|outcome| outcome.path == fixture.pointer.to_str().expect("pointer path"))
+                .expect("pending cleanup outcome");
+            assert_eq!(pending.status, shared_types::StagedPathStatus::RequiresAttention);
+            assert_eq!(pending.error_code.as_deref(), Some("merge_cleanup_recovery"));
+            assert_eq!(pending.recovery_command, ["gv", "--repo", repo_path, "worktree", "prune"]);
+            assert!(!unrelated.exists());
+            assert!(fixture.repo.find_branch("unrelated", git2::BranchType::Local).is_err());
+            assert_eq!(
+                std::fs::read_dir(&admin_root).expect("retained registrations").count(),
+                population - 1
+            );
+        }
         assert_eq!(
             fixture
                 .repo
-                .find_branch("unrelated", git2::BranchType::Local)
+                .find_branch("feature", git2::BranchType::Local)
                 .expect("preserved branch")
                 .get()
                 .target(),
             tip
         );
         assert_eq!(
-            std::fs::read_dir(&admin_root).expect("retained registrations").count(),
-            population
-        );
-        assert_eq!(
             std::fs::read(fixture.staged.join("tracked")).expect("retained staged content"),
             b"tracked"
         );
         assert_eq!(std::fs::read(&fixture.pointer).expect("retained pointer"), b"{");
-        refused += 1;
+        checked += 1;
     }
-    assert_eq!(refused, 7);
+    assert_eq!(checked, 7);
 }
 
 #[cfg(unix)]

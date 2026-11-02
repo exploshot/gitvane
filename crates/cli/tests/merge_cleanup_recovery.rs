@@ -361,7 +361,8 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
     let affected = add_worktree(&fixture, AFFECTED_BRANCH);
     create_contained_branch(&fixture, UNRELATED_BRANCH);
     let unrelated = add_worktree(&fixture, UNRELATED_BRANCH);
-    create_contained_branch(&fixture, STALE_CHECKOUT);
+    let base = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    fixture.repo.branch(STALE_CHECKOUT, &base, false).unwrap();
     let missing = add_worktree(&fixture, STALE_CHECKOUT);
     std::fs::remove_dir_all(&missing).unwrap();
     let worktree_population = fixture.repo.worktrees().unwrap().len();
@@ -373,6 +374,10 @@ fn hygiene_cleanup_skips_affected_first_candidate(corrupt_pointer: bool) {
         entries.iter().position(|entry| entry["branchName"] == AFFECTED_BRANCH).unwrap();
     let unrelated_position =
         entries.iter().position(|entry| entry["branchName"] == UNRELATED_BRANCH).unwrap();
+    let stale = entries.iter().find(|entry| entry["branchName"] == STALE_CHECKOUT).unwrap();
+    assert_eq!(stale["verdict"]["kind"], "fresh");
+    assert_eq!(entries[affected_position]["verdict"]["kind"], "landed");
+    assert_eq!(entries[unrelated_position]["verdict"]["kind"], "landed");
     assert!(affected_position < unrelated_position);
     let tracked_content = std::fs::read(affected.join(common::TRACKED)).unwrap();
     let staged = git_engine::stage_merge_cleanup_worktree_with(

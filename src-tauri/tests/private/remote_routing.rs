@@ -36,6 +36,7 @@ use shared_types::{
     RefUpdate, RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
+use tauri::Manager;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::jobs::JobLane;
@@ -79,6 +80,7 @@ const TYPED_FAILURE_REQUEST_ID: u64 = 1;
 
 const LEASE_COMMAND: &str = "list_agent_worktree_leases";
 const FLOW_COMMAND: &str = "start_flow_execution";
+const FLOW_TEST_WORKERS: usize = 1;
 const STASHES_COMMAND: &str = "list_stashes";
 const BRANCHES_COMMAND: &str = "list_branches";
 const STAGE_COMMAND: &str = "stage_file";
@@ -782,6 +784,31 @@ impl Harness {
 #[tokio::test]
 async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
     let harness = Harness::new(1).await;
+    let app = tauri::test::mock_app();
+    let window = tauri::WindowBuilder::new(&app, MAIN).build().unwrap();
+    let windows = RemoteWindowRegistry::default();
+    windows.insert(MAIN.to_owned(), harness.main.clone()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).unwrap());
+    let leases = Arc::new(
+        agents::LeaseService::new(FLOW_TEST_WORKERS, Arc::new(agents::SystemLeaseClock::default()))
+            .unwrap(),
+    );
+    let services = Arc::new(
+        workspace_runtime::agent_runs::RunServices::new(
+            crate::ipc::dispatch::repository_scope_handle(),
+            Arc::clone(&store),
+            workspace_runtime::jobs::GitScheduler::new(Default::default()).unwrap(),
+            leases,
+            workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+            workspace_runtime::agent_run_launch::RunLaunchConfig::default(),
+        )
+        .unwrap(),
+    );
+    assert!(app.manage(harness.service.clone()));
+    assert!(app.manage(windows));
+    assert!(app.manage(store));
+    assert!(app.manage(services));
     let package = FlowPackage {
         repository_path: harness.endpoint.clone(),
         title: SUMMARY.to_owned(),
@@ -789,15 +816,16 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
         target_branch: BRANCH.to_owned(),
         plan: None,
     };
-    let directory = tempfile::tempdir().unwrap();
-    let store = store::open_peer_sql_store(directory.path()).unwrap();
-    let flow_id = workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned();
-    let definition =
-        crate::flow_commands::remote_flow_definition(&store, &flow_id, 1).await.unwrap();
-    assert!(definition.is_none());
-    let operation = FlowOperation::Start { flow_id, version: 1, package, definition };
-    let result = flow(harness.route(MAIN), &harness.endpoint, operation).await.unwrap();
-    let FlowResult::Execution(execution) = result else { panic!("flow start result") };
+    let execution = crate::flow_commands::start_flow_execution(
+        workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+        1,
+        package,
+        app.state::<Arc<store::SqlStore>>(),
+        app.state::<Arc<workspace_runtime::agent_runs::RunServices>>(),
+        window,
+    )
+    .await
+    .unwrap();
     assert_eq!(execution.package.repository_path, harness.endpoint);
     assert_eq!(harness.observed(0).len(), 1);
     assert_eq!(harness.observed(0), vec![FLOW_COMMAND]);

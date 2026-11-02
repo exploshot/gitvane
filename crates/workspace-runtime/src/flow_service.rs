@@ -805,6 +805,7 @@ pub async fn list_flow_executions(
     store: &store::SqlStore,
     flow_id: String,
 ) -> Result<Vec<FlowExecution>> {
+    store.get_flow(flow_id.clone()).await?;
     reconcile_running(store).await?;
     store.list_flow_executions(flow_id).await
 }

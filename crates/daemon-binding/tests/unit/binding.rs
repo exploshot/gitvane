@@ -642,7 +642,7 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
 }
 
 #[tokio::test]
-async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
+async fn flow_start_and_empty_history_dispatch_to_the_daemon_store_and_granted_repository() {
     let (root, scope, scheduler, binding) = fixture();
     let session = welcome("session-flow-start-0001");
     binding.session_opened(&session).unwrap();
@@ -660,12 +660,33 @@ async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
     let host = Arc::new(AgentRunHost::new());
     host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
     let binding = binding.with_agent_run_host(host);
-    let request = RpcRequest {
+    let flow_id = workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned();
+    assert!(matches!(
+        store.get_flow(flow_id.clone()).await,
+        Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
+    ));
+    let list = RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
         protocol_version: REMOTE_PROTOCOL_VERSION,
         session_id: session.session_id.clone(),
         incarnation: session.incarnation.clone(),
         id: RequestId::new(1).unwrap(),
+        grant_id: grant.clone(),
+        method: RpcMethod::RepositoryRead,
+        params: RepositoryOperation::Flow(FlowOperation::List { flow_id }),
+    };
+    let RepositoryResult::Flow(FlowResult::List(executions)) =
+        binding.execute(list, Cancellation::default()).await.unwrap()
+    else {
+        panic!("daemon flow history result");
+    };
+    assert_eq!(executions.len(), 0);
+    let request = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(2).unwrap(),
         grant_id: grant,
         method: RpcMethod::RepositoryMutation,
         params: RepositoryOperation::Flow(FlowOperation::Start {
@@ -701,7 +722,7 @@ async fn flow_start_dispatches_to_the_daemon_store_and_granted_repository() {
         protocol_version: REMOTE_PROTOCOL_VERSION,
         session_id: session.session_id,
         incarnation: session.incarnation,
-        id: RequestId::new(2).unwrap(),
+        id: RequestId::new(3).unwrap(),
         grant_id: other_grant,
         method: RpcMethod::RepositoryRead,
         params: RepositoryOperation::Flow(FlowOperation::Get { id: execution.id }),

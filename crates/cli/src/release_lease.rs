@@ -141,7 +141,7 @@ fn launch_locked_current(executable: &Path, releases: &Path) -> Result<()> {
     }
     let inherited = unsafe { OwnedFd::from_raw_fd(inherited) };
     let binary = release.join(CLI_NAME);
-    let error = Command::new(&binary)
+    let error = Command::new(binary)
         .args(std::env::args_os().skip(1))
         .env(LAUNCHER_LEASE_FD_ENV, inherited.as_raw_fd().to_string())
         .exec();

@@ -178,6 +178,24 @@ impl AgentHistoryService {
             .await
     }
 
+    pub async fn record_failure_output_artifact(
+        &self,
+        run_id: AgentRunId,
+        kind: String,
+        bytes: Vec<u8>,
+        created_at_ms: i64,
+    ) -> Result<AgentArtifact> {
+        self.store
+            .write_agent_failure_output_artifact(
+                &self.app_data_dir,
+                run_id,
+                kind,
+                bytes,
+                created_at_ms,
+            )
+            .await
+    }
+
     pub async fn sweep(
         &self,
         policy: AgentRetentionPolicy,

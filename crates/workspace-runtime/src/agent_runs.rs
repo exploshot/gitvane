@@ -696,17 +696,6 @@ async fn failure_artifacts(
         return Ok(None);
     };
     let mut artifacts = Vec::new();
-    let output = slot.value.lock().await;
-    if let Some(Ok(output)) = output.as_ref()
-        && !output.text().as_str().is_empty()
-    {
-        artifacts.push(AgentArtifactWriteInput {
-            kind: slot.artifact_kind.clone(),
-            bytes: output.text().as_str().as_bytes().to_vec(),
-            created_at_ms: now_ms()?,
-        });
-    }
-    drop(output);
     let stderr = slot.stderr_tail.lock().await.clone();
     if !stderr.is_empty() {
         let mut text = String::new();
@@ -3751,22 +3740,35 @@ impl RunServices {
                     let (output, raw_cli_output) = match result {
                         Ok((output, observed, terminal, raw_cli_output)) => {
                             *slot.limit_signals.lock().await = Some((observed, terminal));
-                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root)
-                                && output.terminal() != RunTerminal::Failed
-                            {
+                            if let (Ok(output), Some(root)) = (&output, &slot.artifact_root) {
                                 let persistence = async {
-                                    crate::agent_history::AgentHistoryService::new(
+                                    let history = crate::agent_history::AgentHistoryService::new(
                                         Arc::clone(&artifact_store),
                                         root.clone(),
-                                    )
-                                    .record_artifact(
-                                        run_id,
-                                        None,
-                                        slot.artifact_kind.clone(),
-                                        output.text().as_str().as_bytes().to_vec(),
-                                        now_ms()?,
-                                    )
-                                    .await
+                                    );
+                                    let kind = slot.artifact_kind.clone();
+                                    let bytes = output.text().as_str().as_bytes().to_vec();
+                                    let created_at_ms = now_ms()?;
+                                    if output.terminal() == RunTerminal::Failed {
+                                        history
+                                            .record_failure_output_artifact(
+                                                run_id,
+                                                kind,
+                                                bytes,
+                                                created_at_ms,
+                                            )
+                                            .await
+                                    } else {
+                                        history
+                                            .record_artifact(
+                                                run_id,
+                                                None,
+                                                kind,
+                                                bytes,
+                                                created_at_ms,
+                                            )
+                                            .await
+                                    }
                                 }
                                 .await;
                                 match persistence {
@@ -4320,25 +4322,24 @@ impl RunServices {
                                             Err(error) => Err(error),
                                         }
                                     }
-                                    Ok(report)
-                                        if report.confirmed()
-                                            && matches!(
-                                                report.verdict(),
-                                                RunnerStopVerdict::Exited(_)
-                                            ) =>
-                                    {
-                                        match services
-                                            .terminal_failure_transition(
-                                                &current,
-                                                entry,
-                                                RunFailure::RunnerFailed,
-                                            )
-                                            .await
-                                        {
-                                            Ok(_) => store.get_agent_run(run_id).await,
-                                            Err(error) => Err(error),
+                                    Ok(report) if report.confirmed() => match report.verdict() {
+                                        RunnerStopVerdict::Exited(exit) => {
+                                            match services
+                                                .terminal_failure_transition(
+                                                    &current,
+                                                    entry,
+                                                    exit.run_failure(),
+                                                )
+                                                .await
+                                            {
+                                                Ok(_) => store.get_agent_run(run_id).await,
+                                                Err(error) => Err(error),
+                                            }
                                         }
-                                    }
+                                        _ => Err(run_error(AgentRunError::StopUnconfirmed {
+                                            run_id: run_id.to_hex(),
+                                        })),
+                                    },
                                     Ok(_) => Err(run_error(AgentRunError::StopUnconfirmed {
                                         run_id: run_id.to_hex(),
                                     })),

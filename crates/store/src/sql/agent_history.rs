@@ -933,6 +933,25 @@ impl SqlStore {
         .await
     }
 
+    pub async fn write_agent_failure_output_artifact(
+        &self,
+        app_data_dir: &Path,
+        run_id: AgentRunId,
+        kind: String,
+        bytes: Vec<u8>,
+        created_at_ms: i64,
+    ) -> Result<AgentArtifact> {
+        self.write_agent_artifact_record(
+            app_data_dir,
+            run_id,
+            None,
+            AgentArtifactWriteInput { kind, bytes, created_at_ms },
+            None,
+            true,
+        )
+        .await
+    }
+
     pub async fn write_agent_artifact_with_transition(
         &self,
         app_data_dir: &Path,

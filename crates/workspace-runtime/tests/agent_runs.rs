@@ -6530,6 +6530,9 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
         );
         std::fs::remove_file(fixture._scratch.path().join("agent-artifacts"))
             .expect("unblock artifact directory");
+        if terminal_artifact_blocked {
+            services.reconcile().await.expect("terminal artifact reconciliation");
+        }
     }
     if let Some(gate) = before_stop {
         tokio::time::timeout(LIVE_STATE_DEADLINE, gate.reached.notified())

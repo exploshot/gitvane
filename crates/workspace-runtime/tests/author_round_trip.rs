@@ -93,7 +93,6 @@ const FLOW_CHECK_TIMEOUT_SECS: u64 = 30;
 const FLOW_TEST_TARGET_BRANCH: &str = "HEAD";
 const FLOW_AGENT_WORKERS: usize = 3;
 const FLOW_FAILURE_CODE: i32 = 1;
-const RUNNER_FAILED_CODE: &str = "runnerFailed";
 const FLOW_FAILURE_AUTHOR_COUNT: usize = 3;
 const FIRST_FLOW_AUTHOR_ORDINAL: usize = 1;
 const SECOND_FLOW_AUTHOR_ORDINAL: usize = 2;
@@ -160,7 +159,6 @@ impl FlowProgress for UncancelledFlowProgress {
 }
 
 struct FailingConcurrentAuthorRunner {
-    starts: Arc<AtomicUsize>,
     all_started: watch::Sender<bool>,
     release_failure: Arc<Notify>,
     cancellation_gate: Arc<RunGate>,
@@ -176,7 +174,6 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
     }
 
     fn start(&self, context: RunContext) -> AgentRunFuture<RunHandle> {
-        let starts = Arc::clone(&self.starts);
         let all_started = self.all_started.clone();
         let release_failure = Arc::clone(&self.release_failure);
         let cancellation_gate = Arc::clone(&self.cancellation_gate);
@@ -186,8 +183,11 @@ impl AgentRunner for FailingConcurrentAuthorRunner {
         let stops = Arc::clone(&self.stops);
         Box::pin(async move {
             assert!(context.task.starts_with(NEW_AUTHOR_PREFIX));
-            run_ids.lock().expect("run IDs").push(context.run_id);
-            let ordinal = starts.fetch_add(1, Ordering::SeqCst) + 1;
+            let ordinal = {
+                let mut ids = run_ids.lock().expect("run IDs");
+                ids.push(context.run_id);
+                ids.len()
+            };
             let session_id = MicroVmSessionId::try_from(context.run_id.to_hex())?;
             let (status, _) = watch::channel(RunnerLiveness::Alive);
             let (sender, receiver) = mpsc::channel(EVENT_CAPACITY);
@@ -1926,7 +1926,6 @@ async fn failed_author_cancels_concurrent_authors_inner(
     let release_third_start = Arc::new(Notify::new());
     let (all_started, mut started) = watch::channel(false);
     let test_runner = Arc::new(FailingConcurrentAuthorRunner {
-        starts: Arc::new(AtomicUsize::new(0)),
         all_started,
         release_failure: Arc::clone(&release_failure),
         cancellation_gate: Arc::clone(&cancellation_gate),
@@ -2044,7 +2043,7 @@ async fn failed_author_cancels_concurrent_authors_inner(
         matches!(
             &outcome,
             Err(Error::AgentRun { reason: AgentRunError::RunFailed { failure, .. } })
-                if failure == RUNNER_FAILED_CODE
+                if failure == &format!("runnerExitCode: {FLOW_FAILURE_CODE}")
         ),
         "unexpected author flow outcome: {outcome_detail}"
     );

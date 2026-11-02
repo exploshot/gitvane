@@ -614,9 +614,7 @@ describe('GcFlowsView', () => {
     const saved = fixture()
     saved.versions = [{ number: 1, definition: saved.draft }]
     mocks.getFlow.mockResolvedValue(saved)
-    mocks.listFlowExecutions.mockRejectedValue(new FlowApiError({
-      code: 'flow_not_found', message: 'The remote flow has no history',
-    }))
+    mocks.listFlowExecutions.mockResolvedValue([])
     const wrapper = mount(GcFlowsView, { props: { repositoryPath, targetBranch: 'main' } })
     await flushPromises()
     await wrapper.get('[data-flow="example"] button').trigger('click')
@@ -627,6 +625,23 @@ describe('GcFlowsView', () => {
     expect(wrapper.get('.flow-tab-main').text()).toContain(FLOW_COPY.noExecution)
     expect(wrapper.get('[data-ui="flow.run"]').attributes('disabled')).toBeUndefined()
     expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.executionUnavailable))).toBe(false)
+  })
+
+  it('keeps a missing remote flow history unavailable', async () => {
+    const repositoryPath = 'remote://16-session_a_1234567-incarnation_12345/grant_12345678901'
+    mocks.listFlowExecutions.mockRejectedValue(new FlowApiError({
+      code: 'flow_not_found', message: 'The remote flow is missing',
+    }))
+    const wrapper = mount(GcFlowsView, { props: { repositoryPath, targetBranch: 'main' } })
+    await flushPromises()
+    await wrapper.get('[data-flow="example"] button').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-ui="flow.tab.runs"]').trigger('click')
+    expect(mocks.listFlowExecutions).toHaveBeenCalledWith(fixture().summary.id, repositoryPath)
+    expect(useFlowExecutionsStore().executionList).toEqual({
+      phase: 'unavailable', reason: FLOW_COPY.executionUnavailable,
+    })
+    expect(useMessagesStore().items.some(item => item.text.includes(FLOW_COPY.executionUnavailable))).toBe(true)
   })
 
   it('keeps a missing local flow history unavailable', async () => {

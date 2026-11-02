@@ -15,7 +15,6 @@ import { sandboxFallbackReason } from '@/constants/settings'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
 import { useFlowExecutionsStore } from '@/stores/flowExecutions'
 import { useMessagesStore } from '@/stores/messages'
-import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import type { AgentRunDetail, AgentRunId, BusConversationReceipt, BusPrincipalId, FlowDefinition,
   FlowExecution, FlowExecutionEvent, FlowPackage, FlowRecord, FlowSimulation, FlowSummary } from '@/types/generated/bindings'
 import { isNonFailureOperation, isTransientBusy } from '@/utils/ipcError'
@@ -74,8 +73,6 @@ export const useFlowWorkspaceOperationsStore = defineStore('flowWorkspaceOperati
       if (current()) recordExecutionFailures(executions)
       return executions
     } catch (reason: unknown) {
-      if (isRemoteRepository(repository) && reason instanceof FlowApiError
-        && reason.ipcError.code === 'flow_not_found') return []
       if (current()) recordExecutionListFailure(repository)
       throw reason
     }

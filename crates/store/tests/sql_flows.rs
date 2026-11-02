@@ -192,18 +192,16 @@ fn execution_history_paginates_beyond_one_hundred_rows() {
 }
 
 #[test]
-fn execution_history_rejects_unknown_flow() {
+fn execution_history_of_unknown_flow_is_empty() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let missing = definition().id;
-    assert!(matches!(
-        list_flow_executions(&mut connection, &missing),
-        Err(Error::Flow { reason: FlowRejection::NotFound })
-    ));
-    assert!(matches!(
-        list_flow_executions_page(&mut connection, &missing, 0),
-        Err(Error::Flow { reason: FlowRejection::NotFound })
-    ));
+    assert!(list_flow_executions(&mut connection, &missing).expect("unknown history").is_empty());
+    assert!(
+        list_flow_executions_page(&mut connection, &missing, 0)
+            .expect("unknown history page")
+            .is_empty()
+    );
 }
 
 #[test]

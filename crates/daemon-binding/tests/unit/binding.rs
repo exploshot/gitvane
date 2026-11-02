@@ -646,7 +646,7 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
 }
 
 #[tokio::test]
-async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store() {
+async fn flow_start_and_unknown_flow_history_list_empty_on_the_daemon_store() {
     let (root, scope, scheduler, binding) = fixture();
     let session = welcome("session-flow-start-0001");
     binding.session_opened(&session).unwrap();
@@ -681,10 +681,15 @@ async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store(
         id: RequestId::new(1).unwrap(),
         grant_id: grant.clone(),
         method: RpcMethod::RepositoryRead,
-        params: RepositoryOperation::Flow(FlowOperation::List { flow_id }),
+        params: RepositoryOperation::Flow(FlowOperation::List { flow_id: flow_id.clone() }),
     };
+    let listed = binding.execute(list, Cancellation::default()).await.unwrap();
+    let RepositoryResult::Flow(FlowResult::List(remote_history)) = listed else {
+        panic!("remote flow list result");
+    };
+    assert!(remote_history.is_empty());
     assert!(matches!(
-        binding.execute(list, Cancellation::default()).await,
+        workspace_runtime::flow_service::list_flow_executions(&store, flow_id).await,
         Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
     ));
     let source_directory = tempfile::tempdir().unwrap();

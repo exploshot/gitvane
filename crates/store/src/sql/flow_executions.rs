@@ -135,7 +135,6 @@ pub fn list_flow_executions_page(
     flow_id: &str,
     offset: u64,
 ) -> Result<Vec<FlowExecution>> {
-    get_flow(connection, flow_id)?;
     let offset = i64::try_from(offset).map_err(|_| rejected(FlowRejection::Size))?;
     let limit =
         i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;

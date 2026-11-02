@@ -34,6 +34,12 @@
 #define MAX_INPUT_BYTES 262144
 #define MAX_OUTPUT_BYTES 1048576
 #define OUTPUT_CHUNK_BYTES 16384
+#define OUTPUT_STREAM_COUNT 2
+#define STDOUT_FRAME_KIND 1
+#define STDERR_FRAME_KIND 2
+#define OUTPUT_KEEP 0
+#define OUTPUT_SEND 1
+#define OUTPUT_DROP 2
 #define OUTPUT_WRITE_CHUNK_BYTES 4096
 #define FRAME_PREFIX_BYTES 4
 #define MAX_ARGUMENTS 64
@@ -906,42 +912,92 @@ static int residue(const char *cgroup)
     return found || failed;
 }
 
-static int output(int channel, uint8_t kind, int fd, uint32_t *sent,
-    uint16_t *frames, uint16_t frame_limit, uint64_t *dropped,
-    uint64_t deadline_ms)
-{
+struct output_buffer {
     uint8_t frame[OUTPUT_CHUNK_BYTES + 1];
-    ssize_t count = read(fd, frame + 1, OUTPUT_CHUNK_BYTES);
-    if (count < 0 && errno == EINTR) {
-        return 1;
+    uint32_t length;
+};
+
+struct output_budget {
+    uint32_t sent;
+    uint32_t buffered;
+    uint16_t frames;
+    uint16_t frame_limit;
+    uint16_t pending_streams;
+    uint64_t dropped;
+};
+
+static void output_drop(struct output_budget *budget, uint64_t bytes)
+{
+    budget->dropped = UINT64_MAX - budget->dropped < bytes
+        ? UINT64_MAX : budget->dropped + bytes;
+}
+
+static uint32_t output_chunks_needed(uint32_t bytes)
+{
+    return bytes / OUTPUT_CHUNK_BYTES + (bytes % OUTPUT_CHUNK_BYTES != 0);
+}
+
+static int output_disposition(const struct output_budget *budget,
+    uint32_t length, int final_flush)
+{
+    if (length == 0) { return OUTPUT_KEEP; }
+    int complete = final_flush || length == OUTPUT_CHUNK_BYTES;
+    if (budget->frames >= budget->frame_limit) {
+        return complete ? OUTPUT_DROP : OUTPUT_KEEP;
     }
-    if (count <= 0) {
-        return count == 0 ? 0 : -1;
-    }
-    size_t allowed = MAX_OUTPUT_BYTES - *sent;
-    if (*frames >= frame_limit) {
-        allowed = 0;
-    }
-    if ((size_t)count < allowed) {
-        allowed = (size_t)count;
-    }
-    if (allowed > 0) {
-        frame[0] = kind;
-        int sent_frame = send_frame(channel, frame, (uint32_t)allowed + 1,
+    if (complete) { return OUTPUT_SEND; }
+    uint32_t unsent = MAX_OUTPUT_BYTES - budget->sent - length;
+    uint32_t reserved = output_chunks_needed(unsent) + budget->pending_streams;
+    uint32_t spare = (uint32_t)(budget->frame_limit - budget->frames) - 1;
+    return spare >= reserved ? OUTPUT_SEND : OUTPUT_KEEP;
+}
+
+static int output_settle(int channel, struct output_buffer *buffer,
+    struct output_budget *budget, int final_flush, uint64_t deadline_ms)
+{
+    int disposition = output_disposition(budget, buffer->length, final_flush);
+    if (disposition == OUTPUT_KEEP) { return 1; }
+    if (disposition == OUTPUT_SEND) {
+        int sent_frame = send_frame(channel, buffer->frame, buffer->length + 1,
             deadline_ms);
         if (sent_frame != 0) {
             return sent_frame == FRAME_TIMEOUT ? OUTPUT_TIMEOUT : -1;
         }
-        *sent += (uint32_t)allowed;
-        (*frames)++;
-    }
-    uint64_t excess = (uint64_t)count - allowed;
-    if (UINT64_MAX - *dropped < excess) {
-        *dropped = UINT64_MAX;
+        budget->sent += buffer->length;
+        budget->frames++;
     } else {
-        *dropped += excess;
+        output_drop(budget, buffer->length);
     }
+    budget->buffered -= buffer->length;
+    buffer->length = 0;
     return 1;
+}
+
+static int output_finish(int channel, struct output_buffer *buffer,
+    struct output_budget *budget, uint64_t deadline_ms)
+{
+    int settled = output_settle(channel, buffer, budget, 1, deadline_ms);
+    if (settled == 1) { budget->pending_streams--; }
+    return settled;
+}
+
+static int output(int channel, struct output_buffer *buffer,
+    struct output_budget *budget, int fd, uint64_t deadline_ms)
+{
+    ssize_t count = read(fd, buffer->frame + 1 + buffer->length,
+        OUTPUT_CHUNK_BYTES - buffer->length);
+    if (count < 0 && errno == EINTR) { return 1; }
+    if (count < 0) { return -1; }
+    if (count == 0) {
+        int finished = output_finish(channel, buffer, budget, deadline_ms);
+        return finished == 1 ? 0 : finished;
+    }
+    uint32_t room = MAX_OUTPUT_BYTES - budget->sent - budget->buffered;
+    uint32_t accepted = (size_t)count < room ? (uint32_t)count : room;
+    buffer->length += accepted;
+    budget->buffered += accepted;
+    output_drop(budget, (uint64_t)count - accepted);
+    return output_settle(channel, buffer, budget, 0, deadline_ms);
 }
 
 static int process_cap_exceeded(const char *cgroup)
@@ -2304,12 +2360,15 @@ static int execute(int channel, const struct task *task, int input_channel)
         if (waitpid(child, NULL, 0) < 0) { return -1; }
         return -1;
     }
-    uint32_t input_offset = 0, sent = 0;
+    uint32_t input_offset = 0;
     uint8_t live_input[PROFILE_FRAME_MAX_PAYLOAD_BYTES + 1];
     uint32_t live_offset = 0, live_length = 0;
-    uint16_t frames = 0;
-    uint16_t frame_limit = task->output_updates - RESERVED_OUTPUT_UPDATES;
-    uint64_t dropped = 0;
+    struct output_budget budget = {
+        .frame_limit = task->output_updates - RESERVED_OUTPUT_UPDATES,
+        .pending_streams = OUTPUT_STREAM_COUNT
+    };
+    struct output_buffer standard_output = { .frame = { STDOUT_FRAME_KIND } };
+    struct output_buffer error_output = { .frame = { STDERR_FRAME_KIND } };
     int input_open = 1, live_closed = 0;
     int standard_open = 1, error_open = 1, status = 0, exited = 0;
     int timed_out = 0, cancelled = 0;
@@ -2342,6 +2401,14 @@ static int execute(int channel, const struct task *task, int input_channel)
             close(input[1]); input_open = 0;
         }
         if (exited && residue(cgroup)) {
+            int finished = standard_open ? output_finish(channel,
+                &standard_output, &budget, output_deadline_ms) : 1;
+            if (finished == 1 && error_open) {
+                finished = output_finish(channel, &error_output, &budget,
+                    output_deadline_ms);
+            }
+            if (finished == OUTPUT_TIMEOUT) { timed_out = 1; break; }
+            if (finished < 0) { return -1; }
             if (standard_open) { close(standard[0]); standard_open = 0; }
             if (error_open) { close(error[0]); error_open = 0; }
             break;
@@ -2403,15 +2470,15 @@ static int execute(int channel, const struct task *task, int input_channel)
             close(input[1]); input_open = 0;
         }
         if (standard_open && streams[1].revents & (POLLIN | POLLHUP)) {
-            int result = output(channel, 1, standard[0], &sent, &frames,
-                frame_limit, &dropped, output_deadline_ms);
+            int result = output(channel, &standard_output, &budget,
+                standard[0], output_deadline_ms);
             if (result == OUTPUT_TIMEOUT) { timed_out = 1; break; }
             if (result < 0) { return -1; }
             if (result == 0) { close(standard[0]); standard_open = 0; }
         }
         if (error_open && streams[2].revents & (POLLIN | POLLHUP)) {
-            int result = output(channel, 2, error[0], &sent, &frames,
-                frame_limit, &dropped, output_deadline_ms);
+            int result = output(channel, &error_output, &budget, error[0],
+                output_deadline_ms);
             if (result == OUTPUT_TIMEOUT) { timed_out = 1; break; }
             if (result < 0) { return -1; }
             if (result == 0) { close(error[0]); error_open = 0; }
@@ -2438,10 +2505,10 @@ static int execute(int channel, const struct task *task, int input_channel)
         }
         return send_timeout_frame(channel, terminal_deadline_ms);
     }
-    if (dropped > 0) {
+    if (budget.dropped > 0) {
         uint8_t truncated[9] = { 4 };
         for (size_t index = 0; index < 8; index++) {
-            truncated[index + 1] = (uint8_t)(dropped >> (56 - index * 8));
+            truncated[index + 1] = (uint8_t)(budget.dropped >> (56 - index * 8));
         }
         int result = send_frame(channel, truncated, sizeof(truncated), truncation_deadline_ms);
         if (result == FRAME_TIMEOUT) {

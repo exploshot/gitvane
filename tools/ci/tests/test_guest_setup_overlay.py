@@ -1115,7 +1115,7 @@ class GuestSetupOverlayTests(unittest.TestCase):
             self.assertEqual((stages[0] / 'old/other.txt').read_text(),
                              'second original')
             service = SERVICE.read_text().split('static int execute(', 1)[1].split(
-                'static int send_inbox_doorbell(', 1)[0].split('if (dropped > 0)', 1)[1]
+                'static int send_inbox_doorbell(', 1)[0].split('if (budget.dropped > 0)', 1)[1]
             self.assertLess(service.index('sync_agent_overlay(child)'),
                             service.index('uint8_t terminal['))
             self.assertIn('residue(cgroup) || merge_result != 0', service)

@@ -2797,9 +2797,9 @@ impl RunServices {
         &self,
         request: AgentRunRequest,
     ) -> Result<AgentRun> {
-        let run = self.admit_queued_for_test(request).await?;
-        self.start_queue_worker();
-        self.queue_notify.notify_one();
+        let _dispatch = self.dispatch_lock.lock().await;
+        let run = self.admit_queued(request).await?;
+        Box::pin(self.drain_queue_locked(None)).await?;
         Ok(run)
     }
 

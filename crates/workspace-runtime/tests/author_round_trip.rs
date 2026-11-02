@@ -934,8 +934,7 @@ async fn reviewed_round_trip() -> RoundTrip {
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
     let leases = Arc::new(
-        LeaseService::new(FLOW_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
     );
     let mut launch = RunLaunchConfig::default();
     launch
@@ -2235,10 +2234,8 @@ async fn failed_author_cancels_concurrent_authors_inner(
     .expect("flow author deadline");
     let ids = run_ids.lock().expect("run IDs").clone();
     assert_eq!(ids.len(), FLOW_FAILURE_AUTHOR_COUNT);
-    let failed_author = services
-        .get(ids[FIRST_FLOW_AUTHOR_ORDINAL - FIRST_FLOW_AUTHOR_ORDINAL])
-        .await
-        .expect("failed author state");
+    let failed_author_id = *ids.first().expect("failed author ID");
+    let failed_author = services.get(failed_author_id).await.expect("failed author state");
     assert_eq!(failed_author.state, RunState::Failed);
     match &outcome {
         Ok(result) => panic!("failed author completed the node: {}", result.outcome),

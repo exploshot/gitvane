@@ -66,6 +66,7 @@ const FOURTH_SEQUENCE: u64 = 4;
 const EVENT_CAPACITY: usize = 4;
 const FIRST_RUN_BYTE: u8 = 1;
 const SECOND_RUN_BYTE: u8 = 2;
+const THIRD_RUN_BYTE: u8 = 3;
 const EXIT_CODE: i32 = 0;
 const INITIAL_ATTEMPT: u64 = 1;
 const RUN_DETAIL_PAGE_LIMIT: u32 = 10;

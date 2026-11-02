@@ -65,13 +65,27 @@ pub enum FlowResult {
 
 impl FlowResult {
     pub fn matches(&self, operation: &FlowOperation, repository_path: &str) -> bool {
+        if !self.matches_operation(operation) {
+            return false;
+        }
+        match self {
+            Self::Execution(execution) | Self::ForRun(Some(execution)) => {
+                execution.package.repository_path == repository_path
+            }
+            Self::List(executions) => executions
+                .iter()
+                .all(|execution| execution.package.repository_path == repository_path),
+            Self::ForRun(None) => true,
+        }
+    }
+
+    pub(crate) fn matches_operation(&self, operation: &FlowOperation) -> bool {
         match (self, operation) {
             (
                 Self::Execution(execution),
                 FlowOperation::Start { flow_id, version, definition, .. },
             ) => {
-                execution.package.repository_path == repository_path
-                    && execution.flow_id == *flow_id
+                execution.flow_id == *flow_id
                     && execution.version == *version
                     && definition.as_deref() == Some(&execution.definition)
             }
@@ -82,20 +96,14 @@ impl FlowResult {
                 | FlowOperation::Reject { id, .. }
                 | FlowOperation::Resume { id, .. }
                 | FlowOperation::Stop { id, .. },
-            ) => execution.package.repository_path == repository_path && execution.id == *id,
+            ) => execution.id == *id,
             (Self::List(executions), FlowOperation::List { flow_id }) => {
-                executions.iter().all(|execution| {
-                    execution.package.repository_path == repository_path
-                        && execution.flow_id == *flow_id
-                })
+                executions.iter().all(|execution| execution.flow_id == *flow_id)
             }
-            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => {
-                execution.package.repository_path == repository_path
-                    && execution
-                        .nodes
-                        .iter()
-                        .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id))
-            }
+            (Self::ForRun(Some(execution)), FlowOperation::ForRun { run_id }) => execution
+                .nodes
+                .iter()
+                .any(|node| node.agent_run_ids.iter().any(|linked| linked == run_id)),
             (Self::ForRun(None), FlowOperation::ForRun { .. }) => true,
             _ => false,
         }

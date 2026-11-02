@@ -195,7 +195,9 @@ impl RepositoryResult {
             (Self::AgentRun(result), RepositoryOperation::AgentRun(operation)) => {
                 result.matches(operation)
             }
-            (Self::Flow(result), RepositoryOperation::Flow(operation)) => result.matches(operation),
+            (Self::Flow(result), RepositoryOperation::Flow(operation)) => {
+                result.matches_operation(operation)
+            }
             (Self::LiveControl(result), RepositoryOperation::LiveControl(operation)) => {
                 result.matches(operation)
             }

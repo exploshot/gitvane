@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
@@ -15,7 +16,9 @@ use shared_types::{
 use crate::git_environment::GitEnvironmentPolicy;
 use crate::merge_cleanup::{CleanupWorktreeBlocker, cleanup_worktree_blocker};
 use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
-use crate::repository::{git_err, open_repository};
+use crate::repository::{git_err, open_admitted_linked_worktree, open_repository};
+#[cfg(unix)]
+use crate::repository::{open_worktree_admin_repository, repository_directory_error};
 use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
     UpstreamHistory, WalkedCommit,
@@ -35,11 +38,131 @@ const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKT
 const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WALK_COMMITS;
 const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
+#[cfg(unix)]
+const WORKTREE_ADMIN_DIRECTORY: &str = "worktrees";
+const WORKTREE_NAME_NOT_UTF8: &str = "registered worktree name is not UTF-8";
+const WORKTREE_REGISTRATION_MISSING: &str = "dependent worktree registration disappeared";
+const WORKTREE_CONFIG_UNVERIFIED: &str = "dependent worktree metadata could not be verified";
 const LOCAL_REPOSITORY_REMOTE: &str = ".";
 const REMOTE_URL_SEPARATOR: char = ':';
 const REMOTE_PATH_SEPARATOR: char = '/';
 const UNRESOLVED_TIP_NEITHER_DIRECT_NOR_SYMBOLIC: &str =
     "branch ref has neither a direct nor a symbolic target";
+
+pub fn protected_worktree_base_branches(repo_path: &str) -> Result<BTreeSet<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    let mut protected = BTreeSet::new();
+    for worktree in list_worktrees(repo_path)? {
+        let Some(branch_name) = worktree.branch_name.as_deref() else {
+            continue;
+        };
+        let config = dependent_worktree_config(&repository, &worktree)?;
+        let Some(merge_ref) = configured_branch_value(&config, branch_name, BRANCH_MERGE_KEY)?
+        else {
+            continue;
+        };
+        if let Some(base_branch) = merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+            && base_branch != branch_name
+        {
+            match repository.find_branch(base_branch, BranchType::Local) {
+                Ok(_) => {
+                    protected.insert(base_branch.to_owned());
+                }
+                Err(error) if error.code() == ErrorCode::NotFound => {}
+                Err(error) => return Err(git_err(OPERATION, error)),
+            }
+        }
+    }
+    Ok(protected)
+}
+
+fn dependent_worktree_config(
+    repository: &Repository,
+    worktree: &shared_types::Worktree,
+) -> Result<Config, Error> {
+    if worktree.unavailable_reason == Some(shared_types::WorktreeUnavailableReason::Missing) {
+        let names = repository.worktrees().map_err(|error| git_err(OPERATION, error))?;
+        let mut registered = None;
+        for name in names.iter() {
+            let name = name.map_err(|error| git_err(OPERATION, error))?.ok_or_else(|| {
+                Error::Git { operation: OPERATION, detail: WORKTREE_NAME_NOT_UTF8.to_owned() }
+            })?;
+            let candidate =
+                repository.find_worktree(name).map_err(|error| git_err(OPERATION, error))?;
+            if candidate.path() == Path::new(&worktree.path) {
+                if registered.is_some() {
+                    return Err(unverified_worktree_config());
+                }
+                registered = Some(missing_worktree_config(repository, name)?);
+            }
+        }
+        return registered.ok_or_else(|| Error::Worktree {
+            operation: OPERATION,
+            detail: WORKTREE_REGISTRATION_MISSING.to_owned(),
+        });
+    }
+    let dependent = open_admitted_linked_worktree(Path::new(&worktree.path), OPERATION)?;
+    dependent.config().map_err(|error| git_err(OPERATION, error))
+}
+
+fn unverified_worktree_config() -> Error {
+    Error::Worktree { operation: OPERATION, detail: WORKTREE_CONFIG_UNVERIFIED.to_owned() }
+}
+
+#[cfg(unix)]
+fn missing_worktree_config(repository: &Repository, name: &str) -> Result<Config, Error> {
+    use std::os::unix::fs::MetadataExt;
+
+    let mut components = Path::new(name).components();
+    if !matches!(components.next(), Some(std::path::Component::Normal(_)))
+        || components.next().is_some()
+    {
+        return Err(unverified_worktree_config());
+    }
+    let common = repository
+        .commondir()
+        .canonicalize()
+        .map_err(|error| repository_directory_error(repository.commondir(), error))?;
+    let parent = common.join(WORKTREE_ADMIN_DIRECTORY);
+    let admin = parent.join(name);
+    let directories = [&common, &parent, &admin];
+    let mut identities = Vec::with_capacity(directories.len());
+    for directory in directories {
+        let metadata = directory
+            .symlink_metadata()
+            .map_err(|error| repository_directory_error(directory, error))?;
+        if !metadata.is_dir() {
+            return Err(unverified_worktree_config());
+        }
+        identities.push((metadata.dev(), metadata.ino()));
+    }
+    let dependent = open_worktree_admin_repository(&admin, OPERATION)?;
+    for (opened, expected) in [(dependent.path(), &admin), (dependent.commondir(), &common)] {
+        let canonical =
+            opened.canonicalize().map_err(|error| repository_directory_error(opened, error))?;
+        if &canonical != expected {
+            return Err(unverified_worktree_config());
+        }
+    }
+    let config = dependent
+        .config()
+        .and_then(|mut config| config.snapshot())
+        .map_err(|error| git_err(OPERATION, error))?;
+    for (directory, identity) in directories.into_iter().zip(identities) {
+        let metadata = directory
+            .symlink_metadata()
+            .map_err(|error| repository_directory_error(directory, error))?;
+        if !metadata.is_dir() || (metadata.dev(), metadata.ino()) != identity {
+            return Err(unverified_worktree_config());
+        }
+    }
+    Ok(config)
+}
+
+#[cfg(not(unix))]
+fn missing_worktree_config(_repository: &Repository, _name: &str) -> Result<Config, Error> {
+    Err(unverified_worktree_config())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BranchHygieneLimits {

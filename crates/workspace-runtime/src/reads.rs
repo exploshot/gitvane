@@ -220,6 +220,14 @@ pub enum ReadOperation {
         seed_filter: Option<GraphSeedFilter>,
     },
     Branches {},
+    PrepareBranchCleanup {
+        base_ref: String,
+        stale_after_days: u32,
+        include_ignored: bool,
+        fresh_grace: Duration,
+        leased_paths: std::collections::HashSet<String>,
+        dry_run: bool,
+    },
     BranchHygiene {
         base_ref: String,
         stale_after_days: u32,
@@ -361,6 +369,7 @@ pub enum ReadResult {
 
     CommitGraph(Arc<Vec<CommitNode>>),
     Branches(Vec<BranchRef>),
+    PrepareBranchCleanup(crate::branch_hygiene::BranchCleanupPreparation),
     BranchHygiene(shared_types::BranchHygieneReport),
     Tags(Vec<String>),
     ResolveRevision(String),
@@ -442,6 +451,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
             Self::BranchHygiene { .. } => "classify_branch_hygiene",
+            Self::PrepareBranchCleanup { .. } => "prepare_branch_cleanup",
             Self::Tags { .. } => "list_tags",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::ResolveMergeBase { .. } => "resolve_merge_base",
@@ -522,6 +532,7 @@ impl ReadOperation {
             Self::CommitGraph { .. } => GitOperationKind::InitialGraph,
             Self::Branches { .. } => GitOperationKind::Read,
             Self::BranchHygiene { .. } => GitOperationKind::HeavyRead,
+            Self::PrepareBranchCleanup { .. } => GitOperationKind::HeavyRead,
             Self::Tags { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::ResolveMergeBase { .. } => GitOperationKind::Read,
@@ -598,6 +609,7 @@ impl ReadResult {
         into_commit_graph => CommitGraph: Arc<Vec<CommitNode>>,
         into_branches => Branches: Vec<BranchRef>,
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
+        into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_status => Status: RepositoryStatus,
@@ -701,6 +713,7 @@ impl ReadResult {
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
                 | (Self::BranchHygiene(_), ReadOperation::BranchHygiene { .. })
+                | (Self::PrepareBranchCleanup(_), ReadOperation::PrepareBranchCleanup { .. })
                 | (Self::Tags(_), ReadOperation::Tags { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::ResolveMergeBase(_), ReadOperation::ResolveMergeBase { .. })
@@ -1351,6 +1364,23 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::PrepareBranchCleanup {
+            base_ref,
+            stale_after_days,
+            include_ignored,
+            fresh_grace,
+            leased_paths,
+            dry_run,
+        } => crate::branch_hygiene::prepare_cleanup(
+            path,
+            &base_ref,
+            stale_after_days,
+            include_ignored,
+            fresh_grace,
+            &leased_paths,
+            dry_run,
+        )
+        .map(ReadResult::PrepareBranchCleanup),
         ReadOperation::BranchHygiene { base_ref, stale_after_days } => {
             let indexed_nodes = match &services.history_index {
                 Some(index) => index.complete_nodes(

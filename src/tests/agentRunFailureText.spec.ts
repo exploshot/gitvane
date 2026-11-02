@@ -193,7 +193,6 @@ describe('agent run failure text', () => {
     expect(Object.keys(EXPECTED_FAILURE_TEXT)).toHaveLength(EXPECTED_RUN_FAILURES)
     expect([...codes].sort()).toEqual(Object.keys(EXPECTED_FAILURE_TEXT).sort())
     for (const { code, structured } of variants) {
-      if (structured) continue
       const [stage, cause] = EXPECTED_FAILURE_TEXT[code as keyof typeof EXPECTED_FAILURE_TEXT]
       if (code === 'stagedBundleMismatch') {
         expect(agentRunFailureText(STAGED_MISMATCH_FAILURE, 'failed'), code)

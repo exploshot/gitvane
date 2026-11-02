@@ -100,6 +100,7 @@ const GUEST_SERIAL_ARTIFACT_KIND: &str = "guest-serial-tail";
 const CLI_STDERR_ARTIFACT_KIND: &str = "cli-stderr-tail";
 const RUN_OUTPUT_ARTIFACT_READ_BYTES: u32 = MAX_AGENT_RUN_TEXT_BYTES as u32;
 const CLI_SESSION_FIELDS: [&str; 2] = ["session_id", "thread_id"];
+const CLI_USAGE_FIELD: &str = "usage";
 const CLI_STDERR_REDACTED_VALUE: &str = "[redacted]";
 const CLI_SESSION_FIELD_SEPARATORS: [char; 2] = [':', '='];
 const CLI_SESSION_KEY_PADDING: [char; 4] = [' ', '\t', '"', '\\'];
@@ -7100,11 +7101,13 @@ impl CliRecordBuffer {
     }
 }
 
-fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
+fn redact_cli_metadata(run_id: AgentRunId, text: &str, remove_usage: bool) -> Result<String> {
     let mut redacted = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let record = line.trim_end_matches('\n');
-        if CLI_SESSION_FIELDS.iter().all(|field| !record.contains(*field)) {
+        if CLI_SESSION_FIELDS.iter().all(|field| !record.contains(*field))
+            && (!remove_usage || !record.contains(CLI_USAGE_FIELD))
+        {
             redacted.push_str(line);
             continue;
         }
@@ -7116,6 +7119,9 @@ fn redact_cli_session_ids(run_id: AgentRunId, text: &str) -> Result<String> {
         let mut removed = false;
         for field in CLI_SESSION_FIELDS {
             removed |= object.remove(field).is_some();
+        }
+        if remove_usage {
+            removed |= object.remove(CLI_USAGE_FIELD).is_some();
         }
         if removed {
             redacted.push_str(&serde_json::to_string(&value).map_err(|_| {
@@ -7355,7 +7361,7 @@ async fn validate_runner_output_until_stop(
     };
     let raw_cli_output = (strict_cli_records && !interrupted).then(|| stdout.as_bytes().to_vec());
     let text = if strict_cli_records {
-        redact_cli_session_ids(run_id, &stdout)? + &redact_cli_session_ids(run_id, &stderr)?
+        redact_cli_metadata(run_id, &stdout, true)? + &redact_cli_metadata(run_id, &stderr, false)?
     } else {
         stdout + &stderr
     };

@@ -1511,6 +1511,7 @@ async fn codex_plan_output_above_text_budget_keeps_final_reply_and_usage() {
         let text = output.text().as_str();
         assert!(text.len() <= MAX_AGENT_RUN_TEXT_BYTES);
         assert!(!text.contains(CODEX_INTERMEDIATE_REPLY));
+        assert!(!text.contains("input_tokens"));
         assert_eq!(agents::final_agent_reply(text).expect("final reply"), CODEX_PLAN_REPLY);
         let model = ModelField::new(CODEX_PLAN_MODEL.to_owned()).expect("model");
         let session =

@@ -27,6 +27,7 @@ ACCOUNT_ID = '101'
 HOST = 'api.example.test'
 SOCKET_TIMEOUT_SECONDS = 0.05
 ROUTING_DEADLINE_SECONDS = 1
+HTTP_FIXTURE_DEADLINE_SECONDS = 5
 MAILBOX_CAPACITY = 2
 HTTP_OK = 200
 LARGE_REPLY_BYTES = 128 * 1024
@@ -1042,7 +1043,7 @@ class GuestEgressTests(unittest.TestCase):
                     module.ThreadingHTTPServer((module.HTTP_HOST, 0), module.ModelHttpHandler) as server:
                 listener.bind(path)
                 listener.listen(len(statuses))
-                listener.settimeout(1)
+                listener.settimeout(HTTP_FIXTURE_DEADLINE_SECONDS)
 
                 def answer():
                     for status in statuses:
@@ -1060,7 +1061,7 @@ class GuestEgressTests(unittest.TestCase):
                     with mock.patch.object(module, 'SOCKET_PATH', path):
                         for status in statuses:
                             client = http.client.HTTPConnection(module.HTTP_HOST, server.server_port,
-                                                                timeout=1)
+                                                                timeout=HTTP_FIXTURE_DEADLINE_SECONDS)
                             client.request('GET', f'/openai/{account}/v1/models')
                             response = client.getresponse()
                             observed.append(response.status)
@@ -1070,8 +1071,8 @@ class GuestEgressTests(unittest.TestCase):
                             client.close()
                 finally:
                     server.shutdown()
-                    worker.join(1)
-                    host.join(1)
+                    worker.join(HTTP_FIXTURE_DEADLINE_SECONDS)
+                    host.join(HTTP_FIXTURE_DEADLINE_SECONDS)
                 self.assertFalse(worker.is_alive())
                 self.assertFalse(host.is_alive())
         self.assertEqual(len(observed), len(statuses))

@@ -58,6 +58,48 @@ fn flow_operations_round_trip_as_repository_scoped_read_and_mutation() {
 }
 
 #[test]
+fn flow_start_result_requires_requested_package_fields() {
+    let definition = workspace_runtime::flows::built_in_definition();
+    let package = FlowPackage {
+        repository_path: "/client/repository".to_owned(),
+        title: "Implement issue".to_owned(),
+        brief: "Change code".to_owned(),
+        target_branch: "main".to_owned(),
+        plan: Some(vec!["Check the change".to_owned()]),
+    };
+    let execution = workspace_runtime::flow_execution::start(
+        "execution-id".to_owned(),
+        definition.version,
+        definition.clone(),
+        FlowPackage { repository_path: "/remote/repository".to_owned(), ..package.clone() },
+        1,
+    )
+    .unwrap();
+    let result = FlowResult::Execution(execution);
+    let start = |package| FlowOperation::Start {
+        flow_id: definition.id.clone(),
+        version: definition.version,
+        package,
+        definition: Some(Box::new(definition.clone())),
+    };
+    let operation = start(package.clone());
+    assert!(result.matches(&operation, "/remote/repository"));
+    assert!(RepositoryResult::Flow(result.clone()).matches(&RepositoryOperation::Flow(operation)));
+    assert!(!result.matches(&start(package.clone()), "/foreign/repository"));
+    let mismatched = |package| {
+        let operation = start(package);
+        assert!(!result.matches(&operation, "/remote/repository"));
+        assert!(
+            !RepositoryResult::Flow(result.clone()).matches(&RepositoryOperation::Flow(operation))
+        );
+    };
+    mismatched(FlowPackage { title: "Different issue".to_owned(), ..package.clone() });
+    mismatched(FlowPackage { brief: "Different change".to_owned(), ..package.clone() });
+    mismatched(FlowPackage { target_branch: "other".to_owned(), ..package.clone() });
+    mismatched(FlowPackage { plan: Some(vec!["Different plan".to_owned()]), ..package });
+}
+
+#[test]
 fn flow_for_run_result_requires_the_requested_run_link() {
     let definition = workspace_runtime::flows::built_in_definition();
     let package = FlowPackage {

@@ -83,11 +83,15 @@ impl FlowResult {
         match (self, operation) {
             (
                 Self::Execution(execution),
-                FlowOperation::Start { flow_id, version, definition, .. },
+                FlowOperation::Start { flow_id, version, package, definition },
             ) => {
                 execution.flow_id == *flow_id
                     && execution.version == *version
                     && definition.as_deref() == Some(&execution.definition)
+                    && execution.package.title == package.title
+                    && execution.package.brief == package.brief
+                    && execution.package.target_branch == package.target_branch
+                    && execution.package.plan == package.plan
             }
             (
                 Self::Execution(execution),

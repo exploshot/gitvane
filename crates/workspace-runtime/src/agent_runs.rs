@@ -2842,17 +2842,6 @@ impl RunServices {
     }
 
     #[cfg(feature = "test-support")]
-    pub async fn admit_and_dispatch_queued_for_test(
-        &self,
-        request: AgentRunRequest,
-    ) -> Result<AgentRun> {
-        let _dispatch = self.dispatch_lock.lock().await;
-        let run = self.admit_queued(request).await?;
-        Box::pin(self.drain_queue_locked(None)).await?;
-        Ok(run)
-    }
-
-    #[cfg(feature = "test-support")]
     pub async fn admit_source_for_test(&self, run_id: AgentRunId) -> Result<()> {
         let record = self.store.get_agent_run(run_id).await?;
         self.admit_source(&record).map(|_| ())

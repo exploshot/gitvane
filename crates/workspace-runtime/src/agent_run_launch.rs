@@ -177,9 +177,10 @@ impl RunLaunchConfig {
             return Err(local_task_error(MicroVmRefusal::MissingLaunchProfile));
         }
         self.resolve(LOCAL_TASK_PROFILE).map_err(|error| match error {
-            Error::AgentRun { reason: AgentRunError::InvalidRequest } => {
-                local_task_error(MicroVmRefusal::MissingLaunchProfile)
-            }
+            Error::AgentRun {
+                reason:
+                    AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid },
+            } => local_task_error(MicroVmRefusal::MissingLaunchProfile),
             error => error,
         })
     }
@@ -350,7 +351,11 @@ pub fn set_local_task_launch_override(
     match profile {
         Some(profile) => {
             config.apply_persisted_override(profile.clone()).map_err(|error| match error {
-                Error::AgentRun { reason: AgentRunError::InvalidRequest } => {
+                Error::AgentRun {
+                    reason: AgentRunError::InvalidRequest {
+                        site: InvalidRequestSite::CliProfileInvalid,
+                    },
+                } => {
                     local_task_error(MicroVmRefusal::InvalidGuestProtocol)
                 }
                 error => error,

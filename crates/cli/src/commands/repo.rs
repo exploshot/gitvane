@@ -6,6 +6,7 @@ use crate::views;
 use clap::Subcommand;
 use serde::Serialize;
 use shared_errors::Error;
+use shared_types::agent_tooling::ModelField;
 use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
@@ -337,6 +338,8 @@ enum SettingsKey {
     AgentsFeatureCli,
     AgentsConflictCli,
     AgentsMaxConcurrentAgents,
+    AgentsCodexModel,
+    AgentsClaudeCodeModel,
     SandboxingIsolationBackend,
     SandboxingNetworkPolicy,
     SandboxingCpuCount,
@@ -383,6 +386,8 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("app.agents.featureCli", SettingsKey::AgentsFeatureCli),
     ("app.agents.conflictCli", SettingsKey::AgentsConflictCli),
     ("app.agents.maxConcurrentAgents", SettingsKey::AgentsMaxConcurrentAgents),
+    ("app.agents.codexModel", SettingsKey::AgentsCodexModel),
+    ("app.agents.claudeCodeModel", SettingsKey::AgentsClaudeCodeModel),
     ("app.sandboxing.isolationBackend", SettingsKey::SandboxingIsolationBackend),
     ("app.sandboxing.networkPolicy", SettingsKey::SandboxingNetworkPolicy),
     ("app.sandboxing.cpuCount", SettingsKey::SandboxingCpuCount),
@@ -504,6 +509,8 @@ impl SettingsKey {
             Self::AgentsMaxConcurrentAgents => {
                 setting_value(&settings.app.agents.max_concurrent_agents)
             }
+            Self::AgentsCodexModel => setting_value(&settings.app.agents.codex_model),
+            Self::AgentsClaudeCodeModel => setting_value(&settings.app.agents.claude_code_model),
             Self::SandboxingIsolationBackend => {
                 setting_value(&settings.app.sandboxing.isolation_backend)
             }
@@ -587,6 +594,13 @@ impl SettingsKey {
     fn apply(&self, settings: &mut SettingsScopes, value: &str) -> Result<(), Error> {
         let invalid = || Error::Validation { reason: SETTINGS_BAD_VALUE.to_owned() };
         let string = || serde_json::Value::String(value.to_owned());
+        let model = || -> Result<Option<ModelField>, Error> {
+            if value == SETTINGS_DEFAULT_VALUE {
+                Ok(None)
+            } else {
+                serde_json::from_value(string()).map(Some).map_err(|_| invalid())
+            }
+        };
         let number = |default: u32| -> Result<u32, Error> {
             if value == SETTINGS_DEFAULT_VALUE {
                 Ok(default)
@@ -712,6 +726,8 @@ impl SettingsKey {
             Self::AgentsMaxConcurrentAgents => {
                 settings.app.agents.max_concurrent_agents = value.parse().map_err(|_| invalid())?
             }
+            Self::AgentsCodexModel => settings.app.agents.codex_model = model()?,
+            Self::AgentsClaudeCodeModel => settings.app.agents.claude_code_model = model()?,
             Self::SandboxingIsolationBackend => {
                 settings.app.sandboxing.isolation_backend =
                     serde_json::from_value(string()).map_err(|_| invalid())?

@@ -845,6 +845,62 @@ async fn agent_settings_status_reports_unavailable_run_isolation() {
     assert!(status.fallback_reason.is_some());
 }
 
+#[test]
+fn local_task_launch_override_ipc_set_and_clear_updates_live_services() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("SQL store"));
+    let services = Arc::new(
+        RunServices::new(
+            Arc::new(RepositoryScope::default()),
+            Arc::clone(&store),
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .expect("run services"),
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&services)));
+    let profile = store::LocalTaskLaunchOverride {
+        program: PathBuf::from(RUNNER_PROGRAM),
+        arguments: Vec::new(),
+        environment_allowlist: Vec::new(),
+        guest_program: Some("codex".to_owned()),
+        guest_arguments: vec!["--review".to_owned()],
+        guest_environment_names: Vec::new(),
+    };
+    let profile_json = serde_json::to_string(&profile).expect("profile JSON");
+    ngg::agent_run_commands::set_local_task_launch_override(
+        Some(profile_json),
+        app.state::<Arc<RunServices>>(),
+    )
+    .expect("set override");
+    assert!(store::load_local_task_launch_override(&store).expect("saved override").is_some());
+    assert_eq!(
+        services
+            .resolved_guest_run_launch(AgentCli::Codex)
+            .expect("configured launch")
+            .profile
+            .arguments,
+        vec!["--review"]
+    );
+    ngg::agent_run_commands::set_local_task_launch_override(None, app.state::<Arc<RunServices>>())
+        .expect("clear override");
+    assert!(store::load_local_task_launch_override(&store).expect("cleared override").is_none());
+    assert!(
+        services
+            .resolved_guest_run_launch(AgentCli::Codex)
+            .expect("default launch")
+            .profile
+            .arguments
+            .is_empty()
+    );
+}
+
 async fn agent_settings_status_with(
     launch: RunLaunchConfig,
     isolation: IsolationClass,

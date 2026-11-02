@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
+mod installed_guest_image;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use diesel::connection::SimpleConnection;
@@ -67,6 +69,8 @@ const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\n: > \"$HOME/uncontrolled-cli-started\"\nexit 0\n";
 const DEFAULT_CODEX_CLI_MODE: u32 = 0o755;
 const UNCONTROLLED_CLI_MARKER: &str = "uncontrolled-cli-started";
+const DEFAULT_PROFILE_MARKER_ENV: &str = "GITVANE_TEST_LOCAL_TASK_PROFILE_MARKER";
+const DEFAULT_PROFILE_MARKER_FILE: &str = "test-local-task-profile";
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -736,24 +740,15 @@ async fn daemon_run_start_pause_resume_cancel_rejects_stale_fences_over_remote_p
 }
 
 #[tokio::test]
-async fn daemon_refuses_uncontrolled_host_cli_without_override() {
-    if !agents::os_sandbox::available() {
-        return;
-    }
+async fn daemon_resolves_installed_guest_default_without_override() {
     let root = setup();
     let data = root.path().join("app-data");
+    let resources = root.path().join("resources");
+    std::fs::create_dir_all(&resources).expect("resources");
+    let digest = installed_guest_image::install(&resources, &data);
+    assert_eq!(installed_guest_image::locate(&resources, &data, &digest).manifest_digest(), digest);
     let store = store::open_app_sql_store(&data).expect("app store");
     assert!(store::load_local_task_launch_override(&store).expect("local task override").is_none());
-    let repository_path = root.path().join("repository");
-    let repository =
-        git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
-            .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
-        &store,
-        repository.common(),
-        true,
-    )
-    .expect("sandbox opt in");
     drop(store);
     let bin = root.path().join("bin");
     std::fs::create_dir(&bin).expect("CLI directory");
@@ -767,6 +762,9 @@ async fn daemon_refuses_uncontrolled_host_cli_without_override() {
     let mut daemon = Running(
         daemon_command(root.path(), None)
             .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
+            .env(RESOURCE_DIRECTORY_ENV, &resources)
+            .env(gitvane_daemon::TEST_GUEST_MANIFEST_DIGEST_ENV, &digest)
+            .env(DEFAULT_PROFILE_MARKER_ENV, "1")
             .env(LOCAL_TASK_REFS_ENVIRONMENT, serde_json::to_string(&[TASK_REF]).expect("refs"))
             .env("PATH", path)
             .env_remove("GITVANE_AGENT_RUNNER_PROFILES")
@@ -799,30 +797,11 @@ async fn daemon_refuses_uncontrolled_host_cli_without_override() {
     })
     .await
     .expect("run host ready timeout");
-    let run_id = AgentRunId::from_bytes([DAEMON_RUN_SEED; 16]);
-    let request = AgentRunRequest::new(
-        run_id,
-        root.path().join("repository").to_str().expect("repository path").to_owned(),
-        RunKind::LocalTask,
-        TASK_REF.to_owned(),
-        IsolationClass::OsSandbox,
-        AgentRunInput::new(
-            BoundedText::new(TASK_INPUT.to_owned()).expect("task input"),
-            Vec::new(),
-        )
-        .expect("run input"),
-    )
-    .expect("run request");
-    let failure =
-        remote_run_failure(root.path(), AgentRunOperation::Start(Box::new(request))).await;
-    let expected = shared_errors::Error::MicroVmRefused {
-        stage: shared_errors::MicroVmStage::Preflight,
-        reason: shared_errors::MicroVmRefusal::MissingLaunchProfile,
-    };
-    assert_eq!(failure.code(), expected.code());
-    assert_eq!(failure.message(), expected.to_string());
-    let absent = remote_run_failure(root.path(), AgentRunOperation::Show { run_id }).await;
-    assert_eq!(absent.code(), "agent_run_not_found");
+    assert_eq!(
+        std::fs::read_to_string(data.join(DEFAULT_PROFILE_MARKER_FILE))
+            .expect("resolved daemon guest profile"),
+        "codex"
+    );
     assert!(cli.is_file());
     assert!(!root.path().join(UNCONTROLLED_CLI_MARKER).exists());
 }

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "baselineCommit": "4a9807ef006ecd676d2dbd8d67a0835d8353a9db",
-  "commandCount": 422,
+  "commandCount": 423,
   "commands": [
     "get_host_platform",
     "get_guest_layer_status",
@@ -62,6 +62,7 @@
     "read_agent_artifact_chunk",
     "get_model_provider_snapshot",
     "get_agent_settings_status",
+    "set_local_task_launch_override",
     "get_user_layer_status",
     "build_user_layer",
     "activate_user_layer",

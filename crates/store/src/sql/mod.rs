@@ -105,7 +105,8 @@ pub use local_checks::{
     remove_local_check_definition, validate_local_check_definition,
 };
 pub use local_task_launch_profile::{
-    LocalTaskLaunchOverride, load_local_task_launch_override, put_local_task_launch_override,
+    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
+    put_local_task_launch_override,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{

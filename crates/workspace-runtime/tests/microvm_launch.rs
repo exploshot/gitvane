@@ -33,7 +33,7 @@ use store::{AccountRegistryMutation, NewMicroVmRecord, open_app_sql_store};
 use tokio::sync::watch;
 use tokio::time::timeout;
 use workspace_runtime::agent_run_launch::{
-    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in,
+    LOCAL_TASK_PROFILE, RunLaunchConfig, login_shell_directories_in, set_local_task_launch_override,
 };
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
@@ -287,7 +287,7 @@ fn persisted_local_task_profile_and_invalid_override() {
         guest_arguments: Vec::new(),
         guest_environment_names: Vec::new(),
     };
-    store::put_local_task_launch_override(&store, &profile).expect("persisted profile");
+    set_local_task_launch_override(&store, Some(profile.clone())).expect("persisted profile");
     drop(store);
     let store = open_app_sql_store(directory.path()).expect("reopened store");
     let launch = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
@@ -301,6 +301,17 @@ fn persisted_local_task_profile_and_invalid_override() {
     );
 
     profile.program = directory.path().join("missing-program");
+    assert!(matches!(
+        set_local_task_launch_override(&store, Some(profile.clone())),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        store::load_local_task_launch_override(&store)
+            .expect("unchanged override")
+            .expect("saved override")
+            .program,
+        PathBuf::from(HOST_PROGRAM)
+    );
     store::put_local_task_launch_override(&store, &profile).expect("invalid override stored");
     let invalid = RunLaunchConfig::from_store_and_host_environment(&store).expect("launch config");
     assert!(matches!(
@@ -311,6 +322,8 @@ fn persisted_local_task_profile_and_invalid_override() {
         invalid.resolve_guest_run(AgentCli::Codex),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
     ));
+    set_local_task_launch_override(&store, None).expect("cleared profile");
+    assert!(store::load_local_task_launch_override(&store).expect("cleared override").is_none());
 }
 
 #[test]

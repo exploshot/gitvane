@@ -190,7 +190,8 @@ pub use schema::{
     durable_table_registry, worktree_view_state_key,
 };
 pub use sql::{
-    LocalTaskLaunchOverride, load_local_task_launch_override, put_local_task_launch_override,
+    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
+    put_local_task_launch_override,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,

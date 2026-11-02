@@ -41,12 +41,13 @@ use std::sync::{Arc, Mutex};
 use store::{AccountRegistryMutation, open_app_sql_store};
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_accounts::configured_pool;
-#[cfg(unix)]
-use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::MicroVmBundle;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunMcpHost, RunServices};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::repository_scope::RepositoryScope;
+#[cfg(unix)]
+#[path = "../../workspace-runtime/tests/support/installed_guest_image.rs"]
+mod installed_guest_image;
 
 const RUN_ID_BYTES: [u8; 16] = [7; 16];
 const TASK_REF: &str = "NGG-1536";
@@ -60,6 +61,8 @@ const VALID_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm
 const EXPIRED_ACCESS_TOKEN: &str = "e30.eyJleHAiOjk0NjY4NDgwMCwiaHR0cHM6Ly9hcGkub3BlbmFpLmNvbS9hdXRoIjp7ImNoYXRncHRfYWNjb3VudF9pZCI6ImZpeHR1cmUtYWNjb3VudCJ9fQ.c2ln";
 #[cfg(unix)]
 const FRESH_LOCAL_TASK_CHILD: &str = "GITVANE_FRESH_LOCAL_TASK_CHILD";
+#[cfg(unix)]
+const FRESH_LOCAL_TASK_DIGEST: &str = "GITVANE_FRESH_LOCAL_TASK_DIGEST";
 #[cfg(unix)]
 const FRESH_LOCAL_TASK_CLI: &[u8] = b"#!/bin/sh\nexit 0\n";
 #[cfg(unix)]
@@ -571,6 +574,26 @@ struct TestIsolationProbe;
 
 struct AvailableIsolationProbe;
 
+#[cfg(unix)]
+struct InstalledFixtureProbe {
+    digest: String,
+}
+
+#[cfg(unix)]
+impl RunServiceIsolationProbe for InstalledFixtureProbe {
+    fn virtualization_available(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn locate_bundle(
+        &self,
+        resource_dir: &std::path::Path,
+        app_data_dir: &std::path::Path,
+    ) -> Result<Option<MicroVmBundle>> {
+        Ok(Some(installed_guest_image::locate(resource_dir, app_data_dir, &self.digest)))
+    }
+}
+
 impl RunServiceIsolationProbe for AvailableIsolationProbe {
     fn virtualization_available(&self) -> Result<()> {
         Ok(())
@@ -628,6 +651,10 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
         services.micro_vm_refusal_for(RunKind::Reviewer, None).expect("missing image"),
         Some(MicroVmRefusal::MissingGuestImage)
     );
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("missing image status"),
+        (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
     std::fs::create_dir_all(directory.path().join("guest-image")).expect("guest directory");
     std::fs::write(directory.path().join("guest-image/manifest.json"), b"invalid manifest")
         .expect("guest manifest");
@@ -649,6 +676,7 @@ fn desktop_setup_detects_invalid_image_installed_after_startup_without_restart()
 fn fresh_run_services_resolve_default_local_task_profile_without_override() {
     if let Some(directory) = std::env::var_os(FRESH_LOCAL_TASK_CHILD) {
         let directory = std::path::PathBuf::from(directory);
+        let digest = std::env::var(FRESH_LOCAL_TASK_DIGEST).expect("fixture digest");
         let store = Arc::new(open_app_sql_store(&directory).expect("sql store"));
         assert!(
             store::load_local_task_launch_override(store.as_ref())
@@ -669,23 +697,23 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
                 RunServiceIntegrations {
                     mcp_host: Arc::new(TestMcpHost),
                     bus: None,
-                    isolation_probe: Some(Arc::new(AvailableIsolationProbe)),
+                    isolation_probe: Some(Arc::new(InstalledFixtureProbe {
+                        digest: digest.clone(),
+                    })),
                 },
             )
             .expect("fresh run services")
             .0
         };
         let ready = start();
-        let profile = RunLaunchConfig::from_store_and_host_environment(store.as_ref())
-            .expect("default launch configuration")
-            .resolve_guest_run(AgentCli::Codex)
-            .expect("default local task profile");
+        let profile =
+            ready.resolved_guest_run_launch(AgentCli::Codex).expect("default local task profile");
         assert_eq!(profile.profile.program, "codex");
         assert!(profile.profile.arguments.is_empty());
         assert!(profile.profile.environment_names.is_empty());
         assert_eq!(
             ready.isolation_status_for(RunKind::LocalTask, None).expect("default status"),
-            (None, Some(MicroVmRefusal::MissingLaunchProfile))
+            (Some(IsolationClass::MicroVm), None)
         );
 
         let invalid_profile = store::LocalTaskLaunchOverride {
@@ -714,10 +742,13 @@ fn fresh_run_services_resolve_default_local_task_profile_without_override() {
     std::fs::write(&cli, FRESH_LOCAL_TASK_CLI).expect("CLI executable");
     std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(FRESH_LOCAL_TASK_CLI_MODE))
         .expect("CLI permissions");
-    std::fs::create_dir(directory.path().join("resources")).expect("resources directory");
+    let resources = directory.path().join("resources");
+    std::fs::create_dir(&resources).expect("resources directory");
+    let digest = installed_guest_image::install(&resources, directory.path());
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
         .args(["--exact", "fresh_run_services_resolve_default_local_task_profile_without_override"])
         .env(FRESH_LOCAL_TASK_CHILD, directory.path())
+        .env(FRESH_LOCAL_TASK_DIGEST, digest)
         .env("PATH", &bin)
         .env("HOME", directory.path())
         .env_remove("GITVANE_AGENT_RUNNER_PROFILES")

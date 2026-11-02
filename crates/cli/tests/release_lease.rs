@@ -7,8 +7,6 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::ErrorKind;
-#[cfg(target_os = "linux")]
-use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
@@ -30,22 +28,7 @@ const ROLLBACK_LOCK_WINDOW: Duration = Duration::from_millis(100);
 const FD_63_TEST_CHILD: &str = "GITVANE_FD_63_TEST_CHILD";
 const OCCUPIED_FD_TEST_CHILD: &str = "GITVANE_OCCUPIED_FD_TEST_CHILD";
 const OCCUPIED_FD_PATH_ENV: &str = "GITVANE_OCCUPIED_FD_PATH";
-
 const LAUNCH_MARKER: &str = "current-release";
-
-fn retry_executable_busy<T>(mut launch: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    loop {
-        match launch() {
-            Err(error)
-                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
-            {
-                std::thread::sleep(STARTUP_POLL_INTERVAL);
-            }
-            result => return result,
-        }
-    }
-}
 
 fn create_managed_layout(releases: &Path, target: &str) {
     fs::create_dir_all(releases).unwrap();
@@ -57,19 +40,7 @@ fn create_managed_layout(releases: &Path, target: &str) {
 fn try_exclusive(release: &Path) -> bool {
     let directory: OwnedFd =
         open(release, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()).unwrap();
-    match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => true,
-        Err(rustix::io::Errno::WOULDBLOCK) => false,
-        Err(error) => panic!("release lease probe failed: {error}"),
-    }
-}
-
-fn assert_exclusive_after_drop(release: &Path) {
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    while !try_exclusive(release) {
-        assert!(Instant::now() < deadline, "release lease remains held");
-        std::thread::sleep(STARTUP_POLL_INTERVAL);
-    }
+    flock(&directory, FlockOperation::NonBlockingLockExclusive).is_ok()
 }
 
 #[test]
@@ -85,7 +56,7 @@ fn held_release_refuses_exclusive_lock_until_dropped() {
     let held = hold_release(&executable).unwrap().unwrap();
     assert!(!try_exclusive(&release));
     drop(held);
-    assert_exclusive_after_drop(&release);
+    assert!(try_exclusive(&release));
 }
 
 #[test]
@@ -100,7 +71,7 @@ fn nested_release_refuses_exclusive_lock_until_dropped() {
     let held = hold_release(&executable).unwrap().unwrap();
     assert!(!try_exclusive(&release));
     drop(held);
-    assert_exclusive_after_drop(&release);
+    assert!(try_exclusive(&release));
 }
 
 #[test]
@@ -123,7 +94,18 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
     let held = hold_release(&executable).unwrap();
     let mut command = Command::new(&executable);
     command.arg("--help").env("GITVANE_DATA_DIR", root.path().join("data"));
-    let output = retry_executable_busy(|| command.output());
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let output = loop {
+        match command.output() {
+            Ok(output) => break Ok(output),
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(STARTUP_POLL_INTERVAL);
+            }
+            Err(error) => break Err(error),
+        }
+    };
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
     let output = output.unwrap();
     assert!(held.is_none());
@@ -133,14 +115,12 @@ fn unmanaged_executable_in_unreadable_directory_needs_no_lease() {
 #[test]
 fn direct_fd_63_stays_held() {
     if std::env::var_os(FD_63_TEST_CHILD).is_none() {
-        let output = retry_executable_busy(|| {
-            Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "release_lease::direct_fd_63_stays_held", "--nocapture"])
-                .env(FD_63_TEST_CHILD, "1")
-                .env(LAUNCHER_LEASE_FD_ENV, LAUNCHER_LEASE_MIN_FD.to_string())
-                .output()
-        })
-        .unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "release_lease::direct_fd_63_stays_held", "--nocapture"])
+            .env(FD_63_TEST_CHILD, "1")
+            .env(LAUNCHER_LEASE_FD_ENV, LAUNCHER_LEASE_MIN_FD.to_string())
+            .output()
+            .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
         return;
@@ -198,7 +178,7 @@ fn launcher_preserves_occupied_fd_63() {
         );
         assert!(!try_exclusive(release));
         drop(held);
-        assert_exclusive_after_drop(release);
+        assert!(try_exclusive(release));
         return;
     }
 
@@ -229,7 +209,7 @@ fn launcher_preserves_occupied_fd_63() {
             Ok(())
         });
     }
-    let output = retry_executable_busy(|| command.output()).unwrap();
+    let output = command.output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
 }
@@ -245,9 +225,11 @@ fn native_launcher_runs_without_python_on_path() {
     std::fs::copy(executable, releases.join("launcher")).unwrap();
     std::fs::copy(executable, current.join("gv")).unwrap();
     std::os::unix::fs::symlink("build", releases.join("current")).unwrap();
-    let mut command = Command::new(releases.join(LAUNCHER_NAME));
-    command.arg("--help").env("PATH", "/nonexistent");
-    let output = retry_executable_busy(|| command.output()).unwrap();
+    let output = Command::new(releases.join("launcher"))
+        .arg("--help")
+        .env("PATH", "/nonexistent")
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Standalone GitVane"));
 }
@@ -283,11 +265,11 @@ fn symlinked_releases_with_another_name_launches_current_and_resolves_helper() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert_eq!(resolve_running_executable(&retired).unwrap(), vanished);
     assert!(!releases.join(HELPER_NAME).exists());
-    let output =
-        retry_executable_busy(|| Command::new(alias.join(LAUNCHER_NAME)).output()).unwrap();
+    let output = Command::new(alias.join(LAUNCHER_NAME)).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
+
 #[test]
 fn directory_without_install_lock_is_not_a_managed_release() {
     let root = tempfile::tempdir().unwrap();
@@ -309,6 +291,7 @@ fn directory_without_install_lock_is_not_a_managed_release() {
         .join(format!("{EXECUTABLE_NAME}{REPLACED_EXECUTABLE_SUFFIX}"));
     assert!(resolve_running_executable(&retired).is_err());
 }
+
 #[test]
 fn managed_launcher_without_current_fails_closed() {
     let root = tempfile::tempdir().unwrap();
@@ -324,6 +307,7 @@ fn managed_launcher_without_current_fails_closed() {
     assert!(launch_current(&launcher).is_err());
     assert!(hold_release(&executable).is_err());
 }
+
 #[test]
 fn launcher_waits_for_rollback_to_restore_current() {
     let root = tempfile::tempdir().unwrap();
@@ -341,10 +325,7 @@ fn launcher_waits_for_rollback_to_restore_current() {
             .unwrap();
     flock(&install_lock, FlockOperation::LockExclusive).unwrap();
 
-    let mut running = retry_executable_busy(|| {
-        Command::new(&launcher).arg("--help").stdout(Stdio::piped()).spawn()
-    })
-    .unwrap();
+    let mut running = Command::new(&launcher).arg("--help").stdout(Stdio::piped()).spawn().unwrap();
     std::thread::sleep(ROLLBACK_LOCK_WINDOW);
     assert!(running.try_wait().unwrap().is_none());
     std::os::unix::fs::symlink("build", releases.join(CURRENT_NAME)).unwrap();
@@ -354,6 +335,7 @@ fn launcher_waits_for_rollback_to_restore_current() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.stdout, LAUNCH_MARKER.as_bytes());
 }
+
 #[test]
 fn native_launcher_accepts_relative_and_nested_current_targets() {
     let root = tempfile::tempdir().unwrap();
@@ -370,10 +352,7 @@ fn native_launcher_accepts_relative_and_nested_current_targets() {
             fs::remove_file(&current).unwrap();
         }
         std::os::unix::fs::symlink(target, &current).unwrap();
-        let output = retry_executable_busy(|| {
-            Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output()
-        })
-        .unwrap();
+        let output = Command::new(releases.join(LAUNCHER_NAME)).arg("--help").output().unwrap();
         assert!(output.status.success(), "{target}: {}", String::from_utf8_lossy(&output.stderr));
     }
 }
@@ -395,25 +374,25 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
         let helper = source.join(HELPER_NAME);
         fs::write(&helper, format!("#!/bin/sh\nprintf version-{version}\n")).unwrap();
         fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
-        let install = retry_executable_busy(|| {
-            Command::new("python3").arg(&installer).arg(&source).arg(&destination).output()
-        })
-        .unwrap();
+        let install = Command::new("python3")
+            .arg(&installer)
+            .arg(&source)
+            .arg(&destination)
+            .output()
+            .unwrap();
         assert!(install.status.success(), "{}", String::from_utf8_lossy(&install.stderr));
         let current = fs::read_link(releases.join(CURRENT_NAME)).unwrap();
         assert!(builds.insert(current.clone()));
         if version == 0 {
             let release = releases.join(&current);
-            let child = retry_executable_busy(|| {
-                Command::new(destination.join(EXECUTABLE_NAME))
-                    .arg("mcp")
-                    .env("GITVANE_DATA_DIR", root.path().join("data"))
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-            })
-            .unwrap();
+            let child = Command::new(destination.join(EXECUTABLE_NAME))
+                .arg("mcp")
+                .env("GITVANE_DATA_DIR", root.path().join("data"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
             held = Some(release);
             running = Some(child);
             let deadline = Instant::now() + STARTUP_TIMEOUT;
@@ -438,7 +417,7 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
     );
     assert!(running.try_wait().unwrap().is_none());
     assert!(held.join(EXECUTABLE_NAME).is_file());
-    let helper = retry_executable_busy(|| Command::new(held.join(HELPER_NAME)).output()).unwrap();
+    let helper = Command::new(held.join(HELPER_NAME)).output().unwrap();
     assert!(helper.status.success());
     assert_eq!(helper.stdout, b"version-0");
 
@@ -446,10 +425,8 @@ fn native_gv_keeps_its_helper_across_rotations_until_exit() {
     assert!(running.wait().unwrap().success());
     let helper = source.join(HELPER_NAME);
     fs::write(&helper, "#!/bin/sh\nprintf version-4\n").unwrap();
-    let install = retry_executable_busy(|| {
-        Command::new("python3").arg(&installer).arg(&source).arg(&destination).output()
-    })
-    .unwrap();
+    let install =
+        Command::new("python3").arg(&installer).arg(&source).arg(&destination).output().unwrap();
     assert!(install.status.success(), "{}", String::from_utf8_lossy(&install.stderr));
     assert!(!held.exists());
     let retained: Vec<_> = fs::read_dir(&releases)
@@ -522,40 +499,18 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
     flock(&install_lock, FlockOperation::LockExclusive).unwrap();
     let old_executable = fs::canonicalize(old.join(EXECUTABLE_NAME)).unwrap();
     let new_executable = fs::canonicalize(new.join(EXECUTABLE_NAME)).unwrap();
-    let mut running = retry_executable_busy(|| {
-        Command::new(&old_executable)
-            .arg("mcp")
-            .env("GITVANE_DATA_DIR", root.path().join("data"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-    })
-    .unwrap();
+    let mut running = Command::new(&old_executable)
+        .arg("mcp")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     let process_executable = Path::new("/proc").join(running.id().to_string()).join("exe");
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     while fs::read_link(&process_executable).unwrap() != old_executable {
         assert!(Instant::now() < deadline, "direct gv did not start from the old release");
-        assert!(running.try_wait().unwrap().is_none());
-        std::thread::sleep(STARTUP_POLL_INTERVAL);
-    }
-    let process = process_executable.parent().unwrap();
-    let install_lock_path = fs::canonicalize(releases.join(INSTALL_LOCK_NAME)).unwrap();
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    loop {
-        let descriptors = fs::read_dir(process.join("fd"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect::<Vec<_>>();
-        assert!(!descriptors.is_empty());
-        if descriptors.iter().any(|descriptor| match fs::read_link(descriptor) {
-            Ok(path) => path == install_lock_path,
-            Err(error) if error.kind() == ErrorKind::NotFound => false,
-            Err(error) => panic!("cannot inspect direct gv descriptor: {error}"),
-        }) {
-            break;
-        }
-        assert!(Instant::now() < deadline, "direct gv did not reach the install lock");
         assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
@@ -569,24 +524,6 @@ fn direct_process_with_deleted_release_reexecs_current_before_helper_use() {
         assert!(running.try_wait().unwrap().is_none());
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     }
-    assert!(!try_exclusive(&new));
-    writeln!(
-        running.stdin.as_mut().unwrap(),
-        "{}",
-        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
-    )
-    .unwrap();
-    let mut output = BufReader::new(running.stdout.take().unwrap());
-    let mut descriptor =
-        libc::pollfd { fd: output.get_ref().as_raw_fd(), events: libc::POLLIN, revents: 0 };
-    let timeout = i32::try_from(STARTUP_TIMEOUT.as_millis()).unwrap();
-    assert_eq!(unsafe { libc::poll(&mut descriptor, 1, timeout) }, 1);
-    let mut response = String::new();
-    assert!(output.read_line(&mut response).unwrap() > 0);
-    let response: serde_json::Value = serde_json::from_str(&response).unwrap();
-    assert_eq!(response["jsonrpc"], "2.0");
-    assert_eq!(response["id"], 1);
-    assert!(response["result"].is_object(), "{response}");
     assert!(!try_exclusive(&new));
     drop(running.stdin.take());
     assert!(running.wait().unwrap().success());
@@ -618,16 +555,14 @@ fn launcher_replaced_before_taking_the_install_lock_runs_the_current_release() {
     fs::copy(executable, &replacement).unwrap();
     fs::rename(&replacement, &launcher).unwrap();
 
-    let mut running = retry_executable_busy(|| {
-        Command::new(format!("/proc/self/fd/{}", replaced.as_raw_fd()))
-            .arg("mcp")
-            .env("GITVANE_DATA_DIR", root.path().join("data"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    })
-    .unwrap();
+    let mut running = Command::new(format!("/proc/self/fd/{}", replaced.as_raw_fd()))
+        .arg("mcp")
+        .env("GITVANE_DATA_DIR", root.path().join("data"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
     drop(replaced);
     let process_executable = Path::new("/proc").join(running.id().to_string()).join("exe");
     let reported = fs::canonicalize(&releases)

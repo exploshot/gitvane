@@ -86,3 +86,12 @@ pub fn put_local_task_launch_override(
         Ok(())
     })
 }
+
+pub fn clear_local_task_launch_override(store: &SqlStore) -> Result<()> {
+    store.call_blocking(|connection| {
+        diesel::delete(local_task_launch_profile::table)
+            .execute(connection)
+            .map_err(|error| map_backend_error(OPERATION, TABLE, error))?;
+        Ok(())
+    })
+}

@@ -215,6 +215,20 @@ pub async fn get_agent_settings_status(
     })
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn set_local_task_launch_override(
+    profile_json: Option<String>,
+    services: State<'_, Arc<RunServices>>,
+) -> std::result::Result<(), IpcError> {
+    let profile = profile_json
+        .as_deref()
+        .map(workspace_runtime::agent_run_launch::parse_local_task_launch_override)
+        .transpose()
+        .map_err(IpcError::from)?;
+    services.set_local_task_launch_override(profile).map_err(IpcError::from)
+}
+
 async fn require_granted_run(
     store: &store::SqlStore,
     run_id: AgentRunId,

@@ -321,6 +321,28 @@ impl RunLaunchConfig {
     }
 }
 
+pub fn parse_local_task_launch_override(raw: &str) -> Result<store::LocalTaskLaunchOverride> {
+    if raw.len() > store::DURABLE_RECORD_BUDGET_BYTES {
+        return Err(invalid_profile());
+    }
+    serde_json::from_str(raw).map_err(|_| invalid_profile())
+}
+
+pub fn set_local_task_launch_override(
+    store: &store::SqlStore,
+    profile: Option<store::LocalTaskLaunchOverride>,
+) -> Result<RunLaunchConfig> {
+    let mut config = RunLaunchConfig::from_host_environment();
+    match profile {
+        Some(profile) => {
+            config.apply_persisted_override(profile.clone())?;
+            store::put_local_task_launch_override(store, &profile)?;
+        }
+        None => store::clear_local_task_launch_override(store)?,
+    }
+    Ok(config)
+}
+
 fn validate_host_executable(program: &Path) -> Result<()> {
     let metadata = match std::fs::metadata(program) {
         Ok(metadata) => metadata,

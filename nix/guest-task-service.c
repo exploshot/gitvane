@@ -65,6 +65,7 @@
 #define RESUME_ARGUMENTS 2
 #define MAX_OUTPUT_UPDATES 256
 #define RESERVED_OUTPUT_UPDATES 2
+#define MIN_OUTPUT_UPDATES 68
 #define MAX_RUNTIME_MS (24U * 60U * 60U * 1000U)
 #define POLL_INTERVAL_MS 100
 #define ACK_TIMEOUT_MS 10000
@@ -814,7 +815,7 @@ static int parse_task(uint8_t *bytes, uint32_t length, struct task *task)
         || bytes[PREVIEW_FLAG_OFFSET] == WORKSPACE_AGENT_GIT;
     if (task->input_length > MAX_INPUT_BYTES
         || task->runtime_ms == 0 || task->runtime_ms > MAX_RUNTIME_MS
-        || task->output_updates <= RESERVED_OUTPUT_UPDATES
+        || task->output_updates < MIN_OUTPUT_UPDATES
         || task->output_updates > MAX_OUTPUT_UPDATES
         || task->max_processes == 0 || task->max_processes > MAX_PROCESS_CAP
         || bytes[PREVIEW_FLAG_OFFSET] > WORKSPACE_AGENT_GIT

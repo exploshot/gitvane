@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 
 use agents::conflict_delivery::guest_stdin_bytes;
 use agents::microvm::task_protocol::{
-    DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP, encode_cli_request,
-    encode_inbox_doorbell, encode_request, supported_executable, supported_preview_command,
+    DEFAULT_PROCESS_CAP, GuestTaskProtocol, MAX_OUTPUT_BYTES, MAX_PROCESS_CAP,
+    MIN_GUEST_OUTPUT_UPDATES, encode_cli_request, encode_inbox_doorbell, encode_request,
+    supported_executable, supported_preview_command,
 };
 use agents::{
     GuestCommandSpec, GuestStdinMode, GuestTask, MAX_WORKER_OUTPUT_UPDATES,
@@ -124,7 +125,7 @@ fn agent_environment_request_requires_overlay_mode() {
 const DOORBELL_REVISION: u64 = 17;
 const TEST_RUNTIME: Duration = Duration::from_millis(2345);
 const TEST_WINDOW: Duration = Duration::from_secs(2);
-const TEST_OUTPUT_UPDATES: usize = 3;
+const TEST_OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
 const TEST_ARGUMENTS: [&str; 2] = ["-c", "$(touch /tmp/should-not-run); 'literal'"];
 const TEST_ENVIRONMENT: [(&str, &str); 2] = [("LANG", "C"), ("TASK_FLAG", "a=b")];
 const REQUEST_PREFIX_BYTES: usize = 4;
@@ -260,7 +261,7 @@ fn guest_task_start_matches_c_service_golden_bytes() {
             max_runtime: Duration::from_millis(2000),
             termination_grace: TEST_WINDOW,
             drain_deadline: TEST_WINDOW,
-            output_updates: 3,
+            output_updates: TEST_OUTPUT_UPDATES,
         },
     })
     .expect("task");
@@ -457,6 +458,8 @@ fn preflight_rejects_submillisecond_runtime_and_invalid_output_bound() {
     let rejected = [
         encode_request(&task("/bin/cat", Duration::from_micros(1), TEST_OUTPUT_UPDATES)),
         GuestTaskProtocol::with_output_updates(0).map(|_| Vec::new()),
+        GuestTaskProtocol::with_output_updates(MIN_GUEST_OUTPUT_UPDATES - 1).map(|_| Vec::new()),
+        encode_request(&task("/bin/cat", TEST_RUNTIME, MIN_GUEST_OUTPUT_UPDATES - 1)),
     ];
     assert!(!rejected.is_empty());
     assert!(rejected.iter().all(|result| matches!(
@@ -472,6 +475,13 @@ fn preflight_rejects_submillisecond_runtime_and_invalid_output_bound() {
 fn completion_decoder_enforces_output_updates_and_keeps_terminal() {
     let mut protocol = GuestTaskProtocol::with_output_updates(TEST_OUTPUT_UPDATES).expect("limit");
     assert!(matches!(protocol.decode_event(&[1, b'a']), Ok((SessionEvent::Stdout { .. }, false))));
+    let remaining = TEST_OUTPUT_UPDATES - (MIN_WORKER_OUTPUT_UPDATES - 1) - 1;
+    for _ in 0..remaining {
+        assert!(matches!(
+            protocol.decode_event(&[1, b'a']),
+            Ok((SessionEvent::Stdout { .. }, false))
+        ));
+    }
     assert!(matches!(
         protocol.decode_event(&[2, b'b']),
         Err(Error::MicroVmRefused {
@@ -630,6 +640,13 @@ fn guest_and_host_output_bounds_agree() {
     assert_eq!(guest_define("OUTPUT_CHUNK_BYTES"), MAX_WORKER_OUTPUT_CHUNK_BYTES);
     assert_eq!(guest_define("MAX_OUTPUT_UPDATES"), MAX_WORKER_OUTPUT_UPDATES);
     assert_eq!(guest_define("RESERVED_OUTPUT_UPDATES"), MIN_WORKER_OUTPUT_UPDATES - 1);
+    assert_eq!(guest_define("MIN_OUTPUT_UPDATES"), MIN_GUEST_OUTPUT_UPDATES);
+    assert_eq!(
+        MIN_GUEST_OUTPUT_UPDATES,
+        MAX_OUTPUT_BYTES.div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES)
+            + guest_define("OUTPUT_STREAM_COUNT")
+            + guest_define("RESERVED_OUTPUT_UPDATES")
+    );
     assert_eq!(guest_define("STDOUT_FRAME_KIND"), usize::from(GUEST_STDOUT_KIND));
     assert_eq!(guest_define("STDERR_FRAME_KIND"), usize::from(GUEST_STDERR_KIND));
     let full_chunks = MAX_OUTPUT_BYTES.div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES);

@@ -14,6 +14,7 @@ DEFINITIONS = (
     'MAX_OUTPUT_BYTES',
     'OUTPUT_CHUNK_BYTES',
     'OUTPUT_STREAM_COUNT',
+    'MIN_OUTPUT_UPDATES',
     'STDOUT_FRAME_KIND',
     'STDERR_FRAME_KIND',
     'OUTPUT_KEEP',
@@ -30,9 +31,6 @@ SMALL_WRITE_BYTES = 100
 SMALL_ERROR_WRITE_COUNT = 300
 SMALL_ERROR_WRITE_BYTES = 10
 CAP_WRITE_BYTES = 256
-TIGHT_FRAME_LIMIT = 1
-TIGHT_WRITE_COUNT = 300
-TIGHT_WRITE_BYTES = 10
 REPORT_FIELDS = (
     'frames', 'sent', 'dropped', 'stdout', 'stderr',
     'mismatches', 'oversized', 'partials',
@@ -161,6 +159,15 @@ class GuestOutputBudgetTests(unittest.TestCase):
         cls.frame_limit = (
             constant(source, 'MAX_OUTPUT_UPDATES') - constant(source, 'RESERVED_OUTPUT_UPDATES')
         )
+        cls.min_frame_limit = (
+            constant(source, 'MIN_OUTPUT_UPDATES') - constant(source, 'RESERVED_OUTPUT_UPDATES')
+        )
+        required_frames = (
+            (cls.max_bytes + cls.chunk_bytes - 1) // cls.chunk_bytes
+            + constant(source, 'OUTPUT_STREAM_COUNT')
+        )
+        if cls.min_frame_limit != required_frames:
+            raise AssertionError('minimum frame budget cannot carry the byte cap')
         harness = '\n'.join([
             '#define _POSIX_C_SOURCE 200809L',
             '#include <errno.h>',
@@ -233,16 +240,46 @@ class GuestOutputBudgetTests(unittest.TestCase):
         self.assertEqual(report['dropped'], 1)
         self.assertEqual(report['mismatches'], 0)
 
-    def test_a_tight_frame_budget_stays_bounded(self):
-        self.assertGreater(TIGHT_WRITE_COUNT, TIGHT_FRAME_LIMIT)
+    def test_minimum_valid_frame_budget_delivers_16k_plus_one(self):
+        writes = self.chunk_bytes + 1
+        self.assertGreater(writes, self.min_frame_limit)
         report = self.run_budget(
-            TIGHT_FRAME_LIMIT, TIGHT_WRITE_COUNT, TIGHT_WRITE_BYTES,
-            TIGHT_WRITE_COUNT, TIGHT_WRITE_BYTES,
+            self.min_frame_limit, writes, 1, 0, 0,
         )
-        self.assertEqual(report['frames'], TIGHT_FRAME_LIMIT)
-        self.assertEqual(report['stdout'], TIGHT_WRITE_COUNT * TIGHT_WRITE_BYTES)
-        self.assertEqual(report['dropped'], TIGHT_WRITE_COUNT * TIGHT_WRITE_BYTES)
+        self.assertLessEqual(report['frames'], self.min_frame_limit)
+        self.assertEqual(report['stdout'], writes)
+        self.assertEqual(report['sent'], writes)
+        self.assertEqual(report['dropped'], 0)
         self.assertEqual(report['stderr'], 0)
+        self.assertEqual(report['mismatches'], 0)
+
+    def test_minimum_valid_frame_budget_delivers_the_byte_cap(self):
+        writes = self.max_bytes // CAP_WRITE_BYTES
+        self.assertGreater(writes, self.min_frame_limit)
+        report = self.run_budget(self.min_frame_limit, writes, CAP_WRITE_BYTES, 0, 0)
+        self.assertLessEqual(report['frames'], self.min_frame_limit)
+        self.assertEqual(report['sent'], self.max_bytes)
+        self.assertEqual(report['stdout'], self.max_bytes)
+        self.assertEqual(report['dropped'], 0)
+        self.assertEqual(report['mismatches'], 0)
+
+    def test_minimum_valid_frame_budget_preserves_both_streams(self):
+        writes = self.max_bytes // CAP_WRITE_BYTES - 1
+        tail = CAP_WRITE_BYTES - 1
+        report = self.run_budget(self.min_frame_limit, writes, CAP_WRITE_BYTES, 1, tail)
+        self.assertLessEqual(report['frames'], self.min_frame_limit)
+        self.assertEqual(report['sent'], self.max_bytes - 1)
+        self.assertEqual(report['stdout'], writes * CAP_WRITE_BYTES)
+        self.assertEqual(report['stderr'], tail)
+        self.assertEqual(report['dropped'], 0)
+        self.assertEqual(report['mismatches'], 0)
+
+    def test_minimum_valid_frame_budget_truncates_above_the_byte_cap(self):
+        writes = self.max_bytes // CAP_WRITE_BYTES
+        report = self.run_budget(self.min_frame_limit, writes, CAP_WRITE_BYTES, 1, 1)
+        self.assertLessEqual(report['frames'], self.min_frame_limit)
+        self.assertEqual(report['sent'], self.max_bytes)
+        self.assertEqual(report['dropped'], 1)
         self.assertEqual(report['mismatches'], 0)
 
 

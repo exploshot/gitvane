@@ -12,12 +12,13 @@ use shared_errors::{
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EventBytes, GuestExit, SessionEvent};
 use shared_types::preview::PreviewCommand;
+use shared_types::remote_workers::MAX_WORKER_OUTPUT_CHUNK_BYTES;
 
 use crate::conflict_delivery::{self, ConflictBundleFile};
 use crate::{
     GuestCommandSpec, GuestTask, MAX_WORKER_OUTPUT_UPDATES, MAX_WORKER_PROCESS_RUNTIME,
-    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, MIN_WORKER_OUTPUT_UPDATES,
-    WorkerProcessLaunch, WorkerProcessLimits, WorkerProcessProfile,
+    MAX_WORKER_PROFILE_ARGUMENTS, MAX_WORKER_PROFILE_ENVIRONMENT, WorkerProcessLaunch,
+    WorkerProcessLimits, WorkerProcessProfile,
 };
 
 const REQUEST_MAGIC: &[u8; 4] = b"GVT1";
@@ -62,6 +63,11 @@ const TIMEOUT_KIND: u8 = 5;
 const TRUNCATED_BYTES: usize = 9;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
+const OUTPUT_STREAM_COUNT: usize = 2;
+pub const MIN_GUEST_OUTPUT_UPDATES: usize = (MAX_OUTPUT_BYTES + MAX_WORKER_OUTPUT_CHUNK_BYTES - 1)
+    / MAX_WORKER_OUTPUT_CHUNK_BYTES
+    + OUTPUT_STREAM_COUNT
+    + RESERVED_OUTPUT_UPDATES;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");
 const DOORBELL_RUNTIME: Duration = Duration::from_secs(2);
 pub const OUTPUT_FRAME_DRAIN: Duration = Duration::from_secs(1);
@@ -107,7 +113,7 @@ pub fn encode_inbox_doorbell(revision: u64) -> Result<Vec<u8>> {
             max_runtime: DOORBELL_RUNTIME,
             termination_grace: DOORBELL_RUNTIME,
             drain_deadline: DOORBELL_RUNTIME,
-            output_updates: MIN_WORKER_OUTPUT_UPDATES,
+            output_updates: MIN_GUEST_OUTPUT_UPDATES,
         },
     })
     .map_err(|_| invalid(MicroVmStage::Preflight))?;
@@ -134,7 +140,7 @@ impl GuestTaskProtocol {
     }
 
     pub fn with_output_updates(updates: usize) -> Result<Self> {
-        if !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&updates) {
+        if !(MIN_GUEST_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&updates) {
             return Err(invalid(MicroVmStage::Preflight));
         }
         Ok(Self {
@@ -461,7 +467,7 @@ fn encode_fields(
         || profile.environment().len() > MAX_WORKER_PROFILE_ENVIRONMENT
         || limits.max_runtime.is_zero()
         || limits.max_runtime > MAX_WORKER_PROCESS_RUNTIME
-        || !(MIN_WORKER_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&limits.output_updates)
+        || !(MIN_GUEST_OUTPUT_UPDATES..=MAX_WORKER_OUTPUT_UPDATES).contains(&limits.output_updates)
     {
         return Err(invalid(MicroVmStage::Preflight));
     }

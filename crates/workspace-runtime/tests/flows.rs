@@ -2809,7 +2809,7 @@ async fn remote_start_rejects_builtin_definition_before_catalog_write() {
     let result = service
         .start_remote(spoofed.id.clone(), 1, package(), Some(Box::new(spoofed.clone())))
         .await;
-    assert!(matches!(result, Err(Error::Flow { .. })));
+    assert_flow_rejection(result, FlowRejection::ExecutionChanged);
     assert_flow_rejection(store.get_flow(spoofed.id).await, FlowRejection::NotFound);
 }
 

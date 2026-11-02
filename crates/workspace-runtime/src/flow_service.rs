@@ -378,6 +378,14 @@ impl FlowService {
         if definition.as_ref().is_some_and(|definition| definition.id != flow_id) {
             return Err(rejected(FlowRejection::Identity));
         }
+        if version == flows::BUILTIN_FLOW_VERSION
+            && definition.as_ref().is_some_and(|definition| {
+                definition.id == flows::BUILTIN_FLOW_ID
+                    && definition.as_ref() != &flows::built_in_definition()
+            })
+        {
+            return Err(rejected(FlowRejection::ExecutionChanged));
+        }
         let repository_missing = match self.runner.admit_repository(&package.repository_path) {
             Ok(()) => false,
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => true,

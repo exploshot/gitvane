@@ -7713,7 +7713,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     assert_eq!(fixture.services.get(oversized_id).await.expect("terminal run"), failed);
     let queued = fixture
         .services
-        .admit_queued_for_test(queued_oversized)
+        .admit_queued_and_dispatch_for_test(queued_oversized)
         .await
         .expect("queued oversized run");
     let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
@@ -7740,7 +7740,11 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     let mut legacy = request(&fixture.path);
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;
-    let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
+    let queued = fixture
+        .services
+        .admit_queued_and_dispatch_for_test(legacy)
+        .await
+        .expect("legacy queued run");
     let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::ModelRequired));
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;

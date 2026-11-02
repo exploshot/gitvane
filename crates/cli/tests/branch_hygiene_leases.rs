@@ -4,24 +4,32 @@ use crate::common::{self, assert_failure, create_contained_branch, json_in};
 use agents::{LeaseClock, LeaseError, LeaseStatus};
 use daemon_binding::DaemonReadBinding;
 use gitvane_cli::reply::EXIT_UNAVAILABLE;
-use providers_remote::{AuthSecret, RemoteServer, TransportLimits};
+use providers_remote::{AuthSecret, Cancellation, ReadHandler, RemoteServer, TransportLimits};
 use serde_json::Value;
-use shared_types::remote_protocol::{ProtocolText, RemoteIncarnationId};
+use shared_types::remote_catalog::{CatalogMethod, GrantedRepository, RepositoryGrants};
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
+    RemoteSessionId, RpcRequest, ServerWelcome,
+};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
 use std::time::Duration;
 use tokio::net::UnixListener;
 use workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY;
+use workspace_runtime::branch_hygiene::{BranchCleanupDecision, BranchCleanupPreparation};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::reads::ReadServices;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 use workspace_runtime::repository_lease_admin::hold_repository_lease;
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -584,4 +592,307 @@ async fn assert_daemon_owned_registry_cleanup(remote: bool, discovered: bool) {
     for worktree in &landed.worktrees {
         assert!(!worktree.exists(), "{}", worktree.display());
     }
+}
+
+const REMOTE_CLEANUP_GRANT: &str = "remote-cleanup-grant";
+const REMOTE_CLEANUP_HOST_GRANT: &str = "remote-cleanup-host-grant";
+const REMOTE_CLEANUP_CAUSE: &str = "daemon cleanup rejected; complete cause retained";
+const REMOTE_ONLY_DIRECTORY: &str = "daemon-only-repository";
+const REMOTE_WORKTREE_DIRECTORY: &str = "daemon-worktrees";
+
+struct RemoteCleanupHost {
+    repository: String,
+    preparation: BranchCleanupPreparation,
+    branches: Vec<shared_types::BranchRef>,
+    worktrees: Vec<shared_types::Worktree>,
+    mutations: Arc<Mutex<Vec<String>>>,
+}
+
+impl ReadHandler for RemoteCleanupHost {
+    type Operation = RepositoryOperation;
+    type Output = RepositoryResult;
+
+    fn session_opened(&self, _: &ServerWelcome) -> shared_errors::Result<()> {
+        Ok(())
+    }
+
+    fn session_closed(&self, _: &RemoteSessionId) {}
+
+    fn repository_grants(
+        &self,
+        welcome: &ServerWelcome,
+    ) -> shared_errors::Result<Option<RepositoryGrants>> {
+        Ok(Some(RepositoryGrants {
+            jsonrpc: JsonRpcVersion::V2,
+            protocol_version: REMOTE_PROTOCOL_VERSION,
+            method: CatalogMethod::RepositoryGrants,
+            session_id: welcome.session_id.clone(),
+            incarnation: welcome.incarnation.clone(),
+            host_grant_id: RemoteGrantId::try_from(REMOTE_CLEANUP_HOST_GRANT.to_owned())?,
+            repositories: vec![GrantedRepository {
+                grant_id: RemoteGrantId::try_from(REMOTE_CLEANUP_GRANT.to_owned())?,
+                label: ProtocolText::try_from(LABEL.to_owned())?,
+                repository_path: self.repository.clone(),
+            }],
+        }))
+    }
+
+    fn resolve_grant(
+        &self,
+        request: &RpcRequest<Self::Operation>,
+    ) -> shared_errors::Result<RemoteGrantId> {
+        assert_eq!(request.grant_id.as_str(), REMOTE_CLEANUP_GRANT);
+        Ok(request.grant_id.clone())
+    }
+
+    fn matches_result(&self, operation: &Self::Operation, result: &Self::Output) -> bool {
+        result.matches(operation)
+    }
+
+    async fn execute(
+        &self,
+        request: RpcRequest<Self::Operation>,
+        _: Cancellation,
+    ) -> shared_errors::Result<Self::Output> {
+        match request.params {
+            RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {}) => {
+                Ok(RepositoryResult::LeaseControl(LeaseControlResult::Listed {
+                    leases: Vec::<shared_types::AgentWorktreeLease>::new().try_into()?,
+                }))
+            }
+            RepositoryOperation::Read(ReadOperation::PrepareBranchCleanup {
+                base_ref,
+                fresh_grace,
+                include_ignored,
+                leased_paths,
+                ..
+            }) => {
+                assert_eq!(base_ref, "HEAD");
+                assert_eq!(fresh_grace, workspace_runtime::branch_hygiene::DEFAULT_FRESH_GRACE);
+                assert!(include_ignored);
+                assert!(self.preparation.decisions.len() >= MINIMUM_BRANCH_POPULATION);
+                assert!(leased_paths.is_empty());
+                Ok(RepositoryResult::Read(ReadResult::PrepareBranchCleanup(
+                    self.preparation.clone(),
+                )))
+            }
+            RepositoryOperation::Read(ReadOperation::BranchHygiene { .. }) => Ok(
+                RepositoryResult::Read(ReadResult::BranchHygiene(self.preparation.report.clone())),
+            ),
+            RepositoryOperation::Read(ReadOperation::Branches {}) => {
+                Ok(RepositoryResult::Read(ReadResult::Branches(self.branches.clone())))
+            }
+            RepositoryOperation::Read(ReadOperation::Worktrees {}) => {
+                Ok(RepositoryResult::Read(ReadResult::Worktrees(self.worktrees.clone())))
+            }
+            RepositoryOperation::Mutation(MutationOperation::CleanupBranch {
+                candidate, ..
+            }) => {
+                self.mutations.lock().unwrap().push(candidate.branch_name.clone());
+                assert_ne!(candidate.branch_name, BRANCHES[0]);
+                if candidate.branch_name == BRANCHES[1] {
+                    return Err(shared_errors::Error::BranchMutationRefused {
+                        branch_name: candidate.branch_name,
+                        detail: REMOTE_CLEANUP_CAUSE.to_owned(),
+                    });
+                }
+                let entry = self
+                    .preparation
+                    .report
+                    .entries
+                    .iter()
+                    .find(|entry| entry.branch_name == candidate.branch_name)
+                    .unwrap();
+                Ok(RepositoryResult::Mutation(MutationResult::CleanupBranch(
+                    shared_types::MergeCleanup {
+                        branch_deleted: true,
+                        worktree_removed: entry.worktree_path.clone(),
+                        skipped_reason: None,
+                    },
+                )))
+            }
+            operation => panic!("unexpected cleanup operation: {operation:?}"),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_cleanup_uses_daemon_preparation_and_failure_presence() {
+    for availability in [
+        None,
+        Some(shared_types::WorktreeUnavailableReason::Missing),
+        Some(shared_types::WorktreeUnavailableReason::PermissionDenied),
+        Some(shared_types::WorktreeUnavailableReason::InvalidRepository),
+    ] {
+        assert_remote_cleanup_uses_daemon_state(availability).await;
+    }
+}
+
+async fn assert_remote_cleanup_uses_daemon_state(
+    availability: Option<shared_types::WorktreeUnavailableReason>,
+) {
+    let landed = landed();
+    let fixture = &landed.fixture;
+    let root = fixture.path.to_str().unwrap();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str(&format!("branch.{}.merge", BRANCHES[1]), &format!("refs/heads/{}", BRANCHES[0]))
+        .unwrap();
+    std::fs::write(fixture.repo.path().join("info/exclude"), ".DS_Store\n").unwrap();
+    for worktree in &landed.worktrees {
+        std::fs::write(worktree.join(".DS_Store"), "daemon ignored metadata").unwrap();
+    }
+    let mut preparation = workspace_runtime::branch_hygiene::prepare_cleanup(
+        root,
+        "HEAD",
+        workspace_runtime::branch_hygiene::DEFAULT_STALE_AFTER_DAYS,
+        true,
+        Duration::ZERO,
+        &Default::default(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(preparation.decisions.len(), BRANCHES.len() + 1);
+    assert_eq!(preparation.worktree_logical_bytes.len(), BRANCHES.len() - 1);
+    assert!(preparation.measurement_errors.is_empty());
+    let mut worktrees = git_engine::list_worktrees(root).unwrap();
+    assert_eq!(worktrees.len(), landed.worktrees.len() + 1);
+    let remote_root = fixture.temp.path().join(REMOTE_WORKTREE_DIRECTORY);
+    let mut mapping = std::collections::HashMap::new();
+    for (index, path) in landed.worktrees.iter().enumerate() {
+        mapping.insert(
+            path.to_str().unwrap().to_owned(),
+            remote_root.join(BRANCHES[index]).to_str().unwrap().to_owned(),
+        );
+    }
+    assert_eq!(mapping.len(), landed.worktrees.len());
+    for entry in &mut preparation.report.entries {
+        let remote = mapping.get(entry.worktree_path.as_ref().unwrap()).unwrap();
+        entry.worktree_path = Some(remote.clone());
+        entry.worktree_paths = vec![remote.clone()];
+        entry.worktree.as_mut().unwrap().path = remote.clone();
+        assert_eq!(entry.worktrees.len(), 1);
+        entry.worktrees[0].path = remote.clone();
+    }
+    for decision in &mut preparation.decisions {
+        if let BranchCleanupDecision::Remove { worktree_path: Some(path), .. } = decision {
+            *path = mapping.get(path).unwrap().clone();
+        }
+    }
+    preparation.worktree_logical_bytes = preparation
+        .worktree_logical_bytes
+        .into_iter()
+        .map(|(path, bytes)| (mapping.get(&path).unwrap().clone(), bytes))
+        .collect();
+    for worktree in &mut worktrees {
+        if let Some(remote) = mapping.get(&worktree.path) {
+            worktree.path = remote.clone();
+        }
+        if worktree.branch_name.as_deref() == Some(BRANCHES[1]) {
+            worktree.unavailable_reason = availability;
+        }
+    }
+    if availability == Some(shared_types::WorktreeUnavailableReason::InvalidRepository) {
+        worktrees.retain(|worktree| worktree.branch_name.as_deref() != Some(BRANCHES[1]));
+    }
+    let failed_path = remote_root.join(BRANCHES[1]);
+    if availability.is_some() {
+        std::fs::create_dir_all(&failed_path).unwrap();
+    }
+    assert_eq!(failed_path.exists(), availability.is_some());
+    let removed_path = remote_root.join(BRANCHES[2]);
+    std::fs::create_dir_all(&removed_path).unwrap();
+    std::fs::write(removed_path.join("client-only"), "wrong host").unwrap();
+    let removed_path = removed_path.to_str().unwrap().to_owned();
+    let expected_bytes = preparation.worktree_logical_bytes[&removed_path];
+    assert_ne!(
+        expected_bytes,
+        workspace_runtime::branch_hygiene::worktree_logical_bytes(Path::new(&removed_path))
+            .unwrap()
+    );
+    let runtime = directory(fixture.temp.path(), "remote-cleanup-runtime", PRIVATE_MODE);
+    let data_dir = directory(fixture.temp.path(), "remote-cleanup-data", PRIVATE_MODE);
+    std::fs::write(runtime.join("token"), SECRET).unwrap();
+    let repository = fixture.temp.path().join(REMOTE_ONLY_DIRECTORY);
+    assert!(!repository.exists());
+    let mutations = Arc::new(Mutex::new(Vec::new()));
+    let server = RemoteServer::new(
+        RemoteCleanupHost {
+            repository: repository.to_str().unwrap().to_owned(),
+            preparation,
+            branches: git_engine::list_branches(root).unwrap(),
+            worktrees,
+            mutations: Arc::clone(&mutations),
+        },
+        AuthSecret::from_bytes(SECRET),
+        RemoteIncarnationId::try_from(INCARNATION.to_owned()).unwrap(),
+        ProtocolText::try_from(VERSION.to_owned()).unwrap(),
+        TransportLimits::default(),
+    )
+    .unwrap();
+    let listener = UnixListener::bind(runtime.join(DAEMON_SOCKET_NAME)).unwrap();
+    let serving = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().await.unwrap();
+            server.serve_private_stream(stream).await.unwrap();
+        }
+    });
+    for dry_run in [true, false] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_gv"));
+        command
+            .env(DATA_DIRECTORY_ENV, &data_dir)
+            .arg("--remote")
+            .arg(&runtime)
+            .arg("--grant")
+            .arg(LABEL)
+            .args(["--json", "branch", "hygiene", "--cleanup", "--include-ignored"]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let (exit, reply) = tokio::task::spawn_blocking(move || run(command)).await.unwrap();
+        let result = &reply["result"];
+        let skipped = result["skipped"].as_array().unwrap();
+        assert_eq!(skipped.len(), 2, "{reply}");
+        assert!(
+            skipped
+                .iter()
+                .any(|entry| entry["branchName"] == BRANCHES[0]
+                    && entry["code"] == "dependentWorktree"),
+            "{reply}"
+        );
+        if dry_run {
+            assert_eq!(exit, 0, "{reply}");
+            assert_eq!(result["planned"].as_array().unwrap().len(), (BRANCHES.len() - 1) * 2);
+            assert!(mutations.lock().unwrap().is_empty());
+        } else {
+            assert_ne!(exit, 0, "{reply}");
+            let failures = result["failures"].as_array().unwrap();
+            assert_eq!(failures.len(), 1, "{reply}");
+            let failed = &failures[0];
+            assert_eq!(failed["branchName"], BRANCHES[1]);
+            assert_eq!(failed["branchPresent"], true);
+            assert_eq!(
+                failed["worktreeRegistered"],
+                availability != Some(shared_types::WorktreeUnavailableReason::InvalidRepository)
+            );
+            let exists = match availability {
+                None => Value::Bool(true),
+                Some(shared_types::WorktreeUnavailableReason::Missing) => Value::Bool(false),
+                Some(_) => Value::Null,
+            };
+            assert_eq!(failed["worktreeExists"], exists, "{reply}");
+            assert!(failed["cause"].as_str().unwrap().contains(REMOTE_CLEANUP_CAUSE));
+            let removed = result["removed"].as_array().unwrap();
+            assert_eq!(removed.len(), 2);
+            assert!(
+                removed.iter().any(|change| change["worktreePath"] == removed_path
+                    && change["logicalBytesEstimate"] == expected_bytes),
+                "{reply}"
+            );
+            assert_eq!(*mutations.lock().unwrap(), BRANCHES[1..]);
+        }
+    }
+    serving.await.unwrap();
 }

@@ -64,8 +64,8 @@ const TRUNCATED_BYTES: usize = 9;
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const RESERVED_OUTPUT_UPDATES: usize = 2;
 const OUTPUT_STREAM_COUNT: usize = 2;
-pub const MIN_GUEST_OUTPUT_UPDATES: usize = (MAX_OUTPUT_BYTES + MAX_WORKER_OUTPUT_CHUNK_BYTES - 1)
-    / MAX_WORKER_OUTPUT_CHUNK_BYTES
+pub const MIN_GUEST_OUTPUT_UPDATES: usize = MAX_OUTPUT_BYTES
+    .div_ceil(MAX_WORKER_OUTPUT_CHUNK_BYTES)
     + OUTPUT_STREAM_COUNT
     + RESERVED_OUTPUT_UPDATES;
 const COMMAND_SET: &str = include_str!("../../../../nix/guest-commands.json");

@@ -705,6 +705,7 @@ impl ReadHandler for RemoteCleanupHost {
                     .unwrap();
                 Ok(RepositoryResult::Mutation(MutationResult::CleanupBranch(
                     shared_types::MergeCleanup {
+                        cleanup_recovery: Vec::new(),
                         branch_deleted: true,
                         worktree_removed: entry.worktree_path.clone(),
                         skipped_reason: None,

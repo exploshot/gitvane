@@ -75,6 +75,7 @@ const TEST_CRATE: &str = "serde-1.0.0";
 const UNRELATED_CRATE: &str = "other-1.0.0";
 const CARGO_NET_OFFLINE_ENV: &str = "CARGO_NET_OFFLINE";
 const CARGO_NETWORK_ENABLED: &str = "false";
+const CANCELLED_EVENT_OUTPUT: &[u8] = b"guest lint started\n";
 
 struct CleanupUnavailableGate {
     path: PathBuf,
@@ -1546,24 +1547,21 @@ impl ContainedWorkerSession for FakeSession {
     }
 
     fn next_event(&mut self) -> ContainedFuture<'_, Option<SessionEvent>> {
-        if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
-            && self.sequence == 0
-            && !self.output.is_empty()
-        {
-            self.sequence = 1;
-            let output = std::mem::take(&mut self.output);
-            return Box::pin(async move {
+        Box::pin(async move {
+            if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
+                && self.sequence == 0
+                && !self.output.is_empty()
+            {
+                self.sequence = 1;
+                let output = std::mem::take(&mut self.output);
                 Ok(Some(SessionEvent::Stdout {
                     sequence: EXIT_SEQUENCE,
                     bytes: EventBytes::try_from(output)?,
                 }))
-            });
-        }
-        if matches!(self.mode, Mode::FailedOutput) {
-            self.sequence += 1;
-            let sequence = self.sequence;
-            if sequence <= OUTPUT_EVENTS {
-                return Box::pin(async move {
+            } else if matches!(self.mode, Mode::FailedOutput) {
+                self.sequence += 1;
+                let sequence = self.sequence;
+                if sequence <= OUTPUT_EVENTS {
                     Ok(Some(SessionEvent::Stdout {
                         sequence: sequence as u64,
                         bytes: EventBytes::try_from(vec![
@@ -1571,53 +1569,54 @@ impl ContainedWorkerSession for FakeSession {
                             MAX_LOCAL_CHECK_OUTPUT_BYTES
                         ])?,
                     }))
-                });
-            }
-            return Box::pin(async {
-                Ok(Some(SessionEvent::Exited {
-                    sequence: OUTPUT_EXIT_SEQUENCE,
-                    outcome: GuestExit::Code { code: FAILURE_EXIT_CODE },
-                }))
-            });
-        }
-        match self.mode {
-            Mode::Exit
-            | Mode::UncertainStop
-            | Mode::ExecuteLint
-            | Mode::LintExit(_)
-            | Mode::PrerequisiteExit(_) => {
-                let code = match self.mode {
-                    Mode::LintExit(code) | Mode::PrerequisiteExit(code) => code,
-                    _ => self.exit_code,
-                };
-                let sequence = if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_)) {
-                    LINT_EXIT_SEQUENCE
                 } else {
-                    EXIT_SEQUENCE
-                };
-                Box::pin(async move {
-                    Ok(Some(SessionEvent::Exited { sequence, outcome: GuestExit::Code { code } }))
-                })
-            }
-            Mode::FailSecondPackage => {
-                let code = if self.fail { i32::from(NONZERO_EXIT) } else { SUCCESS_EXIT_CODE };
-                Box::pin(async move {
                     Ok(Some(SessionEvent::Exited {
-                        sequence: EXIT_SEQUENCE,
-                        outcome: GuestExit::Code { code },
+                        sequence: OUTPUT_EXIT_SEQUENCE,
+                        outcome: GuestExit::Code { code: FAILURE_EXIT_CODE },
                     }))
-                })
+                }
+            } else {
+                match self.mode {
+                    Mode::Exit
+                    | Mode::UncertainStop
+                    | Mode::ExecuteLint
+                    | Mode::LintExit(_)
+                    | Mode::PrerequisiteExit(_) => {
+                        let code = match self.mode {
+                            Mode::LintExit(code) | Mode::PrerequisiteExit(code) => code,
+                            _ => self.exit_code,
+                        };
+                        let sequence = if matches!(self.mode, Mode::ExecuteLint | Mode::LintExit(_))
+                        {
+                            LINT_EXIT_SEQUENCE
+                        } else {
+                            EXIT_SEQUENCE
+                        };
+                        Ok(Some(SessionEvent::Exited {
+                            sequence,
+                            outcome: GuestExit::Code { code },
+                        }))
+                    }
+                    Mode::FailSecondPackage => {
+                        let code =
+                            if self.fail { i32::from(NONZERO_EXIT) } else { SUCCESS_EXIT_CODE };
+                        Ok(Some(SessionEvent::Exited {
+                            sequence: EXIT_SEQUENCE,
+                            outcome: GuestExit::Code { code },
+                        }))
+                    }
+                    Mode::Hang => {
+                        self.attempted.store(true, Ordering::Release);
+                        self.attempted_signal.notify_one();
+                        std::future::pending().await
+                    }
+                    Mode::FailedOutput
+                    | Mode::BootFailure
+                    | Mode::HandshakeFailure
+                    | Mode::StreamRefusal => unreachable!(),
+                }
             }
-            Mode::Hang => {
-                self.attempted.store(true, Ordering::Release);
-                self.attempted_signal.notify_one();
-                Box::pin(async { std::future::pending().await })
-            }
-            Mode::FailedOutput
-            | Mode::BootFailure
-            | Mode::HandshakeFailure
-            | Mode::StreamRefusal => unreachable!(),
-        }
+        })
     }
 
     fn stop(&mut self) -> ContainedFuture<'_, TeardownReport> {
@@ -1636,6 +1635,40 @@ impl ContainedWorkerSession for FakeSession {
             Ok(report)
         })
     }
+}
+
+#[tokio::test]
+async fn cancelled_fake_linter_poll_preserves_output_before_exit() {
+    let root = tempfile::tempdir().expect("session worktree");
+    let mut session = FakeSession {
+        mode: Mode::LintExit(GUEST_DEPENDENCY_EXIT),
+        stopping: Arc::new(AtomicBool::new(false)),
+        stopping_signal: Arc::new(Notify::new()),
+        stop_gate: Arc::new(Notify::new()),
+        request: Vec::new(),
+        attempted: Arc::new(AtomicBool::new(false)),
+        attempted_signal: Arc::new(Notify::new()),
+        sequence: 0,
+        fail: false,
+        exit_code: SUCCESS_EXIT_CODE,
+        output: CANCELLED_EVENT_OUTPUT.to_vec(),
+        worktree: root.path().to_path_buf(),
+    };
+    drop(session.next_event());
+    let output = session.next_event().await.expect("output event").expect("output frame");
+    assert!(matches!(
+        output,
+        SessionEvent::Stdout { sequence, bytes }
+            if sequence == EXIT_SEQUENCE && bytes.as_slice() == CANCELLED_EVENT_OUTPUT
+    ));
+    let exit = session.next_event().await.expect("exit event").expect("exit frame");
+    assert!(matches!(
+        exit,
+        SessionEvent::Exited {
+            sequence: LINT_EXIT_SEQUENCE,
+            outcome: GuestExit::Code { code: GUEST_DEPENDENCY_EXIT }
+        }
+    ));
 }
 
 fn session_id() -> MicroVmSessionId {

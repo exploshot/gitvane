@@ -39,9 +39,8 @@ const GUEST_KERNEL: &[u8] = b"review-fixture-kernel";
 const GUEST_DISK: &[u8] = b"review-fixture-rootfs";
 const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
 const REVIEW_MODEL_ID: &str = "gpt-4.1-mini";
-const RUNNER_PROFILES_ENV: &str = "GITVANE_AGENT_RUNNER_PROFILES";
+const GUEST_PROGRAM: &str = "codex";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
-const RUNNER_PROFILE: &str = r#"{"local-task":{"program":"/bin/sh","arguments":[],"environment_allowlist":[],"guest_program":"codex","guest_arguments":[],"guest_environment_names":[]}}"#;
 const EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 0;
 const EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 1;
 const CHECK_TIMEOUT_SECONDS: u64 = 5;
@@ -1048,6 +1047,18 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
             .expect("review model"),
     );
     store::put_app_settings(&settings_store, &settings).expect("persist review model");
+    store::put_local_task_launch_override(
+        &settings_store,
+        &store::LocalTaskLaunchOverride {
+            program: PathBuf::from(CHECK_PROGRAM_PATH),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: Some(GUEST_PROGRAM.to_owned()),
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("persist launch profile");
     drop(settings_store);
     let (code, enabled) = json_command(
         &fixture.path,
@@ -1063,7 +1074,6 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
         .arg("--json")
         .args(["review", "local", "agent", "capability", "--resource-dir", resource])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
-        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
         .output()
         .expect("capability command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -1090,7 +1100,6 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
             resource,
         ])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
-        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
         .output()
         .expect("start command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
@@ -1140,7 +1149,6 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
             resource,
         ])
         .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, &data)
-        .env(RUNNER_PROFILES_ENV, RUNNER_PROFILE)
         .output()
         .expect("review command");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

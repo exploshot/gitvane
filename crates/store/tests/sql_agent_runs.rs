@@ -26,7 +26,7 @@ use crate::sql_support::{
     applied_migration_versions, open_in, revert_after, scratch, user_table_names,
 };
 
-const LATEST_VERSION: &str = "00000000000123";
+const LATEST_VERSION: &str = "00000000000124";
 const USAGE_NULLABLE_VERSION: &str = "00000000000106";
 const USAGE_VERSION: &str = "00000000000105";
 const USAGE_PREVIOUS_VERSION: &str = "00000000000104";

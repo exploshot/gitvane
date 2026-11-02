@@ -2646,7 +2646,7 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
 
 #[tokio::test]
 async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
-    let launch = launch_without_explicit_profile();
+    let launch = launch_without_explicit_profile().with_installed_guest_image();
     let cases = [(AgentCli::Codex, "codex"), (AgentCli::ClaudeCode, "claude")];
     let population = cases.len();
     assert!(population > 0);
@@ -2681,14 +2681,14 @@ async fn micro_vm_run_resolves_guest_launch_without_host_cli() {
 async fn os_sandbox_refuses_run_without_host_cli() {
     let launch = launch_without_explicit_profile();
     assert!(matches!(
-        launch.resolve_explicit_local_task(),
+        launch.resolve_configured_local_task(),
         Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
     ));
     let fixture = fixture_with_launch(launch).await;
     let services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
     assert!(matches!(
         services.effective_isolation(),
-        Err(Error::MicroVmRefused { reason: MicroVmRefusal::MissingLaunchProfile, .. })
+        Err(Error::AgentRun { reason: AgentRunError::IsolationUnavailable { .. } })
     ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
@@ -2709,6 +2709,53 @@ async fn os_sandbox_refuses_run_without_host_cli() {
         fixture.store.get_agent_run(run_id).await,
         Err(Error::AgentRun { reason: AgentRunError::NotFound { .. } })
     ));
+}
+
+#[tokio::test]
+async fn local_task_without_guest_image_or_override_refuses_with_missing_guest_image() {
+    let fixture = fixture_with_launch(launch_without_explicit_profile()).await;
+    let mut services = fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner));
+    services.set_micro_vm_refusal(Some(MicroVmRefusal::MissingGuestImage));
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::AgentRun {
+            reason: AgentRunError::IsolationUnavailable {
+                micro_vm_refusal: Some(MicroVmRefusal::MissingGuestImage),
+                ..
+            }
+        })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("local task status"),
+        (None, Some(MicroVmRefusal::MissingGuestImage))
+    );
+}
+
+#[tokio::test]
+async fn invalid_external_override_refuses_without_an_available_runner() {
+    let fixture = fixture_with_launch(launch_without_explicit_profile()).await;
+    let mut services = fixture.services.with_live_launch_config();
+    services.set_micro_vm_refusal(Some(MicroVmRefusal::MissingGuestImage));
+    store::put_local_task_launch_override(
+        fixture.store.as_ref(),
+        &store::LocalTaskLaunchOverride {
+            program: fixture.path.join("missing-program"),
+            arguments: Vec::new(),
+            environment_allowlist: Vec::new(),
+            guest_program: None,
+            guest_arguments: Vec::new(),
+            guest_environment_names: Vec::new(),
+        },
+    )
+    .expect("invalid external override");
+    assert!(matches!(
+        services.effective_isolation_for(RunKind::LocalTask, None),
+        Err(Error::MicroVmRefused { reason: MicroVmRefusal::InvalidGuestProtocol, .. })
+    ));
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("invalid override status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
 }
 
 #[tokio::test]
@@ -8056,6 +8103,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
         .admit_queued_for_test(queued_oversized)
         .await
         .expect("queued oversized run");
+    fixture.services.reconcile().await.expect("wake queued oversized run");
     let queued_failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(queued_failed.failure, Some(RunFailure::InvalidRequest));
     assert_account_available(&subscription_pool);
@@ -8081,6 +8129,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
     legacy.kind = RunKind::Reviewer;
     legacy.required_isolation = IsolationClass::MicroVm;
     let queued = fixture.services.admit_queued_for_test(legacy).await.expect("legacy queued run");
+    fixture.services.reconcile().await.expect("wake legacy queued run");
     let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::ModelRequired));
     tokio::time::sleep(NON_TRANSIENT_RETRY_WINDOW).await;
@@ -8091,7 +8140,7 @@ async fn unavailable_model_lane_settles_queued_run_and_releases_account() {
 
 #[tokio::test]
 async fn local_task_uses_reviewer_cli_family_instead_of_available_pool_family() {
-    let launch = process_config(PROCESS_ARGUMENT);
+    let launch = process_config(PROCESS_ARGUMENT).with_installed_guest_image();
     assert_eq!(
         launch.resolve_guest_run(AgentCli::Codex).expect("Codex guest").profile.program,
         GUEST_PROGRAM

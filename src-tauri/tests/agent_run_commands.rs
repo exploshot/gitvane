@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 use shared_errors::{AgentRunError, Error, MicroVmRefusal};
 #[cfg(target_os = "linux")]
 use shared_errors::{GuestImageProbeFailure, MicroVmStage, Result};
-#[cfg(target_os = "linux")]
 use shared_types::AgentCli;
 #[cfg(target_os = "linux")]
 use shared_types::account_registry::{
@@ -846,6 +845,62 @@ async fn agent_settings_status_reports_unavailable_run_isolation() {
     assert!(status.fallback_reason.is_some());
 }
 
+#[test]
+fn local_task_launch_override_ipc_set_and_clear_updates_live_services() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("SQL store"));
+    let services = Arc::new(
+        RunServices::new(
+            Arc::new(RepositoryScope::default()),
+            Arc::clone(&store),
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("lease service"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            RunLaunchConfig::default(),
+        )
+        .expect("run services"),
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(Arc::clone(&services)));
+    let profile = store::LocalTaskLaunchOverride {
+        program: PathBuf::from(RUNNER_PROGRAM),
+        arguments: Vec::new(),
+        environment_allowlist: Vec::new(),
+        guest_program: Some("codex".to_owned()),
+        guest_arguments: vec!["--review".to_owned()],
+        guest_environment_names: Vec::new(),
+    };
+    let profile_json = serde_json::to_string(&profile).expect("profile JSON");
+    ngg::agent_run_commands::set_local_task_launch_override(
+        Some(profile_json),
+        app.state::<Arc<RunServices>>(),
+    )
+    .expect("set override");
+    assert!(store::load_local_task_launch_override(&store).expect("saved override").is_some());
+    assert_eq!(
+        services
+            .resolved_guest_run_launch(AgentCli::Codex)
+            .expect("configured launch")
+            .profile
+            .arguments,
+        vec!["--review"]
+    );
+    ngg::agent_run_commands::set_local_task_launch_override(None, app.state::<Arc<RunServices>>())
+        .expect("clear override");
+    assert!(store::load_local_task_launch_override(&store).expect("cleared override").is_none());
+    assert!(
+        services
+            .resolved_guest_run_launch(AgentCli::Codex)
+            .expect("default launch")
+            .profile
+            .arguments
+            .is_empty()
+    );
+}
+
 async fn agent_settings_status_with(
     launch: RunLaunchConfig,
     isolation: IsolationClass,
@@ -874,6 +929,19 @@ async fn agent_settings_status_with(
         .expect("agent settings status")
 }
 
+fn configured_status_launch() -> RunLaunchConfig {
+    let mut launch = RunLaunchConfig::default();
+    launch
+        .insert(
+            workspace_runtime::agent_run_launch::LOCAL_TASK_PROFILE.to_owned(),
+            PathBuf::from(RUNNER_PROGRAM),
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("status launch profile");
+    launch
+}
+
 #[tokio::test]
 async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     let cases = [
@@ -887,12 +955,12 @@ async fn agent_settings_reports_each_missing_micro_vm_precondition() {
     assert!(population > 0);
     for reason in cases {
         let status = agent_settings_status_with(
-            RunLaunchConfig::default(),
+            configured_status_launch(),
             IsolationClass::OsSandbox,
             Some(reason),
         )
         .await;
-        assert_eq!(status.effective_backend, None);
+        assert_eq!(status.effective_backend, Some(IsolationClass::OsSandbox));
         assert_eq!(status.fallback_reason, Some(reason));
     }
     let status =
@@ -928,8 +996,55 @@ async fn agent_settings_refuses_guest_override_for_another_cli() {
 }
 
 #[tokio::test]
+async fn agent_settings_checks_local_task_cli_when_feature_cli_differs() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
+    let mut settings =
+        workspace_runtime::operational_settings::app_settings(store.as_ref()).expect("settings");
+    settings.agents.feature_cli = AgentCli::Codex;
+    settings.agents.reviewer_cli = AgentCli::ClaudeCode;
+    workspace_runtime::operational_settings::save_app_settings(store.as_ref(), &settings)
+        .expect("save settings");
+    let mut launch = configured_status_launch();
+    launch
+        .insert_guest(LOCAL_TASK_PROFILE.to_owned(), "codex".to_owned(), Vec::new(), Vec::new())
+        .expect("guest profile");
+    let services = Arc::new(
+        RunServices::new(
+            Arc::new(RepositoryScope::default()),
+            store,
+            GitScheduler::new(Default::default()).expect("scheduler"),
+            Arc::new(
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    .expect("leases"),
+            ),
+            DEFAULT_RUN_CAPACITY,
+            launch,
+        )
+        .expect("services")
+        .with_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::MicroVm))),
+    );
+    assert_eq!(
+        services.isolation_status_for(RunKind::Author, None).expect("feature status"),
+        (Some(IsolationClass::MicroVm), None)
+    );
+    assert_eq!(
+        services.isolation_status_for(RunKind::LocalTask, None).expect("plan status"),
+        (None, Some(MicroVmRefusal::InvalidGuestProtocol))
+    );
+    let app = tauri::test::mock_app();
+    assert!(app.manage(services));
+    let status =
+        ngg::agent_run_commands::get_agent_settings_status(app.state::<Arc<RunServices>>())
+            .await
+            .expect("settings status");
+    assert_eq!(status.effective_backend, None);
+    assert_eq!(status.fallback_reason, Some(MicroVmRefusal::InvalidGuestProtocol));
+}
+
+#[tokio::test]
 async fn agent_settings_keeps_backend_and_refusal_from_one_observation() {
-    let launch = RunLaunchConfig::default();
+    let launch = configured_status_launch();
     let status = agent_settings_status_with(
         launch,
         IsolationClass::MicroVm,

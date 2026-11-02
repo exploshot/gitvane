@@ -76,6 +76,14 @@ const BUS_ABOUT: &str = "Read and send agent bus messages";
 const TOOL_ABOUT: &str = "Inspect and configure agent tools";
 const CONFLICT_ABOUT: &str = "Inspect and resolve agent conflict proposals";
 const ENV_ABOUT: &str = "Inspect and manage agent environment snapshots";
+const LAUNCH_PROFILE_ABOUT: &str = "Set or clear the local-task launch override";
+const LAUNCH_PROFILE_SET_ABOUT: &str = "Set the local-task launch override from JSON";
+const LAUNCH_PROFILE_CLEAR_ABOUT: &str = "Clear the local-task launch override";
+const LAUNCH_PROFILE_JSON_HELP: &str = "JSON local-task launch override";
+const LAUNCH_PROFILE_SET_COMMAND: &str = "agent.launch-profile.set";
+const LAUNCH_PROFILE_CLEAR_COMMAND: &str = "agent.launch-profile.clear";
+const LAUNCH_PROFILE_SET_TEXT: &str = "local-task launch override saved\n";
+const LAUNCH_PROFILE_CLEAR_TEXT: &str = "local-task launch override cleared\n";
 const ENV_STATUS_ABOUT: &str = "Show the current environment snapshot and cache budget";
 const ENV_REBUILD_ABOUT: &str = "Invalidate the current environment snapshot for the next run";
 const ENV_PRUNE_ABOUT: &str = "Remove cached agent environment snapshots";
@@ -165,6 +173,11 @@ const POOL_UNAVAILABLE: &str = "unavailable";
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
 pub enum AgentCommand {
+    #[command(about = LAUNCH_PROFILE_ABOUT)]
+    LaunchProfile {
+        #[command(subcommand)]
+        command: LocalTaskLaunchCommand,
+    },
     #[command(about = ENV_ABOUT)]
     Env {
         #[command(subcommand)]
@@ -202,6 +215,34 @@ pub enum AgentCommand {
         #[command(subcommand)]
         command: agent_conflict::ConflictCommand,
     },
+}
+
+#[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
+pub enum LocalTaskLaunchCommand {
+    #[command(about = LAUNCH_PROFILE_SET_ABOUT)]
+    Set {
+        #[arg(long, value_name = JSON_VALUE, value_parser = crate::parse_text, help = LAUNCH_PROFILE_JSON_HELP)]
+        profile: String,
+    },
+    #[command(about = LAUNCH_PROFILE_CLEAR_ABOUT)]
+    Clear,
+}
+
+pub fn local_task_launch(command: LocalTaskLaunchCommand) -> Result<Output, Failure> {
+    let directory = data_dir::app_data_dir()?;
+    let store = store::open_peer_sql_store(&directory)?;
+    let (name, profile, text) = match command {
+        LocalTaskLaunchCommand::Set { profile } => (
+            LAUNCH_PROFILE_SET_COMMAND,
+            Some(workspace_runtime::agent_run_launch::parse_local_task_launch_override(&profile)?),
+            LAUNCH_PROFILE_SET_TEXT,
+        ),
+        LocalTaskLaunchCommand::Clear => {
+            (LAUNCH_PROFILE_CLEAR_COMMAND, None, LAUNCH_PROFILE_CLEAR_TEXT)
+        }
+    };
+    workspace_runtime::agent_run_launch::set_local_task_launch_override(&store, profile)?;
+    Output::new(name, &true, text.to_owned())
 }
 
 #[derive(Debug, Clone, Subcommand, PartialEq, Eq)]
@@ -529,7 +570,9 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         AgentCommand::Lease { command } => return run_lease(command, target).await,
         AgentCommand::Tool { command } => return agent_tool::run(command, target).await,
         AgentCommand::Conflict { command } => return agent_conflict::run(command, target).await,
-        AgentCommand::Bus { .. } | AgentCommand::Model { .. } => {
+        AgentCommand::Bus { .. }
+        | AgentCommand::Model { .. }
+        | AgentCommand::LaunchProfile { .. } => {
             return Err(Error::Validation { reason: AGENT_MODEL_ONLY.to_owned() }.into());
         }
     };
@@ -630,6 +673,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
         Arc::new(agents::SystemLeaseClock::default()),
     )
     .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
+    let launch = RunLaunchConfig::from_store_and_host_environment(store.as_ref())?;
     let services = if registry.accounts().is_empty() {
         RunServices::new_isolated_no_accounts(
             local.scope(),
@@ -637,7 +681,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
+            launch.clone(),
         )?
     } else {
         RunServices::new_isolated(
@@ -646,7 +690,7 @@ pub async fn run(command: AgentCommand, target: &Target, json: bool) -> Result<O
             GitScheduler::new(Default::default())?,
             Arc::new(leases),
             DEFAULT_RUN_CAPACITY,
-            RunLaunchConfig::from_host_environment(),
+            launch,
         )?
     }
     .with_history_root(root.clone());

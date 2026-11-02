@@ -1,6 +1,7 @@
 use agents::{
     CredentialPublication, read_selected_cli_credential,
     replace_selected_cli_credential_with_created_metadata_for_test,
+    replace_selected_cli_credential_with_exchange_interleaving_for_test,
     replace_selected_cli_credential_with_interleaving_for_test,
     replace_selected_cli_credential_with_settlement_metadata_for_test, vendor_auth_probe,
 };
@@ -28,6 +29,7 @@ const MANAGED_CREDENTIAL_FILE: &str = ".gitvane-auth.json";
 const MANAGED_CREDENTIAL_LOCK_FILE: &str = ".gitvane-auth.lock";
 const TEMPORARY_CREDENTIAL_PREFIX: &str = ".credential-";
 const QUARANTINE_DIRECTORY_PREFIX: &str = ".gitvane-quarantine-";
+const QUARANTINED_CREDENTIAL_NAME: &str = "credential";
 const PRIVATE_CREDENTIAL_MODE: u32 = 0o600;
 const UNREADABLE_CREDENTIAL_MODE: u32 = 0o000;
 const CONCURRENT_MANAGED_APPEND_BYTES: &[u8] = b" ";
@@ -496,6 +498,127 @@ fn concurrent_writes_preserved_publication_leaves_no_temporary_credential() {
         displaced_bytes
     );
     assert_eq!(effective(&root, &profile), REFRESHED_SESSION);
+}
+
+#[test]
+fn failed_reverse_exchange_retires_displaced_credential() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let mut pending_population = 0;
+    let outcome = replace_selected_cli_credential_with_exchange_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {
+            pending_population = temporary_credentials(&profile).len();
+            assert_eq!(pending_population, 1);
+            std::fs::remove_file(profile.join(MANAGED_CREDENTIAL_FILE))
+                .expect("remove published record");
+        },
+    );
+    assert!(pending_population >= 1);
+    assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    assert_eq!(quarantines(&profile), Vec::<String>::new());
+    assert_eq!(effective(&root, &profile), ORIGINAL_SESSION);
+}
+
+#[test]
+fn missing_quarantine_retires_displaced_credential() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let mut pending_population = 0;
+    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {},
+        || {
+            pending_population = temporary_credentials(&profile).len();
+            assert_eq!(pending_population, 1);
+            let quarantine = quarantines(&profile);
+            assert_eq!(quarantine.len(), 1);
+            std::fs::remove_dir(profile.join(&quarantine[0])).expect("remove quarantine");
+        },
+    );
+    assert!(pending_population >= 1);
+    assert_eq!(outcome.expect("publication"), CredentialPublication::Published);
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    assert_eq!(quarantines(&profile), Vec::<String>::new());
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+}
+
+#[test]
+fn missing_quarantine_preserves_replaced_displaced_path() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let staged = profile.join(STAGED_LOGIN_FILE);
+    let mut replaced = Vec::new();
+    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {},
+        || {
+            replaced = temporary_credentials(&profile);
+            assert_eq!(replaced.len(), 1);
+            std::fs::write(&staged, HOST_LOGIN).expect("staged login");
+            std::fs::rename(&staged, profile.join(&replaced[0])).expect("replace displaced file");
+            let quarantine = quarantines(&profile);
+            assert_eq!(quarantine.len(), 1);
+            std::fs::remove_dir(profile.join(&quarantine[0])).expect("remove quarantine");
+        },
+    );
+    assert_eq!(replaced.len(), 1);
+    let path = profile.join(&replaced[0]);
+    assert!(matches!(
+        outcome,
+        Err(Error::CredentialPublicationPreserved {
+            path: ref surviving,
+            cause: CredentialSettlementCause::Replaced,
+        }) if *surviving == path
+    ));
+    assert_eq!(std::fs::read(&path).expect("host login"), HOST_LOGIN);
+    assert_eq!(temporary_credentials(&profile), replaced);
+    assert_eq!(quarantines(&profile), Vec::<String>::new());
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
+}
+
+#[test]
+fn occupied_quarantine_retires_displaced_credential() {
+    let (_temporary, root, profile, _path) = published_profile();
+    let mut pending_population = 0;
+    let mut occupied = None;
+    let outcome = replace_selected_cli_credential_with_interleaving_for_test(
+        AccountToolKind::Codex,
+        &root,
+        &profile,
+        REFRESHED_SESSION,
+        LATER_REFRESH,
+        || {},
+        || {
+            pending_population = temporary_credentials(&profile).len();
+            assert_eq!(pending_population, 1);
+            let quarantine = quarantines(&profile);
+            assert_eq!(quarantine.len(), 1);
+            let path = profile.join(&quarantine[0]).join(QUARANTINED_CREDENTIAL_NAME);
+            std::fs::write(&path, HOST_LOGIN).expect("occupy quarantine");
+            occupied = Some(path);
+        },
+    );
+    assert!(pending_population >= 1);
+    assert!(matches!(outcome, Err(Error::AgentRun { .. })));
+    assert_eq!(temporary_credentials(&profile), Vec::<String>::new());
+    let occupied = occupied.expect("occupied path");
+    assert_eq!(std::fs::read(&occupied).expect("host login"), HOST_LOGIN);
+    std::fs::remove_file(&occupied).expect("remove test obstruction");
+    std::fs::remove_dir(occupied.parent().expect("quarantine path"))
+        .expect("remove test quarantine");
+    assert_eq!(quarantines(&profile), Vec::<String>::new());
+    assert_eq!(effective(&root, &profile), LATER_REFRESH);
 }
 
 #[test]

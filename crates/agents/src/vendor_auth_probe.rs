@@ -314,16 +314,7 @@ impl Settlement<'_> {
             RenameFlags::NOREPLACE,
         ) {
             Ok(()) => {}
-            Err(rustix::io::Errno::NOENT) => {
-                return self.remove_quarantine().map(|()| CredentialPublication::Published);
-            }
-            Err(_) => {
-                let cause = match self.remove_quarantine() {
-                    Ok(()) => CredentialSettlementCause::Unverifiable,
-                    Err(_) => CredentialSettlementCause::Unremovable,
-                };
-                return Err(preserved(self.profile.join(self.name), cause));
-            }
+            Err(_) => return self.retire_unmoved(expected, expected_bytes),
         }
         match (self.verify(expected, expected_bytes, self.read_metadata), rollback) {
             (Ok(()), _) => {
@@ -339,6 +330,37 @@ impl Settlement<'_> {
             }
             (Err(cause), _) => self.restore(cause),
         }
+    }
+
+    fn retire_unmoved(
+        &self,
+        expected: FileIdentity,
+        expected_bytes: &[u8],
+    ) -> Result<CredentialPublication> {
+        let entry = match openat(self.directory, self.name, CREDENTIAL_FLAGS, Mode::empty()) {
+            Ok(entry) => File::from(entry),
+            Err(rustix::io::Errno::NOENT) => {
+                self.remove_quarantine()?;
+                return Ok(CredentialPublication::Published);
+            }
+            Err(_) => return self.preserve_unmoved(CredentialSettlementCause::Unverifiable),
+        };
+        if let Err(cause) = Self::verify_file(entry, expected, expected_bytes, File::metadata) {
+            return self.preserve_unmoved(cause);
+        }
+        if unlinkat(self.directory, self.name, AtFlags::empty()).is_err() {
+            return self.preserve_unmoved(CredentialSettlementCause::Unremovable);
+        }
+        self.remove_quarantine()?;
+        Ok(CredentialPublication::Published)
+    }
+
+    fn preserve_unmoved<T>(&self, cause: CredentialSettlementCause) -> Result<T> {
+        let cause = match self.remove_quarantine() {
+            Ok(()) => cause,
+            Err(_) => CredentialSettlementCause::Unremovable,
+        };
+        Err(preserved(self.profile.join(self.name), cause))
     }
 
     fn rollback_displaced(
@@ -436,17 +458,7 @@ impl Settlement<'_> {
             RenameFlags::NOREPLACE,
         ) {
             Ok(()) => self.restore(CredentialSettlementCause::Unverifiable),
-            Err(rustix::io::Errno::NOENT) => {
-                self.remove_quarantine()?;
-                Err(unavailable())
-            }
-            Err(_) => {
-                let cause = match self.remove_quarantine() {
-                    Ok(()) => CredentialSettlementCause::Unverifiable,
-                    Err(_) => CredentialSettlementCause::Unremovable,
-                };
-                Err(preserved(self.profile.join(self.name), cause))
-            }
+            Err(_) => self.preserve_unmoved(CredentialSettlementCause::Unverifiable),
         }
     }
 
@@ -467,10 +479,19 @@ impl Settlement<'_> {
         expected_bytes: &[u8],
         read_metadata: MetadataReader,
     ) -> std::result::Result<(), CredentialSettlementCause> {
-        let mut entry = File::from(
+        let entry = File::from(
             openat(&self.quarantine, QUARANTINED_CREDENTIAL_NAME, CREDENTIAL_FLAGS, Mode::empty())
                 .map_err(|_| CredentialSettlementCause::Unverifiable)?,
         );
+        Self::verify_file(entry, expected, expected_bytes, read_metadata)
+    }
+
+    fn verify_file(
+        mut entry: File,
+        expected: FileIdentity,
+        expected_bytes: &[u8],
+        read_metadata: MetadataReader,
+    ) -> std::result::Result<(), CredentialSettlementCause> {
         let metadata =
             read_metadata(&entry).map_err(|_| CredentialSettlementCause::Unverifiable)?;
         if !metadata.is_file() || !FileIdentity::of(&metadata).same_file(expected) {
@@ -509,8 +530,10 @@ impl Settlement<'_> {
     }
 
     fn remove_quarantine(&self) -> Result<()> {
-        unlinkat(self.directory, self.quarantine_name.as_str(), AtFlags::REMOVEDIR)
-            .map_err(|_| unavailable())?;
+        match unlinkat(self.directory, self.quarantine_name.as_str(), AtFlags::REMOVEDIR) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(_) => return Err(unavailable()),
+        }
         self.directory.sync_all().map_err(|_| unavailable())
     }
 }
@@ -574,6 +597,7 @@ pub fn replace_selected_cli_credential_if_unchanged(
         bytes,
         PublicationHooks {
             before_publish: || {},
+            after_exchange: || {},
             after_publish: || {},
             created_metadata: File::metadata,
             read_metadata: File::metadata,
@@ -581,8 +605,9 @@ pub fn replace_selected_cli_credential_if_unchanged(
     )
 }
 
-struct PublicationHooks<BeforePublish, AfterPublish> {
+struct PublicationHooks<BeforePublish, AfterExchange, AfterPublish> {
     before_publish: BeforePublish,
+    after_exchange: AfterExchange,
     after_publish: AfterPublish,
     created_metadata: MetadataReader,
     read_metadata: MetadataReader,
@@ -606,7 +631,33 @@ pub fn replace_selected_cli_credential_with_interleaving_for_test(
         bytes,
         PublicationHooks {
             before_publish,
+            after_exchange: || {},
             after_publish,
+            created_metadata: File::metadata,
+            read_metadata: File::metadata,
+        },
+    )
+}
+
+#[cfg(feature = "test-support")]
+pub fn replace_selected_cli_credential_with_exchange_interleaving_for_test(
+    tool: AccountToolKind,
+    profile_root: &Path,
+    profile: &Path,
+    expected: &[u8],
+    bytes: &[u8],
+    after_exchange: impl FnOnce(),
+) -> Result<CredentialPublication> {
+    replace_selected_cli_credential_with_interleaving(
+        tool,
+        profile_root,
+        profile,
+        expected,
+        bytes,
+        PublicationHooks {
+            before_publish: || {},
+            after_exchange,
+            after_publish: || {},
             created_metadata: File::metadata,
             read_metadata: File::metadata,
         },
@@ -631,6 +682,7 @@ pub fn replace_selected_cli_credential_with_settlement_metadata_for_test(
         bytes,
         PublicationHooks {
             before_publish: || {},
+            after_exchange: || {},
             after_publish,
             created_metadata: File::metadata,
             read_metadata,
@@ -655,6 +707,7 @@ pub fn replace_selected_cli_credential_with_created_metadata_for_test(
         bytes,
         PublicationHooks {
             before_publish: || {},
+            after_exchange: || {},
             after_publish: || {},
             created_metadata,
             read_metadata: File::metadata,
@@ -668,7 +721,7 @@ fn replace_selected_cli_credential_with_interleaving(
     profile: &Path,
     expected: &[u8],
     bytes: &[u8],
-    hooks: PublicationHooks<impl FnOnce(), impl FnOnce()>,
+    hooks: PublicationHooks<impl FnOnce(), impl FnOnce(), impl FnOnce()>,
 ) -> Result<CredentialPublication> {
     if tool != AccountToolKind::Codex || profile.parent() != Some(profile_root) {
         return Err(unavailable());
@@ -788,14 +841,13 @@ fn replace_selected_cli_credential_with_interleaving(
                 settlement.retire(published, &record_bytes)?;
                 return Err(unavailable());
             }
+            (hooks.after_exchange)();
             if !pending_matches(&directory, MANAGED_CREDENTIAL_FILE, published, record_digest)
                 .is_ok_and(|unchanged| unchanged)
             {
                 if exchange_managed(&directory, name.as_str()).is_err() {
-                    return Err(preserved(
-                        profile.join(MANAGED_CREDENTIAL_FILE),
-                        CredentialSettlementCause::Unverifiable,
-                    ));
+                    settlement.retire(previous.identity, &previous.bytes)?;
+                    return Err(unavailable());
                 }
                 settlement.retire(published, &record_bytes)?;
                 return Err(unavailable());

@@ -450,9 +450,12 @@ use shared_types::remote_protocol::{
     HandshakeNonce, JsonRpcVersion, ProtocolText, RequestId, RpcMethod,
 };
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::time::Duration;
 use workspace_runtime::repository_scope::{GrantSource, repository_identity_from_directory};
 const DEADLINE: Duration = Duration::from_secs(10);
+const FLOW_STOP_RPC_DEADLINE: Duration = Duration::from_secs(5);
+const FLOW_STOP_COMPLETED_OUTCOME: &str = "completed";
 const REVOCATION_WAIT: Duration = Duration::from_millis(50);
 const CLONE_FIXTURE_URL: &str = "https://127.0.0.1:1/repo.git";
 
@@ -642,7 +645,7 @@ async fn conflict_dispatch_uses_the_authenticated_persistent_host() {
 }
 
 #[tokio::test]
-async fn flow_start_and_empty_history_dispatch_to_the_daemon_store_and_granted_repository() {
+async fn flow_start_and_unknown_local_flow_history_dispatch_to_the_daemon_store() {
     let (root, scope, scheduler, binding) = fixture();
     let session = welcome("session-flow-start-0001");
     binding.session_opened(&session).unwrap();
@@ -660,7 +663,10 @@ async fn flow_start_and_empty_history_dispatch_to_the_daemon_store_and_granted_r
     let host = Arc::new(AgentRunHost::new());
     host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
     let binding = binding.with_agent_run_host(host);
-    let flow_id = workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned();
+    let flow_id = "locally-saved-flow-without-remote-start".to_owned();
+    let mut local_definition = workspace_runtime::flows::built_in_definition();
+    local_definition.id.clone_from(&flow_id);
+    workspace_runtime::flows::validate_draft(&local_definition).unwrap();
     assert!(matches!(
         store.get_flow(flow_id.clone()).await,
         Err(Error::Flow { reason: shared_errors::FlowRejection::NotFound })
@@ -731,6 +737,143 @@ async fn flow_start_and_empty_history_dispatch_to_the_daemon_store_and_granted_r
         binding.execute(read, Cancellation::default()).await,
         Err(Error::RepositoryNotInSession { .. })
     ));
+}
+
+struct PendingFlowCancellation {
+    entered: Notify,
+    cancellation_started: Notify,
+    release: Notify,
+}
+
+impl workspace_runtime::flow_execution::FlowNodeRunner for PendingFlowCancellation {
+    fn execute<'a>(
+        &'a self,
+        node: &'a shared_types::flow::FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn workspace_runtime::flow_execution::FlowProgress,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<workspace_runtime::flow_execution::FlowNodeResult>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            if node.kind == shared_types::flow::FlowNodeType::AgentsPlan {
+                let mut result = workspace_runtime::flow_execution::FlowNodeResult::new(
+                    FLOW_STOP_COMPLETED_OUTCOME,
+                );
+                result.plan = execution.package.plan.clone();
+                return Ok(result);
+            }
+            if node.kind == shared_types::flow::FlowNodeType::AgentsRun {
+                self.entered.notify_one();
+                progress.cancelled().await;
+                self.cancellation_started.notify_one();
+                self.release.notified().await;
+                return Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged });
+            }
+            Ok(workspace_runtime::flow_execution::FlowNodeResult::new(FLOW_STOP_COMPLETED_OUTCOME))
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+        _progress: &'a dyn workspace_runtime::flow_execution::FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn flow_stop_rpc_acknowledges_cancellation_before_driver_cleanup() {
+    let (root, scope, scheduler, binding) = fixture();
+    let session = welcome("session-flow-stop-0001");
+    binding.session_opened(&session).unwrap();
+    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
+    let store = Arc::new(store::open_app_sql_store(&root.path().join("data")).unwrap());
+    let services = RunServices::new_isolated_no_accounts(
+        scope,
+        Arc::clone(&store),
+        scheduler,
+        leases(),
+        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
+        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
+    )
+    .unwrap();
+    let host = Arc::new(AgentRunHost::new());
+    host.ready(Arc::new(services.with_granted_scope()), Arc::clone(&store)).unwrap();
+    let binding = binding.with_agent_run_host(host);
+    let runner = Arc::new(PendingFlowCancellation {
+        entered: Notify::new(),
+        cancellation_started: Notify::new(),
+        release: Notify::new(),
+    });
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let execution = service
+        .start_remote(
+            workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
+            1,
+            FlowPackage {
+                repository_path: std::fs::canonicalize(root.path())
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+                title: "Implement issue".to_owned(),
+                brief: "Change code".to_owned(),
+                target_branch: "main".to_owned(),
+                plan: Some(vec!["Change code".to_owned()]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(DEADLINE, runner.entered.notified()).await.unwrap();
+    let active = store.get_flow_execution(execution.id.clone()).await.unwrap();
+    let stop = RpcRequest {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: session.session_id.clone(),
+        incarnation: session.incarnation.clone(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: grant,
+        method: RpcMethod::RepositoryMutation,
+        params: RepositoryOperation::Flow(FlowOperation::Stop {
+            id: active.id.clone(),
+            expected_revision: active.revision,
+        }),
+    };
+    let response = tokio::time::timeout(
+        FLOW_STOP_RPC_DEADLINE,
+        binding.execute(stop, Cancellation::default()),
+    )
+    .await
+    .expect("stop RPC returned before client timeout")
+    .expect("stop RPC accepted");
+    let RepositoryResult::Flow(FlowResult::Execution(acknowledged)) = response else {
+        panic!("daemon flow stop result");
+    };
+    assert_eq!(acknowledged.id, active.id);
+    assert_eq!(acknowledged.state, shared_types::flow::FlowExecutionState::Running);
+    tokio::time::timeout(DEADLINE, runner.cancellation_started.notified()).await.unwrap();
+    assert_eq!(
+        store.get_flow_execution(active.id.clone()).await.unwrap().state,
+        shared_types::flow::FlowExecutionState::Running
+    );
+    runner.release.notify_one();
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let current = store.get_flow_execution(active.id.clone()).await.unwrap();
+            if current.state == shared_types::flow::FlowExecutionState::Stopped {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("stop completed after release");
 }
 
 #[tokio::test]

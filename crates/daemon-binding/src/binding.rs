@@ -2926,7 +2926,7 @@ impl ReadHandler for DaemonReadBinding {
                     }
                     FlowOperation::Stop { id, expected_revision } => {
                         require_flow_grant(&store.get_flow_execution(id.clone()).await?, &grant)?;
-                        FlowResult::Execution(service.stop(id, expected_revision).await?)
+                        FlowResult::Execution(service.stop_remote(id, expected_revision).await?)
                     }
                 };
                 return Ok(RepositoryResult::Flow(result));

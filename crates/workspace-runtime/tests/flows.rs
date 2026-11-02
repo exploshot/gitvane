@@ -1659,6 +1659,7 @@ struct BlockedFlowRunner {
     entered: Notify,
     cancelled: Notify,
     release: Notify,
+    cancellation_release: Option<Notify>,
     side_effects: AtomicUsize,
     cleanups: AtomicUsize,
 }
@@ -1682,6 +1683,9 @@ impl FlowNodeRunner for BlockedFlowRunner {
                     tokio::select! {
                         () = progress.cancelled() => {
                             self.cancelled.notify_one();
+                            if let Some(release) = &self.cancellation_release {
+                                release.notified().await;
+                            }
                             Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
                         }
                         () = self.release.notified() => {
@@ -1729,6 +1733,7 @@ async fn stop_waits_for_live_driver_cancellation_before_storing_stopped() {
         entered: Notify::new(),
         cancelled: Notify::new(),
         release: Notify::new(),
+        cancellation_release: None,
         side_effects: AtomicUsize::new(0),
         cleanups: AtomicUsize::new(0),
     });
@@ -2667,6 +2672,61 @@ fn simulation_honors_the_step_limit() {
 }
 
 #[tokio::test]
+async fn remote_stop_returns_before_cancellation_and_cleanup_finish() {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
+    let runner = Arc::new(BlockedFlowRunner {
+        entered: Notify::new(),
+        cancelled: Notify::new(),
+        release: Notify::new(),
+        cancellation_release: Some(Notify::new()),
+        side_effects: AtomicUsize::new(0),
+        cleanups: AtomicUsize::new(0),
+    });
+    let service = FlowService::new(Arc::clone(&store), runner.clone());
+    let admitted = service
+        .start_remote(built_in_definition().id, 1, package(), None)
+        .await
+        .expect("start remote flow");
+    tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.entered.notified())
+        .await
+        .expect("driver reached blocked work");
+    let active = service.get(admitted.id.clone()).await.expect("read active flow");
+    let acknowledged = tokio::time::timeout(
+        DRIVER_TEST_DEADLINE,
+        service.stop_remote(active.id.clone(), active.revision),
+    )
+    .await
+    .expect("stop RPC returned within client timeout")
+    .expect("stop accepted");
+    assert_eq!(acknowledged.id, active.id);
+    assert_eq!(acknowledged.state, FlowExecutionState::Running);
+    tokio::time::timeout(DRIVER_TEST_DEADLINE, runner.cancelled.notified())
+        .await
+        .expect("driver observed cancellation");
+    assert_eq!(runner.cleanups.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        store.get_flow_execution(active.id.clone()).await.expect("pending cancellation").state,
+        FlowExecutionState::Running
+    );
+    runner.cancellation_release.as_ref().expect("cancellation gate").notify_one();
+    let stopped = tokio::time::timeout(DRIVER_TEST_DEADLINE, async {
+        loop {
+            let current = store.get_flow_execution(active.id.clone()).await.expect("stop status");
+            if current.state == FlowExecutionState::Stopped {
+                break current;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("asynchronous stop settled");
+    assert_eq!(stopped.state, FlowExecutionState::Stopped);
+    assert_eq!(runner.cleanups.load(Ordering::SeqCst), 1);
+    assert_eq!(runner.side_effects.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn remote_start_returns_admission_and_outlives_request_owner() {
     let directory = tempfile::tempdir().expect("flow data directory");
     let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("flow store"));
@@ -2674,6 +2734,7 @@ async fn remote_start_returns_admission_and_outlives_request_owner() {
         entered: Notify::new(),
         cancelled: Notify::new(),
         release: Notify::new(),
+        cancellation_release: None,
         side_effects: AtomicUsize::new(0),
         cleanups: AtomicUsize::new(0),
     });

@@ -228,6 +228,9 @@ impl FlowService {
                 FlowOperation::Resume { id, expected_revision } => {
                     service.resume(id, expected_revision).await
                 }
+                FlowOperation::Stop { id, expected_revision } => {
+                    service.stop(id, expected_revision).await
+                }
                 _ => Err(rejected(FlowRejection::Checkpoint)),
             };
             if let Err(error) = &result {
@@ -264,6 +267,10 @@ impl FlowService {
 
     pub async fn resume_remote(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
         self.detached(FlowOperation::Resume { id, expected_revision }).await
+    }
+
+    pub async fn stop_remote(&self, id: String, expected_revision: u64) -> Result<FlowExecution> {
+        self.detached(FlowOperation::Stop { id, expected_revision }).await
     }
 
     fn publish_admission(&self, execution: &FlowExecution) -> Result<()> {
@@ -688,7 +695,23 @@ impl FlowService {
             let mut finished = driver.finished.subscribe();
             {
                 let _publication = driver.publication.lock().await;
+                execution = self.store.get_flow_execution(execution.id.clone()).await?;
+                if execution.revision != expected_revision {
+                    return Err(rejected(FlowRejection::ExecutionChanged));
+                }
+                if matches!(
+                    execution.state,
+                    FlowExecutionState::Completed
+                        | FlowExecutionState::Rejected
+                        | FlowExecutionState::Stopped
+                ) {
+                    return Err(rejected(FlowRejection::Checkpoint));
+                }
+                if *driver.cancellation.subscribe().borrow() {
+                    return Err(rejected(FlowRejection::ExecutionChanged));
+                }
                 driver.cancellation.send_replace(true);
+                self.publish_admission(&execution)?;
             }
             let acknowledged = loop {
                 let outcome = *finished.borrow_and_update();
@@ -713,6 +736,7 @@ impl FlowService {
                 .store
                 .try_lock_flow_execution_driver(&execution.id)?
                 .ok_or_else(|| rejected(FlowRejection::ExecutionUnavailable))?;
+            self.publish_admission(&execution)?;
             (true, lock)
         };
         let current_revision = execution.revision;

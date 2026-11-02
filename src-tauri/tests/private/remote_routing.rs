@@ -2,7 +2,7 @@ use super::read_jobs::{
     JobKind, READ_JOB_CAPACITY, READ_SEQUENCE_CAPACITY, ReadJobs, TransportSettlement,
 };
 use super::routing::{
-    RemoteRoute, cancel_job, flow, list_leases, list_worker_profiles, poll_job, read, read_job,
+    RemoteRoute, cancel_job, list_leases, list_worker_profiles, poll_job, read, read_job,
     repository_transport, reserve_local,
 };
 use super::service::{RegisteredRemoteWindow, RemoteConnectionService};
@@ -816,7 +816,7 @@ async fn desktop_flow_start_uses_remote_session_and_preserves_endpoint() {
         target_branch: BRANCH.to_owned(),
         plan: None,
     };
-    let execution = crate::flow_commands::start_flow_execution(
+    let execution = crate::flow_commands::start_flow_execution_with_window(
         workspace_runtime::flows::BUILTIN_FLOW_ID.to_owned(),
         1,
         package,

@@ -27,10 +27,10 @@ use crate::remote_connections::service::RemoteConnectionService;
 
 const REMOTE_FLOW_RESULT: &str = "remote flow result mismatch";
 
-async fn remote_flow(
+async fn remote_flow<R: Runtime>(
     repo_path: Option<&str>,
     operation: FlowOperation,
-    window: &Window,
+    window: &Window<R>,
 ) -> Result<Option<FlowResult>, IpcError> {
     match repo_path {
         Some(path) if remote_routing::is_remote(path)? => {
@@ -93,6 +93,17 @@ pub async fn start_flow_execution(
     store: State<'_, Arc<store::SqlStore>>,
     services: State<'_, Arc<RunServices>>,
     window: Window,
+) -> Result<FlowExecution, IpcError> {
+    start_flow_execution_with_window(flow_id, version, flow_package, store, services, window).await
+}
+
+pub(crate) async fn start_flow_execution_with_window<R: Runtime>(
+    flow_id: String,
+    version: u32,
+    flow_package: FlowPackage,
+    store: State<'_, Arc<store::SqlStore>>,
+    services: State<'_, Arc<RunServices>>,
+    window: Window<R>,
 ) -> Result<FlowExecution, IpcError> {
     let definition = if remote_routing::is_remote(&flow_package.repository_path)? {
         remote_flow_definition(&store, &flow_id, version).await?
